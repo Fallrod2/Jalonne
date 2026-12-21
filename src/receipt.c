@@ -350,7 +350,6 @@ int receipt(int argc, char **argv)
             return 2;
         if (rules_load(opt.rules, opt.spec)) {
             free(opt.rules);
-            fputs("Invalid or unreadable spec. See j spec template.\n", stderr);
             return 64;
         }
     }

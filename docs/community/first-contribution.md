@@ -21,7 +21,7 @@ Look for the check of `Makefile` from a nested directory. The test creates a bar
 
 ## Candidate first issues
 
-These are proposals. Search for current work before starting and check whether the problem still exists. Maintainers can open an issue when someone can help review it.
+Check the [open starter issues](https://github.com/Fallrod2/jarvis/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) before starting and leave a comment if you want to work on one.
 
 ### Document recovery from an unknown receipt
 
@@ -40,12 +40,6 @@ Extend [tests/rules.py](../../tests/rules.py) with a 65,536-byte valid checklist
 **Reader:** A developer uses SSH from a narrow window.
 
 Extend [tests/terminal.py](../../tests/terminal.py) using a valid long ASCII branch name and a 40-column pseudo-terminal. Verify that the visible label is clipped, navigation is still available and quitting restores the original terminal settings. Assert a few stable cues instead of matching a whole screen with timestamps.
-
-### Explain a failed checklist at the source line
-
-**Reader:** Someone has a long checklist and sees a generic validation error.
-
-Propose a diagnostic for one common error such as a duplicate rule. In [src/rules.c](../../src/rules.c), retain the physical line number across comments and blank lines. Test LF and CRLF. Show the line number and reason on stderr without echoing paths or rule text. Preserve exit code 64 and clean stdout. Agree on the message with a reviewer before changing the parser.
 
 ## Need a smaller step?
 

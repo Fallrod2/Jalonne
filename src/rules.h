@@ -20,6 +20,7 @@ struct rules {
     char text[RULE_BYTES + 1];
 };
 
+/* Reports validation errors to stderr without echoing input. */
 int rules_load(struct rules *rules, const char *path);
 void rules_check(const struct rules *rules, struct report *r, struct output *o, char *live);
 int rules_command(int argc, char **argv);

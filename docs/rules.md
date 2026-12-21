@@ -27,6 +27,12 @@ Use a regular file up to 65,536 bytes. The final path component cannot be a syml
 
 Invalid input, duplicate operands and a required path matching a forbidden operand return 64. Use executable alone for a required executable. Validate the rules against your instructions separately. The parser cannot infer which files or destinations your instructor intended.
 
+## Finding a mistake
+
+A message such as `Invalid spec at line 7: duplicate path.` points to the second occurrence. Count blank lines and comments when locating it. LF and CRLF each end one line. For conflicting rules, check earlier requirements and forbidden paths, including parent directories. The parser stops at the first error.
+
+A missing header or empty rule set can have no specific offending line. Unreadable, oversized and unsuitable files share a generic diagnostic. Check the regular file requirement, permissions and size before retrying.
+
 ## Evidence
 
 Receipt checks the advertised commit tree using local objects. It never substitutes the working copy. A missing tree or a recursive Git listing over 1 MiB makes the spec checks UNKNOWN. No submodule contents are inspected. Separate `--require` checks remain independent. JSON check IDs are `required_file`, `executable_file` and `forbidden_path`. Each detail is the supplied operand. A passing result means the reviewed conditions held for this revision.

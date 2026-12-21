@@ -1,0 +1,5 @@
+# 004. Locate checklist errors without echoing input
+
+Both validation and receipt use the same bounded loader. Count physical lines while scanning the original bytes so comments, empty lines and CRLF keep their positions. Reject controls before treating a line as a C string. Retain the existing file size and rule limits.
+
+Report the first malformed line and a fixed reason on stderr. A missing section or an unreadable file has no useful line number. Keep those errors file-wide. Never interpolate a path, rule or other user-controlled bytes into a diagnostic. Receipt validation finishes before Git inspection or JSON output begins. Invalid input keeps exit status 64.

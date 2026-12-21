@@ -46,14 +46,14 @@ static bool conflicts(const struct rule *required, const struct rule *other)
     return other->kind == FORBID && matches(other, required->path, required->len);
 }
 
-static bool add_rule(struct rules *rules, char *line)
+static const char *add_rule(struct rules *rules, char *line)
 {
     if (rules->count == RULE_LIMIT)
-        return false;
+        return "too many rules";
     struct rule *item = &rules->entries[rules->count];
     char *space = strchr(line, ' ');
     if (!space)
-        return false;
+        return "missing operand";
     *space = 0;
     item->path = space + 1;
     item->len = strlen(item->path);
@@ -64,21 +64,21 @@ static bool add_rule(struct rules *rules, char *line)
     else if (!strcmp(line, "forbid"))
         item->kind = FORBID;
     else
-        return false;
+        return "unknown rule";
     if (!valid_operand(item))
-        return false;
+        return "invalid path or pattern";
     for (size_t i = 0; i < rules->count; i++) {
         const struct rule *other = &rules->entries[i];
         if (!strcmp(item->path, other->path))
-            return false;
+            return item->kind == other->kind ? "duplicate path" : "conflicting rules";
         if (conflicts(item, other) || conflicts(other, item))
-            return false;
+            return "conflicting rules";
     }
     rules->count++;
-    return true;
+    return NULL;
 }
 
-int rules_load(struct rules *rules, const char *path)
+static int read_spec(struct rules *rules, const char *path, size_t *size)
 {
     rules->count = 0;
     int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
@@ -99,25 +99,58 @@ int rules_load(struct rules *rules, const char *path)
     if (fclose(stream) || !complete || n > RULE_BYTES || (off_t)n != st.st_size)
         return -1;
     rules->text[n] = 0;
-    for (size_t i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)rules->text[i];
-        if (c == '\r' && rules->text[i + 1] == '\n')
-            rules->text[i] = '\n';
-        else if ((c < 32 && c != '\n') || c == 127)
-            return -1;
+    *size = n;
+    return 0;
+}
+
+static int line_error(size_t line, const char *reason)
+{
+    fprintf(stderr, "Invalid spec at line %zu: %s. See j spec template.\n", line, reason);
+    return -1;
+}
+
+int rules_load(struct rules *rules, const char *path)
+{
+    size_t size;
+    if (read_spec(rules, path, &size)) {
+        fputs("Invalid or unreadable spec. See j spec template.\n", stderr);
+        return -1;
     }
     bool header = false;
-    char *save = NULL;
-    for (char *line = strtok_r(rules->text, "\n", &save); line;
-         line = strtok_r(NULL, "\n", &save)) {
-        if (*line == '#')
+    size_t number = 0;
+    /* Split only at LF. The final unterminated line uses the sentinel from read_spec. */
+    for (size_t start = 0; start < size;) {
+        number++;
+        size_t end = start;
+        while (end < size && rules->text[end] != '\n') {
+            unsigned char c = (unsigned char)rules->text[end];
+            if (c == '\r' && rules->text[end + 1] == '\n')
+                rules->text[end] = 0;
+            else if (c < 32 || c == 127)
+                return line_error(number, "invalid control byte");
+            end++;
+        }
+        rules->text[end] = 0;
+        char *line = rules->text + start;
+        start = end + 1;
+        if (!*line || *line == '#')
             continue;
-        if (!header && !strcmp(line, "jarvis-spec 1"))
+        if (!header) {
+            if (strcmp(line, "jarvis-spec 1"))
+                return line_error(number, "expected jarvis-spec 1");
             header = true;
-        else if (!header || !add_rule(rules, line))
-            return -1;
+            continue;
+        }
+        const char *error = add_rule(rules, line);
+        if (error)
+            return line_error(number, error);
     }
-    return rules->count ? 0 : -1;
+    if (!rules->count) {
+        const char *reason = header ? "missing rules" : "missing jarvis-spec 1 header";
+        fprintf(stderr, "Invalid spec: %s. See j spec template.\n", reason);
+        return -1;
+    }
+    return 0;
 }
 
 /* Include trees so forbidden directory names cannot pass as missing. */
@@ -179,7 +212,6 @@ int rules_command(int argc, char **argv)
             return 2;
         if (rules_load(rules, argv[2])) {
             free(rules);
-            fputs("Invalid or unreadable spec. See j spec template.\n", stderr);
             return 64;
         }
         printf("Valid spec v1 (%zu rules)\n", rules->count);
