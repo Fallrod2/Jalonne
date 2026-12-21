@@ -46,7 +46,7 @@ def receipt(code, *args, cwd=None, **expected):
 
 with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     # macOS places temporary homes below /var, a symlink to /private/var.
-    # Choose the physical path for the fixture. Jarvis rejects state aliases.
+    # Choose the physical path for the fixture. Jalonne rejects state aliases.
     tmp = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_NOSYSTEM="1",
                GIT_CONFIG_GLOBAL=os.devnull, GIT_ALLOW_PROTOCOL="file",

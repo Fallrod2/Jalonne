@@ -100,7 +100,7 @@ def exercise(narrow):
                       stderr=slave) as proc:
             try:
                 home_frame = read_frame()
-                assert "JARVIS" in home_frame
+                assert "JALONNE" in home_frame
                 if narrow:
                     assert max(map(len, home_frame.splitlines())) < width, home_frame
                 overview = read_frame(b"s")
@@ -130,7 +130,7 @@ def exercise(narrow):
                     (home / "alpha" / "draft").unlink()
                     refreshed = read_frame(b"r")
                     rows(refreshed, [("alpha", "CLEAN"), ("beta", "UNKNOWN"), expected[2]])
-                    assert "JARVIS" in read_frame(ESC, end=b"j/k move")
+                    assert "JALONNE" in read_frame(ESC, end=b"j/k move")
                 read_frame(b"q", end=b"\x1b[?1049l")
                 assert proc.wait(timeout=5) == 0
                 assert_restored(slave, original)

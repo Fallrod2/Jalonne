@@ -37,15 +37,15 @@ Choose one relevant message for each permitted venue. Adapt it to local expectat
 
 **EPITA student group**
 
-> J’ai créé Jarvis pour vérifier ce que la forge voit vraiment avant un rendu. Je cherche des volontaires pour essayer `j receipt` sur un dépôt fictif et me dire si la différence entre un commit local et la révision distante est claire. Aucun sujet, code de cours ou identifiant à partager. L’outil ne connaît pas les tests du correcteur.
+> J’ai créé Jalonne pour vérifier ce que la forge voit vraiment avant un rendu. Je cherche des volontaires pour essayer `j receipt` sur un dépôt fictif et me dire si la différence entre un commit local et la révision distante est claire. Aucun sujet, code de cours ou identifiant à partager. L’outil ne connaît pas les tests du correcteur.
 
 **Other computing schools**
 
-> Could a student tell whether their tag points to the right commit? I maintain Jarvis, a terminal tool for checking Git submissions. I’d like feedback on a two-minute exercise with a disposable repository. Which part of the output would confuse someone learning Git?
+> Could a student tell whether their tag points to the right commit? I maintain Jalonne, a terminal tool for checking Git submissions. I’d like feedback on a two-minute exercise with a disposable repository. Which part of the output would confuse someone learning Git?
 
 **Linux users**
 
-> I’m testing Jarvis on small terminals and remote shells. Can you open `j -i`, resize the window, then quit normally? If the layout breaks, the terminal size, OS and shell are enough. Please leave private screenshots out.
+> I’m testing Jalonne on small terminals and remote shells. Can you open `j -i`, resize the window, then quit normally? If the layout breaks, the terminal size, OS and shell are enough. Please leave private screenshots out.
 
 **C developers**
 
@@ -53,8 +53,8 @@ Choose one relevant message for each permitted venue. Adapt it to local expectat
 
 **Git and terminal communities**
 
-> What should a CLI say when the upstream cache looks clean but the remote has moved? Jarvis separates an offline departure check from a live receipt. I’d value feedback on whether the distinction is obvious, especially for detached HEAD and tags.
+> What should a CLI say when the upstream cache looks clean but the remote has moved? Jalonne separates an offline departure check from a live receipt. I’d value feedback on whether the distinction is obvious, especially for detached HEAD and tags.
 
 **Open source contributor groups**
 
-> Want to practice testing a CLI without a cloud account? I maintain Jarvis. Our first-change guide traces one Git receipt from the command to its JSON assertion. Try the walkthrough, then tell us where the setup or review instructions need clarification.
+> Want to practice testing a CLI without a cloud account? I maintain Jalonne. Our first-change guide traces one Git receipt from the command to its JSON assertion. Try the walkthrough, then tell us where the setup or review instructions need clarification.

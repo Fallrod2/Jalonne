@@ -1,6 +1,6 @@
 # Verification and candidate builds
 
-[Verify Jarvis](../.github/workflows/ci.yml) runs on pull requests, pushes to main and manual dispatch. Every job has a fifteen-minute limit. A newer run for the same event and ref supersedes an older one.
+[Verify Jalonne](../.github/workflows/ci.yml) runs on pull requests, pushes to main and manual dispatch. Every job has a fifteen-minute limit. A newer run for the same event and ref supersedes an older one.
 
 ## Checks
 
@@ -37,7 +37,7 @@ The package test checks formatting and the example rules from the rebuilt source
 
 ## Manual staging only
 
-When an approved revision is on main, a maintainer can select **Actions → Verify Jarvis → Run workflow → main**. The workflow must already be on the default branch. The candidate jobs require all checks to pass. Each native runner builds two independent sets of archives, compares their bytes, verifies SHA-256 checksums and stores candidates for seven days as workflow artifacts. A failed comparison blocks that platform. This tests repeatability on one runner, without establishing reproducibility across compilers, images or hosts.
+When an approved revision is on main, a maintainer can select **Actions → Verify Jalonne → Run workflow → main**. The workflow must already be on the default branch. The candidate jobs require all checks to pass. Each native runner builds two independent sets of archives, compares their bytes, verifies SHA-256 checksums and stores candidates for seven days as workflow artifacts. A failed comparison blocks that platform. This tests repeatability on one runner, without establishing reproducibility across compilers, images or hosts.
 
 Confirm the source revision, review the candidate contents and compare source archives across platforms. Independently validate the installation and document the runtime requirements for each platform. Publish checksums through a trusted channel only after a separate release decision. Artifacts are accessible to eligible repository readers. The workflow has no tag, release, signing or external upload step beyond GitHub's short-lived workflow artifact storage. See [distribution](distribution.md).
 

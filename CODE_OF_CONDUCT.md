@@ -1,6 +1,6 @@
-# Jarvis community conduct
+# Jalonne community conduct
 
-This applies to everyone participating in project issues, reviews, discussions, events and direct interactions about Jarvis, including maintainers.
+This applies to everyone participating in project issues, reviews, discussions, events and direct interactions about Jalonne, including maintainers.
 
 ## Working together
 

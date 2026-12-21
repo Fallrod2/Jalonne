@@ -1,4 +1,4 @@
-# Jarvis roadmap
+# Jalonne roadmap
 
 Help someone return to work and decide what needs attention before leaving a machine. A misleading success near a deadline blocks the affected feature. The [research and prioritization matrix](docs/research/ecosystem.md) explains the choices and what could change them.
 

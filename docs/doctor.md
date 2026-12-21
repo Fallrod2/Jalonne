@@ -1,6 +1,6 @@
 # Check your setup
 
-Run `j doctor` from any directory to check the Git executable and Jarvis session storage. Run it in a trusted clone for additional worktree checks. It does not initialize directories, change permissions, open notes for display, scan files for changes, prompt for credentials or test network connectivity.
+Run `j doctor` from any directory to check the Git executable and Jalonne session storage. Run it in a trusted clone for additional worktree checks. It does not initialize directories, change permissions, open notes for display, scan files for changes, prompt for credentials or test network connectivity.
 
 | Check | What to do if it needs attention |
 | --- | --- |

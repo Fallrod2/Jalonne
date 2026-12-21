@@ -1,6 +1,6 @@
-# Jarvis contributor rules
+# Jalonne contributor rules
 
-Help EPITA students verify submissions and resume work locally. Keep j lightweight, usable without AI and fast offline. Limit operations to Jarvis and disposable test fixtures. Leave infrastructure, AEGIS, system configuration and student repositories unchanged. Never publish or push without authorization.
+Help EPITA students verify submissions and resume work locally. Keep j lightweight, usable without AI and fast offline. Limit operations to Jalonne and disposable test fixtures. Leave infrastructure, AEGIS, system configuration and student repositories unchanged. Never publish or push without authorization.
 
 Use C17 and POSIX, explicit owners, bounded subprocesses, argument arrays and checked return values. Avoid shell evaluation. Preserve flag semantics, stdout, exit codes and versioned JSON. Prefer Linux and macOS portable interfaces. Never run assignment code from a passive check.
 

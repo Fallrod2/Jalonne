@@ -1,4 +1,4 @@
-"""Install a local Jarvis native archive after checking an independent SHA-256."""
+"""Install a local Jalonne native archive after checking an independent SHA-256."""
 import argparse
 import gzip
 import hashlib

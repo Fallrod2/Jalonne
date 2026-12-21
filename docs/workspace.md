@@ -16,7 +16,7 @@ If a tool already produces your next step, send the text through a pipe or redir
 
     j pause --stdin < "$HOME/next-step.txt"
 
-Jarvis reads until EOF or the input limit. It removes one final LF or CRLF and preserves internal line breaks. The remaining note must be 1 to 1024 bytes and contain no NUL. Empty, oversized or interactive input returns 64. A read error returns 2. Invalid input leaves saved entries unchanged. Choose exactly one note source. Use `j pause -- --stdin` to save the literal word `--stdin`. Keep secrets out of notes and use `--json` only if you intend to print the note.
+Jalonne reads until EOF or the input limit. It removes one final LF or CRLF and preserves internal line breaks. The remaining note must be 1 to 1024 bytes and contain no NUL. Empty, oversized or interactive input returns 64. A read error returns 2. Invalid input leaves saved entries unchanged. Choose exactly one note source. Use `j pause -- --stdin` to save the literal word `--stdin`. Keep secrets out of notes and use `--json` only if you intend to print the note.
 
 ## Resume by project
 

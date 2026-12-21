@@ -17,7 +17,7 @@ static const char sh_init[] =
     "}";
 
 static const char fish_init[] =
-    "function j --description 'Jarvis workspace'\n"
+    "function j --description 'Jalonne workspace'\n"
     "    if test (count $argv) -eq 2; and test \"$argv[1]\" = go; and test \"$argv[2]\" != --help\n"
     "        set -l jarvis_dir (command j go \"$argv[2]\")\n"
     "        or return $status\n"

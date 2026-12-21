@@ -17,4 +17,4 @@ Maintainers should acknowledge privately, assess affected versions, reproduce sa
 
 ## Trust boundaries
 
-Inspect only clones whose Git metadata, environment, endpoints, helpers and configuration you trust. Jarvis does not isolate Git. Live receipts contact the selected service. Use offline options for local checks. Session notes are stored unencrypted and command arguments may be recorded by the shell. Read the [privacy guide](docs/privacy.md) before sharing output.
+Inspect only clones whose Git metadata, environment, endpoints, helpers and configuration you trust. Jalonne does not isolate Git. Live receipts contact the selected service. Use offline options for local checks. Session notes are stored unencrypted and command arguments may be recorded by the shell. Read the [privacy guide](docs/privacy.md) before sharing output.

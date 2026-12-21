@@ -2,7 +2,7 @@
 
 Use [project discovery](projects.md) to index a trusted workspace. The executable normally prints an absolute path for `j go QUERY`. A process cannot change its parent's working directory, so an optional function performs the final directory change in your current shell.
 
-Make sure the trusted Jarvis executable is on your PATH as `j`. Check for conflicts first with `type -a j`. If another project uses the name, skip the integration or choose which function to load. Keep the current directory and untrusted folders out of your PATH.
+Make sure the trusted Jalonne executable is on your PATH as `j`. Check for conflicts first with `type -a j`. If another project uses the name, skip the integration or choose which function to load. Keep the current directory and untrusted folders out of your PATH.
 
 ## Try it for one session
 

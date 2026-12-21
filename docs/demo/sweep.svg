@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="518" viewBox="0 0 1000 518" role="img" aria-labelledby="title summary">
-<title id="title">Jarvis interactive workspace</title>
+<title id="title">Jalonne interactive workspace</title>
 <desc id="summary">Three synthetic projects. Shell has one commit ahead of its cached upstream and staged, modified and untracked work.</desc>
 <rect width="1000" height="518" rx="16" fill="#101825"/>
 <path d="M1 59H999" stroke="#304159"/>
@@ -7,12 +7,12 @@
 <path d="M42 20l10 10-10 10m16 0h14" fill="none" stroke="#5ce4de" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="94" y="37" fill="#fcfdff" font-weight="bold">j -i   /   s</text>
 <text x="958" y="36" text-anchor="end" fill="#a7b6ce" font-size="15" letter-spacing="1.5">DEMO   /   LOCAL WORKTREES</text>
-<text x="66" y="96" fill="#5ce4de" font-weight="bold">JARVIS</text>
-<text x="174" y="96" fill="#a7b6ce" font-weight="normal">/</text>
-<text x="222" y="96" fill="#a7b6ce" font-weight="normal">SWEEP</text>
-<text x="330" y="96" fill="#a7b6ce" font-weight="normal">1</text>
-<text x="354" y="96" fill="#a7b6ce" font-weight="normal">of</text>
-<text x="390" y="96" fill="#a7b6ce" font-weight="normal">3</text>
+<text x="66" y="96" fill="#5ce4de" font-weight="bold">JALONNE</text>
+<text x="186" y="96" fill="#a7b6ce" font-weight="normal">/</text>
+<text x="234" y="96" fill="#a7b6ce" font-weight="normal">SWEEP</text>
+<text x="342" y="96" fill="#a7b6ce" font-weight="normal">1</text>
+<text x="366" y="96" fill="#a7b6ce" font-weight="normal">of</text>
+<text x="402" y="96" fill="#a7b6ce" font-weight="normal">3</text>
 <text x="666" y="96" fill="#a7b6ce" font-weight="normal">OFFLINE</text>
 <text x="786" y="96" fill="#a7b6ce" font-weight="normal">/</text>
 <text x="834" y="96" fill="#a7b6ce" font-weight="normal">CACHED</text>

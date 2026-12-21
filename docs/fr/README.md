@@ -1,10 +1,12 @@
-# Jarvis en français
+# Jalonne en français
 
-**Avant de fermer ton ordinateur, vérifie ce qui risque d’y rester.** Jarvis t’aide à repérer les changements locaux, à retrouver tes projets et à contrôler la révision annoncée par un serveur Git. Le tableau de bord fonctionne hors ligne, sans compte Jarvis ni abonnement.
+**Avant de partir, laisse un repère. Au retour, reprends le fil.** Jalonne t’aide à repérer les changements locaux, à retrouver tes projets et à contrôler la révision annoncée par un serveur Git. Le tableau de bord fonctionne hors ligne, sans compte Jalonne ni abonnement.
 
 [Accueil du projet](../../README.md) · [Commandes](../commands.md) · [Confidentialité](../privacy.md) · [Contribuer](../../CONTRIBUTING.md)
 
-## Essayer Jarvis en deux minutes
+La version de développement affiche le nom Jalonne. La version stable 0.2.0 conserve le nom précédent. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
+
+## Essayer Jalonne en deux minutes
 
 Depuis une copie de confiance des sources, utilise un compilateur C17, Make et Git 2.45 ou plus récent sur un système POSIX. Prévois Python 3.9 ou plus récent pour les tests. Sous WSL, exécute ces commandes dans ta distribution Linux.
 
@@ -20,7 +22,7 @@ Dans la vue interactive, utilise les flèches ou **j** et **k** pour te déplace
 
 ## Essayer la vue multi-projets
 
-Dans le dossier de Jarvis, lance `make demo`. Trois dépôts fictifs sont créés dans un espace temporaire. Appuie sur **s** pour voir les trois situations. Le projet shell a des changements locaux, lexer correspond au cache Git et allocator n’a pas de branche distante suivie.
+Dans le dossier de Jalonne, lance `make demo`. Trois dépôts fictifs sont créés dans un espace temporaire. Appuie sur **s** pour voir les trois situations. Le projet shell a des changements locaux, lexer correspond au cache Git et allocator n’a pas de branche distante suivie.
 
 ![Vue des projets à vérifier](../demo/sweep.svg)
 
@@ -29,7 +31,7 @@ Dans le dossier de Jarvis, lance `make demo`. Trois dépôts fictifs sont créé
 - **r** relance le contrôle de cette liste. **Échap** masque la note, interrompt un contrôle ou revient à l’accueil.
 - **q** ferme la démo et supprime ses données temporaires.
 
-Dans `j -i`, utilise **s** uniquement si tu fais toujours confiance aux projets mis en pause. Le cache Git peut être ancien. La ligne **IN REPO** suggère une commande à lancer dans le projet sélectionné. Jarvis ne l’exécute pas.
+Dans `j -i`, utilise **s** uniquement si tu fais toujours confiance aux projets mis en pause. Le cache Git peut être ancien. La ligne **IN REPO** suggère une commande à lancer dans le projet sélectionné. Jalonne ne l’exécute pas.
 
 ## Installer sans sudo
 
@@ -97,7 +99,7 @@ j receipt --remote origin --branch main --require Makefile
 j receipt --remote origin --tag rendu-final --json
 ```
 
-Jarvis vérifie les fichiers dans la révision annoncée par le serveur. Un fichier présent uniquement sur ta machine ne suffit pas. Si la révision manque localement, certains contrôles peuvent rester indéterminés. `j receipt --offline` évite la connexion au serveur et laisse la comparaison distante incomplète.
+Jalonne vérifie les fichiers dans la révision annoncée par le serveur. Un fichier présent uniquement sur ta machine ne suffit pas. Si la révision manque localement, certains contrôles peuvent rester indéterminés. `j receipt --offline` évite la connexion au serveur et laisse la comparaison distante incomplète.
 
 Pour retrouver un changement de cible, conserve en privé l’identifiant complet du commit annoncé lors du premier contrôle et la destination vérifiée. Passe cet identifiant en minuscules à `j receipt --remote origin --tag rendu-final --expect "$COMMIT_ATTENDU"`. Une différence est signalée même si ta copie locale a suivi le changement. Le contrôle porte sur le commit visé, sans vérifier le texte d’un tag annoté.
 

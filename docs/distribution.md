@@ -1,8 +1,12 @@
 # Installation and distribution
 
-Jarvis runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.2.0](https://github.com/Fallrod2/jarvis/releases/tag/v0.2.0) for source and native archives. The [reviewed manifest](releases/v0.2.0/SHA256SUMS) covers the seven named downloads built from [commit 4df3f14](https://github.com/Fallrod2/jarvis/commit/4df3f14b47af0ca89de3906e5a2dfa4953a8b21e). GitHub also generates its own source snapshots. Use the explicitly named jarvis-0.2.0-source.tar.gz to match the manifest.
+Jalonne runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.2.0](https://github.com/Fallrod2/jarvis/releases/tag/v0.2.0) for source and native archives. The [reviewed manifest](releases/v0.2.0/SHA256SUMS) covers the seven named downloads built from [commit 4df3f14](https://github.com/Fallrod2/jarvis/commit/4df3f14b47af0ca89de3906e5a2dfa4953a8b21e). GitHub also generates its own source snapshots. Use the explicitly named jarvis-0.2.0-source.tar.gz to match the manifest.
 
 Compare the release checksums with the copy in the signed Git commit from a trusted checkout. This records the reviewed bytes. It does not certify the build environment. The macOS binaries lack Developer ID signing and notarization. Prefer a local source build on macOS. See the [Homebrew instructions](#homebrew) below.
+
+## Name and compatibility
+
+The new display name is Jalonne starting with the development build for 0.3.0. The stable 0.2.0 release still displays the original name. Keep using `j` and the package identifiers in these instructions. No repository URL, saved data path or checklist header needs to change.
 
 ## Install from source
 

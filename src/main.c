@@ -47,11 +47,11 @@ static int dispatch(int argc, char **argv)
         !strcmp(argv[0], "--plain") || !strcmp(argv[0], "--json"))
         return dashboard(argc, argv);
     if (argc == 1 && !strcmp(argv[0], "--version")) {
-        puts("Jarvis " JARVIS_VERSION);
+        puts("Jalonne " JARVIS_VERSION);
         return 0;
     }
     if (argc == 1 && (!strcmp(argv[0], "--help") || !strcmp(argv[0], "help"))) {
-        puts("Jarvis " JARVIS_VERSION "   /   local developer workspace\n"
+        puts("Jalonne " JARVIS_VERSION "   /   local developer workspace\n"
              "\n  j                   Show the dashboard"
              "\n  j -i                Browse saved sessions interactively");
         for (size_t i = 0; i < count; i++)

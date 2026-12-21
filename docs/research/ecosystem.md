@@ -2,7 +2,7 @@
 
 Research snapshot, 21 December 2026. The recommendations below are product hypotheses. See the [command reference](../commands.md) for implemented behavior.
 
-**Lead with one decision. Can I leave this machine and still recover my work?** A directory picker helps people get back to a project. A Git status summary helps them find unfinished work. Jarvis can connect both with a saved next step and evidence about the exact revision visible on an intended remote. A student can use the same flow to check a hand-in.
+**Lead with one decision. Can I leave this machine and still recover my work?** A directory picker helps people get back to a project. A Git status summary helps them find unfinished work. Jalonne can connect both with a saved next step and evidence about the exact revision visible on an intended remote. A student can use the same flow to check a hand-in.
 
 ## Evidence behind the decision
 
@@ -18,7 +18,7 @@ Public posts identify failure modes. They do not measure their prevalence.
 
 ## Patterns worth adopting
 
-| Reference | Mechanism and route to adoption | Implication for Jarvis |
+| Reference | Mechanism and route to adoption | Implication for Jalonne |
 | --- | --- | --- |
 | [lazygit](https://github.com/jesseduffield/lazygit) | Key-driven Git UI with visible bindings, binary releases and multiple package managers. | Let people explore without memorizing commands. Include Escape, refresh and clean terminal restoration in regression tests. |
 | [GitHub CLI](https://github.com/cli/cli) | A provider-specific CLI with a dedicated manual, packaged installs and [structured output](https://cli.github.com/manual/gh_help_formatting) for automation. | Provide a documented JSON contract. If a hosted forge needs special functionality, let an optional adapter reuse that forge's existing authentication. |
@@ -62,6 +62,6 @@ Each dimension runs from 1 to 5. Higher always favors delivery. Complexity and m
 
 ## How to challenge the recommendation
 
-Run voluntary walkthroughs using disposable clones. Compare participants' usual tools and Jarvis, alternating task order. Seed duplicate project names, an inaccessible checkout, an untracked required file, an unpushed commit on another branch and a tag moved on the remote. Ask participants to switch projects, decide whether they can leave, then identify the advertised revision. Record time to first correct action, missed risks, false alarms and commands requiring help. A false assurance about a missing submission blocks release of the affected check.
+Run voluntary walkthroughs using disposable clones. Compare participants' usual tools and Jalonne, alternating task order. Seed duplicate project names, an inaccessible checkout, an untracked required file, an unpushed commit on another branch and a tag moved on the remote. Ask participants to switch projects, decide whether they can leave, then identify the advertised revision. Record time to first correct action, missed risks, false alarms and commands requiring help. A false assurance about a missing submission blocks release of the affected check.
 
 After a week ask which command people repeated unprompted and which they replaced with their own aliases. Accept anonymous counts and optional comments. Avoid collecting paths, screenshots with real assignments, shell histories or private project data. Retire low-value experiments.

@@ -11,7 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 
-/* Jarvis runs Git synchronously, one child at a time. Relay termination to
+/* Jalonne runs Git synchronously, one child at a time. Relay termination to
  * the original disposition only after closing the pipe and reaping Git. */
 static volatile sig_atomic_t interrupted;
 static int (*cancel_requested)(void);

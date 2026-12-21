@@ -1,4 +1,4 @@
-name: Verify Jarvis
+name: Verify Jalonne
 
 on:
   pull_request:

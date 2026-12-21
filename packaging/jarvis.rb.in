@@ -13,6 +13,6 @@ class Jarvis < Formula
 
   test do
     assert_match version.to_s, shell_output("#{bin}/j --version")
-    assert_match "JARVIS", shell_output("#{bin}/j --plain")
+    assert_match "JALONNE", shell_output("#{bin}/j --plain")
   end
 end
