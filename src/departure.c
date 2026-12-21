@@ -2,9 +2,54 @@
 #include "departure.h"
 #include "report.h"
 #include "snapshot.h"
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define DEPARTURE_GIT(out, dirfd, path, ...) \
+    ((dirfd) >= 0 ? GIT_AT((out), (dirfd), __VA_ARGS__) : \
+                    GIT((out), "-C", (char *)(path), __VA_ARGS__))
+
+struct worktree_identity {
+    dev_t root_device;
+    ino_t root_inode;
+    dev_t marker_device;
+    ino_t marker_inode;
+    bool marker_directory;
+};
+
+static bool worktree_identity(const char *root, struct worktree_identity *identity)
+{
+    struct stat root_status, marker_status;
+    char marker[sizeof ((struct session *)0)->root + 5];
+    int n = snprintf(marker, sizeof marker, "%s/.git", root);
+    if (n < 0 || (size_t)n >= sizeof marker || lstat(root, &root_status) ||
+        !S_ISDIR(root_status.st_mode) || lstat(marker, &marker_status) ||
+        (!S_ISDIR(marker_status.st_mode) && !S_ISREG(marker_status.st_mode)))
+        return false;
+    *identity = (struct worktree_identity){
+        .root_device = root_status.st_dev,
+        .root_inode = root_status.st_ino,
+        .marker_device = marker_status.st_dev,
+        .marker_inode = marker_status.st_ino,
+        .marker_directory = S_ISDIR(marker_status.st_mode),
+    };
+    return true;
+}
+
+static bool worktree_unchanged(const char *root, const struct worktree_identity *before)
+{
+    struct worktree_identity after;
+    return worktree_identity(root, &after) &&
+           after.root_device == before->root_device &&
+           after.root_inode == before->root_inode &&
+           after.marker_device == before->marker_device &&
+           after.marker_inode == before->marker_inode &&
+           after.marker_directory == before->marker_directory;
+}
 
 static void changes(struct report *r, const char *id, int count)
 {
@@ -17,11 +62,13 @@ static void changes(struct report *r, const char *id, int count)
     check(r, id, count ? WARNING : PASS, detail);
 }
 
-static void branches(struct report *r, struct output *o, const struct session *s, char *dir)
+static void branches(struct report *r, struct output *o, const struct session *s,
+                     const char *path, int dirfd)
 {
     /* Tab and LF cannot occur in ref names. Never print refs or remote URLs. */
-    if (GIT(o, "-C", dir, "for-each-ref",
-            "--format=%(HEAD)%09%(upstream)%09%(upstream:trackshort)", "refs/heads")) {
+    if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref",
+                      "--format=%(HEAD)%09%(upstream)%09%(upstream:trackshort)",
+                      "refs/heads")) {
         check(r, "branches", UNKNOWN, "cannot inspect cached tracking refs");
         return;
     }
@@ -75,33 +122,37 @@ static void branches(struct report *r, struct output *o, const struct session *s
         puts("         Review individual branches with git branch -vv");
 }
 
-static void inspect(struct report *r, struct output *o, const char *path)
+static void inspect(struct report *r, struct output *o, const char *path, int dirfd)
 {
     struct session s = {0};
-    if (snapshot_at(&s, o, path)) {
+    int snapshot = dirfd >= 0 ? snapshot_at_fd(&s, o, dirfd, path) :
+                                snapshot_at(&s, o, path);
+    if (snapshot) {
         check(r, "repository", UNKNOWN, "Git worktree unavailable");
         return;
     }
     changes(r, "staged", s.staged);
     changes(r, "modified", s.modified);
     changes(r, "untracked", s.untracked);
-    if (GIT(o, "-C", s.root, "ls-files", "--unmerged", "-z"))
+    if (DEPARTURE_GIT(o, dirfd, s.root, "ls-files", "--unmerged", "-z"))
         check(r, "conflicts", UNKNOWN, "index unavailable");
     else
         check(r, "conflicts", o->len ? FAIL : PASS, o->len ? "unmerged entries" : "none");
 
-    char *dir = (char *)path;
-    branches(r, o, &s, dir);
-    if (GIT(o, "-C", dir, "rev-parse", "--is-shallow-repository") || strcmp(o->data, "false\n"))
+    branches(r, o, &s, path, dirfd);
+    if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--is-shallow-repository") ||
+        strcmp(o->data, "false\n"))
         check(r, "history", UNKNOWN, "history may be incomplete");
 
-    int rc = GIT(o, "-C", dir, "show-ref", "--verify", "--quiet", "refs/stash");
+    int rc = DEPARTURE_GIT(o, dirfd, path, "show-ref", "--verify", "--quiet",
+                           "refs/stash");
     if (rc != 0 && rc != 1)
         check(r, "stash", UNKNOWN, "stash unavailable");
     else
         check(r, "stash", rc ? PASS : WARNING, rc ? "none" : "review git stash list");
 
-    if (GIT(o, "-C", dir, "worktree", "list", "--porcelain", "-z") || !o->len) {
+    if (DEPARTURE_GIT(o, dirfd, path, "worktree", "list", "--porcelain", "-z") ||
+        !o->len) {
         check(r, "worktrees", UNKNOWN, "worktree list unavailable");
         return;
     }
@@ -131,9 +182,29 @@ static void inspect_saved(struct report *r, struct output *o, const char *projec
     else if (!saved_root_accessible(h->items[number - 1].root))
         check(r, "repository", UNKNOWN, "saved worktree unavailable");
     else {
-        if (!r->json)
-            puts("Run follow-up commands in the selected worktree. Check its push destination.");
-        inspect(r, o, h->items[number - 1].root);
+        const char *root = h->items[number - 1].root;
+        struct worktree_identity identity;
+        if (!worktree_identity(root, &identity))
+            check(r, "repository", UNKNOWN, "saved worktree unavailable");
+        else {
+            int fd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            struct stat opened;
+            bool pinned = fd >= 0 && !fstat(fd, &opened) && S_ISDIR(opened.st_mode) &&
+                          opened.st_dev == identity.root_device &&
+                          opened.st_ino == identity.root_inode &&
+                          worktree_unchanged(root, &identity);
+            if (!pinned)
+                check(r, "repository", UNKNOWN, "saved worktree changed before inspection");
+            else {
+                if (!r->json)
+                    puts("Run follow-up commands in the selected worktree. Check its push destination.");
+                inspect(r, o, root, fd);
+                if (!worktree_unchanged(root, &identity))
+                    check(r, "repository", UNKNOWN, "saved worktree changed during inspection");
+            }
+            if (fd >= 0)
+                close(fd);
+        }
     }
     free(h);
 }
@@ -172,7 +243,7 @@ int departure(int argc, char **argv)
     else if (project)
         inspect_saved(&r, o, project);
     else
-        inspect(&r, o, ".");
+        inspect(&r, o, ".", -1);
     free(o);
     if (r.json)
         return end(&r);

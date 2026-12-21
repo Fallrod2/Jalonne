@@ -1,12 +1,14 @@
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #include "git.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -82,9 +84,88 @@ static int restrict_protocols(void)
     return setenv("GIT_ALLOW_PROTOCOL", result, 1);
 }
 
-static void child(int fd[2], char *const argv[], int remote)
+static char *parent_cwd(void)
+{
+    size_t size = 256;
+    for (;;) {
+        char *cwd = malloc(size);
+        if (!cwd)
+            return NULL;
+        if (getcwd(cwd, size))
+            return cwd;
+        int saved = errno;
+        free(cwd);
+        if (saved != ERANGE || size > SIZE_MAX / 2) {
+            errno = saved;
+            return NULL;
+        }
+        size *= 2;
+    }
+}
+
+/* Resolve PATH before a pinned-directory child changes its cwd. Relative and
+ * empty entries therefore retain execvp's parent-directory meaning. */
+static char *git_executable(void)
+{
+    const char *path = getenv("PATH");
+    char *fallback = NULL;
+    if (!path) {
+        size_t size = confstr(_CS_PATH, NULL, 0);
+        if (!size || !(fallback = malloc(size)) || confstr(_CS_PATH, fallback, size) != size) {
+            free(fallback);
+            return NULL;
+        }
+        path = fallback;
+    }
+    char *cwd = NULL, *result = NULL;
+    const char *entry = path;
+    for (;;) {
+        size_t length = strcspn(entry, ":");
+        bool absolute = length && entry[0] == '/';
+        if (!absolute && !cwd)
+            cwd = parent_cwd();
+        const char *base = absolute ? NULL : cwd;
+        size_t base_length = base ? strlen(base) : 0;
+        if ((absolute || base) && length <= SIZE_MAX - base_length - 6) {
+            size_t size = base_length + (base_length ? 1 : 0) + length +
+                          (length ? 1 : 0) + sizeof "git";
+            char *candidate = malloc(size);
+            if (!candidate)
+                break;
+            char *p = candidate;
+            if (base_length) {
+                memcpy(p, base, base_length);
+                p += base_length;
+                *p++ = '/';
+            }
+            if (length) {
+                memcpy(p, entry, length);
+                p += length;
+                *p++ = '/';
+            }
+            memcpy(p, "git", sizeof "git");
+            struct stat st;
+            if (!stat(candidate, &st) && S_ISREG(st.st_mode) && !access(candidate, X_OK))
+                result = realpath(candidate, NULL);
+            free(candidate);
+            if (result)
+                break;
+        }
+        if (!entry[length])
+            break;
+        entry += length + 1;
+    }
+    free(cwd);
+    free(fallback);
+    return result;
+}
+
+static void child(int fd[2], int dirfd, const char *executable,
+                  char *const argv[], int remote)
 {
     if (setpgid(0, 0) < 0)
+        _exit(125);
+    if (dirfd >= 0 && fchdir(dirfd) < 0)
         _exit(125);
     close(fd[0]);
     int nullfd = open("/dev/null", O_RDWR);
@@ -103,7 +184,10 @@ static void child(int fd[2], char *const argv[], int remote)
         (remote ? restrict_protocols() : setenv("GIT_ALLOW_PROTOCOL", "", 1)) ||
         setenv("LC_ALL", "C", 1))
         _exit(125);
-    execvp("git", argv);
+    if (dirfd >= 0)
+        execv(executable, argv);
+    else
+        execvp("git", argv);
     _exit(127);
 }
 
@@ -153,7 +237,8 @@ static int collect(pid_t pid, int fd, struct output *out)
     return -1;
 }
 
-static int run(struct output *out, char *const argv[], int remote)
+static int run(struct output *out, int dirfd, const char *executable,
+               char *const argv[], int remote)
 {
     int fd[2];
     if (pipe(fd) < 0)
@@ -172,15 +257,21 @@ static int run(struct output *out, char *const argv[], int remote)
     }
     pid_t pid = fork();
     if (pid == 0)
-        child(fd, argv, remote);
+        child(fd, dirfd, executable, argv, remote);
     close(fd[1]);
     int result = pid < 0 ? -1 : collect(pid, fd[0], out);
     close(fd[0]);
     return result;
 }
 
-int git_run(struct output *out, char *const args[])
+static int git_run_from(struct output *out, int dirfd, char *const args[])
 {
+    char *executable = dirfd >= 0 ? git_executable() : NULL;
+    if (dirfd >= 0 && !executable) {
+        out->len = 0;
+        out->data[0] = 0;
+        return 127;
+    }
     char *argv[40] = {
         "git", "--no-optional-locks", "--no-lazy-fetch", "--no-replace-objects",
         "--literal-pathspecs", "-c", "core.fsmonitor=false",
@@ -191,26 +282,42 @@ int git_run(struct output *out, char *const args[])
     while (argv[i])
         i++;
     for (size_t k = 0; args[k]; k++) {
-        if (i + 1 >= sizeof argv / sizeof *argv)
+        if (i + 1 >= sizeof argv / sizeof *argv) {
+            free(executable);
             return -1;
+        }
         argv[i++] = args[k];
     }
     argv[i] = NULL;
-    if (cancelled() || !args[0])
+    if (cancelled() || !args[0]) {
+        free(executable);
         return -1;
+    }
     struct sigaction saved[sizeof signals / sizeof *signals];
     size_t count = 0;
     int result = -1;
     if (!watch(saved, &count) && !interrupted)
-        result = run(out, argv, !strcmp(args[0], "ls-remote"));
+        result = run(out, dirfd, executable, argv, !strcmp(args[0], "ls-remote"));
     while (count) {
         count--;
         if (sigaction(signals[count], &saved[count], NULL))
             result = -1;
     }
     if (interrupted) {
+        free(executable);
         raise(interrupted);
         return -1;
     }
+    free(executable);
     return result;
+}
+
+int git_run(struct output *out, char *const args[])
+{
+    return git_run_from(out, -1, args);
+}
+
+int git_run_at(struct output *out, int dirfd, char *const args[])
+{
+    return dirfd < 0 ? -1 : git_run_from(out, dirfd, args);
 }
