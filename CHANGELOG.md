@@ -2,6 +2,7 @@
 
 ## 0.2.0 — Unreleased
 
+- Added an interactive sweep with alert filtering, per-project evidence, opt-in note display and cancellation. Run make demo for an isolated walkthrough. Improved compact terminal layout.
 - Initial C17 j receipt implementation with text, JSON, offline inspection, explicit branch or tag selection and required regular files.
 - Added deterministic checks and a local-only Git integration suite. See docs/audit/performance.md for validation limits.
 - Added pause, resume, recent and forget with private local snapshots, changes since pause and JSON output. Shared passive worktree inspection with receipt.

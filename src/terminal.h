@@ -7,5 +7,7 @@ void terminal_close(void);
 
 /* Up/down map to k/j, Enter to LF, resize to w, EOF or interruption to -1. */
 int terminal_key(void);
+/* Nonblocking check between sweep steps. Zero means no key. */
+int terminal_poll(void);
 
 #endif

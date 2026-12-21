@@ -1,17 +1,15 @@
 #define _XOPEN_SOURCE 700
 #include "dashboard.h"
 #include "departure.h"
+#include "overview.h"
 #include "snapshot.h"
 #include "terminal.h"
 #include "workspace.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
-#include <wchar.h>
-#include <wctype.h>
 
 struct board {
     struct history history;
@@ -19,74 +17,6 @@ struct board {
     bool repo, history_error, tracking;
     unsigned ahead, behind;
 };
-
-struct screen {
-    bool color, interactive, utf8;
-    int width, rows;
-    size_t selected;
-};
-
-enum style { NORMAL, ACCENT, TITLE, MUTED, GOOD, REVIEW };
-
-static void paint(const struct screen *v, enum style style)
-{
-    static const char *const codes[] = {"0", "1;36", "1", "90", "32", "1;33"};
-    if (v->color)
-        printf("\033[%sm", codes[style]);
-}
-
-static void dimensions(struct screen *v)
-{
-    struct winsize size = {0};
-    if (isatty(STDOUT_FILENO))
-        ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
-    v->width = size.ws_col ? size.ws_col : 80;
-    v->rows = size.ws_row ? size.ws_row : 24;
-    if (v->width > 92)
-        v->width = 92;
-}
-
-static void rule(const struct screen *v)
-{
-    paint(v, MUTED);
-    for (int i = 0; i < v->width - 1; i++)
-        fputs(v->utf8 ? "─" : "-", stdout);
-    paint(v, NORMAL);
-    putchar('\n');
-}
-
-/* Clip user-controlled text by terminal cell width, never inside a character. */
-static void field(const char *p, int width, bool pad)
-{
-    mbstate_t state = {0};
-    while (*p && width > 0) {
-        wchar_t wc;
-        size_t n = mbrtowc(&wc, p, MB_CUR_MAX, &state);
-        bool invalid = n == (size_t)-1 || n == (size_t)-2;
-        if (invalid) {
-            n = 1;
-            memset(&state, 0, sizeof state);
-        }
-        int cells = invalid ? -1 : wcwidth(wc);
-        if (cells <= 0 || !iswprint(wc)) {
-            cells = 1;
-            invalid = true;
-        }
-        if (cells > width || (cells == width && p[n])) {
-            putchar('~');
-            width--;
-            break;
-        }
-        if (invalid)
-            putchar('?');
-        else
-            fwrite(p, 1, n, stdout);
-        width -= cells;
-        p += n;
-    }
-    if (pad && width > 0)
-        printf("%*s", width, "");
-}
 
 static int refresh(struct board *b)
 {
@@ -127,20 +57,14 @@ static const char *status(const struct session *s)
            s->staged || s->modified || s->untracked ? "edits" : "clean";
 }
 
-static void label(const struct screen *v, const char *text)
-{
-    paint(v, ACCENT);
-    printf("  %-10s", text);
-    paint(v, NORMAL);
-}
-
 static void current(const struct board *b, const struct screen *v)
 {
     const struct session *s = &b->here;
     label(v, "NOW");
     if (!b->repo) {
         puts("No active Git worktree");
-        puts("            Open a clone to inspect local changes.");
+        puts(v->width >= 52 ? "            Open a clone to inspect local changes." :
+                              "            Open a trusted clone.");
         return;
     }
     int room = v->width - 13;
@@ -153,23 +77,27 @@ static void current(const struct board *b, const struct screen *v)
     printf("\n            %.9s   ", *s->head ? s->head : "unborn");
     if (s->staged < 0) {
         paint(v, REVIEW);
-        fputs("scan unavailable", stdout);
+        fputs(v->width >= 42 ? "scan unavailable" : "unknown", stdout);
     } else if (s->staged || s->modified || s->untracked) {
         paint(v, REVIEW);
-        if (v->width >= 60)
-            printf("%d staged   %d modified   %d new", s->staged, s->modified, s->untracked);
-        else
-            printf("S%d  M%d  ?%d", s->staged, s->modified, s->untracked);
+        char changes[80];
+        snprintf(changes, sizeof changes, v->width >= 60 ?
+                 "%d staged   %d modified   %d new" : "S%d  M%d  ?%d",
+                 s->staged, s->modified, s->untracked);
+        field(changes, v->width - 25, false);
     } else {
         paint(v, GOOD);
-        fputs("clean worktree", stdout);
+        fputs(v->width >= 39 ? "clean worktree" : "clean", stdout);
     }
     paint(v, NORMAL);
     putchar('\n');
     label(v, "CACHED");
-    if (b->tracking)
-        printf("%u ahead   %u behind\n", b->ahead, b->behind);
-    else
+    if (b->tracking) {
+        char counts[64];
+        snprintf(counts, sizeof counts, "%u ahead   %u behind", b->ahead, b->behind);
+        field(counts, v->width - 13, false);
+        putchar('\n');
+    } else
         puts("No upstream evidence");
 }
 
@@ -178,12 +106,12 @@ static void projects(const struct board *b, const struct screen *v)
     size_t count = b->history.count;
     label(v, "RECENT");
     if (b->history_error) {
-        puts("History unavailable. Check permissions.");
+        puts(v->width >= 54 ? "History unavailable. Check permissions." : "History unavailable");
         return;
     }
     if (!count) {
         puts("No saved projects yet");
-        puts("            j pause \"Finish edge cases\"");
+        puts(v->width >= 42 ? "            j pause \"Finish edge cases\"" : "            j pause \"Next step\"");
         return;
     }
     int capacity = v->interactive ? v->rows - 13 : 5;
@@ -194,7 +122,7 @@ static void projects(const struct board *b, const struct screen *v)
     if (to > count)
         to = count;
     paint(v, MUTED);
-    printf("%zu-%zu of %zu   saved locally\n", from + 1, to, count);
+    printf("%zu-%zu of %zu   %s\n", from + 1, to, count, v->width >= 43 ? "saved locally" : "saved");
     paint(v, NORMAL);
     for (size_t i = from; i < to; i++) {
         const struct session *s = &b->history.items[i];
@@ -204,7 +132,7 @@ static void projects(const struct board *b, const struct screen *v)
         paint(v, active ? ACCENT : MUTED);
         printf("  %s %2zu   ", active ? ">" : " ", i + 1);
         paint(v, active ? ACCENT : TITLE);
-        int room = v->width - (v->width >= 62 ? 36 : 20);
+        int room = v->width - (v->width >= 62 ? 36 : 21);
         field(project_name(s), room / 2, true);
         fputs("  ", stdout);
         paint(v, NORMAL);
@@ -246,11 +174,11 @@ static void draw(const struct board *b, const struct screen *v)
     if (!b->repo)
         puts(b->history.count ? "j resume 1" : "cd to your project");
     else if (b->here.staged < 0)
-        puts("Review Git filters and status");
+        puts(v->width >= 43 ? "Review Git filters and status" : "j doctor");
     else if (b->here.staged || b->here.modified || b->here.untracked)
         puts("git status --short");
     else if (b->tracking && (b->ahead || b->behind))
-        puts("j receipt   /   check live ref");
+        puts(v->width >= 45 ? "j receipt   /   check live ref" : "j receipt (live)");
     else {
         size_t i = 0;
         while (i < b->history.count && strcmp(b->history.items[i].root, b->here.root))
@@ -260,13 +188,16 @@ static void draw(const struct board *b, const struct screen *v)
         else {
             const struct session *saved = &b->history.items[i];
             bool changed = strcmp(saved->head, b->here.head) || strcmp(saved->branch, b->here.branch);
-            printf("j resume %zu   /   %s\n", i + 1, changed ? "revision changed" : "read note");
+            if (v->width >= 48)
+                printf("j resume %zu   /   %s\n", i + 1, changed ? "revision changed" : "read note");
+            else
+                printf("j resume %zu  /  %s\n", i + 1, changed ? "changed" : "note");
         }
     }
     rule(v);
     if (v->interactive)
-        puts(v->width >= 68 ? "  j/k move   Enter open   d departure   r refresh   q quit" :
-                              "  j/k move  Enter open  r reload  q");
+        puts(v->width >= 70 ? "  j/k move   Enter open   s sweep   d departure   r refresh   q quit" :
+                              "  j/k move  Enter  s sweep  q quit");
     else {
         puts(v->width >= 60 ? "  j -i   browse     j recent   list     j --help   commands" :
                               "  j -i   browse    j --help   help");
@@ -309,7 +240,13 @@ static int browse(struct board *b, struct screen *v)
                  key != '\n' && key != 'w' && key != 'r');
         if (key == 'q' || key < 0 || (key == 27 && view == LIST))
             break;
-        if (key == 'r') {
+        if (key == 's' && !small && !b->history_error) {
+            int action = overview(&b->history, v);
+            if (action) {
+                result = action == 2 ? 2 : 0;
+                break;
+            }
+        } else if (key == 'r') {
             if (refresh(b)) {
                 result = 2;
                 break;
@@ -341,7 +278,8 @@ int dashboard(int argc, char **argv)
         interactive = !strcmp(argv[0], "-i") || !strcmp(argv[0], "--interactive");
         if (!strcmp(argv[0], "--help")) {
             puts("j dashboard [--plain | --json | --interactive]\n"
-                 "Read local Git state and saved projects. Use j -i to browse.");
+                 "Read local Git state and saved projects. Use j -i to browse.\n"
+                 "Press s to sweep trusted paused projects offline, f to filter alerts.");
             return 0;
         }
     }

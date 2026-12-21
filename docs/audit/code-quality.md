@@ -12,3 +12,7 @@ Reviewed the 15 production translation units for 0.2.0 on Debian x86-64 on 21 De
 ## Residual risk
 
 Signals and sequential Git observations can race with filesystem changes. Tests cannot cover all external helpers, power loss during a write or an uninterruptible filesystem. Memory checks cover executed paths. Inspect new parsers for byte limits, integer range, duplicate records and early-return ownership. Keep direct tests of process behavior alongside static analysis. See [measurements](performance.md).
+
+## Interactive sweep follow-up
+
+With screen and overview added, the strict GCC and Clang suites, GCC ASan/UBSan and the separate slow timeout test passed on Debian x86-64. Clang produced 17 reports with no diagnostics. The earlier Valgrind result applies to the pre-overview CLI. Pseudo-terminal tests exercised a cancelled Git process, a subsequent scan, navigation across 32 sessions, note redaction and a 38×14 window.

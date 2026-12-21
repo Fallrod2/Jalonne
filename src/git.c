@@ -14,6 +14,17 @@
 /* Jarvis runs Git synchronously, one child at a time. Relay termination to
  * the original disposition only after closing the pipe and reaping Git. */
 static volatile sig_atomic_t interrupted;
+static int (*cancel_requested)(void);
+
+void git_set_cancel(int (*requested)(void))
+{
+    cancel_requested = requested;
+}
+
+static int cancelled(void)
+{
+    return interrupted || (cancel_requested && cancel_requested());
+}
 static const int signals[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGCHLD};
 
 static void cancel(int sig)
@@ -100,7 +111,7 @@ static int collect(pid_t pid, int fd, struct output *out)
     int64_t start = millis();
     out->len = 0;
     int eof = 0;
-    while (start >= 0 && !interrupted) {
+    while (start >= 0 && !cancelled()) {
         int64_t now = millis();
         if (now < 0 || now - start >= 10000)
             break;
@@ -183,7 +194,7 @@ int git_run(struct output *out, char *const args[])
         argv[i++] = args[k];
     }
     argv[i] = NULL;
-    if (interrupted || !args[0])
+    if (cancelled() || !args[0])
         return -1;
     struct sigaction saved[sizeof signals / sizeof *signals];
     size_t count = 0;

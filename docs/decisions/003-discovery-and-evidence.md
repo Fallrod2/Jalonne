@@ -7,3 +7,9 @@ A pause is a separate choice to save context for one worktree. Only an explicit 
 A local checkout and a remote tag can move together. For a live receipt, let a caller provide an earlier full commit ID using `--expect`. Compare it independently of HEAD and apply the existing incomplete-evidence policy. Avoid automatic retention of target names, identifiers and timestamps. Users control the earlier observation and must confirm they selected the same destination.
 
 Keep the CLI and versioned JSON as the integration boundary. Shell functions can change the parent directory and invoke the binary with quoted arguments. Reviewed rule files remain data only. Revisit plugins or a shared C ABI after concrete consumers show where the process boundary falls short.
+
+## Interactive review
+
+Share each inspection and status label with the standalone sweep. Keep results and the mapping from filtered rows to saved sessions in memory for the duration of one view. Movement, note display, filtering and resizing reuse those results. Only s from the dashboard or r in the review requests a new sweep. No worker, timer or queue visits paused projects in the background.
+
+The synchronous Git adapter allows one cancellation callback while inspecting the list. The terminal checks for Escape or quit between commands and inside the bounded collection loop. Cancellation reaps the child group, clears the callback and discards the partial scan. The interactive result is for inspection. The standalone command retains its machine-readable contract.

@@ -13,3 +13,24 @@ Each row links the project to its session number. Use `j resume N` to see the la
 Run only when you trust the saved paths and their Git metadata. Folder replacement at the same path can change what is inspected. The scan is sequential and bounded to 32 entries. No network verification, uploads, state updates or file transfers occur. Local caches can be stale. Ignored files, submodule contents, stashes and other branches are outside this command. Empty history returns 0 with no observations.
 
 `j sweep --json` returns schema 1 with an ordered projects array, offline and exit_code. Rows carry number, status, saved metadata, current metadata or null, changed and cached_upstream. The snapshots omit notes but include absolute paths. Changed compares the branch and commit only. A null result means insufficient evidence. State failure returns 2 with projects set to null. Exit codes are 0 for no alerts, 1 for review, 2 for incomplete and 64 for usage.
+
+## Interactive review
+
+From the main list in `j -i`, press **s** when you trust the saved worktrees. Jarvis checks the dashboard's current list in order. Progress shows the active project. Escape cancels a running sweep, discards partial results and returns to the list. A blocking filesystem call can delay cancellation.
+
+![Offline review of a project with local edits, a matching cached branch and a project without tracking](demo/sweep.svg)
+
+The colored bar shows the distribution of review, unknown and clean states. Counts include all checked sessions even while filtering. With color disabled the bar uses ! for review, ? for unknown and a dash for clean. The list retains original session numbers. The counter at the top follows the visible selection. The observation column highlights one reason. Inspect the panel below it for additional evidence.
+
+| Key | Action |
+| --- | --- |
+| ↑ / ↓ or k / j | Move through results and pages without running Git again. |
+| f | Hide clean entries or restore the complete list. |
+| Enter | Show or hide the selected saved note and path. Long text ends in a tilde. |
+| r | Recheck the same set of worktrees and hide the note. To include newly saved sessions, refresh the main screen first. |
+| Esc | Hide a note, cancel a scan or return to the dashboard. |
+| q | Exit and restore the terminal. |
+
+**IN REPO** suggests a command for the selected checkout. Jarvis never runs the suggestion, changes directories or contacts a server from this view. Review the intended destination before requesting a live receipt. A saved session number can change if another process updates history. Verify it with `j recent`.
+
+Use `j sweep --json` for scripts. The interactive dashboard exits normally when you quit regardless of the alerts you saw.

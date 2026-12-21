@@ -22,14 +22,20 @@ static bool accessible(const char *root)
     return !lstat(marker, &st) && (S_ISDIR(st.st_mode) || S_ISREG(st.st_mode));
 }
 
-struct observation {
-    struct session now;
-    bool available, tracked, changed;
-    unsigned ahead, behind;
-};
-
-static int inspect(const struct session *saved, struct observation *obs, struct output *o)
+bool sweep_allowed(void)
 {
+    return !getenv("GIT_DIR") && !getenv("GIT_WORK_TREE") &&
+           !getenv("GIT_INDEX_FILE") && !getenv("GIT_COMMON_DIR");
+}
+
+const char *sweep_status(int code)
+{
+    return code == 2 ? "UNKNOWN" : code ? "REVIEW" : "CLEAN";
+}
+
+int sweep_inspect(const struct session *saved, struct observation *obs, struct output *o)
+{
+    memset(obs, 0, sizeof *obs);
     obs->available = accessible(saved->root) && !snapshot_at(&obs->now, o, saved->root);
     if (!obs->available)
         return 2;
@@ -57,7 +63,7 @@ static int inspect(const struct session *saved, struct observation *obs, struct 
 static void row(const struct session *s, const struct observation *obs,
                 size_t number, int code, bool json)
 {
-    const char *status = code == 2 ? "UNKNOWN" : code ? "REVIEW" : "CLEAN";
+    const char *status = sweep_status(code);
     if (json) {
         printf("%s{\"number\":%zu,\"status\":\"%s\",\"saved\":",
                number == 1 ? "" : ",", number, status);
@@ -111,8 +117,7 @@ int sweep(int argc, char **argv)
     }
     struct history *h = malloc(sizeof *h);
     struct output *o = malloc(sizeof *o);
-    if (!h || !o || history_load(h) || getenv("GIT_DIR") || getenv("GIT_WORK_TREE") ||
-        getenv("GIT_INDEX_FILE") || getenv("GIT_COMMON_DIR")) {
+    if (!h || !o || history_load(h) || !sweep_allowed()) {
         if (json)
             puts("{\"schema\":1,\"exit_code\":2,\"projects\":null}");
         fputs("Cannot inspect sessions. Check private history and Git path overrides.\n", stderr);
@@ -127,7 +132,7 @@ int sweep(int argc, char **argv)
     int result = 0;
     for (size_t i = 0; i < h->count; i++) {
         struct observation obs = {0};
-        int code = inspect(&h->items[i], &obs, o);
+        int code = sweep_inspect(&h->items[i], &obs, o);
         row(&h->items[i], &obs, i + 1, code, json);
         if (code > result)
             result = code;

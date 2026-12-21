@@ -1,6 +1,19 @@
 #ifndef JARVIS_SWEEP_H
 #define JARVIS_SWEEP_H
 
+#include "snapshot.h"
+#include <stdbool.h>
+
+struct observation {
+    struct session now;
+    bool available, tracked, changed;
+    unsigned ahead, behind;
+};
+
+bool sweep_allowed(void);
+const char *sweep_status(int code);
+/* Call only on explicitly paused, trusted roots with no Git path overrides. */
+int sweep_inspect(const struct session *saved, struct observation *obs, struct output *o);
 int sweep(int argc, char **argv);
 
 #endif

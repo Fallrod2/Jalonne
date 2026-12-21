@@ -1,0 +1,168 @@
+"""Browse an offline sweep with a real PTY and three disposable worktrees."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import struct
+import subprocess as sp
+import sys
+import tempfile
+import termios
+import time
+
+binary = str(Path(sys.argv[1]).resolve())
+if not __debug__:
+    raise RuntimeError("Run with assertions enabled")
+
+CSI = re.compile(rb"\x1b\[[0-9;?]*[a-zA-Z]")
+NOTE = b"private-"
+QUIT = b"q quit"
+ESC = b"\x1b"
+
+
+def run(cwd, *args):
+    return sp.run(args, cwd=cwd, env=env, capture_output=True, check=True, timeout=15).stdout
+
+
+def read_frame(key=b"", *, secret=None, end=QUIT):
+    if key:
+        os.write(master, key)
+    data = b""
+    deadline = time.monotonic() + 12
+    while end not in data:
+        if not select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
+            raise AssertionError((key, end, data[-350:]))
+        data += os.read(master, 8192)
+    assert not re.search(rb"\x1b\[[0-9;]*m", data), "unexpected SGR or injected color"
+    if secret is None:
+        assert NOTE not in data, "note visible without opening detail"
+    else:
+        assert NOTE + secret in data, (secret, data)
+        assert data.count(NOTE) == 1
+    # A running sweep may have drawn several progress frames.
+    return CSI.sub(b"", data.rsplit(b"\x1b[2J", 1)[-1]).decode()
+
+
+def rows(frame, expected):
+    assert "SWEEP" in frame, frame
+    previous = -1
+    for name, state in expected:
+        line = next((line for line in frame.splitlines() if name in line), "")
+        assert state in line, (name, state, frame)
+        assert frame.index(name) > previous, frame
+        previous = frame.index(name)
+
+
+def paging():
+    global master
+    master, slave = pty.openpty()
+    original = termios.tcgetattr(slave)
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 14, 38, 0, 0))
+    try:
+        with sp.Popen([binary, "-i"], cwd=home, env=env, stdin=slave, stdout=slave,
+                      stderr=slave) as proc:
+            try:
+                read_frame(end=b"j/k move")
+                first = read_frame(b"s")
+                assert "1 of 32" in first and "32 UNKNOWN" in first
+                for n in range(2, 33):
+                    frame = read_frame(b"j")
+                    assert f"{n} of 32" in frame
+                    assert max(map(len, frame.splitlines())) < 38
+                    assert len(frame.splitlines()) < 14
+                assert "item-00" in frame
+                assert "32 of 32" in read_frame(b"f")
+                assert "32 of 32" in read_frame(b"j")
+                read_frame(b"q", end=b"\x1b[?1049l")
+                assert proc.wait(timeout=5) == 0
+                assert termios.tcgetattr(slave) == original
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+def exercise(narrow):
+    global master
+    master, slave = pty.openpty()
+    original = termios.tcgetattr(slave)
+    height, width = (14, 38) if narrow else (24, 80)
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
+    try:
+        with sp.Popen([binary, "-i"], cwd=home, env=env, stdin=slave, stdout=slave,
+                      stderr=slave) as proc:
+            try:
+                home_frame = read_frame()
+                assert "JARVIS" in home_frame
+                if narrow:
+                    assert max(map(len, home_frame.splitlines())) < width, home_frame
+                overview = read_frame(b"s")
+                expected = [("alpha", "REVIEW"), ("beta", "CLEAN"), ("gamma", "UNKNOWN")]
+                rows(overview, expected)
+                if narrow:
+                    # Fixture names are ASCII. Decorative box characters occupy one cell.
+                    assert len(overview.splitlines()) < height, overview
+                    assert all(len(line) < width for line in overview.splitlines()), overview
+                else:
+                    read_frame(b"\r", secret=b"alpha")
+                    rows(read_frame(b"\r"), expected)
+                    rows(read_frame(b"j"), expected)
+                    read_frame(b"\r", secret=b"beta")
+                    rows(read_frame(ESC), expected)
+                    rows(read_frame(b"k"), expected)
+                    read_frame(b"\r", secret=b"alpha")
+                    rows(read_frame(ESC), expected)
+                    filtered = read_frame(b"f")
+                    rows(filtered, [expected[0], expected[2]])
+                    assert "beta" not in filtered, filtered
+                    rows(read_frame(b"f"), expected)
+                    run(home / "alpha", "git", "switch", "-c", "renamed", "--track", "origin/main")
+                    assert "Branch changed" in read_frame(b"r")
+                    run(home / "alpha", "git", "switch", "main")
+                    (home / "beta").rename(home / "moved")
+                    (home / "alpha" / "draft").unlink()
+                    refreshed = read_frame(b"r")
+                    rows(refreshed, [("alpha", "CLEAN"), ("beta", "UNKNOWN"), expected[2]])
+                    assert "JARVIS" in read_frame(ESC, end=b"j/k move")
+                read_frame(b"q", end=b"\x1b[?1049l")
+                assert proc.wait(timeout=5) == 0
+                assert termios.tcgetattr(slave) == original
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+with tempfile.TemporaryDirectory(prefix="jarvis-overview-") as directory:
+    home = Path(directory).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), TERM="xterm-256color",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", NO_COLOR="1",
+               GIT_ALLOW_PROTOCOL="file", GIT_CEILING_DIRECTORIES=str(home))
+    run(home, "git", "init", "-b", "main", "seed")
+    run(home / "seed", "git", "-c", "user.name=Sample", "-c", "user.email=a@example.invalid",
+        "commit", "--allow-empty", "-m", "baseline")
+    for name in ("gamma", "beta", "alpha"):
+        run(home, "git", "clone", "seed", name)
+        run(home / name, binary, "pause", "private-" + name + "\033[31m")
+    (home / "seed").rename(home / "disconnected")
+    (home / "gamma").rename(home / "missing")
+    (home / "alpha" / "draft").touch()
+    before = run(home, binary, "recent", "--json")
+    assert [Path(s["root"]).name for s in json.loads(before)["sessions"]] == ["alpha", "beta", "gamma"]
+    exercise(narrow=True)
+    exercise(narrow=False)
+    assert run(home, binary, "recent", "--json") == before
+    for number in range(32):
+        name = f"item-{number:02d}"
+        run(home, "git", "init", "-q", "-b", "main", name)
+        run(home / name, binary, "pause")
+        (home / name).rename(home / f"moved-{number}")
+    paging()
+    print("ok 32-session paging and compact interactive sweep order, navigation, filter, privacy, refresh and compact layout")

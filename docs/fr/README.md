@@ -18,6 +18,19 @@ make test
 
 Dans la vue interactive, utilise les flèches ou **j** et **k** pour te déplacer. **Entrée** ouvre une session, **Échap** revient à la liste, **r** actualise et **q** quitte. **d** vérifie le dépôt du répertoire courant, même si tu as sélectionné un autre projet. Sur une connexion SSH ou dans un petit terminal, essaie `./j --plain`.
 
+## Essayer la vue multi-projets
+
+Dans le dossier de Jarvis, lance `make demo`. Trois dépôts fictifs sont créés dans un espace temporaire. Appuie sur **s** pour voir les trois situations. Le projet shell a des changements locaux, lexer correspond au cache Git et allocator n’a pas de branche distante suivie.
+
+![Vue des projets à vérifier](../demo/sweep.svg)
+
+- **f** masque les projets sans alerte. Les totaux continuent de décrire toute la session.
+- **↑** et **↓** déplacent la sélection. **Entrée** révèle le chemin et la note enregistrée.
+- **r** relance le contrôle de cette liste. **Échap** masque la note, interrompt un contrôle ou revient à l’accueil.
+- **q** ferme la démo et supprime ses données temporaires.
+
+Dans `j -i`, utilise **s** uniquement si tu fais toujours confiance aux projets mis en pause. Le cache Git peut être ancien. La ligne **IN REPO** suggère une commande à lancer dans le projet sélectionné. Jarvis ne l’exécute pas.
+
 ## Installer sans sudo
 
 Vérifie avec `command -v j` si une autre commande porte déjà ce nom. Depuis le répertoire des sources, lance ensuite ces commandes.

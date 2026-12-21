@@ -64,10 +64,12 @@
 <text x="114" y="460" fill="#e0e7f2" font-weight="normal">move</text>
 <text x="198" y="460" fill="#e0e7f2" font-weight="normal">Enter</text>
 <text x="270" y="460" fill="#e0e7f2" font-weight="normal">open</text>
-<text x="354" y="460" fill="#e0e7f2" font-weight="normal">d</text>
-<text x="378" y="460" fill="#e0e7f2" font-weight="normal">departure</text>
-<text x="522" y="460" fill="#e0e7f2" font-weight="normal">r</text>
-<text x="546" y="460" fill="#e0e7f2" font-weight="normal">refresh</text>
-<text x="666" y="460" fill="#e0e7f2" font-weight="normal">q</text>
-<text x="690" y="460" fill="#e0e7f2" font-weight="normal">quit</text>
+<text x="354" y="460" fill="#e0e7f2" font-weight="normal">s</text>
+<text x="378" y="460" fill="#e0e7f2" font-weight="normal">sweep</text>
+<text x="474" y="460" fill="#e0e7f2" font-weight="normal">d</text>
+<text x="498" y="460" fill="#e0e7f2" font-weight="normal">departure</text>
+<text x="642" y="460" fill="#e0e7f2" font-weight="normal">r</text>
+<text x="666" y="460" fill="#e0e7f2" font-weight="normal">refresh</text>
+<text x="786" y="460" fill="#e0e7f2" font-weight="normal">q</text>
+<text x="810" y="460" fill="#e0e7f2" font-weight="normal">quit</text>
 </g></svg>

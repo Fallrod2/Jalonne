@@ -19,6 +19,6 @@ The dashboard uses a single current snapshot plus stored entries. The terminal l
 | Live evidence | receipt.c, rules.c, report.c | Evaluate independent checks, batch literal path queries, preserve order and incomplete evidence |
 | Storage | store.c, projects.c | Private session records and a separate marker index. Only explicit commands write state |
 | Workspace | workspace.c, sweep.c, departure.c, doctor.c | Reopen trusted paths on request, distinguish changes from unavailable observations |
-| Presentation | dashboard.c, terminal.c | Draw compact or interactive views, bound text and restore terminal state |
+| Presentation | dashboard.c, overview.c, screen.c, terminal.c | Draw compact or interactive views, bound text and restore terminal state |
 
 Read the [decision on discovery and evidence](decisions/003-discovery-and-evidence.md). Treat versioned CLI JSON as the integration boundary for editors and other tools. Pass an argument array, capture the exit status, validate the schema and ignore unknown additional fields. Preserve duplicate checks. Treat all output as private data and never interpret text as shell commands.

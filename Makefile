@@ -4,7 +4,8 @@ WARN = -std=c17 -Wall -Wextra -Wpedantic
 VERSION = $(shell cat VERSION)
 DEFINES = -DJARVIS_VERSION='"$(VERSION)"'
 COMMON = src/main.c src/dashboard.c src/departure.c src/doctor.c src/projects.c \
-         src/receipt.c src/report.c src/rules.c src/shell.c src/snapshot.c \
+         src/overview.c src/receipt.c src/report.c src/rules.c src/screen.c \
+         src/shell.c src/snapshot.c \
          src/store.c src/sweep.c src/terminal.c src/workspace.c
 HEADERS = $(wildcard src/*.h)
 SRC = src/git.c $(COMMON)
@@ -12,7 +13,10 @@ SRC = src/git.c $(COMMON)
 j: $(SRC) $(HEADERS) VERSION
 	$(CC) $(CPPFLAGS) $(DEFINES) $(CFLAGS) $(WARN) $(SRC) $(LDFLAGS) -o $@
 
-.PHONY: test clean unit
+.PHONY: test clean unit demo
+demo: j
+	python3 -B scripts/demo.py --live
+
 j-mock: tests/mock_git.c $(COMMON) $(HEADERS) VERSION
 	$(CC) $(CPPFLAGS) $(DEFINES) $(CFLAGS) $(WARN) tests/mock_git.c $(COMMON) $(LDFLAGS) -o $@
 
@@ -24,6 +28,7 @@ test: j unit
 	python3 -B tests/workspace.py ./j
 	python3 -B tests/dashboard.py ./j
 	python3 -B tests/terminal.py ./j
+	python3 -B tests/overview.py ./j
 	python3 -B tests/departure.py ./j
 	python3 -B tests/rules.py ./j
 	python3 -B tests/safety.py ./j

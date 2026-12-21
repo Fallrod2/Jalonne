@@ -42,10 +42,11 @@ def interrupt(sig, close_pipe):
                 proc.kill()
 
 
-def interrupt_dashboard():
+def interrupt_dashboard(sweep=False):
     # Interrupt the refresh while a Git child owns a separate process group.
     # The dashboard's previous SIGTERM handler must run after cleanup.
     marker.unlink(missing_ok=True)
+    (tmp / "stall").unlink(missing_ok=True)
     master, slave = pty.openpty()
     before = termios.tcgetattr(slave)
     try:
@@ -57,12 +58,35 @@ def interrupt_dashboard():
                     assert select.select([master], [], [], 5)[0], "no dashboard"
                     data += os.read(master, 8192)
                 (tmp / "stall").touch()
-                os.write(master, b"r")
+                os.write(master, b"s" if sweep else b"r")
                 until = time.monotonic() + 5
                 while not marker.exists() and time.monotonic() < until:
                     time.sleep(0.01)
                 assert marker.exists()
-                proc.terminate()
+                if sweep:
+                    pid = int(marker.read_text())
+                    os.write(master, b"\x1b")
+                    data = b""
+                    while b"q quit" not in data:
+                        assert select.select([master], [], [], 3)[0], "sweep failed to cancel"
+                        data += os.read(master, 8192)
+                    assert b"RECENT" in data and b"ALL PROJECTS" not in data
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        pass
+                    else:
+                        raise AssertionError("Cancelled sweep left a Git child alive")
+                    (tmp / "stall").unlink()
+                    os.write(master, b"s")
+                    data = b""
+                    while b"q quit" not in data:
+                        assert select.select([master], [], [], 3)[0]
+                        data += os.read(master, 8192)
+                    assert b"ALL PROJECTS" in data
+                    os.write(master, b"q")
+                else:
+                    proc.terminate()
                 assert proc.wait(timeout=3) == 0
                 assert termios.tcgetattr(slave) == before
             finally:
@@ -118,5 +142,8 @@ exec "$REAL_GIT" "$@"
     interrupt(signal.SIGTERM, False)
     interrupt(signal.SIGINT, True)
     interrupt(signal.SIGHUP, False)
+    env["WAIT"] = ""
+    sp.run([binary, "pause"], env=env, cwd=project, check=True, capture_output=True, timeout=10)
+    interrupt_dashboard(sweep=True)
     interrupt_dashboard()
     print("ok local protocol limits, closed descriptors, signals and child reaping")

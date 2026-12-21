@@ -136,3 +136,14 @@ int terminal_key(void)
         return 'j';
     return c == -1 ? -1 : 0;
 }
+
+int terminal_poll(void)
+{
+    if (!active || stopped)
+        return -1;
+    struct pollfd input = {STDIN_FILENO, POLLIN, 0};
+    int ready = poll(&input, 1, 0);
+    if (ready < 0 && errno != EINTR)
+        return -1;
+    return ready > 0 ? terminal_key() : 0;
+}

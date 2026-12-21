@@ -6,7 +6,7 @@ Jarvis is a small C17 terminal tool for developers and students who move between
 
 [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
 
-![Live Jarvis dashboard recorded with three synthetic projects and one commit ahead](docs/demo/terminal.svg)
+![Review three paused projects with local edits, a matching cached upstream and missing tracking](docs/demo/sweep.svg)
 
 ## Try it locally
 
@@ -18,7 +18,9 @@ make
 ./j -i
 ```
 
-Use the arrow keys to browse, **Enter** for a note, **d** to inspect the current repository and **q** to quit. Use `./j --plain` over a small SSH terminal. Run `make test` before installing. Check for an existing `j` command, then run `make install` for `~/.local/bin/j` without sudo. See [verified archives, updates and removal](docs/distribution.md).
+**Try it with sample projects.** Run `make demo` in a terminal, press **s** to review three disposable worktrees, then **f** to show only alerts. Open a note with **Enter**. Press **q** to quit and discard the demo. This works without an install or a network.
+
+In your own trusted worktrees, use the arrow keys to browse, **Enter** for a note, **d** to inspect the current repository and **q** to quit. Use `./j --plain` over a small SSH terminal. Run `make test` before installing. Check for an existing `j` command, then run `make install` for `~/.local/bin/j` without sudo. See [verified archives, updates and removal](docs/distribution.md).
 
 ## One day with Jarvis
 

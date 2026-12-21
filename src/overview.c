@@ -1,0 +1,314 @@
+#include "overview.h"
+#include "sweep.h"
+#include "terminal.h"
+#include "workspace.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct review {
+    struct observation results[SESSION_LIMIT];
+    int codes[SESSION_LIMIT];
+    size_t index[SESSION_LIMIT], count, cursor;
+    unsigned totals[3];
+    bool alerts, note;
+};
+
+/* The terminal and Git adapter have one synchronous owner. Never retain a
+ * partial scan when the user cancels or the terminal closes. */
+static int stop_key;
+
+static int stop_requested(void)
+{
+    if (!stop_key) {
+        int key = terminal_poll();
+        if (key == 27 || key == 'q' || key < 0)
+            stop_key = key;
+    }
+    return stop_key != 0;
+}
+
+static int scan(const struct history *h, struct screen *v, struct review *r)
+{
+    struct output *out = malloc(sizeof *out);
+    if (!out)
+        return 2;
+    memset(r->totals, 0, sizeof r->totals);
+    stop_key = 0;
+    git_set_cancel(stop_requested);
+    int action = 0;
+    for (size_t i = 0; i < h->count && !stop_requested(); i++) {
+        dimensions(v);
+        printf("\033[H\033[2J  JARVIS   /   SWEEP   %zu of %zu\n", i + 1, h->count);
+        if (v->width >= 38 && v->rows >= 14) {
+            rule(v);
+            label(v, "CHECKING");
+            field(project_name(&h->items[i]), v->width - 13, false);
+            puts("\n\n  Offline    Esc cancel");
+        }
+        if (fflush(stdout) == EOF) {
+            action = 2;
+            break;
+        }
+        int code = sweep_inspect(&h->items[i], &r->results[i], out);
+        r->codes[i] = code;
+        r->totals[code]++;
+    }
+    git_set_cancel(NULL);
+    free(out);
+    if (stop_key)
+        return stop_key == 27 ? -1 : 1;
+    return action;
+}
+
+static void filter(const struct history *h, struct review *r, size_t preferred)
+{
+    r->count = r->cursor = 0;
+    r->note = false;
+    for (size_t i = 0; i < h->count; i++) {
+        if (r->alerts && !r->codes[i])
+            continue;
+        if (i == preferred)
+            r->cursor = r->count;
+        r->index[r->count++] = i;
+    }
+}
+
+static enum style tint(int code)
+{
+    return code == 2 ? UNKNOWN_STYLE : code ? REVIEW : GOOD;
+}
+
+static void summary(const struct review *r, const struct screen *v)
+{
+    const int order[] = {1, 2, 0};
+    unsigned total = r->totals[0] + r->totals[1] + r->totals[2];
+    for (int i = 0; i < 3; i++) {
+        int code = order[i];
+        paint(v, tint(code));
+        printf("  %u %s", r->totals[code], sweep_status(code));
+    }
+    paint(v, MUTED);
+    if (v->width >= 54)
+        printf("     /   %s", r->alerts ? "ALERTS ONLY" : "ALL PROJECTS");
+    paint(v, NORMAL);
+    putchar('\n');
+    if (v->rows < 17 || !total)
+        return;
+    unsigned used = 0, columns = (unsigned)v->width - 5;
+    fputs("  ", stdout);
+    for (int i = 0; i < 3; i++) {
+        int code = order[i];
+        paint(v, tint(code));
+        unsigned from = columns * used / total;
+        used += r->totals[code];
+        for (unsigned j = from; j < columns * used / total; j++)
+            fputs(v->color && v->utf8 ? "━" : code == 2 ? "?" : code ? "!" : "-", stdout);
+    }
+    paint(v, NORMAL);
+    putchar('\n');
+}
+
+static const char *reason(const struct observation *o)
+{
+    if (!o->available)
+        return "Path unavailable";
+    if (o->now.staged < 0)
+        return "Status unavailable";
+    if (!o->tracked)
+        return "No cached counts";
+    if (o->now.staged || o->now.modified || o->now.untracked)
+        return "Local edits";
+    if (o->ahead && o->behind)
+        return "Diverged";
+    if (o->ahead)
+        return "Ahead of cache";
+    if (o->behind)
+        return "Behind cache";
+    return o->changed ? "Revision changed" : "Matches cache";
+}
+
+static void table(const struct history *h, const struct review *r, const struct screen *v)
+{
+    /* Reserve the final column to avoid triggering terminal auto-wrap. */
+    int room = v->width - 19;
+    int why = v->width >= 64 ? 21 : 0;
+    int name = (room - why) / 2;
+    int branch = room - why - name;
+    size_t capacity = (size_t)(v->rows - (v->rows >= 17 ? 13 : 11));
+    size_t start = r->cursor / capacity * capacity;
+    paint(v, MUTED);
+    printf("    #  %-*s  %-*s  %-7s", name, "PROJECT", branch, "BRANCH", "STATUS");
+    if (why)
+        fputs("  OBSERVATION", stdout);
+    paint(v, NORMAL);
+    putchar('\n');
+    if (!r->count) {
+        puts(h->count ? "  No alerts. Press f for all." : "  Use j pause in a trusted clone.");
+        return;
+    }
+    for (size_t k = start; k < r->count && k < start + capacity; k++) {
+        size_t i = r->index[k];
+        const struct observation *o = &r->results[i];
+        bool active = k == r->cursor;
+        paint(v, active ? ACCENT : MUTED);
+        printf("  %c%2zu  ", active ? '>' : ' ', i + 1);
+        paint(v, active ? ACCENT : TITLE);
+        field(project_name(&h->items[i]), name, true);
+        paint(v, NORMAL);
+        fputs("  ", stdout);
+        field(!o->available ? "-" : *o->now.branch ? o->now.branch : "detached", branch, true);
+        paint(v, tint(r->codes[i]));
+        printf("  %-7s", sweep_status(r->codes[i]));
+        if (why) {
+            paint(v, NORMAL);
+            printf("  %s", reason(o));
+        }
+        paint(v, NORMAL);
+        putchar('\n');
+    }
+}
+
+static void line(const struct screen *v, const char *name, const char *text)
+{
+    label(v, name);
+    field(text, v->width - 13, false);
+    putchar('\n');
+}
+
+static void details(const struct history *h, const struct review *r, const struct screen *v)
+{
+    size_t i = r->index[r->cursor];
+    const struct session *saved = &h->items[i];
+    const struct observation *o = &r->results[i];
+    const struct session *s = &o->now;
+    char text[128];
+    if (r->note) {
+        char date[32];
+        local_date(saved->saved, date);
+        line(v, "PAUSED", date);
+        line(v, "PROJECT", saved->root);
+        line(v, "NOTE", *saved->note ? saved->note : "No saved note");
+        snprintf(text, sizeof text, "j resume %zu", i + 1);
+        line(v, "FULL", text);
+        return;
+    }
+    if (!o->available) {
+        line(v, "WORKTREE", "Path unavailable");
+        line(v, "CACHED", "Unknown");
+        line(v, "SAVED", *saved->branch ? saved->branch : "detached");
+        line(v, "NEXT", "Check the saved path");
+        return;
+    }
+    if (s->staged < 0)
+        strcpy(text, "Status unavailable");
+    else if (v->width < 56)
+        snprintf(text, sizeof text, "S%d  M%d  ?%d", s->staged, s->modified, s->untracked);
+    else
+        snprintf(text, sizeof text, "%d staged   %d modified   %d new",
+                 s->staged, s->modified, s->untracked);
+    line(v, "WORKTREE", text);
+    if (o->tracked)
+        snprintf(text, sizeof text, "%u ahead   %u behind", o->ahead, o->behind);
+    else
+        strcpy(text, "Upstream unknown");
+    line(v, "CACHED", text);
+    if (o->changed && !strcmp(saved->head, s->head))
+        strcpy(text, "Branch changed");
+    else if (o->changed)
+        snprintf(text, sizeof text, "%.9s -> %.9s", *saved->head ? saved->head : "unborn",
+                 *s->head ? s->head : "unborn");
+    else
+        snprintf(text, sizeof text, "%.9s  unchanged", *s->head ? s->head : "unborn");
+    line(v, "REVISION", text);
+    line(v, "IN REPO", s->staged < 0 ? "j doctor" :
+         s->staged || s->modified || s->untracked ? "git status --short" :
+         !o->tracked ? "j doctor" : o->ahead || o->behind ? "j receipt (live)" :
+         o->changed ? "Review branch and HEAD" : "j departure");
+}
+
+static void draw(const struct history *h, const struct review *r, const struct screen *v)
+{
+    fputs("\033[H\033[2J", stdout);
+    if (v->width < 38 || v->rows < 14) {
+        puts("  Resize to 38 x 14.  q quit");
+        return;
+    }
+    paint(v, ACCENT);
+    fputs("  JARVIS", stdout);
+    paint(v, MUTED);
+    printf("   /   SWEEP    %zu of %zu", r->count ? r->cursor + 1 : 0, r->count);
+    if (v->width >= 64) {
+        int extra = (r->cursor + 1 >= 10) + (r->count >= 10);
+        printf("%*s", v->width - 31 - extra, "OFFLINE   /   CACHED REFS");
+    } else if (r->alerts)
+        fputs("  !", stdout);
+    paint(v, NORMAL);
+    putchar('\n');
+    rule(v);
+    summary(r, v);
+    table(h, r, v);
+    rule(v);
+    if (r->count)
+        details(h, r, v);
+    if (v->rows >= 17)
+        rule(v);
+    if (r->note)
+        puts("  Enter hide    Esc back    q quit");
+    else if (v->width >= 66)
+        printf("  j/k move   f %-6s   Enter note   r rescan   Esc back   q quit\n",
+               r->alerts ? "all" : "alerts");
+    else
+        puts("  j/k  f  Enter  r  Esc back  q quit");
+}
+
+int overview(const struct history *h, struct screen *v)
+{
+    struct review *r = calloc(1, sizeof *r);
+    if (!r)
+        return 2;
+    bool rescan = true;
+    int result = 0;
+    for (;;) {
+        if (rescan) {
+            if (!sweep_allowed()) {
+                puts("\033[H\033[2J  SWEEP   Git path overrides set\n  Esc back   q quit");
+                int key = terminal_key();
+                result = key == 'q' || key < 0;
+                break;
+            }
+            int action = scan(h, v, r);
+            if (action) {
+                result = action < 0 ? 0 : action;
+                break;
+            }
+            filter(h, r, r->count ? r->index[r->cursor] : v->selected);
+            rescan = false;
+        }
+        dimensions(v);
+        draw(h, r, v);
+        int key = terminal_key();
+        if (key == 'q' || key < 0) {
+            result = 1;
+            break;
+        }
+        if (key == 27 && !r->note)
+            break;
+        if (key == 27 || key == '\n') {
+            r->note = !r->note && r->count && v->width >= 38 && v->rows >= 14;
+        } else if (key == 'r') {
+            rescan = true;
+        } else if (!r->note && key == 'f') {
+            r->alerts = !r->alerts;
+            filter(h, r, r->count ? r->index[r->cursor] : v->selected);
+        } else if (!r->note && key == 'j' && r->cursor + 1 < r->count)
+            r->cursor++;
+        else if (!r->note && key == 'k' && r->cursor)
+            r->cursor--;
+    }
+    if (r->count)
+        v->selected = r->index[r->cursor];
+    free(r);
+    return result;
+}

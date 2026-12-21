@@ -32,3 +32,5 @@ Earlier development runs for the 10,000-file clean case ranged down to 43.53 ms 
 ## Coverage
 
 A separate GCC -O0 --coverage run of make test exercised 87.30% of 2,055 production lines reported by gcov, including 92.80% of receipt.c and 60.29% of git.c. The latter includes forked children that can exec without flushing counters. Mock binaries and the optional slow test are excluded. [Reproduction steps](../testing.md)
+
+After adding the interactive sweep, the same separate GCC coverage procedure reported 87.93% of 2,320 production lines and 92.02% of the 238 lines in overview.c. The timing table above describes the earlier revision and excludes interactive input and review time.
