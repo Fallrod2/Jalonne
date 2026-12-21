@@ -1,8 +1,26 @@
 #define _POSIX_C_SOURCE 200809L
 #include "snapshot.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+/* Git -C changes directories, but inherited repository paths still take
+ * precedence. Refuse these before inspecting a separately saved worktree.
+ * Never strip them globally, as current-worktree commands may depend on them. */
+bool saved_git_allowed(void)
+{
+    static const char *const overrides[] = {
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE", "GIT_IMPLICIT_WORK_TREE",
+        "GIT_CONFIG"
+    };
+    for (size_t i = 0; i < sizeof overrides / sizeof *overrides; i++)
+        if (getenv(overrides[i]))
+            return false;
+    return true;
+}
 
 static int read_line(const struct output *o, char *dest, size_t size)
 {

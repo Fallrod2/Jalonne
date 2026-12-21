@@ -95,7 +95,9 @@ static void child(int fd[2], char *const argv[], int remote)
         close(fd[1]);
     if (nullfd > 2)
         close(nullfd);
-    if (setenv("GIT_TERMINAL_PROMPT", "0", 1) ||
+    /* GIT_CONFIG redirects git config alone and can hide filters used by status. */
+    if (unsetenv("GIT_CONFIG") ||
+        setenv("GIT_TERMINAL_PROMPT", "0", 1) ||
         setenv("GIT_ASKPASS", "/bin/false", 1) ||
         setenv("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no", 1) ||
         (remote ? restrict_protocols() : setenv("GIT_ALLOW_PROTOCOL", "", 1)) ||

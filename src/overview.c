@@ -272,7 +272,7 @@ int overview(const struct history *h, struct screen *v)
     int result = 0;
     for (;;) {
         if (rescan) {
-            if (!sweep_allowed()) {
+            if (!saved_git_allowed()) {
                 puts("\033[H\033[2J  SWEEP   Git path overrides set\n  Esc back   q quit");
                 int key = terminal_key();
                 result = key == 'q' || key < 0;

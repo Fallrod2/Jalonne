@@ -42,6 +42,8 @@ Save context explicitly, list projects in newest-first order and compare a saved
 
 Use `j pause --stdin` with a pipe or redirected file, or `j pause --keep-note` to refresh counts and the revision while preserving the previous note for this worktree. Plain `j pause` still clears the note. Use `j resume --project api` to select a unique saved directory name, or `--project lab/api` to disambiguate. No match or multiple matches return 1. See [workspace input and matching](workspace.md#resume-by-project).
 
+Run resume and sweep from a regular shell outside Git hooks. Inherited [repository overrides](privacy.md#saved-sessions) make saved worktree inspections unavailable (exit 2), including path lookup. You can still list or forget sessions.
+
 Use [`j resume --changes`](workspace.md#compare-committed-paths) to inspect net path changes between the saved commit and local HEAD. The report excludes notes, working files and staged edits. A complete comparison returns 0 even if paths differ. Missing or ambiguous selection returns 1, an unavailable comparison returns 2, and invalid arguments including `--path` with `--changes` return 64.
 
 Use [`j forget --project NAME`](workspace.md#forget-one-saved-session) to delete the saved context for one uniquely matching worktree, even if its directory has moved. The selector is exclusive with a position or `--all`.

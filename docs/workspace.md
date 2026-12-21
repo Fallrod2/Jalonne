@@ -53,7 +53,7 @@ The comparison runs from the saved commit to the current local HEAD. It lists ad
 
 Zero changed paths means the two committed trees match. You might still have staged or working changes. Run plain `j resume` privately to see the current counts and your note. A new pause, including `j pause --keep-note`, replaces the baseline.
 
-Both commits must be available locally. Run the command from a normal shell. To avoid comparing the wrong repository, it refuses inherited Git directory, worktree or object store overrides, including those from hooks. A missing worktree, a pause before the first commit, a missing object, a detected change of HEAD or a Git reply over 1 MiB makes the comparison unavailable. No partial list is shown. See [exit codes](commands.md#workspace) and [the comparison JSON contract](specifications/changes.md).
+Both commits must be available locally. Run the command from a normal shell. To avoid comparing the wrong repository, all saved worktree inspections refuse [inherited Git overrides](privacy.md#saved-sessions), including those from hooks. A missing worktree, a pause before the first commit, a missing object, a detected change of HEAD or a Git reply over 1 MiB makes the comparison unavailable. No partial list is shown. See [exit codes](commands.md#workspace) and [the comparison JSON contract](specifications/changes.md).
 
 ## Automation
 
