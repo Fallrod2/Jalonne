@@ -58,6 +58,20 @@ Lance `j doctor` pour diagnostiquer ton installation. Utilise `j doctor --json` 
 
 ## Retrouver un projet
 
+### Quand deux projets portent le même nom
+
+Exemple fictif, avec un `HOME` isolé pour ne pas toucher à ton index habituel (un nouveau scan remplace l’index précédent) :
+
+```sh
+mkdir -p /tmp/jalonne-exemple/labs/api /tmp/jalonne-exemple/team/api
+HOME=/tmp/jalonne-exemple j scan /tmp/jalonne-exemple
+HOME=/tmp/jalonne-exemple j find api
+HOME=/tmp/jalonne-exemple j go api
+HOME=/tmp/jalonne-exemple j go team/api
+```
+
+`j find api` liste les deux projets. `j go api` est ambigu et refuse de choisir à ta place ; précise le dossier parent, par exemple `j go team/api`. Sans intégration au shell (facultative), `j go` affiche seulement le chemin choisi, il ne change pas ton dossier courant.
+
 Choisis un dossier parent de confiance qui contient tes dépôts. Remplace les noms suivants par les tiens.
 
 ```sh
