@@ -1,0 +1,50 @@
+# From checkout to first receipt
+
+Use a trusted checkout. On Linux or macOS, check for a C17 compiler, Make, Python 3.9+ for tests and Git 2.45+. This walkthrough uses a POSIX shell and a throwaway Git project. It needs no network.
+
+    git --version
+    make
+    make test
+    ./j doctor
+    ./j spec validate examples/c.rules
+
+Doctor may flag missing tracking or an existing Git filter. Read [its checks](doctor.md) before changing any settings. For a permanent install, check `command -v j`, then follow [installation](distribution.md).
+
+## Try a safe hand-in
+
+Run this block from the Jarvis root. It creates a private temporary directory and runs in a subshell. Use an ordinary shell without Git path overrides. Keep the printed path for manual cleanup.
+
+```sh
+(
+    set -eu
+    J="$PWD/j"
+    demo=$(mktemp -d)
+    cd "$demo"
+    export HOME="$(pwd -P)" XDG_STATE_HOME="$(pwd -P)/state"
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
+    printf 'Temporary demo directory %s\n' "$HOME"
+    git init -q -b main work
+    cd work
+    touch Makefile
+    git add Makefile
+    git -c user.name=Demo -c user.email=demo@example.invalid commit -qm start
+    git clone -q --bare . ../remote.git
+    git remote add origin ../remote.git
+    git fetch -q origin
+    git branch --set-upstream-to=origin/main
+    previous=$(git rev-parse HEAD)
+    "$J" receipt --branch main --require Makefile --expect "$previous"
+    "$J" pause "Review the new file"
+    touch pending
+    "$J" sweep || test "$?" -eq 1
+    "$J" resume
+)
+```
+
+The first receipt should match the remote and find Makefile. Sweep should flag one new file and return 1. Resume should show the saved note. You can now remove the printed temporary directory after checking it contains only this fixture.
+
+## Bring the workflow to your projects
+
+With the installed j on PATH, [scan one trusted directory](projects.md), select a checkout and try `j pause`. Go back with [the optional shell function](shell.md). Use `j recent` for session numbers. Review `j sweep` before leaving, then run `j departure` in a flagged checkout. These commands do not copy files.
+
+For a live receipt, confirm the destination independently and use the exact branch or tag. Supply a privately retained full commit ID with `--expect` to detect a changed revision. A different ID tells you what changed, without proving why. The [command reference](commands.md) explains incomplete reports and exit codes.

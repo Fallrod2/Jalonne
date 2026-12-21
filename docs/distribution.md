@@ -19,7 +19,7 @@ Use a reviewed copy of scripts/install.py from the trusted source, an unrenamed 
 
     python3 scripts/install.py "$ARCHIVE" --sha256 "$DIGEST"
 
-The installer verifies the archive before processing it and only writes the executable. It uses `~/.local/bin/j` by default. Choose a trusted, symlink-free directory with `--prefix DIR`. Check the existing executable before using `--replace` for an update or rollback. The installer does not run the downloaded program. A checksum distributed alongside an archive detects accidental corruption but cannot authenticate the publisher. Never execute an installer from an unverified download.
+The installer verifies the archive before processing it and only writes the executable. It uses `~/.local/bin/j` by default. Choose a trusted, symlink-free directory with `--prefix DIR`. On macOS, use a physical path such as the output of `pwd -P` inside the chosen prefix. Standard aliases like /tmp can be symbolic links. Check the existing executable before using `--replace` for an update or rollback. The installer does not run the downloaded program. A checksum distributed alongside an archive detects accidental corruption but cannot authenticate the publisher. Never execute an installer from an unverified download.
 
 ## Build a candidate locally
 

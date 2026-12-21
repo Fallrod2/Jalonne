@@ -1,4 +1,6 @@
-# Unreleased
+# Changelog
+
+## 0.2.0 — Unreleased
 
 - Initial C17 j receipt implementation with text, JSON, offline inspection, explicit branch or tag selection and required regular files.
 - Added deterministic checks and a local-only Git integration suite. See docs/audit/performance.md for validation limits.
@@ -9,3 +11,5 @@
 - Bound local Git transports, reap interrupted children and handle closed standard descriptors. Batch required path checks while preserving their order.
 - Added an explicit local project index, fuzzy lookup, safe shell jumps and static Bash, Zsh and Fish completions. Added offline diagnostics, a multi-project sweep of paused sessions, command-specific help and version output.
 - Added optional receipt --expect for comparing a live target to a previously verified full commit ID.
+- Added user installation and removal, verified native archive installation, reproducible candidate builds, optional Debian packaging and a Homebrew formula generator.
+- Added Linux and macOS verification workflows, security and contribution guides, a French guide and a replayable terminal session.

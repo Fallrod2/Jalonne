@@ -1,0 +1,7 @@
+# Synthetic example. Check each constraint against the intended project.
+jarvis-spec 1
+require Makefile
+require src/main.c
+executable tests/run.sh
+forbid build
+forbid *.o

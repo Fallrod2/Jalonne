@@ -1,57 +1,58 @@
 # Jarvis
 
-Open `j` to see your current Git worktree, recently paused projects and a suggested next step. Use `j -i` to browse with the arrow keys, Enter to view a note and q to leave. Both views work offline.
+**What work would you leave behind if you shut this laptop now?**
 
-    JARVIS   /   OFFLINE                                       2026-12-21 17:20
-    ---------------------------------------------------------------------------
-    NOW       compiler  /  main
-              a62b842c3   1 staged   2 modified   0 new
-    CACHED    1 ahead   0 behind
+Jarvis is a small C17 terminal tool for developers and students who move between Git projects and machines. Find the right checkout, recover your next step and spot local changes before you leave. When a deadline matters, check the exact revision a Git server advertises.
 
-    RECENT    1-2 of 2   saved locally
-       1   compiler             main                 edits    12-21 17:02
-       2   allocator            alignment            clean    12-20 11:15
+[Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
 
-    NEXT      git status --short
-    ---------------------------------------------------------------------------
+![Live Jarvis dashboard recorded with three synthetic projects and one commit ahead](docs/demo/terminal.svg)
 
-The example uses synthetic projects. Cached counts can be stale. Check a submission before leaving the lab. Jarvis compares the current commit with the branch or tag advertised by a configured Git remote. It also checks local work and required files. The school alone can confirm acceptance.
+## Try it locally
 
-## Build and try
+From a trusted checkout on Linux or macOS, use Make, a C17 compiler and Git 2.45+. The test suite also needs Python 3.9+.
 
-Use a C17 compiler, POSIX, Make, and Git 2.45 or newer. Tests require Python 3.9+. Run `make` and `make test` in the Jarvis checkout. Use the resulting executable by absolute path or add its directory to your PATH.
+```sh
+make
+./j
+./j -i
+```
 
-    make
-    ./j
-    ./j -i
+Use the arrow keys to browse, **Enter** for a note, **d** to inspect the current repository and **q** to quit. Use `./j --plain` over a small SSH terminal. Run `make test` before installing. Check for an existing `j` command, then run `make install` for `~/.local/bin/j` without sudo. See [verified archives, updates and removal](docs/distribution.md).
 
-Inside a trusted assignment clone, try these commands.
+## One day with Jarvis
 
-    j receipt --remote origin --branch main --require Makefile
-    j receipt --tag submission --require src/main.c --json
-    j receipt --offline
+| When | Run | What you learn |
+| --- | --- | --- |
+| Starting on a new machine | `j doctor` | Which local prerequisites need attention |
+| Finding a checkout | `j scan ~/dev` then `j find api` | Matching projects in one private index |
+| Switching tasks | `j go team/api` | The path to use, or a directory jump with [shell integration](docs/shell.md) |
+| Taking a break | `j pause "Test an empty response"` | A saved branch, commit and next action |
+| Returning | `j resume` | What changed since the pause |
+| Packing up | `j sweep` | Which paused projects have edits, changed revisions or uncertain tracking |
+| Checking this repository | `j departure` | Local branches, stashes, conflicts and linked worktrees that deserve a look |
 
-Check the remote and target with your assignment instructions. An unpushed commit fails the comparison. A disconnected server leaves it unknown. If objects are missing locally, fetch the correct target yourself only after checking its address, then run another receipt. No automatic fetch, build, checkout or upload occurs.
+These commands work offline. No daemon, account, AI service or telemetry. Cached upstreams can be stale. Notes and paths stay in [unencrypted private files](docs/privacy.md). Only use Git checks in trusted clones.
 
-## Reading a receipt
+## Verify a hand-in or release
 
-A clean result returns 0. A mismatch or warning returns 1. Incomplete evidence returns 2, even if a separate check failed. Invalid arguments return 64. Use `--json` in scripts and inspect each check. An offline receipt still checks local work, leaving remote state unknown.
+Confirm the remote and target with the project owner. In that checkout, run one of the following.
 
-Read [commands](docs/commands.md), [configuration](docs/configuration.md), [privacy](docs/privacy.md), [tests](docs/testing.md) and [roadmap](ROADMAP.md). No release, installer or license has been selected.
+```sh
+j receipt --remote origin --branch main --require Makefile
+j receipt --remote origin --tag submission --spec "$HOME/handin.rules" --json
+j receipt --remote origin --tag submission --expect "$PREVIOUS_COMMIT"
+```
 
-## Return to a project
+A live receipt queries the advertised ref and tests [reviewed rules](docs/rules.md) against that revision using local Git objects. Supply a previous full commit ID to catch a changed target, even after updating your checkout. Jarvis never builds the inspected project or pushes changes. Only the receiving service can confirm acceptance.
 
-Run `j pause "Check invalid inputs"` in a trusted clone. Later use `j recent` and `j resume` to see the last note and whether the branch or commit has changed. [Workspace guide](docs/workspace.md)
+For a receipt, **0** means no reported issue, **1** means a warning or failure, **2** means incomplete evidence or an output error and **64** means invalid use. Read every check. An incomplete result can include failures. Use `j receipt --offline` to skip the live query.
 
-## Before switching machines
+## Explore or contribute
 
-Run `j departure` or press **d** in the interactive dashboard. This checks the current repository, including other branches, stashes and linked worktrees. It cannot transfer files or confirm what is on another machine. [Departure guide](docs/departure.md)
+- [Configuration](docs/configuration.md), [JSON receipt contract](docs/specifications/receipt.md) and [example rules](examples/c.rules)
+- [First contribution](docs/community/first-contribution.md), [development](docs/development.md), [architecture](docs/architecture.md) and [tests](docs/testing.md)
+- [Roadmap](ROADMAP.md), [research](docs/research/ecosystem.md), [measurements](docs/audit/performance.md) and [changelog](CHANGELOG.md)
+- [Security](SECURITY.md), [conduct](CODE_OF_CONDUCT.md) and [MIT license](LICENSE)
 
-## Before submitting
-
-Use `j spec template` to preview a checklist. Save a reviewed copy outside your repository and replace the example rules with your assignment requirements.
-
-    j spec validate ~/handin.rules
-    j receipt --branch main --spec ~/handin.rules
-
-Required files, executable bits and forbidden paths are checked in the advertised revision without running any assignment code. [Rule format and limits](docs/rules.md)
+Jarvis is an independent project. The terminal recording uses disposable Git repositories and synthetic data.

@@ -1,0 +1,111 @@
+# Jarvis en français
+
+**Avant de fermer ton ordinateur, vérifie ce qui risque d’y rester.** Jarvis t’aide à repérer les changements locaux, à retrouver tes projets et à contrôler la révision annoncée par un serveur Git. Le tableau de bord fonctionne hors ligne, sans compte Jarvis ni abonnement.
+
+[Accueil du projet](../../README.md) · [Commandes](../commands.md) · [Confidentialité](../privacy.md) · [Contribuer](../../CONTRIBUTING.md)
+
+## Essayer Jarvis en deux minutes
+
+Depuis une copie de confiance des sources, utilise un compilateur C17, Make et Git 2.45 ou plus récent sur un système POSIX. Prévois Python 3.9 ou plus récent pour les tests. Sous WSL, exécute ces commandes dans ta distribution Linux.
+
+```sh
+git --version
+make
+make test
+./j
+./j -i
+```
+
+Dans la vue interactive, utilise les flèches ou **j** et **k** pour te déplacer. **Entrée** ouvre une session, **Échap** revient à la liste, **r** actualise et **q** quitte. **d** vérifie le dépôt du répertoire courant, même si tu as sélectionné un autre projet. Sur une connexion SSH ou dans un petit terminal, essaie `./j --plain`.
+
+## Installer sans sudo
+
+Vérifie avec `command -v j` si une autre commande porte déjà ce nom. Depuis le répertoire des sources, lance ensuite ces commandes.
+
+```sh
+make install
+"$HOME/.local/bin/j" --version
+```
+
+Si le shell ne trouve pas `j`, ajoute le dossier des exécutables à ton chemin de recherche. Pour la session actuelle, utilise `export PATH="$HOME/.local/bin:$PATH"` sous Bash ou Zsh, ou `set -gx PATH "$HOME/.local/bin" $PATH` sous Fish. Vérifie à nouveau la commande avec `command -v j`.
+
+Lance `j doctor` pour diagnostiquer ton installation. Utilise `j doctor --json` dans un script. Si tu as installé depuis les sources, lance `make uninstall` dans la même copie avec le même préfixe pour retirer le programme. Les [instructions de distribution](../distribution.md) couvrent aussi les mises à jour et la vérification d’une archive par son empreinte SHA-256.
+
+## Retrouver un projet
+
+Choisis un dossier parent de confiance qui contient tes dépôts. Remplace les noms suivants par les tiens.
+
+```sh
+j scan "$HOME/dev"
+j find api
+j go equipe/api
+```
+
+`j scan` remplace l’index précédent par les chemins découverts. `j find` cherche dans cet index local, même avec quelques lettres du nom. Si plusieurs résultats sont à égalité, précise le chemin. Relance le scan après avoir déplacé un projet.
+
+Par défaut, `j go` affiche le chemin. Pour que ton shell change aussi de répertoire, choisis la ligne adaptée et examine le code produit par les deux commandes.
+
+| Shell | Navigation | Complétion |
+| --- | --- | --- |
+| Bash | `j init bash` | `j completion bash` |
+| Zsh | `j init zsh` | `j completion zsh` |
+| Fish | `j init fish` | `j completion fish` |
+
+Ces commandes affichent du code sans modifier ton profil. Si tu souhaites l’activer, copie le code vérifié dans `~/.bashrc`, `~/.zshrc` ou `~/.config/fish/config.fish`, puis ouvre un nouveau terminal. Sous Zsh, charge la complétion après `compinit`. Voir le [guide des projets](../projects.md).
+
+## Reprendre le fil avant de changer de machine
+
+Dans ton dépôt, note la prochaine action à effectuer.
+
+```sh
+j pause "Vérifier le cas du fichier vide"
+j recent
+j resume 1
+```
+
+Une nouvelle pause remplace la note du même projet. Les 32 projets les plus récents sont conservés. `j resume` compare la branche et le commit avec ceux de la pause. Tes fichiers restent sur la machine d’origine et ta branche ne change pas.
+
+| Question | Commande | Ce que tu obtiens |
+| --- | --- | --- |
+| Quels projets ai-je laissés en cours ? | `j sweep` | Un contrôle hors ligne des projets mis en pause, sans afficher tes notes. |
+| Qu’est-ce que je laisse dans ce dépôt ? | `j departure` | Les changements locaux, conflits, branches, modifications mises de côté avec `git stash` et autres copies de travail à examiner. |
+| Quel commit le serveur annonce-t-il ? | `j receipt --remote origin --branch main` | Une comparaison en direct avec la branche indiquée. |
+
+Le tableau de bord, `j sweep` et `j departure` s’appuient sur les informations locales. Le cache Git peut être obsolète. `j sweep` ne parcourt pas tous les projets de l’index. Pour automatiser ces contrôles, utilise `j sweep --json` ou `j departure --json`. Consulte les guides des [sessions](../workspace.md) et du [départ](../departure.md).
+
+## Vérifier un rendu
+
+Confirme le dépôt et la branche ou le tag attendus dans les consignes. Depuis le dépôt concerné, choisis la commande qui correspond au mode de rendu.
+
+```sh
+j receipt --remote origin --branch main --require Makefile
+j receipt --remote origin --tag rendu-final --json
+```
+
+Jarvis vérifie les fichiers dans la révision annoncée par le serveur. Un fichier présent uniquement sur ta machine ne suffit pas. Si la révision manque localement, certains contrôles peuvent rester indéterminés. `j receipt --offline` évite la connexion au serveur et laisse la comparaison distante incomplète.
+
+Pour retrouver un changement de cible, conserve en privé l’identifiant complet du commit annoncé lors du premier contrôle et la destination vérifiée. Passe cet identifiant en minuscules à `j receipt --remote origin --tag rendu-final --expect "$COMMIT_ATTENDU"`. Une différence est signalée même si ta copie locale a suivi le changement. Le contrôle porte sur le commit visé, sans vérifier le texte d’un tag annoté.
+
+Pour réutiliser des contraintes, affiche un modèle avec `j spec template`. Crée ton propre fichier hors du dépôt, par exemple `~/rendu.rules`, après avoir relu les consignes. Voici un exemple fictif.
+
+```text
+jarvis-spec 1
+require Makefile
+executable tests/run.sh
+forbid *.o
+```
+
+```sh
+j spec validate "$HOME/rendu.rules"
+j receipt --remote origin --branch main --spec "$HOME/rendu.rules"
+```
+
+La validation contrôle la syntaxe. Le reçu vérifie les [règles](../rules.md) sans lancer la compilation ni les tests du projet. **Seule la plateforme d’évaluation peut confirmer l’acceptation du rendu.**
+
+Pour `j receipt`, le code de sortie **0** indique qu’aucun problème n’a été relevé parmi les contrôles effectués. **1** signale un échec ou un avertissement. **2** indique un résultat incomplet et peut aussi accompagner un échec. **64** signale des arguments invalides. Lis chaque ligne, en particulier `UNKNOWN` (information manquante) et `SKIPPED` (contrôle ignoré).
+
+## Protéger tes données
+
+Utilise uniquement tes propres copies de confiance. La configuration de Git et ses outils d’authentification peuvent exécuter des programmes. Ne mets aucun secret dans une note. Elle peut aussi rester dans l’historique de ton shell. Relis les rapports avant de les partager, car ils peuvent révéler des chemins, des références et des identifiants de commit.
+
+Les sessions et l’index sont enregistrés en clair dans `$XDG_STATE_HOME/jarvis` ou, par défaut, `~/.local/state/jarvis`. Garde ce dossier privé et hors de tes projets. Pour effacer une session, vérifie son numéro avec `j recent`, puis utilise par exemple `j forget 2`. Pour supprimer toutes les sessions, utilise `j forget --all`. Pour effacer uniquement l’index de recherche, utilise `j scan --clear`. Ces opérations ne suppriment aucun dépôt.

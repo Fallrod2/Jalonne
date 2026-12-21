@@ -1,39 +1,35 @@
-# Jarvis priorities
+# Jarvis roadmap
 
-Complete receipt validation before broadening the command surface. A mistaken success near a deadline is more costly than an extra command. Use voluntary task-based trials with synthetic assignments, without telemetry.
+Help someone return to work and decide what needs attention before leaving a machine. A misleading success near a deadline blocks the affected feature. The [research and prioritization matrix](docs/research/ecosystem.md) explains the choices and what could change them.
 
-## Proposed ranking
+## 0.2.0 candidate
 
-These are engineering estimates, not measured adoption. Each dimension is scored from 1 to 5. Higher is better, including ease of implementation, low maintenance cost and privacy. Total is an unweighted sum. Dependencies and user priority determine sequencing.
+- Find a checkout with one local scan, fuzzy search and optional shell navigation.
+- Save the next action, resume work and browse sessions in the offline dashboard.
+- Sweep paused projects and inspect branches, stashes, conflicts and linked worktrees in one repository.
+- Compare a live Git target against the local commit, a prior expected revision and reviewed file rules.
+- Diagnose the setup, install without elevated privileges and reproduce the terminal demo.
 
-| Feature | Daily use | Time saved | Reliability | Ease | Upkeep | Compatibility | Adoption | Originality | Privacy | Total |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Receipt | 5 | 5 | 4 | 4 | 4 | 5 | 5 | 4 | 5 | 41 |
-| Pause, resume, recent | 5 | 4 | 5 | 4 | 4 | 5 | 4 | 3 | 4 | 38 |
-| Departure rehearsal | 4 | 5 | 4 | 3 | 4 | 4 | 5 | 5 | 4 | 38 |
-| Reviewed rules | 4 | 5 | 4 | 3 | 3 | 4 | 5 | 4 | 5 | 37 |
-| Offline dashboard | 5 | 3 | 4 | 3 | 3 | 5 | 4 | 3 | 5 | 35 |
-| Manual deadlines | 4 | 3 | 4 | 4 | 3 | 5 | 3 | 2 | 4 | 32 |
-| Declarative profiles | 3 | 4 | 3 | 3 | 3 | 4 | 4 | 3 | 4 | 31 |
-| Opt-in analytics | 2 | 2 | 3 | 3 | 3 | 4 | 3 | 3 | 3 | 26 |
-| Optional local AI | 3 | 3 | 2 | 2 | 2 | 2 | 3 | 3 | 3 | 23 |
-| Agent policy adapter | 1 | 2 | 3 | 2 | 2 | 3 | 2 | 4 | 4 | 23 |
+## Before release
 
-## Delivery status
+1. Recheck ownership, history, private reporting and hosting controls. Review [security boundaries](docs/audit/security.md) and [distribution](docs/distribution.md).
+2. Run the [CI matrix](docs/ci.md), verify native installations, sign the selected checksums and disclose precisely which targets passed. Verify the formula after the exact source archive is available.
+3. Rehearse the [quickstart](docs/quickstart.md) in a clean environment. Check screen restoration, small SSH terminals and ambiguous project names. Resolve any false indications of safe work before wider use.
 
-| Phase | Delivered on the terminal | Next evidence to collect |
+## First four weeks after approval
+
+| Week | Experiment | Evidence to keep with permission |
 | --- | --- | --- |
-| 0. Discovery | Five audits and three research notes. No legacy code existed. | Revisit assumptions with students. |
-| 1. Stabilization | Strict Linux builds, synthetic Git fixtures, bounded subprocesses and sanitizer runs. | Verify macOS and transport interruption behavior. |
-| 2. Receipt | Live target checks, local edits, exact revision file checks, text and JSON. | Compare inferred targets with actual assignment instructions. |
-| 3. Workspace | Pause, resume, recent and forget with private storage. | Measure time to resume after a break. |
-| 4. Dashboard | Compact and interactive offline views with cached Git status. | Test in narrow SSH sessions and at scale. |
-| 5. Expansion | Departure checks and explicit, reviewed submission rules. | Count missed changes and rule authoring errors in voluntary trials. |
+| 1 | Student walkthrough with a changed tag, an untracked file and an unpushed commit | Correct decisions, false assurances, commands needing explanation |
+| 2 | Second school, Linux and remote-shell setup | Installation success by platform, name collisions, narrow terminal issues |
+| 3 | Independent Git and C review, plus a few [starter tasks](docs/community/first-contribution.md) with reviewers | Reproducible regressions, time to useful review, contributor feedback |
+| 4 | Ask what people repeated a week later | Voluntary aggregate counts and the reasons people returned or stopped |
 
-## Next decisions
+See the [launch playbook](docs/community/launch.md). Keep real course material, repository identities and shell histories private.
 
-Departure and reviewed rules cover two high-cost mistakes with the existing Git adapter. A live receipt remains the only check of current remote state. Collect feedback on these commands before extending the interface beyond the terminal.
+## Decide from observed needs
 
-1. Trial a dated, opt-in receipt comparison for moved tags and changed rules. No automatic logging of submissions.
-2. Test metadata-only handoffs between machines and manually entered deadlines with explicit time zones. Keep conflicts visible.
-3. Reassess profiles, optional analytics, learning assistance, policy adapters and external services only after validating their usefulness and privacy costs. Do not execute tracked build recipes as part of passive verification.
+- Test multiple named scan roots if replacing the single index repeatedly interrupts daily use. Keep discovery separate from trust.
+- Explore manual deadlines with explicit time zones and metadata-only device handoffs if the pilots show recurring coordination errors. Keep machine-local work visible.
+- Try shared, reviewed rule examples before adding school profiles. Document any rule that cannot be expressed safely.
+- Prefer CLI JSON for editors and other tools. Reconsider an ABI, plugins or a forge adapter only with independent use cases and explicit privacy boundaries. Keep core workflows usable without AI, analytics or a service account.

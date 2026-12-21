@@ -15,6 +15,8 @@ The template is printed to stdout. Validation checks syntax without inspecting G
     forbid build
     forbid *.o
 
+Try the [synthetic C checklist](../examples/c.rules) with `./j spec validate examples/c.rules` from the Jarvis root. Adapt it separately for your project.
+
 ## Format and limits
 
 Use a regular file up to 65,536 bytes. The final path component cannot be a symlink. Empty lines and lines beginning with # are ignored. Use LF or CRLF. Start with the exact version header and add 1 to 64 rules. Separate each keyword and its operand with one space. Paths are literal, case-sensitive, repository-relative and at most 4,095 bytes. Spaces inside names are allowed. Do not quote names. Leading or trailing spaces, control bytes, backslashes, glob characters, empty components and dot segments are invalid.
