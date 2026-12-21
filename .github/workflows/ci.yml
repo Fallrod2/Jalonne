@@ -119,6 +119,12 @@ jobs:
           "$binary" spec validate examples/c.rules
           "$binary" spec check examples/jalonne.rules
           "$binary" spec check examples/jalonne.rules --commit "$GITHUB_SHA" --json
+          python3 -B tests/changes.py "$binary"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            otool -L "$binary"
+          else
+            readelf -d "$binary" | grep NEEDED
+          fi
       - name: Store candidates for seven days
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

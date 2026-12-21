@@ -4,7 +4,7 @@
 
 Jalonne is a small C17 terminal tool for developers and students who move between Git projects and machines. Find the right checkout, recover your next step and spot local changes before you leave. When a deadline matters, check the exact revision a Git server advertises.
 
-[Homebrew](docs/distribution.md#homebrew) · [Download v0.4.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.4.0) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
+[Homebrew](docs/distribution.md#homebrew) · [Download v0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
 
 ![Review three paused projects with local edits, a matching cached upstream and missing tracking](docs/demo/sweep.svg)
 
@@ -36,13 +36,20 @@ In your own trusted worktrees, use the arrow keys to browse, **Enter** for a not
 
 These commands work offline. No daemon, account, AI service or telemetry. Cached upstreams can be stale. Notes and paths stay in [unencrypted private files](docs/privacy.md). Only use Git checks in trusted clones.
 
-### In development for 0.5.0
+### What’s new in 0.5.0
 
-After pausing a project, use `j resume --changes` to see which paths differ between the saved commit and the current HEAD. Try `j resume --project api --changes` from another directory. The [comparison](docs/workspace.md#compare-committed-paths) stays offline and leaves your saved note private. Build from the development branch to try it. Homebrew and the latest stable download still provide 0.4.0.
+See which paths differ between the commit saved by `j pause` and the current local HEAD. After making or pulling commits, run either command from any directory.
 
-### What’s new in 0.4.0
+```sh
+j resume --changes
+j resume --project api --changes --json
+```
 
-Check the last commit against a [reviewed checklist](docs/rules.md#check-a-local-commit) before you push. Try this offline in a trusted Git checkout of Jalonne 0.4.0 after running `make`.
+The [comparison](docs/workspace.md#compare-committed-paths) stays offline and omits the note and file contents. A rename appears as a deletion and an addition. Uncommitted edits stay out of this list. Use plain `j resume` to see the current counts and your note.
+
+### Check a local commit
+
+Check the last commit against a [reviewed checklist](docs/rules.md#check-a-local-commit) before you push. Try this offline in a trusted Git checkout of Jalonne after running `make`.
 
 ```sh
 ./j spec check examples/jalonne.rules

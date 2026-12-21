@@ -35,7 +35,7 @@ A missing header or empty rule set can have no specific offending line. Unreadab
 
 ## Check a local commit
 
-Try `./j spec check examples/jalonne.rules` in a trusted Git checkout of Jalonne 0.4.0 after building it. The [example](../examples/jalonne.rules) requires the local checker source file and excludes object files. A source tarball alone has no Git history.
+Try `./j spec check examples/jalonne.rules` in a trusted Git checkout of Jalonne after building it. The [example](../examples/jalonne.rules) requires the local checker source file and excludes object files. A source tarball alone has no Git history.
 
 For your own project, run these commands from its trusted checkout with the installed command.
 

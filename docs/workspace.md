@@ -37,7 +37,7 @@ Resume without a selector opens the most recent session. Resume compares the sav
 
 ## Compare committed paths
 
-The 0.5.0 development build can show what changed in Git while you were away. Pause after committing in a trusted checkout. After further commits or a branch switch, use one of these commands from any directory.
+Pause after committing in a trusted checkout. After further commits or a branch switch, use one of these commands from any directory.
 
     j resume --changes
     j resume 2 --changes

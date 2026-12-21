@@ -4,7 +4,7 @@
 
 [Accueil du projet](../../README.md) · [Commandes](../commands.md) · [Confidentialité](../privacy.md) · [Contribuer](../../CONTRIBUTING.md)
 
-La [version 0.4.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.4.0) permet de vérifier un commit local avant de le pousser. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
+La [version 0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) permet de retrouver les fichiers qui ont changé entre deux commits depuis ta dernière pause. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
 
 ## Essayer Jalonne en deux minutes
 
@@ -35,7 +35,7 @@ Dans `j -i`, utilise **s** uniquement si tu fais toujours confiance aux projets 
 
 ## Installer avec Homebrew sur macOS
 
-Vérifie que la commande `j` est libre avec `type -a j`. En cas de migration depuis une installation précédente, consulte le [guide de migration](../distribution.md#homebrew) avant de continuer. Le dépôt de formules installe la version stable 0.4.0 depuis les sources.
+Vérifie que la commande `j` est libre avec `type -a j`. En cas de migration depuis une installation précédente, consulte le [guide de migration](../distribution.md#homebrew) avant de continuer. Le dépôt de formules installe la version stable 0.5.0 depuis les sources.
 
 ```sh
 brew tap fallrod2/jalonne https://github.com/Fallrod2/Jalonne.git
@@ -90,7 +90,7 @@ j resume 1
 
 Une nouvelle pause remplace la note du même projet. Les 32 projets les plus récents sont conservés. `j resume` compare la branche et le commit avec ceux de la pause. Tes fichiers restent sur la machine d’origine et ta branche ne change pas.
 
-Dans la version de développement 0.5.0, `j resume --changes` affiche les chemins qui diffèrent entre le commit de la pause et le commit local actuel. Pour choisir une session depuis un autre dossier, utilise `j resume --project api --changes`. Les fichiers ajoutés, supprimés, modifiés ou ayant changé de type apparaissent sans le contenu ni la note. Les changements en attente restent hors du calcul. Chaque nouvelle pause remplace le point de comparaison.
+`j resume --changes` affiche les chemins qui diffèrent entre le commit de la pause et le commit local actuel. Pour choisir une session depuis un autre dossier, utilise `j resume --project api --changes`. Les fichiers ajoutés, supprimés, modifiés ou ayant changé de type apparaissent sans le contenu ni la note. Les changements en attente restent hors du calcul. Chaque nouvelle pause remplace le point de comparaison.
 
 Depuis la version 0.3.0, `j pause --keep-note` actualise les compteurs sans effacer ta note. Pour la lire depuis un fichier privé, utilise `j pause --stdin < "$HOME/prochaine-etape.txt"`. La note reste en clair sur ta machine. Pour retrouver un projet après une autre pause, essaie `j resume --project api`. Si deux dossiers portent le même nom, précise le chemin avec `j resume --project equipe/api`.
 
