@@ -19,9 +19,21 @@ These are engineering estimates, not measured adoption. Each dimension is scored
 | Optional local AI | 3 | 3 | 2 | 2 | 2 | 2 | 3 | 3 | 3 | 23 |
 | Agent policy adapter | 1 | 2 | 3 | 2 | 2 | 3 | 2 | 4 | 4 | 23 |
 
-## Milestones
+## Delivery status
 
-1. Keep the Linux suite passing and verify it on macOS. Cover partial clones, filters, timeouts and interrupts. Require zero false passes in the seeded mistakes. Confirm the displayed target is understandable.
-2. Add pause, resume and recent with local notes, branch, revision and timestamps. Flag revision changes. Never switch branches automatically.
-3. Build a fast offline summary from explicit sessions. Prototype departure and dated receipt comparisons alongside the dashboard. Test whether these catch forgotten changes before device switches.
-4. Validate reviewed manifests with real student feedback. Keep build execution separate. Defer external calendars, analytics, AI, plugins and optional policy integration until their benefits and privacy costs are clear.
+| Phase | Delivered on the terminal | Next evidence to collect |
+| --- | --- | --- |
+| 0. Discovery | Five audits and three research notes. No legacy code existed. | Revisit assumptions with students. |
+| 1. Stabilization | Strict Linux builds, synthetic Git fixtures, bounded subprocesses and sanitizer runs. | Verify macOS and transport interruption behavior. |
+| 2. Receipt | Live target checks, local edits, exact revision file checks, text and JSON. | Compare inferred targets with actual assignment instructions. |
+| 3. Workspace | Pause, resume, recent and forget with private storage. | Measure time to resume after a break. |
+| 4. Dashboard | Compact and interactive offline views with cached Git status. | Test in narrow SSH sessions and at scale. |
+| 5. Expansion | Departure checks and explicit, reviewed submission rules. | Count missed changes and rule authoring errors in voluntary trials. |
+
+## Next decisions
+
+Departure and reviewed rules cover two high-cost mistakes with the existing Git adapter. A live receipt remains the only check of current remote state. Collect feedback on these commands before extending the interface beyond the terminal.
+
+1. Trial a dated, opt-in receipt comparison for moved tags and changed rules. No automatic logging of submissions.
+2. Test metadata-only handoffs between machines and manually entered deadlines with explicit time zones. Keep conflicts visible.
+3. Reassess profiles, optional analytics, learning assistance, policy adapters and external services only after validating their usefulness and privacy costs. Do not execute tracked build recipes as part of passive verification.

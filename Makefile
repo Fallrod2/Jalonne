@@ -1,7 +1,7 @@
 CC ?= cc
 CFLAGS ?= -O2 -g
 WARN = -std=c17 -Wall -Wextra -Wpedantic
-COMMON = src/main.c src/dashboard.c src/terminal.c src/report.c src/receipt.c src/snapshot.c src/store.c src/workspace.c
+COMMON = src/main.c src/departure.c src/rules.c src/dashboard.c src/terminal.c src/report.c src/receipt.c src/snapshot.c src/store.c src/workspace.c
 HEADERS = $(wildcard src/*.h)
 SRC = src/git.c $(COMMON)
 
@@ -20,6 +20,9 @@ test: j unit
 	python3 -B tests/workspace.py ./j
 	python3 -B tests/dashboard.py ./j
 	python3 -B tests/terminal.py ./j
+	python3 -B tests/departure.py ./j
+	python3 -B tests/rules.py ./j
+	python3 -B tests/safety.py ./j
 
 clean:
 	rm -f j j-mock

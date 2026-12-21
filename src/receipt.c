@@ -2,25 +2,28 @@
 #include "snapshot.h"
 #include "receipt.h"
 #include "report.h"
+#include "rules.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 enum { WIDTH = 4096, MAX_PATHS = 64 };
 struct options {
-    char *remote, *branch, *tag;
+    char *remote, *branch, *tag, *spec;
+    struct rules *rules;
     char *paths[MAX_PATHS];
     size_t count;
 };
 
 static const char help[] =
     "j receipt [--json] [--remote NAME] [--branch NAME | --tag NAME]\n"
-    "          [--require PATH]... [--offline]\n"
+    "          [--require PATH]... [--spec FILE] [--offline]\n"
     "Defaults to the configured upstream or origin and the current branch.\n"
     "An explicit remote uses the current branch unless a target is given.\n"
     "Detached HEAD needs a branch or tag. Use only in trusted Git clones.\n"
     "Paths are literal, relative to the repository root. No builds or pushes.\n"
     "  j receipt --require Makefile\n"
+    "  j receipt --spec ~/handin.rules   (see j spec template)\n"
     "  j receipt --tag submission --json\n"
     "Exit 0 clean, 1 mismatch or warning, 2 incomplete, 64 invalid usage.\n"
     "A receipt cannot verify academic acceptance.";
@@ -93,10 +96,14 @@ static bool setting(struct output *o, char *branch, const char *suffix, char *de
     return rc == 1 || (rc == 0 && line(o, dest, WIDTH));
 }
 
-static bool target(struct report *r, struct output *o, struct options *opt,
-                   char *remote, char *ref)
+struct destination {
+    char branch[WIDTH], remote[WIDTH], ref[WIDTH];
+};
+
+static bool target(struct output *o, struct options *opt, struct destination *dst)
 {
-    char branch[WIDTH] = "", merge[WIDTH] = "";
+    char *branch = dst->branch, *remote = dst->remote, *ref = dst->ref;
+    char merge[WIDTH] = "";
     int rc = GIT(o, "symbolic-ref", "--quiet", "HEAD");
     if ((rc == 0 && (!line(o, branch, WIDTH) || strncmp(branch, "refs/heads/", 11))) ||
         (rc != 0 && rc != 1))
@@ -131,7 +138,6 @@ static bool target(struct report *r, struct output *o, struct options *opt,
     }
     if (GIT(o, "check-ref-format", ref))
         return false;
-    check(r, "target", PASS, ref);
     return true;
 }
 
@@ -205,7 +211,8 @@ static void required(struct report *r, struct output *o, char *live, char *path)
 static void inspect(struct report *r, struct output *o, struct options *opt, bool offline)
 {
     char root[WIDTH], local[65], live[65], type[16], after[65];
-    char remote[WIDTH] = "", ref[WIDTH] = "", fetch[WIDTH], push[WIDTH];
+    struct destination initial = {0}, final = {0};
+    char *remote = initial.remote, *ref = initial.ref, fetch[WIDTH], push[WIDTH];
     if (GIT(o, "version")) {
         check(r, "git", UNKNOWN, "Git 2.45 or newer required");
         return;
@@ -221,9 +228,11 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     worktree(r, o);
     check(r, "submodules", SKIPPED, "not inspected");
     bool known = false, commit = false;
-    if (!target(r, o, opt, remote, ref)) {
+    bool resolved = target(o, opt, &initial);
+    if (!resolved) {
         check(r, "target", UNKNOWN, "specify a valid remote and branch or tag");
     } else {
+        check(r, "target", PASS, ref);
         int rc = GIT(o, "remote", "get-url", "--all", "--", remote);
         if (rc) {
             check(r, "remote", rc == 2 ? FAIL : UNKNOWN, remote);
@@ -256,10 +265,16 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     }
     for (size_t i = 0; i < opt->count; i++)
         required(r, o, commit ? live : NULL, opt->paths[i]);
-    if (!opt->count)
+    if (opt->rules)
+        rules_check(opt->rules, r, o, commit ? live : NULL);
+    else if (!opt->count)
         check(r, "required_file", SKIPPED, "no paths supplied");
     if (has_head && (!head(o, after) || strcmp(local, after)))
         check(r, "snapshot", UNKNOWN, "HEAD changed during inspection");
+    else if (resolved && (!target(o, opt, &final) ||
+                          strcmp(initial.branch, final.branch) ||
+                          strcmp(initial.remote, final.remote) || strcmp(initial.ref, final.ref)))
+        check(r, "snapshot", UNKNOWN, "branch or target changed during inspection");
 }
 
 int receipt(int argc, char **argv)
@@ -286,10 +301,22 @@ int receipt(int argc, char **argv)
                 opt.branch = argv[i];
             else if (!strcmp(arg, "--tag") && !opt.tag && !opt.branch)
                 opt.tag = argv[i];
+            else if (!strcmp(arg, "--spec") && !opt.spec)
+                opt.spec = argv[i];
             else if (!strcmp(arg, "--require") && opt.count < MAX_PATHS && valid_path(argv[i]))
                 opt.paths[opt.count++] = argv[i];
             else
                 goto usage;
+        }
+    }
+    if (opt.spec) {
+        opt.rules = malloc(sizeof *opt.rules);
+        if (!opt.rules)
+            return 2;
+        if (rules_load(opt.rules, opt.spec)) {
+            free(opt.rules);
+            fputs("Invalid or unreadable spec. See j spec template.\n", stderr);
+            return 64;
         }
     }
     begin(&r);
@@ -299,6 +326,7 @@ int receipt(int argc, char **argv)
     else
         inspect(&r, out, &opt, offline);
     free(out);
+    free(opt.rules);
     return end(&r);
 usage:
     fputs("Invalid arguments. See j receipt --help.\n", stderr);

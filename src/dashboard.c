@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "dashboard.h"
+#include "departure.h"
 #include "snapshot.h"
 #include "terminal.h"
 #include "workspace.h"
@@ -95,6 +96,9 @@ static int refresh(struct board *b)
     b->history_error = history_load(&b->history) != 0;
     b->repo = !snapshot(&b->here, o);
     b->tracking = b->repo && *b->here.head && *b->here.branch &&
+        !GIT(o, "rev-parse", "--is-shallow-repository") && !strcmp(o->data, "false\n") &&
+        !GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}") &&
+        !strncmp(o->data, "refs/remotes/", 13) &&
         !GIT(o, "rev-list", "--left-right", "--count", "HEAD...@{upstream}", "--") &&
         sscanf(o->data, "%u%u", &b->ahead, &b->behind) == 2;
     free(o);
@@ -265,13 +269,14 @@ static void draw(const struct board *b, const struct screen *v)
     }
     rule(v);
     if (v->interactive)
-        puts(v->width >= 56 ? "  j/k move    Enter open    r refresh    q quit" :
+        puts(v->width >= 68 ? "  j/k move   Enter open   d departure   r refresh   q quit" :
                               "  j/k move  Enter open  r reload  q");
     else {
         puts(v->width >= 60 ? "  j -i   browse     j recent   list     j --help   commands" :
                               "  j -i   browse    j --help   help");
         paint(v, MUTED);
-        puts("  j receipt --offline   local checks");
+        puts(v->width >= 66 ? "  j departure   before leaving     j receipt --offline   local" :
+                              "  j receipt --offline   local checks");
         paint(v, NORMAL);
     }
 }
@@ -280,36 +285,51 @@ static int browse(struct board *b, struct screen *v)
 {
     if (terminal_open())
         return 2;
-    bool detail = false;
+    enum { LIST, DETAIL, DEPARTURE } view = LIST;
     int result = 0;
     for (;;) {
         dimensions(v);
-        if (detail) {
-            fputs("\033[H\033[2J", stdout);
-            show_session(&b->history.items[v->selected], false, false);
-            puts("\n  Enter back    q quit");
-        } else
+        bool small = v->width < 38 || v->rows < 14;
+        if (small || view == LIST)
             draw(b, v);
+        else {
+            fputs("\033[H\033[2J", stdout);
+            if (view == DETAIL)
+                show_session(&b->history.items[v->selected], false, false);
+            else {
+                char *args[] = {"departure", NULL};
+                departure(1, args);
+            }
+            puts("\n  Enter back    q quit");
+        }
         if (fflush(stdout) == EOF) {
             result = 2;
             break;
         }
-        int key = terminal_key();
-        if (key == 'q' || key < 0 || (key == 27 && !detail))
+        int key;
+        do {
+            key = terminal_key();
+        } while (key >= 0 && view != LIST && key != 'q' && key != 27 &&
+                 key != '\n' && key != 'w' && key != 'r');
+        if (key == 'q' || key < 0 || (key == 27 && view == LIST))
             break;
         if (key == 'r') {
             if (refresh(b)) {
                 result = 2;
                 break;
             }
-            detail = false;
+            view = LIST;
             v->selected = 0;
         } else if (key == 27 || key == '\n') {
-            if (b->history.count && v->width >= 38 && v->rows >= 14)
-                detail = !detail;
-        } else if (!detail && key == 'j' && v->selected + 1 < b->history.count)
+            if (view != LIST)
+                view = LIST;
+            else if (b->history.count && !small)
+                view = DETAIL;
+        } else if (key == 'd' && !small && b->repo)
+            view = DEPARTURE;
+        else if (key == 'j' && v->selected + 1 < b->history.count)
             v->selected++;
-        else if (!detail && key == 'k' && v->selected)
+        else if (key == 'k' && v->selected)
             v->selected--;
     }
     terminal_close();

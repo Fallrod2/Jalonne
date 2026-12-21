@@ -1,3 +1,5 @@
+#include "departure.h"
+#include "rules.h"
 #include "dashboard.h"
 #include "receipt.h"
 #include "workspace.h"
@@ -15,6 +17,8 @@ static void help(void)
          "\n  j resume [N]        Compare a saved session with its worktree"
          "\n  j recent            List saved projects"
          "\n  j forget N|--all    Remove local session metadata"
+         "\n  j departure         Review local work before switching devices"
+         "\n  j spec              Create or validate a submission checklist"
          "\n  j receipt           Verify a submission (--offline skips network)"
          "\n\nUse j COMMAND --help for options and examples.");
 }
@@ -30,6 +34,10 @@ static int dispatch(int argc, char **argv)
         help();
         return 0;
     }
+    if (!strcmp(argv[0], "departure"))
+        return departure(argc, argv);
+    if (!strcmp(argv[0], "spec"))
+        return rules_command(argc, argv);
     if (!strcmp(argv[0], "receipt"))
         return receipt(argc, argv);
     if (!strcmp(argv[0], "pause") || !strcmp(argv[0], "resume") ||

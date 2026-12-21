@@ -42,3 +42,16 @@ Read [commands](docs/commands.md), [configuration](docs/configuration.md), [priv
 ## Return to a project
 
 Run `j pause "Check invalid inputs"` in a trusted clone. Later use `j recent` and `j resume` to see the last note and whether the branch or commit has changed. [Workspace guide](docs/workspace.md)
+
+## Before switching machines
+
+Run `j departure` or press **d** in the interactive dashboard. This checks the current repository, including other branches, stashes and linked worktrees. It cannot transfer files or confirm what is on another machine. [Departure guide](docs/departure.md)
+
+## Before submitting
+
+Use `j spec template` to preview a checklist. Save a reviewed copy outside your repository and replace the example rules with your assignment requirements.
+
+    j spec validate ~/handin.rules
+    j receipt --branch main --spec ~/handin.rules
+
+Required files, executable bits and forbidden paths are checked in the advertised revision without running any assignment code. [Rule format and limits](docs/rules.md)

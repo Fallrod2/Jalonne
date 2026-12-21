@@ -1,0 +1,30 @@
+# Reviewed assignment rules
+
+Keep your own reviewed copy outside the checkout. Use the assignment instructions to decide what belongs in it. The CLI never discovers or loads a rules file automatically.
+
+    j spec template
+    j spec validate ~/handin.rules
+    j receipt --spec ~/handin.rules --branch main --json
+
+The template is printed to stdout. Validation checks syntax without inspecting Git. A valid file has the following form.
+
+    # Reviewed against the submission checklist, page 2
+    jarvis-spec 1
+    require Makefile
+    executable tests/run.sh
+    forbid build
+    forbid *.o
+
+## Format and limits
+
+Use a regular file up to 65,536 bytes. The final path component cannot be a symlink. Empty lines and lines beginning with # are ignored. Use LF or CRLF. Start with the exact version header and add 1 to 64 rules. Separate each keyword and its operand with one space. Paths are literal, case-sensitive, repository-relative and at most 4,095 bytes. Spaces inside names are allowed. Do not quote names. Leading or trailing spaces, control bytes, backslashes, glob characters, empty components and dot segments are invalid.
+
+- `require` checks for a regular file. Symlinks and directories fail.
+- `executable` also requires the tracked Git mode 100755. It never runs the file.
+- `forbid` rejects any matching entry including trees and symlinks. The only pattern syntax is a leading `*.` followed by a literal suffix without slashes. It applies at every depth, including hidden names.
+
+Invalid input, duplicate operands and a required path matching a forbidden operand return 64. Use executable alone for a required executable. Validate the rules against your instructions separately. The parser cannot infer which files or destinations your instructor intended.
+
+## Evidence
+
+Receipt checks the advertised commit tree using local objects. It never substitutes the working copy. A missing tree or a recursive Git listing over 1 MiB makes the spec checks UNKNOWN. No submodule contents are inspected. Separate `--require` checks remain independent. JSON check IDs are `required_file`, `executable_file` and `forbidden_path`. Each detail is the supplied operand. A passing result means the reviewed conditions held for this revision.

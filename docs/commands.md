@@ -9,18 +9,19 @@ Run `j` for the offline dashboard, `j --help` for the command list or `j receipt
 
 The current worktree is inspected once. Ahead and behind counts use the local upstream ref, which can be stale. The recent section shows saved snapshots. Only the five newest are shown in the compact view. Use `j recent` for the complete list. A tilde marks clipped text. Counts on narrow displays use S for staged, M for modified and ? for untracked.
 
-The interactive view requires a terminal of at least 38 columns and 14 rows. Move with arrows or j and k. Enter opens a saved context. Enter or Escape returns to the list. Refresh with r. Press q to exit. Ctrl-C and Ctrl-Z also exit and restore the terminal. No action checks out a branch. The compact view never waits for input. Pipes and `--plain` use unstyled text. Setting `NO_COLOR` disables color.
+The interactive view requires a terminal of at least 38 columns and 14 rows. Move with arrows or j and k. Enter opens a saved context. Enter or Escape returns to the list. Press d to check the current worktree before departure, even when a different saved project is highlighted. Refresh with r. Press q to exit. Ctrl-C and Ctrl-Z also exit and restore the terminal. No action checks out a branch. The compact view never waits for input. Pipes and `--plain` use unstyled text. Setting `NO_COLOR` disables color.
 
 Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream (ahead and behind counts or null), sessions (all saved projects without notes) and history_available. Unavailable history sets sessions to null and returns 2. A missing repository is normal outside a clone. Invalid options return 64.
 
 ## Receipt
 
     j receipt [--json] [--offline] [--remote NAME]
-              [--branch NAME | --tag NAME] [--require PATH]...
+              [--branch NAME | --tag NAME] [--require PATH]... [--spec FILE]
 
 - --remote chooses a configured remote with a simple name. Different fetch and push URLs or multiple URLs leave the target unresolved.
 - --branch and --tag select an exact ref. Use one on a detached HEAD. Without either, the current branch supplies the target, subject to upstream rules in [configuration](configuration.md).
 - --require checks a literal repository-relative regular file in the advertised revision. Repeat up to 64 times. Symlinks and directories fail. Absolute paths, empty components and dot segments are invalid.
+- --spec reads one explicitly selected [assignment checklist](rules.md). Its checks follow any --require paths.
 - --offline skips the live query. It reports incomplete evidence.
 - --json selects a single schema 1 object. Plain text never uses terminal color or interactive prompts.
 
@@ -34,3 +35,17 @@ Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure
     j forget N | --all
 
 Save context explicitly, list projects in newest-first order and compare a saved branch and commit with the current worktree. No checkout or upload occurs.
+
+## [Departure](departure.md)
+
+    j departure [--json]
+
+Check local work, other branches, stashes, linked worktrees and conflicts in the current repository. Cached evidence can be stale. Use receipt when you need the live remote.
+
+## [Assignment checklist](rules.md)
+
+    j spec template
+    j spec validate FILE
+    j receipt --spec FILE
+
+The first two commands need neither a Git repository nor a network. Save a reviewed checklist outside the project. The last command checks the exact advertised revision.
