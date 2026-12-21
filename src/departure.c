@@ -17,10 +17,10 @@ static void changes(struct report *r, const char *id, int count)
     check(r, id, count ? WARNING : PASS, detail);
 }
 
-static void branches(struct report *r, struct output *o, const struct session *s)
+static void branches(struct report *r, struct output *o, const struct session *s, char *dir)
 {
     /* Tab and LF cannot occur in ref names. Never print refs or remote URLs. */
-    if (GIT(o, "for-each-ref",
+    if (GIT(o, "-C", dir, "for-each-ref",
             "--format=%(HEAD)%09%(upstream)%09%(upstream:trackshort)", "refs/heads")) {
         check(r, "branches", UNKNOWN, "cannot inspect cached tracking refs");
         return;
@@ -75,10 +75,10 @@ static void branches(struct report *r, struct output *o, const struct session *s
         puts("         Review individual branches with git branch -vv");
 }
 
-static void inspect(struct report *r, struct output *o)
+static void inspect(struct report *r, struct output *o, const char *path)
 {
     struct session s = {0};
-    if (snapshot(&s, o)) {
+    if (snapshot_at(&s, o, path)) {
         check(r, "repository", UNKNOWN, "Git worktree unavailable");
         return;
     }
@@ -90,17 +90,18 @@ static void inspect(struct report *r, struct output *o)
     else
         check(r, "conflicts", o->len ? FAIL : PASS, o->len ? "unmerged entries" : "none");
 
-    branches(r, o, &s);
-    if (GIT(o, "rev-parse", "--is-shallow-repository") || strcmp(o->data, "false\n"))
+    char *dir = (char *)path;
+    branches(r, o, &s, dir);
+    if (GIT(o, "-C", dir, "rev-parse", "--is-shallow-repository") || strcmp(o->data, "false\n"))
         check(r, "history", UNKNOWN, "history may be incomplete");
 
-    int rc = GIT(o, "show-ref", "--verify", "--quiet", "refs/stash");
+    int rc = GIT(o, "-C", dir, "show-ref", "--verify", "--quiet", "refs/stash");
     if (rc != 0 && rc != 1)
         check(r, "stash", UNKNOWN, "stash unavailable");
     else
         check(r, "stash", rc ? PASS : WARNING, rc ? "none" : "review git stash list");
 
-    if (GIT(o, "worktree", "list", "--porcelain", "-z") || !o->len) {
+    if (GIT(o, "-C", dir, "worktree", "list", "--porcelain", "-z") || !o->len) {
         check(r, "worktrees", UNKNOWN, "worktree list unavailable");
         return;
     }
@@ -114,19 +115,51 @@ static void inspect(struct report *r, struct output *o)
               total > 1 ? "inspect other worktrees with git worktree list" : "current only");
 }
 
+static void inspect_saved(struct report *r, struct output *o, const char *project)
+{
+    struct history *h = malloc(sizeof *h);
+    if (!h || history_load(h)) {
+        check(r, "project", UNKNOWN, "cannot read private history");
+        free(h);
+        return;
+    }
+    size_t number = history_project(h, project);
+    if (!number)
+        check(r, "project", FAIL, "no unique saved project. Check j recent or use a longer path");
+    else if (!saved_git_allowed())
+        check(r, "project", UNKNOWN, "Git path overrides prevent saved project checks");
+    else if (!saved_root_accessible(h->items[number - 1].root))
+        check(r, "repository", UNKNOWN, "saved worktree unavailable");
+    else {
+        if (!r->json)
+            puts("Run follow-up commands in the selected worktree. Check its push destination.");
+        inspect(r, o, h->items[number - 1].root);
+    }
+    free(h);
+}
+
 int departure(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--help")) {
-        puts("j departure [--json]\nCheck local work before switching machines.\n"
+        puts("j departure [--project NAME] [--json]\nCheck local work before switching machines.\n"
+             "Use --project for a unique, trusted paused worktree.\n"
              "Only cached upstream refs are used. No network access or file transfer.\n"
-             "Exit 0 no alerts, 1 review needed, 2 incomplete, 64 invalid usage.");
+             "Exit 0 no alerts, 1 review or no unique project, 2 incomplete, 64 invalid usage.");
         return 0;
     }
-    if (argc != 1 && (argc != 2 || strcmp(argv[1], "--json"))) {
-        fputs("Usage: j departure [--json]\n", stderr);
-        return 64;
+    struct report r = {0};
+    const char *project = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--json") && !r.json)
+            r.json = true;
+        else if (!strcmp(argv[i], "--project") && !project &&
+                 i + 1 < argc && *argv[i + 1] && argv[i + 1][0] != '-')
+            project = argv[++i];
+        else {
+            fputs("Usage: j departure [--project NAME] [--json]\n", stderr);
+            return 64;
+        }
     }
-    struct report r = {.json = argc == 2};
     if (r.json)
         begin(&r);
     else
@@ -134,13 +167,18 @@ int departure(int argc, char **argv)
     check(&r, "live_remote", SKIPPED, "offline, cached refs may be stale");
     check(&r, "scope", SKIPPED, "ignored files and submodules excluded");
     struct output *o = malloc(sizeof *o);
-    if (o)
-        inspect(&r, o);
-    else
+    if (!o)
         check(&r, "runtime", UNKNOWN, "out of memory");
+    else if (project)
+        inspect_saved(&r, o, project);
+    else
+        inspect(&r, o, ".");
     free(o);
     if (r.json)
         return end(&r);
-    puts("Cached upstream only. Push destination may differ. Try j receipt.");
+    if (!project)
+        puts("Cached upstream only. Push destination may differ. Try j receipt.");
+    else if (!r.code)
+        puts("Cached upstream only. Push destination may differ. Run j receipt there.");
     return fflush(stdout) == EOF || ferror(stdout) ? 2 : r.code;
 }

@@ -52,9 +52,11 @@ Use [`j forget --project NAME`](workspace.md#forget-one-saved-session) to delete
 
 ## [Departure](departure.md)
 
-    j departure [--json]
+    j departure [--project NAME] [--json]
 
 Check local work, other branches, stashes, linked worktrees and conflicts in the current repository. Cached evidence can be stale. Git may also push to a different destination. Use receipt when you need the live remote.
+
+Use `--project NAME` for one [trusted paused checkout](departure.md) instead of the current directory. The name must select a unique saved project, as with resume. No match or ambiguous selection returns 1. Inaccessible history, a missing worktree or Git path overrides return 2. Invalid usage returns 64.
 
 ## [Assignment checklist](rules.md)
 

@@ -2,6 +2,8 @@
 
 Run `j departure` from a trusted worktree to find work you might leave behind. It runs offline, never fetches or pushes, and transfers no files. The check covers this Git repository only. Repeat it in each project you intend to resume elsewhere.
 
+After a sweep, use `j departure --project api` from any directory to check a single saved project. A longer suffix such as `--project team/api` can resolve duplicate names. Selection follows [resume matching](workspace.md#resume-by-project). If the selection fails, the command stops before inspecting Git. Run any follow-up Git commands or live receipt inside the selected project.
+
 - Review staged edits, modifications, untracked files and unresolved index conflicts with `git status`. A path with both staged and unstaged edits contributes to both counts. When external filters prevent a passive scan, the affected counts are unknown.
 - Compare the current branch and all other local branches with their **cached** remote-tracking refs. Ahead and divergent tips can represent work missing from another machine. Behind tips indicate a newer cached history. Inspect individual branches with `git branch -vv`.
 - Check `git stash list` for saved changes and `git worktree list` for other checkouts. Run the command separately in those checkouts. Their working files are outside this scan.
@@ -11,12 +13,12 @@ Detached or unborn HEAD, branches without usable remote-tracking refs, shallow h
 
 ## Automation
 
-`j departure --json` uses schema 1 with an ordered checks array and exit_code. The live_remote check is always SKIPPED. Reports omit paths, ref names, messages, credentials and URLs. The plain report is also suitable for a pipe.
+`j departure --json` uses schema 1 with an ordered checks array and exit_code. The live_remote check is always SKIPPED. Reports omit paths, ref names, messages, credentials and URLs. The plain report is also suitable for a pipe. An unsuccessful named selection adds a project check with FAIL for an absent or ambiguous name and UNKNOWN for inaccessible history or inherited overrides. An unavailable worktree yields repository UNKNOWN.
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | No local alerts in the inspected scope |
-| 1 | Review local changes, conflicts, branches, stashes or other checkouts |
+| 1 | Review local changes, conflicts, branches, stashes or other checkouts, or check the project name |
 | 2 | Evidence incomplete, possibly alongside other alerts |
 | 64 | Invalid arguments |
 
