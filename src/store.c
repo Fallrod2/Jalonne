@@ -1,0 +1,354 @@
+#define _POSIX_C_SOURCE 200809L
+#include "store.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define FILE_NAME "sessions.v1"
+#define MAGIC "JARVIS1"
+
+static int error(int code)
+{
+    errno = code;
+    return -1;
+}
+
+static int finish(int fd, int result)
+{
+    int saved = errno;
+    if (close(fd) && result == 0)
+        return -1;
+    errno = saved;
+    return result;
+}
+
+/* Walk an absolute state path using directory handles. Never follow links
+ * or create a missing component while reading. */
+static int directory(const char *worktree)
+{
+    const char *path = getenv("XDG_STATE_HOME");
+    int fallback = !path || path[0] != '/';
+    if (fallback)
+        path = getenv("HOME");
+    if (!path || path[0] != '/')
+        return error(EINVAL);
+    char full[4096];
+    int n = snprintf(full, sizeof full, "%s%s/jarvis", path, fallback ? "/.local/state" : "");
+    if (n < 0 || (size_t)n >= sizeof full)
+        return error(ENAMETOOLONG);
+    /* A project-local state directory could put private notes in a commit.
+     * Compare normalized components before creating even the first directory. */
+    if (worktree) {
+        char normalized[sizeof full], copy[sizeof full];
+        strcpy(copy, full);
+        size_t used = 0;
+        char *save = NULL;
+        for (char *p = strtok_r(copy, "/", &save); p; p = strtok_r(NULL, "/", &save)) {
+            if (!strcmp(p, ".."))
+                return error(EINVAL);
+            if (!strcmp(p, "."))
+                continue;
+            normalized[used++] = '/';
+            strcpy(normalized + used, p);
+            used += strlen(p);
+        }
+        size_t len = strlen(worktree);
+        if (len == 1 || (!strncmp(normalized, worktree, len) &&
+                         (normalized[len] == '/' || !normalized[len])))
+            return error(EACCES);
+    }
+
+    int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    int fd = open("/", flags);
+    char *cursor = NULL;
+    for (char *part = strtok_r(full, "/", &cursor); fd >= 0 && part;
+         part = strtok_r(NULL, "/", &cursor)) {
+        if (!strcmp(part, ".."))
+            return finish(fd, error(EINVAL));
+        int next = openat(fd, part, flags);
+        if (next < 0 && errno == ENOENT && worktree) {
+            if (mkdirat(fd, part, 0700) && errno != EEXIST)
+                return finish(fd, -1);
+            next = openat(fd, part, flags);
+        }
+        finish(fd, -1);
+        fd = next;
+    }
+    if (fd < 0)
+        return -1;
+    struct stat st;
+    if (fstat(fd, &st))
+        return finish(fd, -1);
+    if (st.st_uid != geteuid() || (st.st_mode & 0777) != 0700)
+        return finish(fd, error(EACCES));
+    return fd;
+}
+
+static int private_file(int dir, const char *name, int flags)
+{
+    int fd = openat(dir, name, flags | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+    if (fd < 0)
+        return -1;
+    struct stat st;
+    if (fstat(fd, &st))
+        return finish(fd, -1);
+    if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1 ||
+        (st.st_mode & 0777) != 0600)
+        return finish(fd, error(EACCES));
+    return fd;
+}
+
+static int valid(const struct session *s)
+{
+    size_t n = strnlen(s->head, sizeof s->head);
+    return s->root[0] == '/' && memchr(s->root, 0, sizeof s->root) &&
+           memchr(s->branch, 0, sizeof s->branch) && memchr(s->note, 0, sizeof s->note) &&
+           (n == 0 || n == 40 || n == 64) && strspn(s->head, "0123456789abcdef") == n &&
+           s->saved >= 0 && s->staged >= -1 && s->modified >= -1 && s->untracked >= -1;
+}
+
+/* Version 1 stores NUL-delimited strings and unsigned big-endian integers.
+ * Counts are offset by one to represent unknown. No ABI padding is persisted. */
+static void put(char **p, uint64_t value, unsigned bytes)
+{
+    while (bytes)
+        *(*p)++ = (char)(value >> (8 * --bytes));
+}
+
+static uint64_t get(const char **p, unsigned bytes)
+{
+    uint64_t value = 0;
+    while (bytes--)
+        value = (value << 8) | (unsigned char)*(*p)++;
+    return value;
+}
+
+/* Detect accidental corruption, including edits to variable-length fields. */
+static uint32_t checksum(const char *begin, const char *end)
+{
+    uint32_t hash = 2166136261u;
+    while (begin != end)
+        hash = (hash ^ (unsigned char)*begin++) * 16777619u;
+    return hash;
+}
+
+static int field(const char **p, const char *end, char *dest, size_t cap)
+{
+    const char *nul = memchr(*p, 0, (size_t)(end - *p));
+    if (!nul || (size_t)(nul - *p) >= cap)
+        return -1;
+    memcpy(dest, *p, (size_t)(nul - *p) + 1);
+    *p = nul + 1;
+    return 0;
+}
+
+static int decode(struct history *h, const char *p, size_t len)
+{
+    if (len < sizeof MAGIC + 5 || memcmp(p, MAGIC, sizeof MAGIC))
+        return error(EINVAL);
+    const char *end = p + len - 4, *tail = end;
+    if (get(&tail, 4) != checksum(p, end))
+        return error(EINVAL);
+    p += sizeof MAGIC;
+    size_t count = get(&p, 1);
+    if (count > SESSION_LIMIT)
+        return error(EINVAL);
+    for (size_t i = 0; i < count; i++) {
+        struct session *s = &h->items[i];
+        if (field(&p, end, s->root, sizeof s->root) ||
+            field(&p, end, s->branch, sizeof s->branch) ||
+            field(&p, end, s->head, sizeof s->head) ||
+            field(&p, end, s->note, sizeof s->note) || end - p < 20)
+            return error(EINVAL);
+        uint64_t stamp = get(&p, 8);
+        if (stamp > LLONG_MAX)
+            return error(EINVAL);
+        s->saved = (long long)stamp;
+        int *counts[] = {&s->staged, &s->modified, &s->untracked};
+        for (size_t j = 0; j < 3; j++) {
+            uint64_t v = get(&p, 4);
+            if (v > (uint64_t)INT_MAX + 1)
+                return error(EINVAL);
+            *counts[j] = v ? (int)(v - 1) : -1;
+        }
+        if (!valid(s))
+            return error(EINVAL);
+        for (size_t j = 0; j < i; j++)
+            if (!strcmp(h->items[j].root, s->root))
+                return error(EINVAL);
+    }
+    if (p != end)
+        return error(EINVAL);
+    h->count = count;
+    return 0;
+}
+
+static size_t encode(char *buf, const struct history *h)
+{
+    memcpy(buf, MAGIC, sizeof MAGIC);
+    char *p = buf + sizeof MAGIC;
+    put(&p, h->count, 1);
+    for (size_t i = 0; i < h->count; i++) {
+        const struct session *s = &h->items[i];
+        const char *fields[] = {s->root, s->branch, s->head, s->note};
+        for (size_t j = 0; j < 4; j++) {
+            size_t n = strlen(fields[j]) + 1;
+            memcpy(p, fields[j], n);
+            p += n;
+        }
+        put(&p, s->saved, 8);
+        put(&p, (unsigned)s->staged + 1u, 4);
+        put(&p, (unsigned)s->modified + 1u, 4);
+        put(&p, (unsigned)s->untracked + 1u, 4);
+    }
+    put(&p, checksum(buf, p), 4);
+    return (size_t)(p - buf);
+}
+
+enum { BUFFER_SIZE = sizeof MAGIC + 5 + SESSION_LIMIT * (sizeof(struct session) + 20) };
+
+static int load(int dir, struct history *h)
+{
+    h->count = 0;
+    int fd = private_file(dir, FILE_NAME, O_RDONLY);
+    if (fd < 0)
+        return errno == ENOENT ? 0 : -1;
+    char *buf = malloc(BUFFER_SIZE);
+    if (!buf)
+        return finish(fd, -1);
+    size_t used = 0;
+    int result = -1;
+    for (;;) {
+        ssize_t n = read(fd, buf + used, BUFFER_SIZE - used);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+            break;
+        if (!n) {
+            result = decode(h, buf, used);
+            break;
+        }
+        used += (size_t)n;
+        if (used == BUFFER_SIZE) {
+            result = error(EINVAL);
+            break;
+        }
+    }
+    free(buf);
+    return finish(fd, result);
+}
+
+int history_load(struct history *h)
+{
+    h->count = 0;
+    int dir = directory(NULL);
+    if (dir < 0)
+        return errno == ENOENT ? 0 : -1;
+    return finish(dir, load(dir, h));
+}
+
+static int replace(int dir, const struct history *h)
+{
+    if (!h->count)
+        return unlinkat(dir, FILE_NAME, 0) && errno != ENOENT ? -1 : 0;
+    char *buf = malloc(BUFFER_SIZE);
+    if (!buf)
+        return -1;
+    size_t len = encode(buf, h), written = 0;
+    char tmp[64];
+    snprintf(tmp, sizeof tmp, ".sessions.%ld", (long)getpid());
+    int fd = private_file(dir, tmp, O_CREAT | O_EXCL | O_WRONLY);
+    if (fd < 0) {
+        free(buf);
+        return -1;
+    }
+    while (written < len) {
+        ssize_t n = write(fd, buf + written, len - written);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        written += (size_t)n;
+    }
+    free(buf);
+    int rc = finish(fd, written == len ? fsync(fd) : -1);
+    if (!rc)
+        rc = renameat(dir, tmp, dir, FILE_NAME);
+    if (rc) {
+        int saved = errno;
+        unlinkat(dir, tmp, 0);
+        return error(saved);
+    }
+    return 0;
+}
+
+static int update(int dir, const struct session *s, size_t number)
+{
+    struct history *h = malloc(sizeof *h);
+    if (!h)
+        return -1;
+    int result = load(dir, h);
+    if (result == 0) {
+        if (s) {
+            size_t i = 0;
+            while (i < h->count && strcmp(h->items[i].root, s->root))
+                i++;
+            if (i == SESSION_LIMIT)
+                i--;
+            else if (i == h->count)
+                h->count++;
+            memmove(h->items + 1, h->items, i * sizeof *s);
+            h->items[0] = *s;
+        } else if (number > h->count) {
+            result = error(ENOENT);
+        } else if (number) {
+            memmove(h->items + number - 1, h->items + number,
+                    (h->count - number) * sizeof *h->items);
+            h->count--;
+        } else {
+            h->count = 0;
+        }
+        if (!result)
+            result = replace(dir, h);
+    }
+    int saved = errno;
+    free(h);
+    errno = saved;
+    return result;
+}
+
+/* Lock a stable inode across the entire read-modify-rename transaction. */
+static int change(const struct session *s, size_t number)
+{
+    int dir = directory(s ? s->root : NULL);
+    if (dir < 0)
+        return !s && !number && errno == ENOENT ? 0 : -1;
+    int fd = private_file(dir, ".lock", O_RDWR | O_CREAT);
+    if (fd < 0)
+        return finish(dir, -1);
+    struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+    int result;
+    do {
+        result = fcntl(fd, F_SETLKW, &lock);
+    } while (result < 0 && errno == EINTR);
+    if (!result)
+        result = update(dir, s, number);
+    return finish(dir, finish(fd, result));
+}
+
+int history_save(const struct session *s)
+{
+    return valid(s) ? change(s, 0) : error(EINVAL);
+}
+
+int history_forget(size_t number)
+{
+    return change(NULL, number);
+}

@@ -1,0 +1,39 @@
+#include "receipt.h"
+#include "workspace.h"
+#include <locale.h>
+#include <stdio.h>
+#include <string.h>
+
+static void help(void)
+{
+    puts("Jarvis   /   local developer workspace\n"
+         "\n  j pause [NOTE]      Save this project and a next step"
+         "\n  j resume [N]        Compare a saved session with its worktree"
+         "\n  j recent            List saved projects"
+         "\n  j forget N|--all    Remove local session metadata"
+         "\n  j receipt           Verify a submission (--offline skips network)"
+         "\n\nUse j COMMAND --help for options and examples.");
+}
+
+static int dispatch(int argc, char **argv)
+{
+    if (!argc || !strcmp(argv[0], "--help") || !strcmp(argv[0], "help")) {
+        help();
+        return 0;
+    }
+    if (!strcmp(argv[0], "receipt"))
+        return receipt(argc, argv);
+    if (!strcmp(argv[0], "pause") || !strcmp(argv[0], "resume") ||
+        !strcmp(argv[0], "recent") || !strcmp(argv[0], "forget"))
+        return workspace(argc, argv);
+    fputs("Unknown command. See j --help.\n", stderr);
+    return 64;
+}
+
+int main(int argc, char **argv)
+{
+    if (!setlocale(LC_CTYPE, "C.UTF-8"))
+        setlocale(LC_CTYPE, "");
+    int result = dispatch(argc - 1, argv + 1);
+    return fflush(stdout) == EOF || ferror(stdout) ? 2 : result;
+}

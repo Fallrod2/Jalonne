@@ -19,3 +19,7 @@ Check the remote and target with your assignment instructions. An unpushed commi
 A clean result returns 0. A mismatch or warning returns 1. Incomplete evidence returns 2, even if a separate check failed. Invalid arguments return 64. Use `--json` in scripts and inspect each check. An offline receipt still checks local work, leaving remote state unknown.
 
 Read [commands](docs/commands.md), [configuration](docs/configuration.md), [privacy](docs/privacy.md), [tests](docs/testing.md) and [roadmap](ROADMAP.md). No release, installer or license has been selected.
+
+## Return to a project
+
+Run `j pause "Check invalid inputs"` in a trusted clone. Later use `j recent` and `j resume` to see the last note and whether the branch or commit has changed. [Workspace guide](docs/workspace.md)

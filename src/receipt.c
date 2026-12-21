@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
-#include "git.h"
+#include "snapshot.h"
+#include "receipt.h"
 #include "report.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,33 +69,16 @@ static bool head(struct output *o, char *dest)
 
 static void worktree(struct report *r, struct output *o)
 {
-    int filters = GIT(o, "config", "--name-only", "--get-regexp",
-                      "^filter\\..*\\.(clean|process)$");
-    if (filters != 1 || GIT(o, "status", "--porcelain=v1", "-z", "--no-renames",
-                             "--untracked-files=all", "--ignore-submodules=all")) {
-        check(r, "worktree", UNKNOWN, filters == 0 ? "external filters configured" :
-                                                   "status unavailable");
+    struct session s;
+    int rc = scan_changes(&s, o, ".");
+    if (rc) {
+        check(r, "worktree", UNKNOWN, rc == 1 ? "external filters configured" :
+                                              "status unavailable");
         return;
     }
-    bool staged = false, modified = false, untracked = false;
-    for (size_t i = 0; i < o->len;) {
-        char *p = o->data + i;
-        size_t n = strlen(p);
-        if (n < 4 || i + n >= o->len || p[2] != ' ') {
-            check(r, "worktree", UNKNOWN, "malformed status");
-            return;
-        }
-        if (!strncmp(p, "??", 2))
-            untracked = true;
-        else {
-            staged |= p[0] != ' ';
-            modified |= p[1] != ' ';
-        }
-        i += n + 1;
-    }
-    check(r, "staged", staged ? WARNING : PASS, staged ? "changes staged" : "none");
-    check(r, "unstaged", modified ? WARNING : PASS, modified ? "changes present" : "none");
-    check(r, "untracked", untracked ? WARNING : PASS, untracked ? "files present" : "none");
+    check(r, "staged", s.staged ? WARNING : PASS, s.staged ? "changes staged" : "none");
+    check(r, "unstaged", s.modified ? WARNING : PASS, s.modified ? "changes present" : "none");
+    check(r, "untracked", s.untracked ? WARNING : PASS, s.untracked ? "files present" : "none");
 }
 
 /* Read a single configured value. Multiple values are ambiguous. */
@@ -278,19 +262,16 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "snapshot", UNKNOWN, "HEAD changed during inspection");
 }
 
-int main(int argc, char **argv)
+int receipt(int argc, char **argv)
 {
     struct options opt = {0};
     struct report r = {0};
     bool offline = false;
-    if (argc == 1 || !strcmp(argv[1], "--help") ||
-        (argc == 3 && !strcmp(argv[1], "receipt") && !strcmp(argv[2], "--help"))) {
+    if (argc == 2 && !strcmp(argv[1], "--help")) {
         puts(help);
         return 0;
     }
-    if (strcmp(argv[1], "receipt"))
-        goto usage;
-    for (int i = 2; i < argc; i++) {
+    for (int i = 1; i < argc; i++) {
         char *arg = argv[i];
         if (!strcmp(arg, "--json"))
             r.json = true;

@@ -1,0 +1,156 @@
+"""Workspace integration tests with isolated local Git repositories and state."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess as sp
+import sys
+import tempfile
+
+BIN = Path(sys.argv[1]).resolve()
+if not __debug__:
+    raise RuntimeError("Run with Python assertions enabled")
+
+
+def run(cwd, *argv, code=0):
+    proc = sp.run(argv, cwd=cwd, env=env, capture_output=True, timeout=30)
+    assert proc.returncode == code, (argv, proc.returncode, proc.stderr)
+    return proc.stdout
+
+
+def git(cwd, *args):
+    return run(cwd, "git", *args).decode().strip()
+
+
+def report(*args, cwd=None, code=0):
+    data = json.loads(run(cwd or home, BIN, *args, "--json", code=code))
+    assert data["schema"] == 1
+    return data
+
+
+def files(root):
+    # Cover the index, refs and worktree contents, including previously absent files.
+    return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
+    home = Path(directory).resolve()
+    state = home / "state" / "jarvis"
+    db = state / "sessions.v1"
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C",
+               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_ALLOW_PROTOCOL="file", XDG_STATE_HOME=str(state.parent),
+               GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="test@example.invalid",
+               GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
+    assert report("recent")["sessions"] == []
+    run(home, BIN, "resume", code=1)
+    run(home, BIN, "pause", code=2)
+    for args in (("resume", "0"), ("resume", "1a"), ("forget", "0"),
+                 ("forget",), ("pause", "a", "b"), ("recent", "--bad")):
+        run(home, BIN, *args, code=64)
+    assert not state.exists()
+
+    repo = home / 'one "project"'
+    git(home, "init", "-b", "main", repo)
+    env["XDG_STATE_HOME"] = f"{home}//./{repo.name}/private"
+    run(repo, BIN, "pause", "secret", code=2)
+    assert not (repo / "private").exists()
+    env["XDG_STATE_HOME"] = str(state.parent)
+    assert report("pause", cwd=repo)["session"]["head"] == ""
+    src = repo / "src"
+    src.mkdir()
+    tracked = src / "tracked"
+    tracked.write_text("baseline")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "baseline")
+    head = git(repo, "rev-parse", "HEAD")
+    tracked.write_text("staged")
+    git(repo, "add", ".")
+    tracked.write_text("modified")
+    (src / "scratch").write_text("PRIVATE_FILE_CONTENT")
+    before = files(repo)
+    note = 'Next step "parser" \\ check'
+    saved = report("pause", note, cwd=src)["session"]
+    assert saved["saved"] > 0
+    assert (saved["root"], saved["branch"], saved["head"]) == (str(repo), "main", head)
+    assert (saved["staged"], saved["modified"], saved["untracked"]) == (1, 1, 1)
+    assert saved["note"] == note
+    assert stat.S_IMODE(state.stat().st_mode) == 0o700
+    assert stat.S_IMODE(db.stat().st_mode) == 0o600
+    assert b"PRIVATE_FILE_CONTENT" not in db.read_bytes()
+    recent = report("recent")["sessions"]
+    assert len(recent) == 1 and "note" not in recent[0]
+    assert b"parser" not in run(home, BIN, "recent")
+    resumed = report("resume")
+    assert resumed["changed"] is False and resumed["session"] == saved
+    assert run(home, BIN, "resume", "--path") == os.fsencode(repo) + b"\n"
+    assert files(repo) == before
+
+    git(repo, "switch", "-c", "experiment")
+    before = files(repo)
+    resumed = report("resume", "1")
+    assert resumed["changed"] is True and resumed["current"]["branch"] == "experiment"
+    assert files(repo) == before
+    report("pause", "revisit", cwd=repo)
+    git(repo, "commit", "-m", "advance")
+    resumed = report("resume")
+    assert resumed["changed"] is True and resumed["current"]["head"] != head
+    git(repo, "switch", "--detach")
+    assert report("pause", cwd=repo)["session"]["branch"] == ""
+    git(repo, "config", "filter.fixture.clean", "false")
+    filtered = report("pause", cwd=repo)["session"]
+    assert all(filtered[k] == -1 for k in ("staged", "modified", "untracked"))
+
+    # Unique roots make any dropped concurrent update observable.
+    roots = [home / f"project-{i}" for i in range(6)]
+    for root in roots:
+        git(home, "init", "-b", "main", root)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda p: report("pause", p.name, cwd=p), roots))
+    recent = report("recent")["sessions"]
+    assert len(recent) == 7 and {s["root"] for s in recent} == set(map(str, [repo, *roots]))
+    for root in roots[:2]:
+        report("pause", root.name, cwd=root)
+    assert report("resume", "2")["session"]["root"] == str(roots[0])
+    run(home, BIN, "forget", "2")
+    recent = report("recent")["sessions"]
+    assert len(recent) == 6 and all(s["root"] != str(roots[0]) for s in recent)
+    roots[1].rename(home / "moved")
+    missing = report("resume", code=1)
+    assert missing["current"] is None and missing["changed"] is None
+    run(home, BIN, "forget", "--all")
+    assert report("recent")["sessions"] == []
+
+    report("pause", "preserve", cwd=roots[0])
+    original = db.read_bytes()
+    db.chmod(0o644)
+    run(home, BIN, "recent", code=2)
+    run(roots[0], BIN, "pause", code=2)
+    assert db.read_bytes() == original
+    db.chmod(0o600)
+    state.chmod(0o755)
+    run(home, BIN, "recent", code=2)
+    state.chmod(0o700)
+    db.write_bytes(original[:3])
+    run(home, BIN, "recent", code=2)
+    run(roots[0], BIN, "pause", code=2)
+    assert db.read_bytes() == original[:3]
+    target = home / "outside"
+    db.rename(target)
+    target.write_bytes(original)
+    db.symlink_to(target)
+    run(home, BIN, "recent", code=2)
+    run(roots[0], BIN, "pause", code=2)
+    assert db.is_symlink() and target.read_bytes() == original
+
+    del env["XDG_STATE_HOME"]
+    report("pause", "fallback", cwd=roots[0])
+    assert (home / ".local/state/jarvis/sessions.v1").is_file()
+    assert report("resume")["session"]["note"] == "fallback"
+    unsafe = home / "tab\tname"
+    git(home, "init", "-b", "main", unsafe)
+    report("pause", "Réviser l'entrée", cwd=unsafe)
+    assert report("resume")["session"]["note"] == "Réviser l'entrée"
+    run(home, BIN, "resume", "--path", code=2)
+    print("ok workspace snapshots, privacy, concurrent saves and unsafe state")

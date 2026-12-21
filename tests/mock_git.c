@@ -9,6 +9,8 @@
 int git_run(struct output *o, char *const args[])
 {
     const char *scenario = getenv("SCENARIO");
+    if (!strcmp(args[0], "-C"))
+        args += 2;
     const char *cmd = args[0];
     const char *v = "";
     if (!strcmp(cmd,"version")) return 0;

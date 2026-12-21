@@ -5,3 +5,9 @@ Use only clones with trusted Git metadata, environment, endpoints, SSH configura
 Online inspection contacts the selected Git service. Git may use your normal credentials. Jarvis prints no URLs or raw Git diagnostics. Reports may contain the repository basename, remote name, refs, commit IDs and requested paths. Review before sharing. No report, notes, analytics or credentials are saved by Jarvis. Use --offline to skip the live query. Transports are limited to file, SSH and HTTPS, intersected with any existing GIT_ALLOW_PROTOCOL restriction.
 
 Submodules and ignored files are outside worktree inspection. Configuration of clean or process filters, including global Git LFS filters, causes an UNKNOWN worktree result. This conservative choice can affect unrelated clones. Git index flags such as assume-unchanged can hide edits. Passing checks establish neither instructor intent nor academic acceptance.
+
+## Saved sessions
+
+Only an explicit pause records project context. The unencrypted file lives at `$XDG_STATE_HOME/jarvis/sessions.v1` or `$HOME/.local/state/jarvis/sessions.v1`. The Jarvis directory must be owned by you and mode 0700, its files 0600. Symlinks and parent traversals are refused. Keep this location outside every repository and shared folder. Pause rejects a state directory within the current worktree. A lock file may remain after forgetting every entry.
+
+Saved data includes absolute paths and any notes you supply. No file contents, remote URLs, command logs or credentials are collected. Recent omits notes. Resume and pause JSON can reveal them. Shell history may record the arguments to pause. Use `j forget --all` to remove saved sessions. This cannot remove backups or shell history. Inspect only trusted local worktrees and trusted saved paths.
