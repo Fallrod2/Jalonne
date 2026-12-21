@@ -2,7 +2,7 @@
 
 Help someone return to work and decide what needs attention before leaving a machine. A misleading success near a deadline blocks the affected feature. The [research and prioritization matrix](docs/research/ecosystem.md) explains the choices and what could change them.
 
-## 0.2.0 candidate
+## Shipped in [0.2.0](https://github.com/Fallrod2/jarvis/releases/tag/v0.2.0)
 
 - Find a checkout with one local scan, fuzzy search and optional shell navigation.
 - Save the next action, resume work and browse sessions in the offline dashboard.
@@ -10,13 +10,13 @@ Help someone return to work and decide what needs attention before leaving a mac
 - Compare a live Git target against the local commit, a prior expected revision and reviewed file rules.
 - Diagnose the setup, install without elevated privileges and reproduce the terminal demo.
 
-## Before release
+## Before each release
 
 1. Recheck ownership, history, private reporting and hosting controls. Review [security boundaries](docs/audit/security.md) and [distribution](docs/distribution.md).
 2. Run the [CI matrix](docs/ci.md), verify native installations, sign the selected checksums and disclose precisely which targets passed. Verify the formula after the exact source archive is available.
 3. Rehearse the [quickstart](docs/quickstart.md) in a clean environment. Check screen restoration, small SSH terminals and ambiguous project names. Resolve any false indications of safe work before wider use.
 
-## First four weeks after approval
+## First four weeks after launch
 
 | Week | Experiment | Evidence to keep with permission |
 | --- | --- | --- |
