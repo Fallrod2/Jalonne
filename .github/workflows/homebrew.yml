@@ -68,6 +68,7 @@ jobs:
           test "$(command -v j)" = "$(brew --prefix)/bin/j"
           j --version
           j spec check examples/jalonne.rules
+          python3 -B tests/changes.py "$(command -v j)"
       - name: Audit the formula
         run: brew audit --formula "$FORMULA"
       - name: Verify removal
