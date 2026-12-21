@@ -2,7 +2,7 @@
 
 A developer may have thousands of unrelated checkouts under one directory. Treat an explicitly selected scan root as permission to enumerate paths. Do not start Git there. Keep one bounded, replaceable index to avoid silently combining incompatible roots or storing a trail of visits. Use deterministic ranking and refuse ties for jumps.
 
-A pause is a separate choice to save context for one worktree. Only an explicit sweep revisits multiple paused directories. Keep cached evidence separate from live receipts. Directory names, markers and file permissions cannot attest that a project remains trustworthy.
+A pause is a separate choice to save context for one worktree. Only an explicit sweep revisits multiple paused directories. Keep cached evidence separate from live receipts. An upstream match says nothing about a separate push destination. Keep the offline codes and schema tied to their documented scope and name this limitation in the text output. Directory names, markers and file permissions cannot attest that a project remains trustworthy.
 
 A local checkout and a remote tag can move together. For a live receipt, let a caller provide an earlier full commit ID using `--expect`. Compare it independently of HEAD and apply the existing incomplete-evidence policy. Avoid automatic retention of target names, identifiers and timestamps. Users control the earlier observation and must confirm they selected the same destination.
 

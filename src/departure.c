@@ -141,6 +141,6 @@ int departure(int argc, char **argv)
     free(o);
     if (r.json)
         return end(&r);
-    puts("Use j receipt for a live comparison of the intended target.");
+    puts("Cached upstream only. Push destination may differ. Try j receipt.");
     return fflush(stdout) == EOF || ferror(stdout) ? 2 : r.code;
 }

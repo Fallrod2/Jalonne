@@ -136,7 +136,8 @@ int sweep(int argc, char **argv)
     else if (!h->count)
         puts("Nothing to inspect. Use j pause in each project you want to review.");
     else
-        puts("Run j departure inside a project for other branches, stashes and worktrees.");
+        puts("Cached upstream only. Push destination may differ.\n"
+             "Run j departure inside a project for other branches, stashes and worktrees.");
     free(o);
     free(h);
     return result;
