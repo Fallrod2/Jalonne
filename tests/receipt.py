@@ -17,7 +17,8 @@ def run(cwd, *args):
 
 
 def git(cwd, *args):
-    p = run(cwd, "git", *args)
+    # Setup writers must finish before the byte-for-byte snapshot begins.
+    p = run(cwd, "git", "-c", "maintenance.auto=false", *args)
     p.check_returncode()
     return p.stdout.decode().strip()
 
@@ -30,7 +31,11 @@ def snapshot():
 def receipt(code, *args, cwd=None, **expected):
     before = snapshot()
     proc = run(cwd or repo, BIN, "receipt", "--json", *args)
-    assert snapshot() == before, "receipt changed fixture files"
+    after = snapshot()
+    if after != before:
+        changed = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
+        remote_files = sum(p.parts[0] == "remote.git" for p in changed)
+        raise AssertionError(f"changed files in bare remote {remote_files}, elsewhere {len(changed) - remote_files}")
     assert MARKER.encode() not in proc.stdout + proc.stderr, "remote data leaked"
     assert proc.returncode == code, (args, proc.returncode)
     assert not proc.stderr
@@ -59,6 +64,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         assert b"--offline" in help_result.stdout, opts
     receipt(2, cwd=tmp, repository="UNKNOWN")
     git(tmp, "init", "--bare", "-b", "main", remote)
+    # The disposable receive-pack process has its own configuration.
+    git(remote, "config", "receive.autogc", "false")
     git(tmp, "init", "-b", "main", repo)
     receipt(2, head="UNKNOWN")
     (repo/"Makefile").write_text("all:\n\t@touch MUST_NOT_RUN\n")
