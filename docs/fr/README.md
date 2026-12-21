@@ -127,6 +127,8 @@ j spec validate "$HOME/rendu.rules"
 j receipt --remote origin --branch main --spec "$HOME/rendu.rules"
 ```
 
+Dans la version de développement 0.4.0, essaie `j spec check "$HOME/rendu.rules"` avant de pousser. Chaque résultat indique la ligne de la règle. Seul le dernier commit local est examiné. Si tu viens de faire `git add Makefile`, le fichier peut donc encore manquer. Pour vérifier un ancien commit hors ligne, utilise `j spec check "$HOME/rendu.rules" --commit "$COMMIT_ATTENDU" --json` avec son identifiant complet. Cette commande ne confirme aucun envoi au serveur.
+
 La validation contrôle la syntaxe. Le reçu vérifie les [règles](../rules.md) sans lancer la compilation ni les tests du projet. **Seule la plateforme d’évaluation peut confirmer l’acceptation du rendu.**
 
 Pour `j receipt`, le code de sortie **0** indique qu’aucun problème n’a été relevé parmi les contrôles effectués. **1** signale un échec ou un avertissement. **2** indique un résultat incomplet et peut aussi accompagner un échec. **64** signale des arguments invalides. Lis chaque ligne, en particulier `UNKNOWN` (information manquante) et `SKIPPED` (contrôle ignoré).

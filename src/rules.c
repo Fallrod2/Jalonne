@@ -144,6 +144,7 @@ int rules_load(struct rules *rules, const char *path)
         const char *error = add_rule(rules, line);
         if (error)
             return line_error(number, error);
+        rules->entries[rules->count - 1].line = number;
     }
     if (!rules->count) {
         const char *reason = header ? "missing rules" : "missing jarvis-spec 1 header";
@@ -153,19 +154,35 @@ int rules_load(struct rules *rules, const char *path)
     return 0;
 }
 
+/* Reject partial records before inferring that a forbidden path is absent. */
+static bool tree_header(const char *entry, const char *tab, size_t width)
+{
+    static const char *const prefixes[] = {
+        "100644 blob ", "100755 blob ", "120000 blob ", "040000 tree ", "160000 commit "
+    };
+    for (size_t i = 0; i < sizeof prefixes / sizeof *prefixes; i++) {
+        size_t n = strlen(prefixes[i]);
+        if ((size_t)(tab - entry) == n + width && !memcmp(entry, prefixes[i], n) &&
+            strspn(entry + n, "0123456789abcdef") == width)
+            return true;
+    }
+    return false;
+}
+
 /* Include trees so forbidden directory names cannot pass as missing. */
-static bool inspect_tree(const struct rules *rules, struct output *o, char *live,
+static bool inspect_tree(const struct rules *rules, struct output *o, char *commit,
                          enum state *results)
 {
-    if (!live || GIT(o, "ls-tree", "-r", "-t", "-z", "--full-tree", live))
+    if (!commit || GIT(o, "ls-tree", "-r", "-t", "-z", "--full-tree", commit))
         return false;
     for (size_t i = 0; i < rules->count; i++)
         results[i] = rules->entries[i].kind == FORBID ? PASS : FAIL;
+    size_t width = strlen(commit);
     for (size_t pos = 0; pos < o->len;) {
         const char *record = o->data + pos;
         size_t n = strlen(record);
         const char *tab = strchr(record, '\t');
-        if (pos + n >= o->len || !tab || tab - record < 12 || !tab[1])
+        if (pos + n >= o->len || !tab || !tab[1] || !tree_header(record, tab, width))
             return false;
         const char *name = tab + 1;
         size_t len = n - (size_t)(name - record);
@@ -185,14 +202,16 @@ static bool inspect_tree(const struct rules *rules, struct output *o, char *live
     return true;
 }
 
-void rules_check(const struct rules *rules, struct report *r, struct output *o, char *live)
+void rules_check(const struct rules *rules, struct report *r, struct output *o,
+                 char *commit, bool show_lines)
 {
     static const char *const ids[] = {"required_file", "executable_file", "forbidden_path"};
     enum state results[RULE_LIMIT];
-    bool complete = inspect_tree(rules, o, live, results);
+    bool complete = inspect_tree(rules, o, commit, results);
     for (size_t i = 0; i < rules->count; i++) {
         const struct rule *item = &rules->entries[i];
-        check(r, ids[item->kind], complete ? results[i] : UNKNOWN, item->path);
+        check_at(r, ids[item->kind], complete ? results[i] : UNKNOWN, item->path,
+                 show_lines ? item->line : 0);
     }
 }
 
@@ -201,11 +220,15 @@ int rules_command(int argc, char **argv)
     if (argc == 1 || (argc == 2 && !strcmp(argv[1], "--help"))) {
         puts("j spec template          Print an example to stdout\n"
              "j spec validate FILE     Check syntax without Git or network access\n"
+             "j spec check FILE [--commit OID] [--json]\n"
+             "                         Check HEAD or an exact local commit offline\n"
              "j receipt --spec FILE    Check the advertised revision\n"
              "Use one rule per line. Paths start at the repository root.\n"
              "Use forbid *.ext for a suffix at any depth.");
     } else if (argc == 2 && !strcmp(argv[1], "template")) {
         puts("jarvis-spec 1\nrequire Makefile\nexecutable tests/run.sh\nforbid *.o");
+    } else if (!strcmp(argv[1], "check")) {
+        return local_check(argc - 2, argv + 2);
     } else if (argc == 3 && !strcmp(argv[1], "validate")) {
         struct rules *rules = malloc(sizeof *rules);
         if (!rules)

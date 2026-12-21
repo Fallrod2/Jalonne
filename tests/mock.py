@@ -47,3 +47,16 @@ case('tag', 0, 'expected_commit', 'PASS', opts=('--tag', 'v1', '--expect', 'a'*4
 case('clean', 1, 'expected_commit', 'FAIL', opts=('--expect', 'b'*40))
 case('missing', 1, 'expected_commit', 'SKIPPED', opts=('--expect', 'a'*40))
 case('offline', 2, 'expected_commit', 'SKIPPED', opts=('--expect', 'a'*40, '--offline'))
+
+# The local command can only resolve a commit and inspect that pinned tree.
+for scenario in ("local-moved", "local-corrupt"):
+    result = invoke("spec", "check", "examples/c.rules", "--json", scenario=scenario)
+    report = json.loads(result.stdout)
+    assert result.returncode == report["exit_code"] == 2
+    checks = report["checks"]
+    if scenario == "local-moved":
+        assert checks[1]["status"] == "PASS"
+        assert checks[-1]["id"] == "snapshot" and checks[-1]["status"] == "UNKNOWN"
+    else:
+        assert all(row["status"] == "UNKNOWN" for row in checks[1:])
+    print("ok", scenario)

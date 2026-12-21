@@ -33,6 +33,19 @@ A message such as `Invalid spec at line 7: duplicate path.` points to the second
 
 A missing header or empty rule set can have no specific offending line. Unreadable, oversized and unsuitable files share a generic diagnostic. Check the regular file requirement, permissions and size before retrying.
 
+## Check a local commit
+
+With the 0.4.0 development build, run these commands from a trusted checkout.
+
+    j spec check "$HOME/handin.rules"
+    j spec check "$HOME/handin.rules" --commit "$SAVED_COMMIT" --json
+
+The first command reads the last commit (HEAD). The second requires a full lowercase commit ID that you already have locally. A detached HEAD works. A branch name, short ID or revision expression is invalid. If the checklist filename starts with a dash, prefix it with `./`.
+
+For example, if line 3 requires `Makefile` and you have only staged the file, the result stays `FAIL` at line 3. Check what you intend to commit and run the command again after committing. Use `j receipt --spec "$HOME/handin.rules"` separately to verify the intended server target.
+
+Results follow checklist order and show physical line numbers. Missing objects, an incomplete listing or a change to HEAD during a default check produce exit 2. A commit can satisfy the rules even with uncommitted changes. The command never checks remote status. See [local schema 1](specifications/local-check.md).
+
 ## Evidence
 
 Receipt checks the advertised commit tree using local objects. It never substitutes the working copy. A missing tree or a recursive Git listing over 1 MiB makes the spec checks UNKNOWN. No submodule contents are inspected. Separate `--require` checks remain independent. JSON check IDs are `required_file`, `executable_file` and `forbidden_path`. Each detail is the supplied operand. A passing result means the reviewed conditions held for this revision.

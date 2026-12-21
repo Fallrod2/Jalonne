@@ -29,6 +29,11 @@ void begin(struct report *r)
 
 void check(struct report *r, const char *id, enum state state, const char *detail)
 {
+    check_at(r, id, state, detail, 0);
+}
+
+void check_at(struct report *r, const char *id, enum state state, const char *detail, size_t line)
+{
     static const char *const labels[] = {"PASS", "FAIL", "WARNING", "SKIPPED", "UNKNOWN"};
     if (state == UNKNOWN)
         r->code = 2;
@@ -38,9 +43,13 @@ void check(struct report *r, const char *id, enum state state, const char *detai
         printf("%s{\"id\":\"%s\",\"status\":\"%s\",\"detail\":",
                r->count ? "," : "", id, labels[state]);
         string(detail, true);
+        if (line)
+            printf(",\"line\":%zu", line);
         putchar('}');
     } else {
         printf("%-8s %-16s ", labels[state], id);
+        if (line)
+            printf("line %-4zu ", line);
         string(detail, false);
         putchar('\n');
     }

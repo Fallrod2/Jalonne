@@ -51,11 +51,16 @@ Check local work, other branches, stashes, linked worktrees and conflicts in the
 
     j spec template
     j spec validate FILE
+    j spec check FILE [--commit OID] [--json]
     j receipt --spec FILE
 
 The first two commands need neither a Git repository nor a network. Save a reviewed checklist outside the project. The last command checks the exact advertised revision.
 
-On invalid checklist input, validation and receipt exit 64 with a diagnostic on stderr and empty stdout, even with `receipt --json`. A malformed rule reports its one-based line number. Fix it and rerun `j spec validate FILE` before requesting a live receipt.
+Use `spec check` in the 0.4.0 development build for an offline preview of HEAD. Supply a full lowercase commit ID (40 or 64 hex digits) to inspect that exact local commit. Each rule shows its line number. Staged, modified and untracked files cannot change the result. See the [local JSON contract](specifications/local-check.md).
+
+Exit 0 means every rule passed on the selected commit. Exit 1 means a rule failed. Exit 2 means incomplete evidence or an output error. If HEAD moves during the default check, rerun it. Use `receipt` to check a remote target.
+
+On invalid checklist input, validation, local checks and receipt exit 64 with a diagnostic on stderr and empty stdout, even with `--json`. A malformed rule reports its one-based line number. Fix it and rerun `j spec validate FILE` before requesting a live receipt.
 
 ## Find, jump and review
 

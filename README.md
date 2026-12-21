@@ -42,6 +42,10 @@ The terminal now displays Jalonne. Keep using `j` with your existing sessions.
 
 Run `j resume --project api` to reopen a saved session by directory name even when its number changes. Use `j pause --keep-note` to refresh the snapshot or pipe a note into `j pause --stdin`. See [workspace examples](docs/workspace.md).
 
+### In development for 0.4.0
+
+Check a [reviewed checklist](docs/rules.md#check-a-local-commit) before you push. Run `./j spec check "$HOME/handin.rules"` in a trusted checkout using the development build. Each result points to a line in the checklist. A file you just staged will still be missing from the last commit. The stable 0.3.0 downloads and Homebrew formula do not include this command yet.
+
 ## Verify a hand-in or release
 
 Confirm the remote and target with the project owner. In that checkout, run one of the following.

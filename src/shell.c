@@ -39,7 +39,7 @@ static const struct {
     {"recent", "--json --help"},
     {"forget", "--all --help"},
     {"departure", "--json --help"},
-    {"spec", "template validate --help"},
+    {"spec", "template validate check --commit --json --help"},
     {"receipt", "--remote --branch --tag --expect --require --spec --offline --json --help"},
     {"scan", "--json --clear --help"},
     {"find", "--json --help"},

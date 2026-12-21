@@ -14,6 +14,23 @@ static int read_line(const struct output *o, char *dest, size_t size)
     return 0;
 }
 
+bool valid_oid(const char *s)
+{
+    size_t n = strlen(s);
+    return (n == 40 || n == 64) && strspn(s, "0123456789abcdef") == n;
+}
+
+bool resolve_commit(struct output *o, const char *id, char dest[65])
+{
+    char ref[80];
+    if (id && !valid_oid(id))
+        return false;
+    int n = snprintf(ref, sizeof ref, "%s^{commit}", id ? id : "HEAD");
+    return n > 0 && (size_t)n < sizeof ref &&
+           !GIT(o, "rev-parse", "--verify", ref) &&
+           !read_line(o, dest, 65) && valid_oid(dest) && (!id || !strcmp(dest, id));
+}
+
 int scan_changes(struct session *s, struct output *o, const char *path)
 {
     s->staged = s->modified = s->untracked = -1;
@@ -64,8 +81,7 @@ int snapshot_at(struct session *s, struct output *o, const char *path)
     rc = GIT(o, "-C", dir, "rev-parse", "--verify", "--quiet", "HEAD^{commit}");
     if (rc == 0) {
         if (read_line(o, s->head, sizeof s->head) ||
-            (strlen(s->head) != 40 && strlen(s->head) != 64) ||
-            strspn(s->head, "abcdef0123456789") != strlen(s->head))
+            !valid_oid(s->head))
             return -1;
     } else if (rc != 1 || !*s->branch)
         return -1;
