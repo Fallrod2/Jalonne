@@ -25,7 +25,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-with tempfile.TemporaryDirectory(prefix="jarvis-packaging-") as directory:
+with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     tmp = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_GLOBAL=os.devnull,
                GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C")
@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-packaging-") as directory:
                 with (folder / name).open("rb") as stream:
                     assert stream.read(9) == bytes.fromhex("1f 8b 08 00 00 00 00 00 02"), name
     version = run("git", "show", "HEAD:VERSION").decode().strip()
-    prefix = f"jarvis-{version}"
+    prefix = f"jalonne-{version}"
     source = first / f"{prefix}-source.tar.gz"
     native, = (p for p in first.glob("*.tar.gz") if p != source)
     formula = (first / "jalonne.rb").read_text().splitlines()
@@ -103,6 +103,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-packaging-") as directory:
 
     if deb:
         package, = first.glob("*.deb")
+        assert package.name.startswith(f"jalonne-cli_{version}_")
+        assert run("dpkg-deb", "-f", package, "Package").strip() == b"jalonne-cli"
+        assert run("dpkg-deb", "-f", package, "Conflicts").strip() == b"jarvis-cli"
         assert run("dpkg-deb", "-f", package, "Version").decode().strip() == version
         run("dpkg-deb", "--extract", package, tmp / "debian")
         assert version.encode() in run(tmp / "debian/usr/bin/j", "--version")
@@ -130,6 +133,20 @@ with tempfile.TemporaryDirectory(prefix="jarvis-packaging-") as directory:
     run(*installer, native, "--sha256", digest(native), "--replace", fail=True)
     assert binary.is_symlink()
     binary.unlink()
+    legacy = tmp / native.name.replace("jalonne-", "jarvis-")
+    shutil.copyfile(native, legacy)
+    run(*installer, legacy, "--sha256", digest(legacy), fail=True)
+    assert not binary.exists()
+    with tarfile.open(native) as src, tarfile.open(legacy, "w:gz") as dst:
+        for member in src:
+            data = src.extractfile(member)
+            member.name = member.name.replace("jalonne-", "jarvis-", 1)
+            dst.addfile(member, data)
+    run(*installer, legacy, "--sha256", digest(legacy))
+    assert version.encode() in run(binary, "--version")
+    binary.unlink()
+    print("ok legacy archive and rejection of mismatched directory names")
+
     fake = tmp / native.name
     with tarfile.open(fake, "w:gz") as tar:
         entry = tarfile.TarInfo("../outside")

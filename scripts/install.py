@@ -18,7 +18,7 @@ LIMIT = 16 * 1024 * 1024
 def payload(archive, expected):
     system = {"Darwin": "macos", "Linux": "linux"}.get(platform.system())
     arch = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "x86_64"}.get(platform.machine())
-    match = re.fullmatch(r"jarvis-([0-9]+\.[0-9]+\.[0-9]+)-" + f"{system}-{arch}" +
+    match = re.fullmatch(r"(jalonne|jarvis)-([0-9]+\.[0-9]+\.[0-9]+)-" + f"{system}-{arch}" +
                          r"\.tar\.gz", archive.name)
     if not match or not system or not arch:
         raise ValueError("use the unrenamed native archive for this platform")
@@ -34,7 +34,7 @@ def payload(archive, expected):
         raw = stream.read(LIMIT + 1)
     if len(raw) > LIMIT:
         raise ValueError("archive expands beyond size limit")
-    prefix = f"jarvis-{match[1]}/"
+    prefix = f"{match[1]}-{match[2]}/"
     allowed = {prefix + item for item in ("j", "VERSION", "LICENSE", "README.md")}
     # No archive-controlled paths or permissions are ever used on disk.
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
@@ -44,7 +44,7 @@ def payload(archive, expected):
             allowed.remove(member.name)
         if allowed:
             raise ValueError("incomplete archive")
-        if tar.extractfile(prefix + "VERSION").read().strip() != match[1].encode():
+        if tar.extractfile(prefix + "VERSION").read().strip() != match[2].encode():
             raise ValueError("version mismatch")
         return tar.extractfile(prefix + "j").read()
 
@@ -66,7 +66,7 @@ def install(binary, prefix, replace):
             raise ValueError("j already exists. Verify ownership and pass --replace to update")
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
             raise ValueError("refusing to replace an unowned or special file")
-    with tempfile.TemporaryDirectory(dir=folder, prefix=".jarvis-") as directory:
+    with tempfile.TemporaryDirectory(dir=folder, prefix=".jalonne-") as directory:
         tmp = Path(directory) / "j"
         with tmp.open("xb") as file:
             file.write(binary)

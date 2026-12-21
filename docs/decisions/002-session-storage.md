@@ -12,7 +12,7 @@ The dashboard scans the current worktree only. It displays the latest saved coun
 
 ## Presentation and compatibility
 
-Jalonne keeps the existing state directory, session and index signatures, checklist header and command name across the display name change. Switching between 0.2.0 and the development build therefore needs no migration. Human-readable banners identify the build. Automation should consume the documented JSON fields.
+Jalonne keeps the existing state directory, session and index signatures, checklist header and command name across the display name change. Switching between 0.2.0 and 0.3.0 therefore needs no migration. Human-readable banners identify the build. Automation should consume the documented JSON fields.
 
 ## Named selection and note updates
 
