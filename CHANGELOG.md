@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add a Homebrew tap for the stable source release and verify installation, testing, audit and removal on macOS.
 - Show the physical line and a short reason for an invalid checklist rule in both `j spec validate` and `j receipt --spec`. Diagnostics omit user input and stay on stderr.
 
 ## [0.2.0](https://github.com/Fallrod2/jarvis/releases/tag/v0.2.0) — 2026-12-21

@@ -1,0 +1,74 @@
+name: Verify Homebrew tap
+
+on:
+  pull_request:
+    paths:
+      - Formula/**
+      - .github/workflows/homebrew.yml
+      - docs/releases/**/SHA256SUMS
+  push:
+    branches: [main]
+    paths:
+      - Formula/**
+      - .github/workflows/homebrew.yml
+      - docs/releases/**/SHA256SUMS
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    timeout-minutes: 20
+    env:
+      HOMEBREW_NO_ANALYTICS: "1"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
+      FORMULA: fallrod2/jarvis/jarvis
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the release pin and register the tap
+        shell: bash
+        run: |
+          brew --version
+          test ! -e "$(brew --prefix)/bin/j"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            brew tap fallrod2/jarvis "$GITHUB_WORKSPACE"
+          else
+            brew tap fallrod2/jarvis https://github.com/Fallrod2/jarvis.git
+          fi
+          cmp Formula/jarvis.rb "$(brew --repository fallrod2/jarvis)/Formula/jarvis.rb"
+          python3 - <<'PY'
+          import pathlib, re
+          formula = pathlib.Path("Formula/jarvis.rb").read_text()
+          version = re.search(r'^  version "([0-9]+\.[0-9]+\.[0-9]+)"$', formula, re.M)[1]
+          archive = f"jarvis-{version}-source.tar.gz"
+          url = f"https://github.com/Fallrod2/jarvis/releases/download/v{version}/{archive}"
+          manifest = pathlib.Path(f"docs/releases/v{version}/SHA256SUMS").read_text()
+          digest, = [line.split()[0] for line in manifest.splitlines() if line.endswith("  " + archive)]
+          assert re.fullmatch("[0-9a-f]{64}", digest)
+          assert f'  url "{url}"' in formula.splitlines()
+          assert f'  sha256 "{digest}"' in formula.splitlines()
+          PY
+      - name: Compile the release from source
+        run: brew install --build-from-source "$FORMULA"
+      - name: Test the installed executable
+        run: |
+          brew test "$FORMULA"
+          test "$(command -v j)" = "$(brew --prefix)/bin/j"
+          j --version
+      - name: Audit the formula
+        run: brew audit --formula "$FORMULA"
+      - name: Verify removal
+        run: |
+          brew uninstall "$FORMULA"
+          test ! -e "$(brew --prefix)/bin/j"
+          brew untap fallrod2/jarvis
