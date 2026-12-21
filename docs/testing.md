@@ -1,12 +1,12 @@
 # Testing
 
-make unit builds an alternate binary against tests/mock_git.c. Its Python driver checks 21 deterministic cases without a repository. make test also runs tests/receipt.py against the production binary. Use Python without optimization so assertions run.
+make unit builds an alternate binary against tests/mock_git.c. Its Python driver checks 25 deterministic cases without a repository. make test also runs tests/receipt.py against the production binary. Use Python without optimization so assertions run.
 
 The integration suite creates a temporary user home, a bare local remote, two worktrees and synthetic Git identities. Only the fixture setup pushes to disposable local paths. The suite compares file bytes before and after receipt calls, including index and refs. It exercises missing targets, disconnected paths, untracked work, divergent history, a peeled tag, staged edits, an unborn branch, detached HEAD and remote files from nested directories.
 
 On Debian the integration suite and scripted checks passed with strict warnings and with AddressSanitizer and UndefinedBehaviorSanitizer. Tests also cover a separate push destination, restricted transport lists, global filters, option parsing and redaction of remote details. See [measurements](audit/performance.md) for the benchmark and coverage baseline.
 
-For coverage, use a temporary source copy and run `make CFLAGS="-O0 -g --coverage" test` followed by `gcov -b j-git.gcno j-receipt.gcno j-report.gcno`. Validate on macOS and exercise malformed output and transport interrupt cleanup before a release.
+For coverage, use a temporary source copy and run `make CFLAGS="-O0 -g --coverage" test` followed by `gcov -b $(ls j-*.gcno | grep -v '^j-mock-')`. See [CI](ci.md) for the compiler and analyzer commands.
 
 The workspace suite checks temporary worktrees, concurrent saves, local state permissions, path controls, unsafe state, private notes, missing directories and branch changes. It never uses the operator's home directory for application state.
 
@@ -17,3 +17,7 @@ Departure tests cover conflicts, isolated stashes, linked worktrees, multiple br
 The process suite exercises closed descriptors, inherited signal policies and interrupted subprocess groups. Receipt tests also verify 64 required paths in order, including duplicates, absent paths and symlinks.
 
 Project tests include duplicate names, unusual Unicode paths, control bytes, gitfiles, stale markers, permission errors, symlinks and scan depth limits. Sweep tests inspect only paused temporary worktrees, including a disconnected remote. Doctor runs in isolated environments. Bash is required to exercise the shell wrapper. Zsh and Fish are tested when installed.
+
+For an optional Linux Memcheck pass, run `make -B CFLAGS="-O2 -g" j` then `python3 -B tests/memcheck.py ./j` with Valgrind and matching system debug symbols. Additional arguments after the binary are passed to Valgrind. The fixture uses a bare local remote and checks the exit code of every command, including an incomplete offline receipt.
+
+The receipt suite checks a prior commit against a later synchronized checkout, an annotated tag, a non-commit tag, an inaccessible object and a SHA-256 repository. Also run `python3 -B tests/distribution.py` from a committed checkout for archive and installer checks. See [performance](audit/performance.md) for the separate paired benchmark.

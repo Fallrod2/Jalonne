@@ -1,5 +1,14 @@
 # C engineering review
 
-The initial repository had no code or compiler baseline. The prototype uses C17 and POSIX, explicit buffer lengths, fixed argument limits and a single scratch allocation. The child redirects stdin and stderr, passes arguments directly to Git, closes pipe ends and transfers standard descriptors to exec. The parent caps output and waits for termination. Git output with NUL separators is parsed by record length. Full SHA-1 and SHA-256 object IDs are accepted.
+Reviewed the 15 production translation units for 0.2.0 on Debian x86-64 on 21 December 2026. The code uses C17 and POSIX, explicit argument vectors, bounded records, heap buffers for large responses and independent state and inspection modules. Git output with NUL separators is checked against the response length. Full SHA-1 and SHA-256 object IDs are covered with disposable Git repositories.
 
-Strict compilation passed. GCC static analysis flagged the three descriptors intentionally assigned to standard streams in the child. Review this separately from heap ownership. The integration suite passed under AddressSanitizer and UndefinedBehaviorSanitizer. Pending tests include closed standard descriptors, interruption, process group cleanup and oversized replies. Treat all future truncation as incomplete evidence. Consider separating target resolution from the CLI when manifest support arrives.
+## Results
+
+- The full suite passed with GCC 14.2 and Clang 19.1.7 under `-std=c17 -Wall -Wextra -Wpedantic -Werror`. Both runs exercised Bash, Zsh and Fish. A separate GCC AddressSanitizer and UndefinedBehaviorSanitizer build passed with leak detection enabled.
+- Clang static analysis produced 15 reports and zero diagnostics. GCC 14.2 `-fanalyzer` flagged three child descriptor assignments. The [process review](process.md) explains why they are retained through exec. No warning suppression was added.
+- Valgrind 3.24 Memcheck returned zero errors for 13 invocations of the production CLI covering discovery, navigation, context, inspection, live and offline receipts and removal of state. Git executables were outside this check. See [testing](../testing.md).
+- Interrupts, closed standard descriptors, partial clones, stalled children, oversized output and terminal restoration have regression tests. The slow timeout case ran separately. Cross-platform CI is configured. Only local Linux execution is evidenced here.
+
+## Residual risk
+
+Signals and sequential Git observations can race with filesystem changes. Tests cannot cover all external helpers, power loss during a write or an uninterruptible filesystem. Memory checks cover executed paths. Inspect new parsers for byte limits, integer range, duplicate records and early-return ownership. Keep direct tests of process behavior alongside static analysis. See [measurements](performance.md).

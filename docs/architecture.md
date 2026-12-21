@@ -9,3 +9,16 @@ The report reflects successive observations. A second lookup of HEAD, branch and
 The command router in src/main.c keeps the receipt contract separate from workspace operations. src/snapshot.c shares the passive status parser across commands. src/workspace.c presents context and src/store.c owns [bounded local storage](decisions/002-session-storage.md).
 
 The dashboard uses a single current snapshot plus stored entries. The terminal layer owns keyboard mode and restoration. Departure combines the current snapshot with cached local branch evidence. Both operate offline. The rules module parses a bounded set of predicates and evaluates them over a single recursive Git tree listing of the advertised revision.
+
+## Module boundaries
+
+| Area | Source | Ownership and invariants |
+| --- | --- | --- |
+| Dispatch | main.c, shell.c | Route commands, generate static shell helpers, check final output errors |
+| Inspection | git.c, snapshot.c | Bounded synchronous process groups, NUL-delimited status parsing, cached upstream counts |
+| Live evidence | receipt.c, rules.c, report.c | Evaluate independent checks, batch literal path queries, preserve order and incomplete evidence |
+| Storage | store.c, projects.c | Private session records and a separate marker index. Only explicit commands write state |
+| Workspace | workspace.c, sweep.c, departure.c, doctor.c | Reopen trusted paths on request, distinguish changes from unavailable observations |
+| Presentation | dashboard.c, terminal.c | Draw compact or interactive views, bound text and restore terminal state |
+
+Read the [decision on discovery and evidence](decisions/003-discovery-and-evidence.md). Treat versioned CLI JSON as the integration boundary for editors and other tools. Pass an argument array, capture the exit status, validate the schema and ignore unknown additional fields. Preserve duplicate checks. Treat all output as private data and never interpret text as shell commands.

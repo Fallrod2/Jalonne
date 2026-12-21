@@ -1,5 +1,11 @@
-# Feature inventory
+# Feature review for 0.2.0
 
-No legacy commands or installation workflows were found. Forge authentication, project discovery, cloning, GitHub synchronization, navigation, style, formatting and installer behavior were hypotheses. None should be advertised as available.
+| User decision | Delivered | Boundary |
+| --- | --- | --- |
+| Where is the project? | An explicit directory scan, offline fuzzy matching and optional shell navigation | One root, marker discovery, no automatic visits |
+| What was I doing? | Pause, recent, resume and keyboard dashboard | Local snapshots with optional unencrypted notes |
+| Can I leave this machine? | Sweep paused worktrees, then inspect one repository with departure | Cached upstreams can be stale. Ignored files and submodule contents are outside the evidence |
+| What did the server advertise? | Receipt with exact refs, expected commit, literal paths and reviewed rules | Point-in-time Git observation. School acceptance remains outside scope |
+| Can I integrate this? | Versioned JSON, help, static shell completions, setup diagnostics and local packaging | No public C ABI, hosting-provider API or automatic updater |
 
-The initial commands are j and j receipt. The [command reference](../commands.md) lists the available switches. Treat exit status, target precedence, path interpretation and JSON fields as compatibility commitments for subsequent versions. Keep j help available when no-argument dashboard behavior is added. Ensure noninteractive calls remain offline by default unless an explicit operation requests remote evidence.
+See [commands](../commands.md), [prioritization](../research/ecosystem.md) and [remaining work](../../ROADMAP.md). Preserve prior flag semantics, stdout, return codes, target precedence and JSON fields.
