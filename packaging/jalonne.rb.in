@@ -1,7 +1,7 @@
-class Jarvis < Formula
+class Jalonne < Formula
   desc "Inspect Git submissions and resume local workspaces"
-  homepage "https://github.com/Fallrod2/jarvis"
-  url "https://github.com/Fallrod2/jarvis/releases/download/v@VERSION@/jarvis-@VERSION@-source.tar.gz"
+  homepage "https://github.com/Fallrod2/Jalonne"
+  url "https://github.com/Fallrod2/Jalonne/releases/download/v@VERSION@/jarvis-@VERSION@-source.tar.gz"
   sha256 "@SHA256@"
   license "MIT"
 

@@ -30,7 +30,7 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       HOMEBREW_NO_ENV_HINTS: "1"
-      FORMULA: fallrod2/jarvis/jarvis
+      FORMULA: fallrod2/jalonne/jalonne
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,20 +41,22 @@ jobs:
           brew --version
           test ! -e "$(brew --prefix)/bin/j"
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            brew tap fallrod2/jarvis "$GITHUB_WORKSPACE"
+            brew tap fallrod2/jalonne "$GITHUB_WORKSPACE"
           else
-            brew tap fallrod2/jarvis https://github.com/Fallrod2/jarvis.git
+            brew tap fallrod2/jalonne https://github.com/Fallrod2/Jalonne.git
           fi
-          cmp Formula/jarvis.rb "$(brew --repository fallrod2/jarvis)/Formula/jarvis.rb"
+          cmp Formula/jalonne.rb "$(brew --repository fallrod2/jalonne)/Formula/jalonne.rb"
           python3 - <<'PY'
           import pathlib, re
-          formula = pathlib.Path("Formula/jarvis.rb").read_text()
+          formula = pathlib.Path("Formula/jalonne.rb").read_text()
           version = re.search(r'/releases/download/v([0-9]+\.[0-9]+\.[0-9]+)/', formula)[1]
           archive = f"jarvis-{version}-source.tar.gz"
-          url = f"https://github.com/Fallrod2/jarvis/releases/download/v{version}/{archive}"
+          url = f"https://github.com/Fallrod2/Jalonne/releases/download/v{version}/{archive}"
           manifest = pathlib.Path(f"docs/releases/v{version}/SHA256SUMS").read_text()
           digest, = [line.split()[0] for line in manifest.splitlines() if line.endswith("  " + archive)]
           assert re.fullmatch("[0-9a-f]{64}", digest)
+          assert "class Jalonne < Formula" in formula.splitlines()
+          assert '  homepage "https://github.com/Fallrod2/Jalonne"' in formula.splitlines()
           assert f'  url "{url}"' in formula.splitlines()
           assert f'  sha256 "{digest}"' in formula.splitlines()
           PY
@@ -71,4 +73,4 @@ jobs:
         run: |
           brew uninstall "$FORMULA"
           test ! -e "$(brew --prefix)/bin/j"
-          brew untap fallrod2/jarvis
+          brew untap fallrod2/jalonne

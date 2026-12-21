@@ -21,7 +21,7 @@ Look for the check of `Makefile` from a nested directory. The test creates a bar
 
 ## Candidate first issues
 
-Check the [open starter issues](https://github.com/Fallrod2/jarvis/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) before starting and leave a comment if you want to work on one.
+Check the [open starter issues](https://github.com/Fallrod2/Jalonne/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) before starting and leave a comment if you want to work on one.
 
 ### Document recovery from an unknown receipt
 

@@ -8,7 +8,7 @@ Help someone return to work and decide what needs attention before leaving a mac
 - Refresh a snapshot while keeping its note, or read a bounded note from a pipe.
 - Locate malformed checklist rules by physical line without printing user input.
 
-## Shipped in [0.2.0](https://github.com/Fallrod2/jarvis/releases/tag/v0.2.0)
+## Shipped in [0.2.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.2.0)
 
 - Find a checkout with one local scan, fuzzy search and optional shell navigation.
 - Save the next action, resume work and browse sessions in the offline dashboard.

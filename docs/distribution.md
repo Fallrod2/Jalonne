@@ -1,12 +1,14 @@
 # Installation and distribution
 
-Jalonne runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.2.0](https://github.com/Fallrod2/jarvis/releases/tag/v0.2.0) for source and native archives. The [reviewed manifest](releases/v0.2.0/SHA256SUMS) covers the seven named downloads built from [commit 4df3f14](https://github.com/Fallrod2/jarvis/commit/4df3f14b47af0ca89de3906e5a2dfa4953a8b21e). GitHub also generates its own source snapshots. Use the explicitly named jarvis-0.2.0-source.tar.gz to match the manifest.
+Jalonne runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.2.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.2.0) for source and native archives. The [reviewed manifest](releases/v0.2.0/SHA256SUMS) covers the seven named downloads built from [commit 4df3f14](https://github.com/Fallrod2/Jalonne/commit/4df3f14b47af0ca89de3906e5a2dfa4953a8b21e). GitHub also generates its own source snapshots. Use the explicitly named jarvis-0.2.0-source.tar.gz to match the manifest.
 
 Compare the release checksums with the copy in the signed Git commit from a trusted checkout. This records the reviewed bytes. It does not certify the build environment. The macOS binaries lack Developer ID signing and notarization. Prefer a local source build on macOS. See the [Homebrew instructions](#homebrew) below.
 
 ## Name and compatibility
 
-The new display name is Jalonne starting with the development build for 0.3.0. The stable 0.2.0 release still displays the original name. Keep using `j` and the package identifiers in these instructions. No repository URL, saved data path or checklist header needs to change.
+The new display name is Jalonne starting with the development build for 0.3.0. The stable 0.2.0 release still displays the original name. The GitHub repository and Homebrew formula now use Jalonne. The command remains `j`. Existing session and index paths, checklist headers and published filenames are unchanged.
+
+If you cloned the repository before the move, check `git remote -v` privately. Only update a remote that points to the upstream project. Leave your fork's origin alone. For an HTTPS clone of the upstream repository, use `git remote set-url origin https://github.com/Fallrod2/Jalonne.git`. For SSH, use `git remote set-url origin git@github.com:Fallrod2/Jalonne.git`.
 
 ## Install from source
 
@@ -45,15 +47,17 @@ The source tarball contains regular Git blobs under a versioned prefix. Gzip com
 
 ## Homebrew
 
-The [stable formula](../Formula/jarvis.rb) uses the source release and the digest from the reviewed manifest. Check for an existing `j` command with `type -a j` before installing. Review the [trust implications of taps](https://docs.brew.sh/Taps) and the formula before using Homebrew. Adding this tap lets Homebrew fetch updates from this project.
+The [stable formula](../Formula/jalonne.rb) uses the source release and the digest from the reviewed manifest. Check for an existing `j` command with `type -a j` before installing. Review the [trust implications of taps](https://docs.brew.sh/Taps) and the formula before using Homebrew. Adding this tap lets Homebrew fetch updates from this project.
+
+If you installed the former formula, check `brew list --formula --full-name` and `brew tap` first. Only if the old package is installed, remove it with `brew uninstall jarvis` after confirming its identity. Remove its old tap with `brew untap fallrod2/jarvis` if still registered. Then use the commands below. Both versions install `j`. Never force an overwrite when another package owns that command.
 
 ```sh
-brew tap fallrod2/jarvis https://github.com/Fallrod2/jarvis.git
-brew install --build-from-source fallrod2/jarvis/jarvis
-brew test fallrod2/jarvis/jarvis
+brew tap fallrod2/jalonne https://github.com/Fallrod2/Jalonne.git
+brew install --build-from-source fallrod2/jalonne/jalonne
+brew test fallrod2/jalonne/jalonne
 j --version
 ```
 
-To remove the package and then the tap, run `brew uninstall fallrod2/jarvis/jarvis` and `brew untap fallrod2/jarvis`. Saved sessions and the search index remain on disk.
+To remove the package and then the tap, run `brew uninstall fallrod2/jalonne/jalonne` and `brew untap fallrod2/jalonne`. Saved sessions and the search index remain on disk.
 
 For each release, generate the candidate from the final source, verify the published manifest, then update the stable formula in a follow-up PR. Check the [macOS jobs](ci.md#homebrew-release-checks) before announcing availability. This project maintains its own tap outside Homebrew core.

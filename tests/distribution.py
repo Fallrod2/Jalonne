@@ -57,7 +57,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-packaging-") as directory:
     prefix = f"jarvis-{version}"
     source = first / f"{prefix}-source.tar.gz"
     native, = (p for p in first.glob("*.tar.gz") if p != source)
-    assert digest(source) in (first / "jarvis.rb").read_text()
+    formula = (first / "jalonne.rb").read_text().splitlines()
+    project = "https://github.com/Fallrod2/Jalonne"
+    assert "class Jalonne < Formula" in formula
+    assert f'  homepage "{project}"' in formula
+    assert f'  url "{project}/releases/download/v{version}/{source.name}"' in formula
+    assert f'  sha256 "{digest(source)}"' in formula
     with tarfile.open(source) as tar:
         committed = run("git", "ls-tree", "-r", "--name-only", "-z", "HEAD").decode()
         assert {member.name for member in tar} == {
