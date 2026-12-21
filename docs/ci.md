@@ -25,7 +25,9 @@ For a local approximation, run these commands in a disposable, trusted checkout 
       make -B CC=clang CFLAGS="-O1 -g -Werror -fsanitize=address,undefined -fno-omit-frame-pointer" test
     python3 -B tests/safety.py ./j --slow
 
-Run the analyzer step from the workflow in Bash for the exact diagnostic gate. With actionlint installed, run `actionlint .github/workflows/ci.yml` to validate workflow edits. The Python formatting check never rewrites sources. It requires UTF-8, Unix line endings, a final newline, no trailing whitespace, no tabs in C, Python or YAML, valid Python syntax and no leading space before Makefile recipe tabs. It checks tracked and non-ignored new source files, with a directory-based fallback in source archives.
+Run the analyzer step from the workflow in Bash for the exact diagnostic gate. With actionlint installed, run `actionlint .github/workflows/ci.yml` to validate workflow edits. The Python formatting check never rewrites sources. It requires UTF-8, Unix line endings, a final newline, no trailing whitespace, no tabs in C, Python or YAML, valid Python syntax and no leading space before Makefile recipe tabs. It also checks inline relative Markdown links and images against the available files, without visiting external URLs. It checks tracked and non-ignored new source files, with a directory-based fallback in source archives.
+
+The package test checks formatting and the example rules from the rebuilt source archive. Linux runners also compare the live pseudo-terminal replay and preview with the committed demonstration.
 
 ## Maintainer controls
 

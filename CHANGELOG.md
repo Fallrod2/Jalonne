@@ -12,4 +12,4 @@
 - Added an explicit local project index, fuzzy lookup, safe shell jumps and static Bash, Zsh and Fish completions. Added offline diagnostics, a multi-project sweep of paused sessions, command-specific help and version output.
 - Added optional receipt --expect for comparing a live target to a previously verified full commit ID.
 - Added user installation and removal, verified native archive installation, reproducible candidate builds, optional Debian packaging and a Homebrew formula generator.
-- Added Linux and macOS verification workflows, security and contribution guides, a French guide and a replayable terminal session.
+- Added Linux and macOS verification workflows, security and contribution guides, a French guide and a replayable terminal session. Package checks exercise the example and compare the recording on Linux.

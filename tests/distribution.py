@@ -72,6 +72,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-packaging-") as directory:
     make = ["make", "PREFIX=/usr/local", f"DESTDIR={staging}"]
     run(*make, "install", cwd=checkout)
     assert version.encode() in run(installed, "--version")
+    run("make", "check-format", cwd=checkout)
+    run(installed, "spec", "validate", "examples/c.rules", cwd=checkout)
+    if sys.platform.startswith("linux"):
+        run(sys.executable, "-B", "scripts/demo.py", "--check", cwd=checkout)
+        print("ok demo replay and preview from the source archive")
     run(*make, "install", fail=True, cwd=checkout)
     run(*make, "uninstall", cwd=checkout)
     assert not installed.exists()
@@ -98,6 +103,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-packaging-") as directory:
     binary = dest / "bin/j"
     run(*installer, native, "--sha256", "0" * 64, fail=True)
     assert not dest.exists()
+    alias = tmp / "alias"
+    alias.symlink_to(tmp)
+    run(*installer[:-1], alias / "new", native, "--sha256", digest(native), fail=True)
+    assert not (tmp / "new").exists()
     run(*installer, native, "--sha256", digest(native))
     assert version.encode() in run(binary, "--version")
     assert binary.stat().st_mode & 0o777 == 0o755
