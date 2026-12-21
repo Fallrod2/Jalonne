@@ -9,7 +9,7 @@
 
 enum { WIDTH = 4096, MAX_PATHS = 64 };
 struct options {
-    char *remote, *branch, *tag, *spec;
+    char *remote, *branch, *tag, *spec, *expect;
     struct rules *rules;
     char *paths[MAX_PATHS];
     size_t count;
@@ -17,11 +17,12 @@ struct options {
 
 static const char help[] =
     "j receipt [--json] [--remote NAME] [--branch NAME | --tag NAME]\n"
-    "          [--require PATH]... [--spec FILE] [--offline]\n"
+    "          [--require PATH]... [--spec FILE] [--expect OID] [--offline]\n"
     "Defaults to the configured upstream or origin and the current branch.\n"
     "An explicit remote uses the current branch unless a target is given.\n"
     "Detached HEAD needs a branch or tag. Use only in trusted Git clones.\n"
     "Paths are literal, relative to the repository root. No builds or pushes.\n"
+    "--expect compares the advertised commit to a full lowercase commit ID.\n"
     "  j receipt --require Makefile\n"
     "  j receipt --spec ~/handin.rules   (see j spec template)\n"
     "  j receipt --tag submission --json\n"
@@ -248,7 +249,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : "no local commit");
     worktree(r, o);
     check(r, "submodules", SKIPPED, "not inspected");
-    bool known = false, commit = false;
+    bool known = false, typed = false, commit = false;
     bool resolved = target(o, opt, &initial);
     if (!resolved) {
         check(r, "target", UNKNOWN, "specify a valid remote and branch or tag");
@@ -270,12 +271,24 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         }
     }
     if (known) {
-        commit = !GIT(o, "cat-file", "-t", live) && line(o, type, sizeof type);
-        if (commit && strcmp(type, "commit")) {
-            commit = false;
+        typed = !GIT(o, "cat-file", "-t", live) && line(o, type, sizeof type);
+        commit = typed && !strcmp(type, "commit");
+        if (typed && !commit) {
             check(r, "object", FAIL, "target does not resolve to a commit");
         } else if (!commit)
             check(r, "object", UNKNOWN, "target object unavailable locally");
+    }
+    if (opt->expect) {
+        if (!known)
+            check(r, "expected_commit", SKIPPED, "no advertised revision");
+        else if (strcmp(opt->expect, live))
+            check(r, "expected_commit", FAIL, "different advertised revision");
+        else if (!typed)
+            check(r, "expected_commit", SKIPPED, "commit type unverified");
+        else if (!commit)
+            check(r, "expected_commit", FAIL, "advertised object is not a commit");
+        else
+            check(r, "expected_commit", PASS, "matches advertised commit");
     }
     if (has_head && commit)
         compare(r, o, local, live);
@@ -321,6 +334,8 @@ int receipt(int argc, char **argv)
                 opt.branch = argv[i];
             else if (!strcmp(arg, "--tag") && !opt.tag && !opt.branch)
                 opt.tag = argv[i];
+            else if (!strcmp(arg, "--expect") && !opt.expect && oid(argv[i]))
+                opt.expect = argv[i];
             else if (!strcmp(arg, "--spec") && !opt.spec)
                 opt.spec = argv[i];
             else if (!strcmp(arg, "--require") && opt.count < MAX_PATHS && valid_path(argv[i]))

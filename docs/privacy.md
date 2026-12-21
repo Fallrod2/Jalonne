@@ -23,3 +23,5 @@ Git receives an empty transport allowlist for local operations. Only explicit re
 An explicit scan stores the selected root and discovered paths in projects.v1. It looks for Git markers without opening the metadata or invoking Git in discovered checkouts. Use j scan --clear to remove this index separately. Search results and JSON disclose paths. Shell completion uses static text. Sourcing an optional function changes only the current shell, whose own directory hooks may run.
 
 Sweep is different. It runs Git in explicitly paused projects only. Use it only when these directories and their metadata are still trusted. It does not expose saved notes. Dashboard startup never sweeps. Doctor reads the session file to check integrity and prints no notes or paths.
+
+An expected commit ID is used for comparison in memory. It can appear in process listings and shell history. Keep any earlier receipt, target and observation time in your own private storage. Jarvis never saves receipts automatically.

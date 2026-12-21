@@ -101,6 +101,14 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(repo, "tag", "-a", "submission", "-m", "fixture")
     git(repo, "push", "origin", "refs/tags/submission")
     receipt(0, "--tag", "submission", revision="synchronized")
+    blob = git(repo, "rev-parse", "HEAD:Makefile")
+    git(repo, "tag", "blob", blob)
+    git(repo, "push", "origin", "refs/tags/blob")
+    receipt(2, "--tag", "blob", "--expect", blob, object="FAIL", expected_commit="FAIL",
+            unpushed="UNKNOWN")
+    pinned = git(repo, "rev-parse", "HEAD")
+    receipt(0, "--tag", "submission", "--expect", pinned, expected_commit="PASS")
+    receipt(1, "--expect", "b"*64, revision="synchronized", expected_commit="FAIL")
     git(repo, "remote", "add", "offline", tmp/MARKER)
     receipt(2, "--remote", "offline", remote_commit="UNKNOWN")
     plain = run(repo, BIN, "receipt", "--remote", "offline")
@@ -128,6 +136,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
                     ("--tag",), ("--unknown",), ("--require", "Makefile") * 65])
     invalid.extend((opt, "--offline") for opt in ("--branch", "--tag", "--require"))
     invalid.append(("--require", "--json"))
+    invalid.extend(("--expect", value) for value in ("HEAD", pinned[:12], "x"*40, "a"*65))
+    invalid.append(("--expect", pinned, "--expect", pinned))
     for args in invalid:
         bad = run(repo, BIN, "receipt", "--json", *args)
         assert bad.returncode == 64 and not bad.stdout and bad.stderr, args
@@ -146,9 +156,21 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(peer, "commit", "-m", "remote")
     git(peer, "push", "origin", "main")
     receipt(2, object="UNKNOWN")
+    receipt(2, "--expect", pinned, object="UNKNOWN", expected_commit="FAIL")
+    receipt(2, "--expect", git(peer, "rev-parse", "HEAD"), expected_commit="SKIPPED")
+    receipt(1, "--expect", pinned, cwd=peer, revision="synchronized", expected_commit="FAIL")
     git(repo, "fetch", "origin")
     receipt(1, revision="divergent", unpushed="FAIL")
     git(repo, "switch", "--detach", "submission")
     receipt(1, "--branch", "main", revision="behind", unpushed="PASS")
     assert not (repo/"MUST_NOT_RUN").exists()
     assert b"Academic acceptance" in run(peer, BIN, "receipt").stdout
+
+    sha256 = tmp / "sha256"
+    git(tmp, "init", "--object-format=sha256", "-b", "main", sha256)
+    git(sha256, "commit", "--allow-empty", "-m", "fixture")
+    git(tmp, "clone", "--bare", sha256, tmp / "sha256.git")
+    git(sha256, "remote", "add", "origin", tmp / "sha256.git")
+    full = git(sha256, "rev-parse", "HEAD")
+    assert len(full) == 64
+    receipt(0, "--expect", full, cwd=sha256, expected_commit="PASS")
