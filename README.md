@@ -1,8 +1,8 @@
-# Jarvis
+# Jalonne
 
-**What work would you leave behind if you shut this laptop now?**
+**Before you close your laptop, see what is still local. When you return, pick up where you left off.**
 
-Jarvis is a small C17 terminal tool for developers and students who move between Git projects and machines. Find the right checkout, recover your next step and spot local changes before you leave. When a deadline matters, check the exact revision a Git server advertises.
+Jalonne is a small C17 terminal tool for developers and students who move between Git projects and machines. Find the right checkout, recover your next step and spot local changes before you leave. When a deadline matters, check the exact revision a Git server advertises.
 
 [Homebrew](docs/distribution.md#homebrew) · [Download v0.2.0](https://github.com/Fallrod2/jarvis/releases/tag/v0.2.0) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
 
@@ -22,7 +22,7 @@ make
 
 In your own trusted worktrees, use the arrow keys to browse, **Enter** for a note, **d** to inspect the current repository and **q** to quit. Use `./j --plain` over a small SSH terminal. Run `make test` before installing. Check for an existing `j` command, then run `make install` for `~/.local/bin/j` without sudo. See [verified archives, updates and removal](docs/distribution.md).
 
-## One day with Jarvis
+## One day with Jalonne
 
 | When | Run | What you learn |
 | --- | --- | --- |
@@ -36,6 +36,12 @@ In your own trusted worktrees, use the arrow keys to browse, **Enter** for a not
 
 These commands work offline. No daemon, account, AI service or telemetry. Cached upstreams can be stale. Notes and paths stay in [unencrypted private files](docs/privacy.md). Only use Git checks in trusted clones.
 
+### Coming in 0.3.0
+
+The new name first appears in the development build. Published 0.2.0 downloads display the previous name. Keep using `j` with your existing sessions.
+
+On the development branch, run `j resume --project api` to reopen a saved session by directory name even when its number changes. Use `j pause --keep-note` to refresh the snapshot or pipe a note into `j pause --stdin`. See [workspace examples](docs/workspace.md). The 0.2.0 downloads use numbered sessions.
+
 ## Verify a hand-in or release
 
 Confirm the remote and target with the project owner. In that checkout, run one of the following.
@@ -46,7 +52,7 @@ j receipt --remote origin --tag submission --spec "$HOME/handin.rules" --json
 j receipt --remote origin --tag submission --expect "$PREVIOUS_COMMIT"
 ```
 
-A live receipt queries the advertised ref and tests [reviewed rules](docs/rules.md) against that revision using local Git objects. Supply a previous full commit ID to catch a changed target, even after updating your checkout. Jarvis never builds the inspected project or pushes changes. Only the receiving service can confirm acceptance.
+A live receipt queries the advertised ref and tests [reviewed rules](docs/rules.md) against that revision using local Git objects. Supply a previous full commit ID to catch a changed target, even after updating your checkout. Jalonne never builds the inspected project or pushes changes. Only the receiving service can confirm acceptance.
 
 For a receipt, **0** means no reported issue, **1** means a warning or failure, **2** means incomplete evidence or an output error and **64** means invalid use. Read every check. An incomplete result can include failures. Use `j receipt --offline` to skip the live query.
 
@@ -57,4 +63,4 @@ For a receipt, **0** means no reported issue, **1** means a warning or failure, 
 - [Roadmap](ROADMAP.md), [research](docs/research/ecosystem.md), [measurements](docs/audit/performance.md) and [changelog](CHANGELOG.md)
 - [Security](SECURITY.md), [conduct](CODE_OF_CONDUCT.md) and [MIT license](LICENSE)
 
-Jarvis is an independent project. The terminal recording uses disposable Git repositories and synthetic data.
+Jalonne is an independent project. The terminal recording uses disposable Git repositories and synthetic data.

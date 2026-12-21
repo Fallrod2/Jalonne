@@ -1,4 +1,4 @@
-"""Build local Jarvis artifacts from committed files. Never publish or tag."""
+"""Build local Jalonne artifacts from committed files. Never publish or tag."""
 import argparse
 import gzip
 import hashlib
@@ -94,7 +94,7 @@ Version: {version}
 Architecture: {arch}
 Section: devel
 Priority: optional
-Maintainer: Jarvis maintainers <145602422+Fallrod2@users.noreply.github.com>
+Maintainer: Jalonne maintainers <145602422+Fallrod2@users.noreply.github.com>
 Homepage: {PROJECT}
 Depends: git (>= 1:2.45), {libs}
 Description: offline Git workspace and submission checks

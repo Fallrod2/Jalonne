@@ -1,4 +1,4 @@
-# Your first change to Jarvis
+# Your first change to Jalonne
 
 Start with a behavior you can observe. The example below follows one receipt check from the command line to a test. It needs a local checkout, a C17 compiler, Make, Git 2.45+ and Python 3.9+. You do not need an account on a forge to run it.
 

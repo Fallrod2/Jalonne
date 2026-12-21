@@ -2,11 +2,11 @@
 
 Run `make demo` from a trusted checkout in an interactive terminal with Python 3.9+, Make, a C17 compiler and Git 2.45+. The demo uses an isolated home, creates three local projects and removes them on normal exit. Press **s** to inspect them, then **f** to focus on alerts. Press **q** to leave. No changes are made to your own project list.
 
-![Jarvis shows three synthetic projects and a local commit ahead of the cached upstream](terminal.svg)
+![Jalonne shows three synthetic projects and a local commit ahead of the cached upstream](terminal.svg)
 
-Play the [recording](jarvis.cast) with an asciicast v2 player. With asciinema installed, run this from the checkout root.
+Play the [recording](jalonne.cast) with an asciicast v2 player. With asciinema installed, run this from the checkout root.
 
-    asciinema play docs/demo/jarvis.cast
+    asciinema play docs/demo/jalonne.cast
 
 | Time | Input | What to look for |
 | --- | --- | --- |

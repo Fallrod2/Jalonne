@@ -16,7 +16,7 @@ Use a temporary repository with invented data. Include flags and whether the ope
 
 ## Environment
 
-- Jarvis version or checkout commit
+- Jalonne version or checkout commit
 - OS, CPU architecture and Git version
 - Compiler and build flags if built locally
 - Shell, terminal size and SSH or multiplexer if relevant

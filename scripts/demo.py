@@ -125,7 +125,7 @@ def preview(frame, sweep=False):
     command = "j -i   /   s" if sweep else "j -i"
     svg = [f'<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="{height}" '
            f'viewBox="0 0 1000 {height}" role="img" aria-labelledby="title summary">',
-           '<title id="title">Jarvis interactive workspace</title>',
+           '<title id="title">Jalonne interactive workspace</title>',
            '<desc id="summary">Three synthetic projects. Shell has one commit ahead of '
            'its cached upstream and staged, modified and untracked work.</desc>',
            f'<rect width="1000" height="{height}" rx="16" fill="#101825"/>',
@@ -185,10 +185,10 @@ def main():
         frames = session(Path(temp).resolve(), args.live)
         if args.live:
             raise SystemExit(frames)
-    header = dict(version=2, width=WIDTH, height=HEIGHT, title="Jarvis | Three local worktrees")
+    header = dict(version=2, width=WIDTH, height=HEIGHT, title="Jalonne | Three local worktrees")
     cast = "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in [header, *frames])
     for name, body in [("terminal.svg", preview(frames[0][2])),
-                       ("sweep.svg", preview(frames[5][2], sweep=True)), ("jarvis.cast", cast)]:
+                       ("sweep.svg", preview(frames[5][2], sweep=True)), ("jalonne.cast", cast)]:
         path = ROOT / "docs" / "demo" / name
         if args.check:
             if path.read_text() != body:

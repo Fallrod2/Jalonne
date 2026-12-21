@@ -27,7 +27,7 @@ Run `python3 -B tests/benchmark.py` on Linux. It builds five fresh copies, creat
 | 1,000 | 46.06 / 74.84 | 41.17 / 45.77 | 35.33 / 39.25 | 28.25 / 32.15 | 42.11 / 46.33 |
 | 10,000 | 116.61 / 168.58 | 101.84 / 105.90 | 94.18 / 100.55 | 88.90 / 91.37 | 100.10 / 105.47 |
 
-Earlier development runs for the 10,000-file clean case ranged down to 43.53 ms median. Treat that variability as a reason to repeat measurements on a dedicated host. Here the median build time went from 1,128 to 1,079 ms. The debug binary grew from 205,288 to 276,104 bytes. Candidate help was 0.49 / 0.55 ms. Sampling the Jarvis process via /proc every millisecond observed 2,000–2,204 KiB peak RSS across the three clean cases. Sampling can miss peaks and excludes Git children.
+Earlier development runs for the 10,000-file clean case ranged down to 43.53 ms median. Treat that variability as a reason to repeat measurements on a dedicated host. Here the median build time went from 1,128 to 1,079 ms. The debug binary grew from 205,288 to 276,104 bytes. Candidate help was 0.49 / 0.55 ms. Sampling the Jalonne process via /proc every millisecond observed 2,000–2,204 KiB peak RSS across the three clean cases. Sampling can miss peaks and excludes Git children.
 
 ## Coverage
 

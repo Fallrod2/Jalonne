@@ -1,6 +1,12 @@
-# Jarvis roadmap
+# Jalonne roadmap
 
 Help someone return to work and decide what needs attention before leaving a machine. A misleading success near a deadline blocks the affected feature. The [research and prioritization matrix](docs/research/ecosystem.md) explains the choices and what could change them.
+
+## In development for 0.3.0
+
+- Reopen a paused project by exact name or path suffix and refuse ambiguous choices.
+- Refresh a snapshot while keeping its note, or read a bounded note from a pipe.
+- Locate malformed checklist rules by physical line without printing user input.
 
 ## Shipped in [0.2.0](https://github.com/Fallrod2/jarvis/releases/tag/v0.2.0)
 

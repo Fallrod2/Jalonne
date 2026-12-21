@@ -21,7 +21,7 @@ def exercise(shell, flags):
     wrapper = run(binary, "init", shell)
     completions = run(binary, "completion", shell)
     for token in (b"go", b"receipt", b"--spec", b"scan", b"--clear", b"doctor", b"sweep",
-                  b"init", b"completion", b"--version", b"--json"):
+                  b"init", b"completion", b"--version", b"--json", b"--stdin", b"--keep-note", b"--project"):
         assert token in completions, token
     assert b"eval " not in wrapper + completions
     if not shutil.which(shell):

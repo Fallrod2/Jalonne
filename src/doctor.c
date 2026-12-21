@@ -103,7 +103,7 @@ int doctor(int argc, char **argv)
     if (r.json)
         begin(&r);
     else
-        puts("Jarvis | Offline diagnostics");
+        puts("Jalonne | Offline diagnostics");
     struct output *o = malloc(sizeof *o);
     if (!o)
         check(&r, "git", UNKNOWN, "insufficient memory");

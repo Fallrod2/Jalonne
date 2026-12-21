@@ -27,9 +27,9 @@ static const struct command commands[] = {
     {"scan", projects, "scan ROOT", "Index checkouts under one trusted directory"},
     {"find", projects, "find [QUERY]", "Search project names and paths offline"},
     {"go", projects, "go QUERY", "Resolve one path or jump with shell integration"},
-    {"pause", workspace, "pause [NOTE]", "Save project context and a next step"},
+    {"pause", workspace, "pause [NOTE]", "Save a next step, read --stdin or reuse --keep-note"},
     {"recent", workspace, "recent", "List paused projects, newest first"},
-    {"resume", workspace, "resume [N]", "Review the note and compare revisions"},
+    {"resume", workspace, "resume [N]", "Review a saved session by number or --project NAME"},
     {"forget", workspace, "forget N|--all", "Remove local session metadata"},
     {"sweep", sweep, "sweep", "Review all paused worktrees offline"},
     {"departure", departure, "departure", "Check branches, worktrees, stashes and edits here"},
@@ -47,11 +47,11 @@ static int dispatch(int argc, char **argv)
         !strcmp(argv[0], "--plain") || !strcmp(argv[0], "--json"))
         return dashboard(argc, argv);
     if (argc == 1 && !strcmp(argv[0], "--version")) {
-        puts("Jarvis " JARVIS_VERSION);
+        puts("Jalonne " JARVIS_VERSION);
         return 0;
     }
     if (argc == 1 && (!strcmp(argv[0], "--help") || !strcmp(argv[0], "help"))) {
-        puts("Jarvis " JARVIS_VERSION "   /   local developer workspace\n"
+        puts("Jalonne " JARVIS_VERSION "   /   local developer workspace\n"
              "\n  j                   Show the dashboard"
              "\n  j -i                Browse saved sessions interactively");
         for (size_t i = 0; i < count; i++)

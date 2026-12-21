@@ -24,7 +24,7 @@ void begin(struct report *r)
     if (r->json)
         fputs("{\"schema\":1,\"checks\":[", stdout);
     else
-        puts("Jarvis | Submission receipt");
+        puts("Jalonne | Submission receipt");
 }
 
 void check(struct report *r, const char *id, enum state state, const char *detail)

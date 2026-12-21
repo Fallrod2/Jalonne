@@ -128,7 +128,7 @@ int sweep(int argc, char **argv)
     if (json)
         fputs("{\"schema\":1,\"offline\":true,\"projects\":[", stdout);
     else
-        puts("JARVIS   /   PAUSED PROJECTS   /   cached upstreams may be stale");
+        puts("JALONNE   /   PAUSED PROJECTS   /   cached upstreams may be stale");
     int result = 0;
     for (size_t i = 0; i < h->count; i++) {
         struct observation obs = {0};

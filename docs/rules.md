@@ -15,7 +15,7 @@ The template is printed to stdout. Validation checks syntax without inspecting G
     forbid build
     forbid *.o
 
-Try the [synthetic C checklist](../examples/c.rules) with `./j spec validate examples/c.rules` from the Jarvis root. Adapt it separately for your project.
+Try the [synthetic C checklist](../examples/c.rules) with `./j spec validate examples/c.rules` from the Jalonne root. Adapt it separately for your project.
 
 ## Format and limits
 

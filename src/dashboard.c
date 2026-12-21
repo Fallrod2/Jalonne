@@ -154,11 +154,11 @@ static void draw(const struct board *b, const struct screen *v)
     if (v->interactive)
         fputs("\033[H\033[2J", stdout);
     paint(v, ACCENT);
-    fputs("  JARVIS", stdout);
+    fputs("  JALONNE", stdout);
     paint(v, MUTED);
     fputs("   /   OFFLINE", stdout);
     if (v->width > 44)
-        printf("%*s", v->width - 24, date);
+        printf("%*s", v->width - 25, date);
     paint(v, NORMAL);
     putchar('\n');
     if (v->interactive && (v->rows < 14 || v->width < 38)) {

@@ -1,4 +1,4 @@
-# Contributing to Jarvis
+# Contributing to Jalonne
 
 A short report of a confusing receipt, a test on a different terminal, or a correction to the setup guide can prevent someone from losing work. You can help without knowing C.
 
@@ -8,7 +8,7 @@ A short report of a confusing receipt, a test on a different terminal, or a corr
 
 ## Reproduce the problem
 
-Use a disposable local repository and a synthetic identity. Report the Jarvis version or checkout commit, OS, Git and compiler versions, exact flags, expected result and observed exit code. For a terminal bug, add the screen dimensions, shell and whether SSH or a multiplexer was involved.
+Use a disposable local repository and a synthetic identity. Report the Jalonne version or checkout commit, OS, Git and compiler versions, exact flags, expected result and observed exit code. For a terminal bug, add the screen dimensions, shell and whether SSH or a multiplexer was involved.
 
 Share only the relevant check IDs and statuses. Remove names, real paths, URLs, credentials, notes, commit IDs from private projects and assignment materials. Never upload an actual worktree, session file, complete JSON report or environment dump.
 

@@ -21,7 +21,7 @@ If both `team/api` and `labs/api` exist, `j go api` refuses to guess. Supply a l
 
 Scanning checks for a directory or regular file named `.git`, including linked worktrees. It reads no file contents and runs no Git commands. The marker is a hint, not an integrity check. Scanning stops at each detected root. Bare repositories and subprojects under a detected root are outside the search. Choose a narrower root to inspect these subprojects.
 
-Use a dedicated local directory, not the filesystem root or a folder containing Jarvis state. Scan resolves the specified root to an absolute path. It skips symbolic links during traversal, dot-prefixed entries, node_modules, vendor, target, build, dist and __pycache__. A scan can visit up to 200,000 directory entries, descend 32 levels and store up to 8,192 projects in 4 MiB. Paths must fit in 4,095 bytes. An unreadable directory, traversal limit or storage failure before replacement preserves the previous index.
+Use a dedicated local directory, not the filesystem root or a folder containing Jalonne state. Scan resolves the specified root to an absolute path. It skips symbolic links during traversal, dot-prefixed entries, node_modules, vendor, target, build, dist and __pycache__. A scan can visit up to 200,000 directory entries, descend 32 levels and store up to 8,192 projects in 4 MiB. Paths must fit in 4,095 bytes. An unreadable directory, traversal limit or storage failure before replacement preserves the previous index.
 
 ## Local data and scripting
 

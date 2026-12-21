@@ -30,7 +30,7 @@ def dashboard(cwd, *args, **extra):
         assert all("note" not in s for s in data["sessions"])
         assert data["current"] is None or "note" not in data["current"]
         return data
-    assert b"JARVIS" in proc.stdout
+    assert b"JALONNE" in proc.stdout
     return proc.stdout
 
 

@@ -130,7 +130,7 @@ int departure(int argc, char **argv)
     if (r.json)
         begin(&r);
     else
-        puts("Jarvis | Departure check");
+        puts("Jalonne | Departure check");
     check(&r, "live_remote", SKIPPED, "offline, cached refs may be stale");
     check(&r, "scope", SKIPPED, "ignored files and submodules excluded");
     struct output *o = malloc(sizeof *o);

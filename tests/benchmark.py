@@ -42,7 +42,7 @@ def memory(*args):
             time.sleep(0.001)
         if proc.wait() or not peak:
             raise RuntimeError("RSS sampling failed")
-    print("sampled Jarvis peak KiB", peak)
+    print("sampled Jalonne peak KiB", peak)
 
 
 src = Path(__file__).resolve().parents[1]

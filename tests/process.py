@@ -38,7 +38,7 @@ def interrupt(sig, close_pipe):
             except ProcessLookupError:
                 pass
             else:
-                raise AssertionError("Git child outlived Jarvis")
+                raise AssertionError("Git child outlived Jalonne")
         finally:
             if proc.poll() is None:
                 proc.kill()

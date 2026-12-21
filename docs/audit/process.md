@@ -2,11 +2,11 @@
 
 ## Scope and trust
 
-Jarvis invokes Git synchronously with an argument vector in a single-threaded CLI. The caller owns a buffer for up to 1 MiB of standard output plus its terminating byte. An over-limit or interrupted reply is discarded. Each invocation has a ten-second monotonic deadline. A command involving multiple invocations can take longer. A child stuck in uninterruptible kernel I/O can delay reaping.
+Jalonne invokes Git synchronously with an argument vector in a single-threaded CLI. The caller owns a buffer for up to 1 MiB of standard output plus its terminating byte. An over-limit or interrupted reply is discarded. Each invocation has a ten-second monotonic deadline. A command involving multiple invocations can take longer. A child stuck in uninterruptible kernel I/O can delay reaping.
 
 Only `ls-remote` receives a nonempty transport allowlist, limited to file, SSH and HTTPS and narrowed by the caller's `GIT_ALLOW_PROTOCOL`. Local commands receive an empty allowlist, including `remote get-url`. Git's [transport environment variable](https://git-scm.com/docs/git#Documentation/git.txt-GITALLOWPROTOCOL) overrides protocol-specific Git configuration. Set the environment variable explicitly when a narrower policy is required. `--no-lazy-fetch` also prevents implicit partial-clone object downloads.
 
-The executable path, environment, Git metadata, credential helpers and SSH configuration must be trusted. The allowlist only constrains Git transport selection. It cannot isolate arbitrary helpers, prevent unrelated network access by external programs or seal inherited application descriptors. Git stdin and stderr are redirected to /dev/null, and stdout goes to a private pipe. Jarvis does not log raw transport diagnostics. The operator's own tracing settings can still capture private details.
+The executable path, environment, Git metadata, credential helpers and SSH configuration must be trusted. The allowlist only constrains Git transport selection. It cannot isolate arbitrary helpers, prevent unrelated network access by external programs or seal inherited application descriptors. Git stdin and stderr are redirected to /dev/null, and stdout goes to a private pipe. Jalonne does not log raw transport diagnostics. The operator's own tracing settings can still capture private details.
 
 ## Interrupts and cleanup
 

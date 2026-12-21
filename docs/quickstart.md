@@ -12,7 +12,7 @@ Doctor may flag missing tracking or an existing Git filter. Read [its checks](do
 
 ## Try a safe hand-in
 
-Run this block from the Jarvis root. It creates a private temporary directory and runs in a subshell. Use an ordinary shell without Git path overrides. Keep the printed path for manual cleanup.
+Run this block from the Jalonne root. It creates a private temporary directory and runs in a subshell. Use an ordinary shell without Git path overrides. Keep the printed path for manual cleanup.
 
 ```sh
 (

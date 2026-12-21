@@ -2,7 +2,7 @@
 
 ## Trusted inputs and passive checks
 
-Trust the installed executable, PATH, environment, Git configuration, worktrees, state parent directories and explicitly selected remote endpoints. Follow [Git’s trust model](https://git-scm.com/docs/git#_security). Never disable ownership checks to inspect a foreign clone. Jarvis does not sandbox Git. Helpers, tracing and shell hooks can have side effects.
+Trust the installed executable, PATH, environment, Git configuration, worktrees, state parent directories and explicitly selected remote endpoints. Follow [Git’s trust model](https://git-scm.com/docs/git#_security). Never disable ownership checks to inspect a foreign clone. Jalonne does not sandbox Git. Helpers, tracing and shell hooks can have side effects.
 
 - Only live receipt requests an advertisement. Local Git invocations have an empty transport allowlist. The adapter limits stdout to 1 MiB per invocation, applies a ten-second deadline, disables optional locks, replacement objects, lazy fetching, hooks and filesystem monitoring and avoids raw diagnostics. See [process review](process.md) for SSH, helper and signal limitations.
 - Status is skipped on configured external clean or process filters. Rules inspect tree entries and modes without running builds. [ls-remote](https://git-scm.com/docs/git-ls-remote) supplies live evidence. [ls-tree](https://git-scm.com/docs/git-ls-tree) uses local objects. Missing evidence remains visible. Tests compare worktree, index and ref bytes before and after receipts.

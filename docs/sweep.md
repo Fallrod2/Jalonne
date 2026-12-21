@@ -16,7 +16,7 @@ Run only when you trust the saved paths and their Git metadata. Folder replaceme
 
 ## Interactive review
 
-From the main list in `j -i`, press **s** when you trust the saved worktrees. Jarvis checks the dashboard's current list in order. Progress shows the active project. Escape cancels a running sweep, discards partial results and returns to the list. A blocking filesystem call can delay cancellation.
+From the main list in `j -i`, press **s** when you trust the saved worktrees. Jalonne checks the dashboard's current list in order. Progress shows the active project. Escape cancels a running sweep, discards partial results and returns to the list. A blocking filesystem call can delay cancellation.
 
 ![Offline review of a project with local edits, a matching cached branch and a project without tracking](demo/sweep.svg)
 
@@ -31,6 +31,6 @@ The colored bar shows the distribution of review, unknown and clean states. Coun
 | Esc | Hide a note, cancel a scan or return to the dashboard. |
 | q | Exit and restore the terminal. |
 
-**IN REPO** suggests a command for the selected checkout. Jarvis never runs the suggestion, changes directories or contacts a server from this view. Review the intended destination before requesting a live receipt. A saved session number can change if another process updates history. Verify it with `j recent`.
+**IN REPO** suggests a command for the selected checkout. Jalonne never runs the suggestion, changes directories or contacts a server from this view. Review the intended destination before requesting a live receipt. A saved session number can change if another process updates history. Verify it with `j recent`.
 
 Use `j sweep --json` for scripts. The interactive dashboard exits normally when you quit regardless of the alerts you saw.

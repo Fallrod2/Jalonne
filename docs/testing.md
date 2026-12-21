@@ -8,7 +8,7 @@ On Debian the integration suite and scripted checks passed with strict warnings 
 
 For coverage, use a temporary source copy and run `make CFLAGS="-O0 -g --coverage" test` followed by `gcov -b $(ls j-*.gcno | grep -v '^j-mock-')`. See [CI](ci.md) for the compiler and analyzer commands.
 
-The workspace suite checks temporary worktrees, concurrent saves, local state permissions, path controls, unsafe state, private notes, missing directories and branch changes. It never uses the operator's home directory for application state.
+The workspace suite checks temporary worktrees, concurrent saves, local state permissions, path controls, unsafe state, private notes, missing directories and branch changes. It never uses the operator's home directory for application state. The [named session tests](../tests/named_sessions.py) cover exact suffix matching, ambiguous and missing projects, note retention, byte limits, CRLF, redirected input, terminal refusal and failed reads.
 
 The dashboard tests use temporary Git traces to check offline behavior. A separate pseudo-terminal test covers arrow keys, opening a note, escaping terminal control characters, resize, refresh, Ctrl-C and termination. It verifies restoration of the original terminal settings.
 

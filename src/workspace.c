@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include <wchar.h>
 #include <wctype.h>
 
@@ -182,7 +183,47 @@ int show_session(const struct session *s, bool json, bool path_only)
     return available ? 0 : 1;
 }
 
-static int pause_project(const char *note, bool json)
+/* One optional LF or CRLF and one extra byte to detect overflow. */
+static int read_note(char *text, size_t capacity)
+{
+    size_t n = fread(text, 1, capacity, stdin);
+    if (ferror(stdin))
+        return 2;
+    if (!feof(stdin) || n == capacity || memchr(text, 0, n))
+        return 64;
+    if (n && text[n - 1] == '\n') {
+        n--;
+        if (n && text[n - 1] == '\r')
+            n--;
+    }
+    if (!n || n > NOTE_LIMIT)
+        return 64;
+    text[n] = 0;
+    return 0;
+}
+
+/* Match on component boundaries, never probing an unselected checkout. */
+static size_t saved_project(const struct history *h, const char *query)
+{
+    size_t len = strlen(query), number = 0;
+    for (size_t i = 0; i < h->count; i++) {
+        const char *root = h->items[i].root;
+        size_t n = strlen(root);
+        if (n < len)
+            continue;
+        const char *suffix = root + (n - len);
+        if (strcmp(suffix, query))
+            continue;
+        if (suffix != root && (*query == '/' || suffix[-1] != '/'))
+            continue;
+        if (number)
+            return 0;
+        number = i + 1;
+    }
+    return number;
+}
+
+static int pause_project(const char *note, bool json, bool keep_note)
 {
     struct session s;
     struct output *o = malloc(sizeof *o);
@@ -193,7 +234,7 @@ static int pause_project(const char *note, bool json)
     if (rc)
         return error_result(json, 2, "Run j pause in a trusted Git worktree.");
     strcpy(s.note, note);
-    if (history_save(&s))
+    if (history_save(&s, keep_note))
         return error_result(json, 2, "Cannot save private history. Check state permissions and format.");
     if (json) {
         fputs("{\"schema\":1,\"session\":", stdout);
@@ -215,11 +256,12 @@ int workspace(int argc, char **argv)
 {
     bool pause = !strcmp(argv[0], "pause"), resume = !strcmp(argv[0], "resume");
     bool forget = !strcmp(argv[0], "forget"), json = false, path = false;
-    const char *arg = NULL;
+    bool from_stdin = false, keep_note = false;
+    const char *arg = NULL, *project = NULL;
     if (argc == 2 && !strcmp(argv[1], "--help")) {
-        puts("j pause [NOTE] [--json]   Save context, up to 1024 bytes of notes\n"
+        puts("j pause [NOTE | --stdin | --keep-note] [--json]   Save context and up to 1024 note bytes\n"
              "j recent [--json]        List saved projects, newest first\n"
-             "j resume [N] [--json | --path]   Inspect a saved project\n"
+             "j resume [N | --project NAME] [--json | --path]   Match a saved name or path\n"
              "j forget N | --all       Remove saved context only");
         return 0;
     }
@@ -228,6 +270,13 @@ int workspace(int argc, char **argv)
             json = true;
         else if (!strcmp(argv[i], "--path") && resume && !json && !path)
             path = true;
+        else if (pause && !strcmp(argv[i], "--stdin") && !from_stdin)
+            from_stdin = true;
+        else if (pause && !strcmp(argv[i], "--keep-note") && !keep_note)
+            keep_note = true;
+        else if (resume && !strcmp(argv[i], "--project") && !project &&
+                 i + 1 < argc && *argv[i + 1] && argv[i + 1][0] != '-')
+            project = argv[++i];
         else if (pause && !strcmp(argv[i], "--") && !arg && i + 2 == argc)
             arg = argv[++i];
         else if (!arg && (pause || resume || forget) &&
@@ -237,10 +286,28 @@ int workspace(int argc, char **argv)
             goto usage;
     }
     if (pause) {
-        if (arg && strlen(arg) >= sizeof ((struct session *)0)->note)
+        if ((arg && (keep_note || from_stdin || strlen(arg) > NOTE_LIMIT)) ||
+            (keep_note && from_stdin))
             goto usage;
-        return pause_project(arg ? arg : "", json);
+        char input[NOTE_LIMIT + 3];
+        if (from_stdin) {
+            if (isatty(STDIN_FILENO)) {
+                fputs("Pipe a note or redirect a file to j pause --stdin.\n", stderr);
+                return 64;
+            }
+            int rc = read_note(input, sizeof input);
+            if (rc == 2)
+                return error_result(json, 2, "Cannot read note from standard input.");
+            if (rc) {
+                fputs("Expected 1 to 1024 note bytes without NUL.\n", stderr);
+                return 64;
+            }
+            arg = input;
+        }
+        return pause_project(arg ? arg : "", json, keep_note);
     }
+    if (project && arg)
+        goto usage;
     size_t number = 1;
     if (forget && !arg)
         goto usage;
@@ -267,8 +334,12 @@ int workspace(int argc, char **argv)
         return error_result(json, 2, "Cannot read private history. Check state permissions and format.");
     }
     int result = 0;
+    if (project)
+        number = saved_project(h, project);
     if (!resume)
         recent(h, json);
+    else if (!number)
+        result = error_result(json, 1, "No unique saved project. Check j recent or use a longer path.");
     else if (number > h->count)
         result = error_result(json, 1, "No such saved project. Try j recent or j pause.");
     else

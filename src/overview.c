@@ -40,7 +40,7 @@ static int scan(const struct history *h, struct screen *v, struct review *r)
     int action = 0;
     for (size_t i = 0; i < h->count && !stop_requested(); i++) {
         dimensions(v);
-        printf("\033[H\033[2J  JARVIS   /   SWEEP   %zu of %zu\n", i + 1, h->count);
+        printf("\033[H\033[2J  JALONNE   /   SWEEP   %zu of %zu\n", i + 1, h->count);
         if (v->width >= 38 && v->rows >= 14) {
             rule(v);
             label(v, "CHECKING");
@@ -236,12 +236,12 @@ static void draw(const struct history *h, const struct review *r, const struct s
         return;
     }
     paint(v, ACCENT);
-    fputs("  JARVIS", stdout);
+    fputs("  JALONNE", stdout);
     paint(v, MUTED);
     printf("   /   SWEEP    %zu of %zu", r->count ? r->cursor + 1 : 0, r->count);
     if (v->width >= 64) {
         int extra = (r->cursor + 1 >= 10) + (r->count >= 10);
-        printf("%*s", v->width - 31 - extra, "OFFLINE   /   CACHED REFS");
+        printf("%*s", v->width - 32 - extra, "OFFLINE   /   CACHED REFS");
     } else if (r->alerts)
         fputs("  !", stdout);
     paint(v, NORMAL);
