@@ -39,6 +39,11 @@ def seed(home, env):
         run("git", "init", "-b", branch)
         path = cwd / "fixture"
         path.write_text("baseline\n")
+        if name == "shell":
+            tests = cwd / "tests"
+            tests.mkdir()
+            (tests / "redirects.list").write_text("legacy.case\n")
+            (tests / "legacy.case").write_text("old fixture\n")
         run("git", "add", ".")
         run("git", "commit", "-m", "Start fixture")
         if name != "allocator":
@@ -47,13 +52,17 @@ def seed(home, env):
             run("git", "remote", "add", "origin", remote)
             run("git", "fetch", "origin")
             run("git", "branch", "--set-upstream-to=origin/" + branch)
+        run(J, "pause", note)
         if name == "shell":
-            run("git", "commit", "--allow-empty", "-m", "Local checkpoint")
+            (tests / "legacy.case").unlink()
+            (tests / "empty.case").touch()
+            (tests / "redirects.list").write_text("empty.case\n")
+            run("git", "add", "tests")
+            run("git", "commit", "-m", "Replace the redirect fixture")
             path.write_text("staged\n")
             run("git", "add", "fixture")
             path.write_text("modified\n")
             (cwd / "scratch").touch()
-        run(J, "pause", note)
     return home / "shell"
 
 
@@ -81,11 +90,11 @@ def capture(home, cwd, env):
         with sp.Popen([J, "-i"], stdin=slave, stdout=slave, stderr=slave,
                       cwd=cwd, env=env) as proc:
             try:
-                for at, key, end in [(0, b"", b"q quit\r\n"), (3, b"\r", b"q quit\r\n"),
-                                     (6, b"\r", b"q quit\r\n"), (7, b"d", b"q quit\r\n"),
-                                     (12, b"\r", b"q quit\r\n"), (13, b"s", b"q quit\r\n"),
-                                     (17, b"f", b"q quit\r\n"), (19, b"j", b"q quit\r\n"),
-                                     (21, b"\r", b"q quit\r\n"), (24, b"q", b"\x1b[?1049l")]:
+                steps = [(0, b""), (3, b"\r"), (6, b"\r"), (7, b"c"), (12, b"\x1b"),
+                         (13, b"d"), (18, b"\r"), (19, b"s"), (23, b"f"), (25, b"j"),
+                         (27, b"\r"), (30, b"q")]
+                for at, key in steps:
+                    end = b"\x1b[?1049l" if key == b"q" else b"q quit\r\n"
                     if key:
                         os.write(master, key)
                     data = bytearray()
@@ -108,26 +117,32 @@ def capture(home, cwd, env):
     finally:
         os.close(master)
         os.close(slave)
+    screens = {at: SGR.sub("", text) for at, _, text in frames}
     checks = [(0, "1 ahead"), (0, "1 staged"), (0, "1 modified"), (0, "1 new"),
-              (0, "allocator"), (0, "lexer"), (1, "empty redirect"), (3, "Departure check"),
-              (5, "1 REVIEW"), (5, "1 CLEAN"), (5, "1 UNKNOWN"),
-              (6, "ALERTS ONLY"), (8, "Check the page boundary")]
-    if not all(token in frames[i][2] for i, token in checks):
-        raise RuntimeError("Demo scenarios did not match the recorded screens")
-    if "/demo/allocator" not in frames[8][2] or "/demo/shell" not in frames[1][2]:
+              (0, "allocator"), (0, "lexer"), (3, "empty redirect"),
+              (7, "COMMITTED PATHS / shell"), (7, "1-3 of 3"), (7, "A  tests/empty.case"),
+              (7, "D  tests/legacy.case"), (7, "M  tests/redirects.list"),
+              (12, ">  1   shell"), (13, "Departure check"),
+              (19, "1 REVIEW"), (19, "1 CLEAN"), (19, "1 UNKNOWN"),
+              (23, "ALERTS ONLY"), (27, "Check the page boundary")]
+    for at, token in checks:
+        if token not in screens[at]:
+            raise RuntimeError(f"Expected {token!r} in the demo at {at}s")
+    if any(token in screens[7] for token in ("empty redirect", "fixture", "scratch")):
+        raise RuntimeError("Comparison exposed the note or uncommitted paths")
+    if ("/demo/allocator" not in screens[27] or "/demo/shell" not in screens[3]
+            or any("jarvis-demo-" in text for text in screens.values())):
         raise RuntimeError("Demo path normalization failed")
     return frames
 
 
-def preview(frame, sweep=False):
+def preview(frame, command, summary):
     lines = frame.split("\x1b[2J")[-1].splitlines()
     height = 98 + 28 * len(lines)
-    command = "j -i   /   s" if sweep else "j -i"
     svg = [f'<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="{height}" '
            f'viewBox="0 0 1000 {height}" role="img" aria-labelledby="title summary">',
            '<title id="title">Jalonne interactive workspace</title>',
-           '<desc id="summary">Three synthetic projects. Shell has one commit ahead of '
-           'its cached upstream and staged, modified and untracked work.</desc>',
+           f'<desc id="summary">{escape(summary)}</desc>',
            f'<rect width="1000" height="{height}" rx="16" fill="#101825"/>',
            '<path d="M1 59H999" stroke="#304159"/>',
            '<g font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" '
@@ -187,8 +202,18 @@ def main():
             raise SystemExit(frames)
     header = dict(version=2, width=WIDTH, height=HEIGHT, title="Jalonne | Three local worktrees")
     cast = "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in [header, *frames])
-    for name, body in [("terminal.svg", preview(frames[0][2])),
-                       ("sweep.svg", preview(frames[5][2], sweep=True)), ("jalonne.cast", cast)]:
+    screens = {at: text for at, _, text in frames}
+    assets = [
+        ("terminal.svg", preview(screens[0], "j -i",
+            "Shell is one commit ahead of its cached upstream with staged, modified and new work.")),
+        ("changes.svg", preview(screens[7], "j -i   /   c",
+            "Since pause, shell added empty.case, deleted legacy.case and modified redirects.list. "
+            "Uncommitted edits are excluded.")),
+        ("sweep.svg", preview(screens[19], "j -i   /   s",
+            "Shell needs review, lexer is clean and allocator has no tracking branch.")),
+        ("jalonne.cast", cast),
+    ]
+    for name, body in assets:
         path = ROOT / "docs" / "demo" / name
         if args.check:
             if path.read_text() != body:

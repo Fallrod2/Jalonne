@@ -22,7 +22,7 @@ Dans la vue interactive, utilise les flèches ou **j** et **k** pour te déplace
 
 ## Essayer la vue multi-projets
 
-Dans le dossier de Jalonne, lance `make demo`. Trois dépôts fictifs sont créés dans un espace temporaire. Appuie sur **s** pour voir les trois situations. Le projet shell a des changements locaux, lexer correspond au cache Git et allocator n’a pas de branche distante suivie.
+Dans le dossier de Jalonne, lance `make demo`. Trois dépôts fictifs sont créés dans un espace temporaire. Avec **shell** sélectionné, appuie sur **c** pour voir les fichiers ajoutés, supprimés ou modifiés dans les commits depuis la pause. Utilise **j** et **k** pour changer de page, puis **Échap** pour revenir à la sélection. Appuie sur **s** pour voir les trois situations. Le projet shell a des changements locaux, lexer correspond au cache Git et allocator n’a pas de branche distante suivie.
 
 ![Vue des projets à vérifier](../demo/sweep.svg)
 

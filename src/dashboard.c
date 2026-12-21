@@ -196,8 +196,8 @@ static void draw(const struct board *b, const struct screen *v)
     }
     rule(v);
     if (v->interactive)
-        puts(v->width >= 70 ? "  j/k move   Enter open   s sweep   d departure   r refresh   q quit" :
-                              "  j/k move  Enter  s sweep  q quit");
+        puts(v->width >= 71 ? "  j/k move  Enter open  c changes  s sweep  d depart  r reload  q quit" :
+                              "j/k move Enter c paths s sweep q quit");
     else {
         puts(v->width >= 60 ? "  j -i   browse     j recent   list     j --help   commands" :
                               "  j -i   browse    j --help   help");
@@ -242,8 +242,10 @@ static int browse(struct board *b, struct screen *v)
                  key != '\n' && key != 'w' && key != 'r');
         if (key == 'q' || key < 0 || (key == 27 && view == LIST))
             break;
-        if (key == 's' && !small && !b->history_error) {
-            int action = overview(&b->history, v);
+        bool changes = key == 'c' && b->history.count;
+        if ((key == 's' || changes) && !small && !b->history_error && view == LIST) {
+            int action = changes ? browse_changes(&b->history.items[v->selected], v)
+                                 : overview(&b->history, v);
             if (action) {
                 result = action == 2 ? 2 : 0;
                 break;

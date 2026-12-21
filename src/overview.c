@@ -312,3 +312,110 @@ int overview(const struct history *h, struct screen *v)
     free(r);
     return result;
 }
+
+static void draw_paths(const struct screen *v, const struct session *s,
+                       const struct changed_paths *paths, const char **rows,
+                       size_t first, size_t capacity, const char *error)
+{
+    fputs("\033[H\033[2J", stdout);
+    if (!capacity) {
+        puts("  Resize to 38 x 14\n  Esc back  q quit");
+        return;
+    }
+    paint(v, ACCENT);
+    fputs("  COMMITTED PATHS / ", stdout);
+    paint(v, NORMAL);
+    field(project_name(s), v->width - 21, false);
+    putchar('\n');
+    if (error) {
+        paint(v, UNKNOWN_STYLE);
+        puts("  Comparison unavailable");
+        paint(v, NORMAL);
+        /* Diagnostics are fixed ASCII text, never Git output or user data. */
+        int width = v->width - 3;
+        while ((int)strlen(error) > width) {
+            int n = width;
+            while (n && error[n] != ' ')
+                n--;
+            if (!n)
+                n = width;
+            printf("  %.*s\n", n, error);
+            error += n + (error[n] == ' ');
+        }
+        printf("  %s\n", error);
+    } else {
+        printf("  pause %.8s -> HEAD %.8s\n", paths->from, paths->to);
+        paint(v, MUTED);
+        puts("  Excludes staged and working edits");
+        paint(v, NORMAL);
+        rule(v);
+        size_t end = first + capacity;
+        if (end > paths->count)
+            end = paths->count;
+        if (!end)
+            puts("  No committed path changes");
+        else
+            printf("  %zu-%zu of %zu\n", first + 1, end, paths->count);
+        for (size_t i = first; i < end; i++) {
+            paint(v, TITLE);
+            printf("  %c  ", rows[i][0]);
+            paint(v, NORMAL);
+            field(rows[i] + 2, v->width - 6, false);
+            putchar('\n');
+        }
+    }
+    rule(v);
+    puts(error ? "  Esc then c to retry    q quit" : "  j/k page   Esc back   q quit");
+}
+
+int browse_changes(const struct session *s, struct screen *v)
+{
+    puts("\033[H\033[2J  Comparing locally. Esc cancel");
+    if (fflush(stdout) == EOF)
+        return 2;
+    struct changed_paths paths;
+    stop_key = 0;
+    git_set_cancel(stop_requested);
+    const char *error = load_changes(s, &paths);
+    git_set_cancel(NULL);
+    if (stop_key) {
+        free(paths.data);
+        return stop_key != 27;
+    }
+
+    /* Index one bounded, validated reply. Paging never reopens the repo. */
+    const char **rows = NULL;
+    if (!error && paths.count) {
+        rows = calloc(paths.count, sizeof *rows);
+        if (!rows)
+            error = "Out of memory.";
+        else {
+            const char *record = paths.data;
+            for (size_t i = 0; i < paths.count; i++) {
+                rows[i] = record;
+                record += strlen(record + 2) + 3;
+            }
+        }
+    }
+    size_t first = 0;
+    int key;
+    for (;;) {
+        dimensions(v);
+        size_t capacity = v->width >= 38 && v->rows >= 14 ? v->rows - 8 : 0;
+        if (capacity)
+            first -= first % capacity;
+        draw_paths(v, s, &paths, rows, first, capacity, error);
+        key = terminal_key();
+        if (key == 'q' || key < 0 || key == 27 || key == '\n')
+            break;
+        if (error || !capacity)
+            continue;
+        if (key == 'j' && first + capacity < paths.count)
+            first += capacity;
+        else if (key == 'k' && first)
+            first -= capacity;
+    }
+    free(rows);
+    free(paths.data);
+    return key == 'q' || key < 0;
+}

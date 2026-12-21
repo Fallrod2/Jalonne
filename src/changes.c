@@ -16,7 +16,7 @@ static bool current_head(struct output *o, const char *root, char head[65])
 
 /* With rename detection off, each record is one status byte, NUL, path, NUL.
  * Validate the entire reply before emitting even the first path. */
-static bool complete(const struct output *o, int rc)
+static bool complete(const struct output *o, int rc, size_t *count)
 {
     if (!o->len)
         return rc == 0;
@@ -29,29 +29,30 @@ static bool complete(const struct output *o, int rc)
         const char *end = memchr(p + 2, 0, o->len - pos - 2);
         if (!end)
             return false;
+        (*count)++;
         pos = (size_t)(end - o->data) + 1;
     }
     return true;
 }
 
-static void display(const char *from, const char *to, const char *data, size_t len, bool json)
+static void display(const struct changed_paths *paths, bool json)
 {
+    const char *from = paths->from, *to = paths->to, *data = paths->data;
     if (json)
         printf("{\"schema\":1,\"scope\":\"committed_paths\",\"from\":\"%s\","
                "\"to\":\"%s\",\"changes\":[", from, to);
     else
         printf("COMMITTED PATHS   /   pause %.10s -> HEAD %.10s\n", from, to);
-    size_t count = 0;
-    for (size_t pos = 0; pos < len;) {
-        const char *path = data + pos + 2;
+    size_t count = paths->count;
+    for (size_t i = 0; i < count; i++) {
+        const char *path = data + 2;
         if (json)
-            printf("%s{\"status\":\"%c\",\"path\":", count ? "," : "", data[pos]);
+            printf("%s{\"status\":\"%c\",\"path\":", i ? "," : "", *data);
         else
-            printf("  %c  ", data[pos]);
+            printf("  %c  ", *data);
         report_bytes(path, json);
         putchar(json ? '}' : '\n');
-        count++;
-        pos += strlen(path) + 3;
+        data += strlen(path) + 3;
     }
     if (json)
         puts("]}");
@@ -63,9 +64,9 @@ static void display(const char *from, const char *to, const char *data, size_t l
     }
 }
 
-static const char *compare(struct output *o, const struct session *s, bool json)
+static const char *compare(struct output *o, const struct session *s, struct changed_paths *paths)
 {
-    char from[65], to[65], after[65];
+    char *from = paths->from, *to = paths->to, after[65];
     if (!*s->head)
         return "No commit was saved at pause.";
     if (!current_head(o, s->root, to))
@@ -77,7 +78,7 @@ static const char *compare(struct output *o, const struct session *s, bool json)
                  "--no-renames", "--no-ext-diff", "--no-textconv", "--no-relative",
                  "--ignore-submodules=none", "--no-color", "--no-commit-id", "--exit-code",
                  from, to, "--");
-    if (rc < 0 || !complete(o, rc))
+    if (rc < 0 || !complete(o, rc, &paths->count))
         return "Cannot obtain a complete local comparison.";
     size_t len = o->len;
     char *data = malloc(len ? len : 1);
@@ -85,20 +86,34 @@ static const char *compare(struct output *o, const struct session *s, bool json)
         return "Out of memory.";
     memcpy(data, o->data, len);
     bool stable = current_head(o, s->root, after) && !strcmp(to, after);
-    if (stable)
-        display(from, to, data, len, json);
-    free(data);
-    return stable ? NULL : "Worktree or HEAD changed during comparison. Retry j resume --changes.";
+    if (!stable) {
+        free(data);
+        return "Worktree or HEAD changed during comparison. Retry the same selection.";
+    }
+    paths->data = data;
+    return NULL;
+}
+
+const char *load_changes(const struct session *s, struct changed_paths *paths)
+{
+    *paths = (struct changed_paths){0};
+    if (!saved_git_allowed())
+        return "Run outside a Git hook without repository overrides.";
+    struct output *o = malloc(sizeof *o);
+    if (!o)
+        return "Out of memory.";
+    const char *error = compare(o, s, paths);
+    free(o);
+    return error;
 }
 
 const char *show_changes(const struct session *s, bool json)
 {
-    if (!saved_git_allowed())
-        return "Run j resume --changes outside a Git hook without repository overrides.";
-    struct output *o = malloc(sizeof *o);
-    if (!o)
-        return "Out of memory.";
-    const char *error = compare(o, s, json);
-    free(o);
+    struct changed_paths paths;
+    const char *error = load_changes(s, &paths);
+    if (!error) {
+        display(&paths, json);
+        free(paths.data);
+    }
     return error;
 }

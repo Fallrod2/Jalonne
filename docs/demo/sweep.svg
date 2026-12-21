@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="518" viewBox="0 0 1000 518" role="img" aria-labelledby="title summary">
 <title id="title">Jalonne interactive workspace</title>
-<desc id="summary">Three synthetic projects. Shell has one commit ahead of its cached upstream and staged, modified and untracked work.</desc>
+<desc id="summary">Shell needs review, lexer is clean and allocator has no tracking branch.</desc>
 <rect width="1000" height="518" rx="16" fill="#101825"/>
 <path d="M1 59H999" stroke="#304159"/>
 <g font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" font-size="19" xml:space="preserve">
@@ -70,8 +70,9 @@
 <text x="306" y="376" fill="#e0e7f2" font-weight="normal">0</text>
 <text x="330" y="376" fill="#e0e7f2" font-weight="normal">behind</text>
 <text x="66" y="404" fill="#5ce4de" font-weight="bold">REVISION</text>
-<text x="186" y="404" fill="#e0e7f2" font-weight="normal">9a3503851</text>
-<text x="318" y="404" fill="#e0e7f2" font-weight="normal">unchanged</text>
+<text x="186" y="404" fill="#e0e7f2" font-weight="normal">09629d15e</text>
+<text x="306" y="404" fill="#e0e7f2" font-weight="normal">-&gt;</text>
+<text x="342" y="404" fill="#e0e7f2" font-weight="normal">041af246a</text>
 <text x="66" y="432" fill="#5ce4de" font-weight="bold">IN</text>
 <text x="102" y="432" fill="#5ce4de" font-weight="bold">REPO</text>
 <text x="186" y="432" fill="#e0e7f2" font-weight="normal">git</text>

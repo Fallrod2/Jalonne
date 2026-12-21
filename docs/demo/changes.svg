@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="378" viewBox="0 0 1000 378" role="img" aria-labelledby="title summary">
+<title id="title">Jalonne interactive workspace</title>
+<desc id="summary">Since pause, shell added empty.case, deleted legacy.case and modified redirects.list. Uncommitted edits are excluded.</desc>
+<rect width="1000" height="378" rx="16" fill="#101825"/>
+<path d="M1 59H999" stroke="#304159"/>
+<g font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" font-size="19" xml:space="preserve">
+<path d="M42 20l10 10-10 10m16 0h14" fill="none" stroke="#5ce4de" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="94" y="37" fill="#fcfdff" font-weight="bold">j -i   /   c</text>
+<text x="958" y="36" text-anchor="end" fill="#a7b6ce" font-size="15" letter-spacing="1.5">DEMO   /   LOCAL WORKTREES</text>
+<text x="66" y="96" fill="#5ce4de" font-weight="bold">COMMITTED</text>
+<text x="186" y="96" fill="#5ce4de" font-weight="bold">PATHS</text>
+<text x="258" y="96" fill="#5ce4de" font-weight="bold">/</text>
+<text x="282" y="96" fill="#e0e7f2" font-weight="normal">shell</text>
+<text x="66" y="124" fill="#e0e7f2" font-weight="normal">pause</text>
+<text x="138" y="124" fill="#e0e7f2" font-weight="normal">09629d15</text>
+<text x="246" y="124" fill="#e0e7f2" font-weight="normal">-&gt;</text>
+<text x="282" y="124" fill="#e0e7f2" font-weight="normal">HEAD</text>
+<text x="342" y="124" fill="#e0e7f2" font-weight="normal">041af246</text>
+<text x="66" y="152" fill="#a7b6ce" font-weight="normal">Excludes</text>
+<text x="174" y="152" fill="#a7b6ce" font-weight="normal">staged</text>
+<text x="258" y="152" fill="#a7b6ce" font-weight="normal">and</text>
+<text x="306" y="152" fill="#a7b6ce" font-weight="normal">working</text>
+<text x="402" y="152" fill="#a7b6ce" font-weight="normal">edits</text>
+<path d="M42 174h912" stroke="#34475f"/>
+<text x="66" y="208" fill="#a7b6ce" font-weight="normal">1-3</text>
+<text x="114" y="208" fill="#a7b6ce" font-weight="normal">of</text>
+<text x="150" y="208" fill="#a7b6ce" font-weight="normal">3</text>
+<text x="66" y="236" fill="#fcfdff" font-weight="bold">A</text>
+<text x="102" y="236" fill="#e0e7f2" font-weight="normal">tests/empty.case</text>
+<text x="66" y="264" fill="#fcfdff" font-weight="bold">D</text>
+<text x="102" y="264" fill="#e0e7f2" font-weight="normal">tests/legacy.case</text>
+<text x="66" y="292" fill="#fcfdff" font-weight="bold">M</text>
+<text x="102" y="292" fill="#e0e7f2" font-weight="normal">tests/redirects.list</text>
+<path d="M42 314h912" stroke="#34475f"/>
+<text x="66" y="348" fill="#e0e7f2" font-weight="normal">j/k</text>
+<text x="114" y="348" fill="#e0e7f2" font-weight="normal">page</text>
+<text x="198" y="348" fill="#e0e7f2" font-weight="normal">Esc</text>
+<text x="246" y="348" fill="#e0e7f2" font-weight="normal">back</text>
+<text x="330" y="348" fill="#e0e7f2" font-weight="normal">q</text>
+<text x="354" y="348" fill="#e0e7f2" font-weight="normal">quit</text>
+</g></svg>

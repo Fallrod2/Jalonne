@@ -11,6 +11,8 @@ The current worktree is inspected once. Ahead and behind counts use the local up
 
 The interactive view requires a terminal of at least 38 columns and 14 rows. Move with arrows or j and k. Enter opens a saved context. Enter or Escape returns to the list. Press d to check the current worktree before departure, even when a different saved project is highlighted. Refresh with r. Press q to exit. Ctrl-C and Ctrl-Z also exit and restore the terminal. No action checks out a branch. The compact view never waits for input. Pipes and `--plain` use unstyled text. Setting `NO_COLOR` disables color.
 
+Press **c** on the main list to compare the highlighted pause with that project's local HEAD. The [committed paths view](demo/README.md) shows added, modified, deleted and type-changed paths. Working edits, staged changes and saved notes stay hidden. Page with **j** and **k** or the arrow keys. Escape cancels or returns to the same selection. Press **c** again from the list to run a fresh comparison.
+
 Press **s** on the main list to [review all trusted paused projects offline](sweep.md). Use **f** to filter alerts, **Enter** to toggle a saved note, **r** to rescan and **Esc** to cancel or go back. Only the main list reloads the history file on refresh.
 
 Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream (ahead and behind counts or null), sessions (all saved projects without notes) and history_available. Unavailable history sets sessions to null and returns 2. A missing repository is normal outside a clone. Invalid options return 64.

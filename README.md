@@ -18,7 +18,7 @@ make
 ./j -i
 ```
 
-**Try it with sample projects.** Run `make demo` in a terminal, press **s** to review three disposable worktrees, then **f** to show only alerts. Open a note with **Enter**. Press **q** to quit and discard the demo. This works without an install or a network.
+**Try it with sample projects.** Run `make demo` in a terminal, press **c** to see [what changed since the pause](docs/demo/changes.svg), then **Esc** to return. Press **s** to review three disposable worktrees, then **f** to show only alerts. Open a note with **Enter**. Press **q** to quit and discard the demo. This works without an install or a network.
 
 In your own trusted worktrees, use the arrow keys to browse, **Enter** for a note, **d** to inspect the current repository and **q** to quit. Use `./j --plain` over a small SSH terminal. Run `make test` before installing. Check for an existing `j` command, then run `make install` for `~/.local/bin/j` without sudo. See [verified archives, updates and removal](docs/distribution.md).
 
