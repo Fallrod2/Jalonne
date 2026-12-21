@@ -58,6 +58,11 @@ with tempfile.TemporaryDirectory(prefix="jalonne-named-") as tmp:
     linked = root / "private-linked"
     git(dirty, "worktree", "add", "--detach", linked)
     run(linked, "pause", "secret-note")
+    dashed = root / "-équipe=a"
+    option_named = root / "--json"
+    for repo in (dashed, option_named):
+        git(root, "clone", seed, repo)
+        run(repo, "pause", "secret-note")
     git(dirty, "commit", "--allow-empty", "-m", "local")
     file = dirty / "private-file"
     file.touch()
@@ -74,12 +79,17 @@ with tempfile.TemporaryDirectory(prefix="jalonne-named-") as tmp:
     assert report(root, 2, "--project", linked.name) == report(linked, 2)
     assert json.loads(run(root, "departure", *target, "--json", code=1))["exit_code"] == 1
     assert b"selected worktree" in run(clean, "departure", *target, code=1)
+    assert report(root, 0, "--project=-équipe=a") == report(dashed, 0)
+    assert report(root, 0, "--project=--json") == report(option_named, 0)
 
     for name in ("private-missing", "private-lab", "lab"):
         checks = report(clean, 1, "--project", name)
         assert checks["project"] == "FAIL" and "current_branch" not in checks
-    for args in (("--project",), ("--project", ""), ("--project", "--json"),
-                 (*target, *target), (*target, "--json", "--json"), (*target, "extra")):
+    for args in (("--project",), ("--project", ""), ("--project="),
+                 ("--project", "--json"), (*target, *target),
+                 ("--project=-équipe=a", "--project=-équipe=a"),
+                 ("--project=-équipe=a", *target), (*target, "--project=-équipe=a"),
+                 (*target, "--json", "--json"), (*target, "extra")):
         run(clean, "departure", *args, code=64)
 
     for key in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"):

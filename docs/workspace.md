@@ -26,8 +26,9 @@ Use a name when the position changes. If you have paused both `team/api` and `la
 
     j resume --project team/api
     j resume --project team/api --path
+    j resume --project=-lab
 
-Matching is exact and case-sensitive, on complete path components. An absolute path must match the entire saved path. Use the full path for names starting with a dash. The command consults only saved sessions, including missing directories, and refuses ties before inspecting any worktree. It never uses the scan index. A missing or ambiguous match returns 1 without printing candidate paths or notes. Inspect `j recent` privately to choose a longer suffix.
+Matching is exact and case-sensitive, on complete path components. An absolute path must match the entire saved path. Use `--project=NAME` when the name begins with a dash; the value after `=` is always treated as the name, even if it resembles another option. The command consults only saved sessions, including missing directories, and refuses ties before inspecting any worktree. It never uses the scan index. A missing or ambiguous match returns 1 without printing candidate paths or notes. Inspect `j recent` privately to choose a longer suffix.
 
 Resume without a selector opens the most recent session. Resume compares the saved and current revisions and shows the note, even if the directory has moved. The comparison cannot identify different edits with the same counts. It never switches branches, replays commands or changes your shell's directory. To navigate in a POSIX shell, check the result first.
 
@@ -35,7 +36,7 @@ Resume without a selector opens the most recent session. Resume compares the sav
 
 ## Forget one saved session
 
-In the 0.6.0 development build, run `j forget --project team/api` to remove one saved session and its note by name. Matching follows the same exact path rules as `resume --project`. A number after `--project` is a directory name. Use the full saved path to identify a missing directory. No Git command runs, and the checkout and project index stay untouched.
+In the 0.6.0 development build, run `j forget --project team/api` to remove one saved session and its note by name. Matching follows the same exact path rules as `resume --project`, including `--project=-lab` for a leading dash. A number after `--project` is a directory name. Use the full saved path to identify a missing directory. No Git command runs, and the checkout and project index stay untouched.
 
 A successful removal returns 0. If the name is absent or ambiguous, the history stays unchanged and the command returns 1. Check `j recent` privately before retrying. Storage errors return 2. Invalid combinations return 64.
 
