@@ -4,6 +4,7 @@
 
 - Press **c** in the dashboard to page through committed path changes for the highlighted pause. Try it in the [30-second demo](docs/demo/README.md).
 - Remove a single saved session with `j forget --project NAME`. Resolve the name under the writer lock so a concurrent pause cannot change the selected position.
+- Run `j departure --project NAME` from anywhere to inspect one trusted paused checkout offline.
 - Mark a live receipt incomplete if the resolved Git destination changes or disappears during inspection.
 - Refuse saved-project inspections when inherited Git settings could select the wrong metadata. Keep Git configuration probes consistent with worktree checks.
 - Clarify in sweep and departure that the cached upstream may differ from the push destination.

@@ -5,22 +5,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-
-/* A moved project must not silently resolve to a parent repository or symlink.
- * A replacement clone at the same path still requires the user's trust. */
-static bool accessible(const char *root)
-{
-    char *actual = realpath(root, NULL);
-    bool same = actual && !strcmp(actual, root);
-    free(actual);
-    if (!same)
-        return false;
-    char marker[sizeof ((struct session *)0)->root + 5];
-    snprintf(marker, sizeof marker, "%s/.git", root);
-    struct stat st;
-    return !lstat(marker, &st) && (S_ISDIR(st.st_mode) || S_ISREG(st.st_mode));
-}
 
 const char *sweep_status(int code)
 {
@@ -30,7 +14,7 @@ const char *sweep_status(int code)
 int sweep_inspect(const struct session *saved, struct observation *obs, struct output *o)
 {
     memset(obs, 0, sizeof *obs);
-    obs->available = accessible(saved->root) && !snapshot_at(&obs->now, o, saved->root);
+    obs->available = saved_root_accessible(saved->root) && !snapshot_at(&obs->now, o, saved->root);
     if (!obs->available)
         return 2;
     const struct session *s = &obs->now;

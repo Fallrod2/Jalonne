@@ -2,7 +2,7 @@
 
 Run `j sweep` before changing computers. It visits only projects you explicitly paused. The search index is separate. A scan of thousands of directories never grants permission to run Git in those directories.
 
-Each row links the project to its session number. Use `j resume N` to see the last note. In that checkout use `j departure` for other local branches, conflicts, stashes and worktrees. Use `j receipt` for a live comparison after checking the target.
+Each row links the project to its session number. Use `j resume N` to see the last note. In that checkout use `j departure` for other local branches, conflicts, stashes and worktrees. From elsewhere use [`j departure --project NAME`](departure.md) for a unique saved name. Use `j receipt` for a live comparison after checking the target.
 
 | Result | Scope |
 | --- | --- |

@@ -8,7 +8,7 @@ Submodules and ignored files are outside worktree inspection. Configuration of c
 
 ## Saved sessions
 
-Resume, sweep and interactive inspections of saved worktrees refuse the following environment variables even when empty. Git hooks may set these for a different repository.
+Resume, sweep, `departure --project` and interactive inspections of saved worktrees refuse the following environment variables even when empty. Git hooks may set these for a different repository.
 
 - `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE` and `GIT_IMPLICIT_WORK_TREE`
 - `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_SHALLOW_FILE` and `GIT_GRAFT_FILE`

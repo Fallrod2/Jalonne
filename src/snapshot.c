@@ -1,8 +1,9 @@
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #include "snapshot.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 
 /* Git -C changes directories, but inherited repository paths still take
@@ -20,6 +21,21 @@ bool saved_git_allowed(void)
         if (getenv(overrides[i]))
             return false;
     return true;
+}
+
+/* A moved project must not silently resolve to a parent repository or symlink.
+ * A replacement clone at the same path still requires the user's trust. */
+bool saved_root_accessible(const char *root)
+{
+    char *actual = realpath(root, NULL);
+    bool same = actual && !strcmp(actual, root);
+    free(actual);
+    if (!same)
+        return false;
+    char marker[sizeof ((struct session *)0)->root + 5];
+    snprintf(marker, sizeof marker, "%s/.git", root);
+    struct stat st;
+    return !lstat(marker, &st) && (S_ISDIR(st.st_mode) || S_ISREG(st.st_mode));
 }
 
 static int read_line(const struct output *o, char *dest, size_t size)

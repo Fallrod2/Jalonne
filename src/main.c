@@ -32,7 +32,7 @@ static const struct command commands[] = {
     {"resume", workspace, "resume [N]", "Review a saved session or list committed paths with --changes"},
     {"forget", workspace, "forget", "Remove a saved session by number, --project NAME or --all"},
     {"sweep", sweep, "sweep", "Review all paused worktrees offline"},
-    {"departure", departure, "departure", "Check branches, worktrees, stashes and edits here"},
+    {"departure", departure, "departure", "Check local work here or in a paused project"},
     {"receipt", receipt, "receipt", "Verify a remote revision (--offline skips network)"},
     {"spec", rules_command, "spec", "Create, validate or check rules on a local commit"},
     {"doctor", doctor, "doctor", "Diagnose local Git and storage issues"},
