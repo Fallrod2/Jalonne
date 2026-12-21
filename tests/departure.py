@@ -12,7 +12,10 @@ if not __debug__:
 
 
 def git(*args):
-    sp.run(["git", *args], env=env, cwd=repo, check=True, capture_output=True)
+    # Fixture writers must finish before the byte-for-byte comparison starts.
+    # Limit this setting to setup commands so the binary sees normal Git defaults.
+    sp.run(["git", "-c", "maintenance.auto=false", *args], env=env, cwd=repo,
+           check=True, capture_output=True, timeout=15)
 
 
 def files():
@@ -24,7 +27,12 @@ def check(code, cwd=None, **expected):
     before = files()
     proc = sp.run([binary, "departure", "--json"], env=env, cwd=cwd or repo,
                   capture_output=True, timeout=15)
-    assert files() == before
+    after = files()
+    if after != before:
+        # Distinguish metadata churn from worktree writes without logging paths or bytes.
+        changed = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
+        metadata = sum(p.parts[:2] == ("repo", ".git") for p in changed)
+        raise AssertionError(f"changed files in Git metadata {metadata}, elsewhere {len(changed) - metadata}")
     assert b"private-marker" not in proc.stdout and not proc.stderr
     report = json.loads(proc.stdout)
     assert proc.returncode == report["exit_code"] == code, report
@@ -91,8 +99,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     check(1, current_branch="WARNING")
     git("update-ref", "refs/remotes/origin/main", "private-marker")
     check(1, current_branch="WARNING", other_branches="PASS")
-    conflict = sp.run(["git", "merge", "private-marker"], env=env,
-                      cwd=repo, capture_output=True)
+    conflict = sp.run(["git", "-c", "maintenance.auto=false", "merge", "private-marker"],
+                      env=env, cwd=repo, capture_output=True, timeout=15)
     assert conflict.returncode == 1
     nested = repo / "nested"
     nested.mkdir()
