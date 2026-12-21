@@ -29,7 +29,7 @@ static const struct command commands[] = {
     {"go", projects, "go QUERY", "Resolve one path or jump with shell integration"},
     {"pause", workspace, "pause [NOTE]", "Save a next step, read --stdin or reuse --keep-note"},
     {"recent", workspace, "recent", "List paused projects, newest first"},
-    {"resume", workspace, "resume [N]", "Review a saved session by number or --project NAME"},
+    {"resume", workspace, "resume [N]", "Review a saved session or list committed paths with --changes"},
     {"forget", workspace, "forget N|--all", "Remove local session metadata"},
     {"sweep", sweep, "sweep", "Review all paused worktrees offline"},
     {"departure", departure, "departure", "Check branches, worktrees, stashes and edits here"},

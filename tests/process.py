@@ -19,10 +19,10 @@ if not __debug__:
     raise RuntimeError("Run with assertions enabled")
 
 
-def interrupt(sig, close_pipe):
+def interrupt(sig, close_pipe, command=("receipt", "--json")):
     marker.unlink(missing_ok=True)
-    env["WAIT"] = "closed" if close_pipe else "open"
-    with sp.Popen([binary, "receipt", "--json"], env=env, cwd=project,
+    env["WAIT"] = "" if env.get("DIFF") else ("closed" if close_pipe else "open")
+    with sp.Popen([binary, *command], env=env, cwd=project,
                   stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE) as proc:
         try:
             until = time.monotonic() + 5
@@ -113,6 +113,22 @@ with tempfile.TemporaryDirectory(prefix="jarvis-process-") as directory:
         sp.run([git, *args], env=env, cwd=tmp, capture_output=True, check=True, timeout=10)
     helper = tmp / "git"
     helper.write_text("""#!/bin/sh
+for arg in "$@"; do
+    if [ "$arg" = diff-tree ]; then
+        case "$DIFF" in
+            stall) WAIT=open ;;
+            cut) printf 'A\\000partial\\000M\\000truncated'; exit 1 ;;
+            bad) printf 'X\\000partial\\000'; exit 1 ;;
+            empty) exit 1 ;;
+            huge) dd if=/dev/zero bs=1024 count=1025 2>/dev/null; exit 1 ;;
+            moved) touch "$HOME/moved"; printf 'M\\000partial\\000'; exit 1 ;;
+        esac
+    fi
+    if [ "$arg" = 'HEAD^{commit}' ] && [ -f "$HOME/moved" ]; then
+        echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        exit 0
+    fi
+done
 if [ -n "$WAIT" ] || [ -e "$HOME/stall" ]; then
     if [ "$WAIT" = closed ]; then exec 1>&-; fi
     echo "$$" > "$HOME/starting"
@@ -146,6 +162,19 @@ exec "$REAL_GIT" "$@"
     interrupt(signal.SIGHUP, False)
     env["WAIT"] = ""
     sp.run([binary, "pause"], env=env, cwd=project, check=True, capture_output=True, timeout=10)
+    compare = ("resume", "--changes", "--json")
+    result = sp.run([binary, *compare], env=env, cwd=tmp, capture_output=True, timeout=10)
+    assert result.returncode == 0 and json.loads(result.stdout)["changes"] == []
+    for mode in ("cut", "bad", "empty", "huge", "moved"):
+        result = sp.run([binary, *compare], env=dict(env, DIFF=mode), cwd=tmp,
+                        capture_output=True, timeout=10)
+        assert result.returncode == 2 and b"partial" not in result.stdout
+        assert set(json.loads(result.stdout)) == {"schema", "error"}
+    (tmp / "moved").unlink()
+    env["DIFF"] = "stall"
+    interrupt(signal.SIGINT, False, compare)
+    del env["DIFF"]
+    env["WAIT"] = ""
     interrupt_dashboard(sweep=True)
     interrupt_dashboard()
     print("ok local protocol limits, closed descriptors, signals and child reaping")

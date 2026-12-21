@@ -36,6 +36,10 @@ In your own trusted worktrees, use the arrow keys to browse, **Enter** for a not
 
 These commands work offline. No daemon, account, AI service or telemetry. Cached upstreams can be stale. Notes and paths stay in [unencrypted private files](docs/privacy.md). Only use Git checks in trusted clones.
 
+### In development for 0.5.0
+
+After pausing a project, use `j resume --changes` to see which paths differ between the saved commit and the current HEAD. Try `j resume --project api --changes` from another directory. The [comparison](docs/workspace.md#compare-committed-paths) stays offline and leaves your saved note private. Build from the development branch to try it. Homebrew and the latest stable download still provide 0.4.0.
+
 ### What’s new in 0.4.0
 
 Check the last commit against a [reviewed checklist](docs/rules.md#check-a-local-commit) before you push. Try this offline in a trusted Git checkout of Jalonne 0.4.0 after running `make`.

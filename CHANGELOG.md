@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0 — Unreleased
+
+- Add `j resume --changes` to compare committed paths offline by saved project name or number. It omits notes, file contents and uncommitted changes.
+- Report the two full commit IDs and path statuses with `--changes --json`. Keep the existing resume output and session file format compatible.
+
 ## [0.4.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.4.0) — 2026-12-21
 
 - Check the latest local commit offline with `j spec check FILE` or select a specific commit with `--commit OID`. Text and JSON identify the scope and the physical line of each rule.

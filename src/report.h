@@ -10,6 +10,7 @@ struct report {
     int code;
     int count;
 };
+void report_bytes(const char *s, bool json);
 void begin(struct report *r);
 void check(struct report *r, const char *id, enum state state, const char *detail);
 void check_at(struct report *r, const char *id, enum state state, const char *detail, size_t line);

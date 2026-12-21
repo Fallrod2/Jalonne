@@ -256,20 +256,23 @@ int workspace(int argc, char **argv)
 {
     bool pause = !strcmp(argv[0], "pause"), resume = !strcmp(argv[0], "resume");
     bool forget = !strcmp(argv[0], "forget"), json = false, path = false;
-    bool from_stdin = false, keep_note = false;
+    bool from_stdin = false, keep_note = false, changes = false;
     const char *arg = NULL, *project = NULL;
     if (argc == 2 && !strcmp(argv[1], "--help")) {
         puts("j pause [NOTE | --stdin | --keep-note] [--json]   Save context and up to 1024 note bytes\n"
              "j recent [--json]        List saved projects, newest first\n"
-             "j resume [N | --project NAME] [--json | --path]   Match a saved name or path\n"
+             "j resume [N | --project NAME] [--path | [--changes] [--json]]\n"
+             "  --changes   List committed path changes since pause, without the note\n"
              "j forget N | --all       Remove saved context only");
         return 0;
     }
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--json") && !forget && !path && !json)
             json = true;
-        else if (!strcmp(argv[i], "--path") && resume && !json && !path)
+        else if (!strcmp(argv[i], "--path") && resume && !json && !path && !changes)
             path = true;
+        else if (resume && !strcmp(argv[i], "--changes") && !path && !changes)
+            changes = true;
         else if (pause && !strcmp(argv[i], "--stdin") && !from_stdin)
             from_stdin = true;
         else if (pause && !strcmp(argv[i], "--keep-note") && !keep_note)
@@ -342,7 +345,11 @@ int workspace(int argc, char **argv)
         result = error_result(json, 1, "No unique saved project. Check j recent or use a longer path.");
     else if (number > h->count)
         result = error_result(json, 1, "No such saved project. Try j recent or j pause.");
-    else
+    else if (changes) {
+        const char *error = show_changes(&h->items[number - 1], json);
+        if (error)
+            result = error_result(json, 2, error);
+    } else
         result = show_session(&h->items[number - 1], json, path);
     free(h);
     return result;

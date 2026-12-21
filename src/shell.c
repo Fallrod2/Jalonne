@@ -35,7 +35,7 @@ static const struct {
 } commands[] = {
     {"dashboard", "-i --interactive --plain --json --help"},
     {"pause", "--stdin --keep-note --json --help"},
-    {"resume", "--project --path --json --help"},
+    {"resume", "--project --path --changes --json --help"},
     {"recent", "--json --help"},
     {"forget", "--all --help"},
     {"departure", "--json --help"},

@@ -20,6 +20,8 @@ Project tests include duplicate names, unusual Unicode paths, control bytes, git
 
 For an optional Linux Memcheck pass, run `make -B CFLAGS="-O2 -g" j` then `python3 -B tests/memcheck.py ./j` with Valgrind and matching system debug symbols. Additional arguments after the binary are passed to Valgrind. The fixture uses a bare local remote and checks the exit code of every command, including an incomplete offline receipt.
 
+Run `python3 -B tests/changes.py ./j` to compare paused and current commits offline. It covers both Git object formats, detached HEAD, rename pairs, type changes, terminal controls and missing objects. The process suite checks malformed or oversized replies, HEAD movement and interruption during the comparison.
+
 Run `python3 -B tests/local_check.py ./j` to check offline rules in SHA-1 and SHA-256 repositories. It covers staged changes, detached HEAD, subdirectories, missing objects, exact commit selection and index preservation. The mock Git adapter rejects unexpected Git commands and simulates movement of HEAD and malformed tree metadata.
 
 The receipt suite checks a prior commit against a later synchronized checkout, an annotated tag, a non-commit tag, an inaccessible object and a SHA-256 repository. Also run `python3 -B tests/distribution.py` from a committed checkout for archive and installer checks. See [performance](audit/performance.md) for the separate paired benchmark.

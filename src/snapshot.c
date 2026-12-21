@@ -22,12 +22,17 @@ bool valid_oid(const char *s)
 
 bool resolve_commit(struct output *o, const char *id, char dest[65])
 {
+    return resolve_commit_at(o, ".", id, dest);
+}
+
+bool resolve_commit_at(struct output *o, const char *path, const char *id, char dest[65])
+{
     char ref[80];
     if (id && !valid_oid(id))
         return false;
     int n = snprintf(ref, sizeof ref, "%s^{commit}", id ? id : "HEAD");
     return n > 0 && (size_t)n < sizeof ref &&
-           !GIT(o, "rev-parse", "--verify", ref) &&
+           !GIT(o, "-C", (char *)path, "rev-parse", "--verify", ref) &&
            !read_line(o, dest, 65) && valid_oid(dest) && (!id || !strcmp(dest, id));
 }
 
