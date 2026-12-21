@@ -49,7 +49,7 @@ jobs:
           python3 - <<'PY'
           import pathlib, re
           formula = pathlib.Path("Formula/jarvis.rb").read_text()
-          version = re.search(r'^  version "([0-9]+\.[0-9]+\.[0-9]+)"$', formula, re.M)[1]
+          version = re.search(r'/releases/download/v([0-9]+\.[0-9]+\.[0-9]+)/', formula)[1]
           archive = f"jarvis-{version}-source.tar.gz"
           url = f"https://github.com/Fallrod2/jarvis/releases/download/v{version}/{archive}"
           manifest = pathlib.Path(f"docs/releases/v{version}/SHA256SUMS").read_text()
