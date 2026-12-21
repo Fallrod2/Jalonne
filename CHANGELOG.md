@@ -3,7 +3,7 @@
 ## 0.2.0 — Unreleased
 
 - Enable Darwin declarations in macOS builds for safe file handling and terminal resize events.
-
+- Pin gzip compression across build hosts and test archive headers for reproducible checksums.
 - Added an interactive sweep with alert filtering, per-project evidence, opt-in note display and cancellation. Run make demo for an isolated walkthrough. Improved compact terminal layout.
 - Initial C17 j receipt implementation with text, JSON, offline inspection, explicit branch or tag selection and required regular files.
 - Added deterministic checks and a local-only Git integration suite. See docs/audit/performance.md for validation limits.

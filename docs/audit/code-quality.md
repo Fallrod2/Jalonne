@@ -16,3 +16,9 @@ Signals and sequential Git observations can race with filesystem changes. Tests 
 ## Interactive sweep follow-up
 
 With screen and overview added, the strict GCC and Clang suites, GCC ASan/UBSan and the separate slow timeout test passed on Debian x86-64. Clang produced 17 reports with no diagnostics. The earlier Valgrind result applies to the pre-overview CLI. Pseudo-terminal tests exercised a cancelled Git process, a subsequent scan, navigation across 32 sessions, note redaction and a 38×14 window.
+
+## Hosted build verification
+
+The 21 December 2026 run on c5deb67 passed the full test and packaging jobs on Ubuntu 24.04 x86-64 (GCC and Clang), Ubuntu 24.04 arm64 (GCC) and macOS 15 Intel and Apple Silicon (Apple Clang). The separate quality job passed. Bash ran on all five jobs and Zsh on both Mac jobs. Fish was exercised locally. The macOS fixture checks use physical paths for private state and process pending terminal input before comparing every attribute.
+
+A subsequent comparison of the four staged archives identified identical uncompressed source tar streams with different gzip compression levels. The packager now fixes the compression level and the tests check the gzip headers. Verify checksums on the exact candidate before distribution.

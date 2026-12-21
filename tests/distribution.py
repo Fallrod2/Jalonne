@@ -48,6 +48,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-packaging-") as directory:
         for line in sums:
             sha, name = line.split("  ")
             assert digest(folder / name) == sha
+            if name.endswith(".tar.gz"):
+                # gzip header through XFL. No filename, zero time and maximum
+                # compression even when the host defaults to a faster level.
+                with (folder / name).open("rb") as stream:
+                    assert stream.read(9) == bytes.fromhex("1f 8b 08 00 00 00 00 00 02"), name
     version = run("git", "show", "HEAD:VERSION").decode().strip()
     prefix = f"jarvis-{version}"
     source = first / f"{prefix}-source.tar.gz"

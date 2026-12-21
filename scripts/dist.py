@@ -57,7 +57,9 @@ def snapshot(root):
 
 def archive(destination, source, prefix, paths, epoch):
     with destination.open("xb") as output:
-        with gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0) as compressed:
+        # Different Python releases default to different compression levels.
+        with gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0,
+                           compresslevel=9) as compressed:
             with tarfile.open(fileobj=compressed, mode="w|", format=tarfile.PAX_FORMAT) as tar:
                 for path in sorted(paths):
                     item = source / path

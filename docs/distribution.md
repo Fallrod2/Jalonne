@@ -29,7 +29,7 @@ The installer verifies the archive before processing it and only writes the exec
 4. Test the extracted executable on the actual target. Confirm CLI behavior, Git version and binary dependencies. Preserve the digest and toolchain details. Inspect differences before combining artifacts. If source archives differ between hosts, select one canonical source and regenerate the formula from that build. Recompute the final checksum list over the selected files only.
 5. Before any future publication, obtain owner authorization, verify the release tag matches VERSION and the reviewed commit, and sign or attest the final manifest via an independent authenticated channel. Never claim these local build results are published assets.
 
-The source tarball contains regular Git blobs under a versioned prefix. File ordering, times, permissions and ownership are normalized following [reproducible archive guidance](https://reproducible-builds.org/docs/archives/). The binary tarball contains j, README, LICENSE and VERSION. Repeatability is scoped to the same commit, host ABI and toolchain, including compression libraries. A build may differ across platforms.
+The source tarball contains regular Git blobs under a versioned prefix. Gzip compression is pinned to level 9 to keep Python defaults from changing the source digest. File ordering, times, permissions and ownership are normalized following [reproducible archive guidance](https://reproducible-builds.org/docs/archives/). The binary tarball contains j, README, LICENSE and VERSION. Repeatability is scoped to the same commit, host ABI and toolchain, including compression libraries. A build may differ across platforms.
 
 ## Platform checklist
 
