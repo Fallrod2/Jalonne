@@ -23,7 +23,7 @@ def candidates():
     else:
         # A source archive has no index. Only visit source and documentation areas.
         yield from ROOT.iterdir()
-        for folder in ("src", "tests", "docs", "scripts", "packaging", ".github", "examples"):
+        for folder in ("src", "tests", "docs", "scripts", "packaging", "Formula", ".github", "examples"):
             base = ROOT / folder
             if not base.is_symlink():
                 yield from base.rglob("*")
