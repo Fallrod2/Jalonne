@@ -2,7 +2,7 @@
 
 Jarvis runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.2.0](https://github.com/Fallrod2/jarvis/releases/tag/v0.2.0) for source and native archives. The [reviewed manifest](releases/v0.2.0/SHA256SUMS) covers the seven named downloads built from [commit 4df3f14](https://github.com/Fallrod2/jarvis/commit/4df3f14b47af0ca89de3906e5a2dfa4953a8b21e). GitHub also generates its own source snapshots. Use the explicitly named jarvis-0.2.0-source.tar.gz to match the manifest.
 
-Compare the release checksums with the copy in the signed Git commit from a trusted checkout. This records the reviewed bytes. It does not certify the build environment. The macOS binaries lack Developer ID signing and notarization. Prefer a local source build on macOS. The Homebrew formula is provided for testing.
+Compare the release checksums with the copy in the signed Git commit from a trusted checkout. This records the reviewed bytes. It does not certify the build environment. The macOS binaries lack Developer ID signing and notarization. Prefer a local source build on macOS. See the [Homebrew instructions](#homebrew) below.
 
 ## Install from source
 
@@ -38,4 +38,18 @@ The source tarball contains regular Git blobs under a versioned prefix. Gzip com
 - Debian and Ubuntu need a recent Git, build-essential and Python for tests. The optional native package needs dpkg-dev. Inspect with `dpkg-deb --info FILE` and extract into a temporary directory before considering system installation. It targets /usr/bin/j and uses [dpkg-shlibdeps](https://manpages.debian.org/trixie/dpkg-dev/dpkg-shlibdeps.1.en.html) for the libc constraint.
 - Fedora and Arch Linux can use a native source build with GCC or Clang, Make and Git. WSL users should build inside their Linux distribution and keep private state on its native filesystem. Linux binaries depend on the build host ABI. Prefer building locally on older distributions or musl.
 - Build separately on x86_64 and arm64 for Linux and macOS. Use native compiler tools on each target. Apple Silicon should use a native terminal, avoiding architecture translation. Verify Git 2.45+ separately. Unsigned local macOS artifacts need a distribution signing and notarization decision before public use.
-- The optional jarvis.rb is a candidate [Homebrew formula](https://docs.brew.sh/Formula-Cookbook). It references the future vVERSION source release and its measured SHA-256. After the exact archive is available, validate in a private test tap with brew audit, brew install --build-from-source and brew test using the fully qualified formula name. Check conflicts with existing commands. Do not claim Homebrew availability before a tested tap or accepted submission.
+
+## Homebrew
+
+The [stable formula](../Formula/jarvis.rb) uses the source release and the digest from the reviewed manifest. Check for an existing `j` command with `type -a j` before installing. Review the [trust implications of taps](https://docs.brew.sh/Taps) and the formula before using Homebrew. Adding this tap lets Homebrew fetch updates from this project.
+
+```sh
+brew tap fallrod2/jarvis https://github.com/Fallrod2/jarvis.git
+brew install --build-from-source fallrod2/jarvis/jarvis
+brew test fallrod2/jarvis/jarvis
+j --version
+```
+
+To remove the package and then the tap, run `brew uninstall fallrod2/jarvis/jarvis` and `brew untap fallrod2/jarvis`. Saved sessions and the search index remain on disk.
+
+For each release, generate the candidate from the final source, verify the published manifest, then update the stable formula in a follow-up PR. Check the [macOS jobs](ci.md#homebrew-release-checks) before announcing availability. This project maintains its own tap outside Homebrew core.

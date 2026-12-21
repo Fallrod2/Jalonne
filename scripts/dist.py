@@ -15,7 +15,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 TOP = {"Makefile", "VERSION", "LICENSE", "AGENTS.md", ".gitignore", ".editorconfig",
        ".clang-format", ".gitattributes"}
-TREES = {"src", "tests", "docs", "scripts", "packaging", "examples", "completions", ".github"}
+TREES = {"src", "tests", "docs", "scripts", "packaging", "examples", "completions", "Formula", ".github"}
 PROJECT = "https://github.com/Fallrod2/jarvis"
 
 
