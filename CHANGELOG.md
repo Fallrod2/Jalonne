@@ -1,9 +1,10 @@
 # Changelog
 
-## 0.5.0 — Unreleased
+## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
 - Add `j resume --changes` to compare committed paths offline by saved project name or number. It omits notes, file contents and uncommitted changes.
 - Report the two full commit IDs and path statuses with `--changes --json`. Keep the existing resume output and session file format compatible.
+- Cover the exact byte and rule limits of a checklist. Thanks to [dantebo3010](https://github.com/Fallrod2/Jalonne/pull/10) for the tests.
 
 ## [0.4.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.4.0) — 2026-12-21
 
