@@ -1,10 +1,10 @@
 # Changelog
 
-## 0.3.0 — Unreleased
+## [0.3.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.3.0) — 2026-12-21
 
 - Introduce the Jalonne name in the terminal, documentation and demo. The `j` command, JSON contracts, saved data and checklist format remain compatible.
 - Move the upstream repository to [Fallrod2/Jalonne](https://github.com/Fallrod2/Jalonne). Use the [new Homebrew formula](docs/distribution.md#homebrew) for stable installations.
-
+- Name new archives `jalonne-*` and the Debian package `jalonne-cli`. The installer also accepts previous native archive names.
 - Select a saved worktree with `j resume --project NAME`. A path suffix can distinguish projects with the same name.
 - Refresh a snapshot with `j pause --keep-note` or read a note from a pipe or redirected file with `j pause --stdin`.
 - Add a Homebrew tap for the stable source release and verify installation, testing, audit and removal on macOS.

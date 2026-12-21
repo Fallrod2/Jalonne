@@ -77,19 +77,19 @@ def digest(path):
 
 def deb(root, stage, version, epoch):
     arch = run("dpkg", "--print-architecture")
-    package = root / "debian/jarvis-cli"
+    package = root / "debian/jalonne-cli"
     binary = package / "usr/bin"
-    docs = package / "usr/share/doc/jarvis-cli"
+    docs = package / "usr/share/doc/jalonne-cli"
     control = package / "DEBIAN"
     for folder in (binary, docs, control):
         folder.mkdir(parents=True)
     shutil.copyfile(root / "j", binary / "j")
     shutil.copyfile(root / "LICENSE", docs / "copyright")
-    deps = run("dpkg-shlibdeps", "-O", "debian/jarvis-cli/usr/bin/j", cwd=root)
+    deps = run("dpkg-shlibdeps", "-O", "debian/jalonne-cli/usr/bin/j", cwd=root)
     libs = deps.removeprefix("shlibs:Depends=")
     if libs == deps or not libs.startswith("libc6 "):
         raise ValueError("could not determine native libc dependency")
-    (control / "control").write_text(f"""Package: jarvis-cli
+    (control / "control").write_text(f"""Package: jalonne-cli
 Version: {version}
 Architecture: {arch}
 Section: devel
@@ -97,6 +97,7 @@ Priority: optional
 Maintainer: Jalonne maintainers <145602422+Fallrod2@users.noreply.github.com>
 Homepage: {PROJECT}
 Depends: git (>= 1:2.45), {libs}
+Conflicts: jarvis-cli
 Description: offline Git workspace and submission checks
  Inspect local changes, verify advertised revisions and resume projects.
 """)
@@ -104,13 +105,13 @@ Description: offline Git workspace and submission checks
         path.chmod(0o755 if path.is_dir() or path == binary / "j" else 0o644)
         os.utime(path, (epoch, epoch))
     run("dpkg-deb", "--root-owner-group", "-Zxz", "--build", package,
-        stage / f"jarvis-cli_{version}_{arch}.deb")
+        stage / f"jalonne-cli_{version}_{arch}.deb")
 
 
 def build(root, stage, args):
     version, epoch = snapshot(root)
     os.environ.update(SOURCE_DATE_EPOCH=str(epoch), LC_ALL="C", TZ="UTC")
-    prefix = f"jarvis-{version}"
+    prefix = f"jalonne-{version}"
     source = stage / f"{prefix}-source.tar.gz"
     archive(source, root, prefix,
             [p.relative_to(root) for p in root.rglob("*") if p.is_file()], epoch)
@@ -131,7 +132,7 @@ def build(root, stage, args):
         if system != "linux":
             raise ValueError("--deb requires a Debian-family build host")
         (root / "debian").mkdir()
-        (root / "debian/control").write_text("Source: jarvis-cli\n")
+        (root / "debian/control").write_text("Source: jalonne-cli\n")
         deb(root, stage, version, epoch)
     sums = "".join(f"{digest(p)}  {p.name}\n" for p in sorted(stage.iterdir()))
     (stage / "SHA256SUMS").write_text(sums)
@@ -148,8 +149,8 @@ def main():
     if output.is_symlink() or (output.exists() and any(output.iterdir())):
         raise ValueError("select an empty output directory with --output")
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="jarvis-src-") as source, \
-            tempfile.TemporaryDirectory(dir=output.parent, prefix=".jarvis-dist-") as work:
+    with tempfile.TemporaryDirectory(prefix="jalonne-src-") as source, \
+            tempfile.TemporaryDirectory(dir=output.parent, prefix=".jalonne-dist-") as work:
         stage = Path(work) / "artifacts"
         stage.mkdir()
         build(Path(source), stage, args)

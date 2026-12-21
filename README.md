@@ -4,7 +4,7 @@
 
 Jalonne is a small C17 terminal tool for developers and students who move between Git projects and machines. Find the right checkout, recover your next step and spot local changes before you leave. When a deadline matters, check the exact revision a Git server advertises.
 
-[Homebrew](docs/distribution.md#homebrew) · [Download v0.2.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.2.0) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
+[Homebrew](docs/distribution.md#homebrew) · [Download v0.3.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.3.0) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
 
 ![Review three paused projects with local edits, a matching cached upstream and missing tracking](docs/demo/sweep.svg)
 
@@ -36,11 +36,11 @@ In your own trusted worktrees, use the arrow keys to browse, **Enter** for a not
 
 These commands work offline. No daemon, account, AI service or telemetry. Cached upstreams can be stale. Notes and paths stay in [unencrypted private files](docs/privacy.md). Only use Git checks in trusted clones.
 
-### Coming in 0.3.0
+### What’s new in 0.3.0
 
-The new name first appears in the development build. Published 0.2.0 downloads display the previous name. Keep using `j` with your existing sessions.
+The terminal now displays Jalonne. Keep using `j` with your existing sessions.
 
-On the development branch, run `j resume --project api` to reopen a saved session by directory name even when its number changes. Use `j pause --keep-note` to refresh the snapshot or pipe a note into `j pause --stdin`. See [workspace examples](docs/workspace.md). The 0.2.0 downloads use numbered sessions.
+Run `j resume --project api` to reopen a saved session by directory name even when its number changes. Use `j pause --keep-note` to refresh the snapshot or pipe a note into `j pause --stdin`. See [workspace examples](docs/workspace.md).
 
 ## Verify a hand-in or release
 
