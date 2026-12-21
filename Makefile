@@ -9,7 +9,7 @@ DEFINES += -D_DARWIN_C_SOURCE
 endif
 COMMON = src/main.c src/dashboard.c src/departure.c src/doctor.c src/projects.c \
          src/overview.c src/receipt.c src/report.c src/rules.c src/screen.c \
-         src/shell.c src/snapshot.c src/local_check.c \
+         src/shell.c src/snapshot.c src/local_check.c src/changes.c \
          src/store.c src/sweep.c src/terminal.c src/workspace.c
 HEADERS = $(wildcard src/*.h)
 SRC = src/git.c $(COMMON)
@@ -31,6 +31,7 @@ test: j unit
 	python3 -B tests/receipt.py ./j
 	python3 -B tests/workspace.py ./j
 	python3 -B tests/named_sessions.py ./j
+	python3 -B tests/changes.py ./j
 	python3 -B tests/dashboard.py ./j
 	python3 -B tests/terminal.py ./j
 	python3 -B tests/overview.py ./j

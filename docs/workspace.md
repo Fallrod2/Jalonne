@@ -35,8 +35,22 @@ Resume without a selector opens the most recent session. Resume compares the sav
 
 `j forget 2` removes one entry and `j forget --all` removes all entries. Neither removes project files. Use `j recent` immediately before forgetting an entry to confirm its number.
 
+## Compare committed paths
+
+The 0.5.0 development build can show what changed in Git while you were away. Pause after committing in a trusted checkout. After further commits or a branch switch, use one of these commands from any directory.
+
+    j resume --changes
+    j resume 2 --changes
+    j resume --project api --changes --json
+
+The comparison runs from the saved commit to the current local HEAD. It lists added (A), deleted (D), modified (M) and type-changed (T) paths relative to the repository root. Renames appear as a deletion and an addition. A change followed by a revert can leave no difference. Submodule entries are compared by their recorded IDs only.
+
+Zero changed paths means the two committed trees match. You might still have staged or working changes. Run plain `j resume` privately to see the current counts and your note. A new pause, including `j pause --keep-note`, replaces the baseline.
+
+Both commits must be available locally. Run the command from a normal shell. To avoid comparing the wrong repository, it refuses inherited Git directory, worktree or object store overrides, including those from hooks. A missing worktree, a pause before the first commit, a missing object, a detected change of HEAD or a Git reply over 1 MiB makes the comparison unavailable. No partial list is shown. See [exit codes](commands.md#workspace) and [the comparison JSON contract](specifications/changes.md).
+
 ## Automation
 
-Pause, resume and recent accept `--json`. Their version 1 objects contain respectively `session`, `session` with `current` and `changed`, or `sessions`. The current snapshot and recent list omit notes. An empty branch means detached HEAD. An empty head means no commit. Counts are -1 when unavailable. Changed concerns the branch and commit only. When the saved root is unavailable, current and changed are null.
+Pause, ordinary resume and recent accept `--json`. Their version 1 objects contain respectively `session`, `session` with `current` and `changed`, or `sessions`. The current snapshot and recent list omit notes. An empty branch means detached HEAD. An empty head means no commit. Counts are -1 when unavailable. Changed concerns the branch and commit only. When the saved root is unavailable, current and changed are null.
 
 Success returns 0 even when the branch changed. Missing history on resume or an unavailable worktree returns 1. Storage or inspection errors return 2. Invalid usage returns 64. Use only on your own trusted clones, including previously saved directories. See [privacy](privacy.md).

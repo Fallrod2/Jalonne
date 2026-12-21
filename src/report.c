@@ -2,7 +2,7 @@
 #include <stdio.h>
 
 /* Preserve arbitrary path bytes. JSON maps each byte to U+0000..U+00FF. */
-static void string(const char *s, bool json)
+void report_bytes(const char *s, bool json)
 {
     if (json)
         putchar('"');
@@ -42,7 +42,7 @@ void check_at(struct report *r, const char *id, enum state state, const char *de
     if (r->json) {
         printf("%s{\"id\":\"%s\",\"status\":\"%s\",\"detail\":",
                r->count ? "," : "", id, labels[state]);
-        string(detail, true);
+        report_bytes(detail, true);
         if (line)
             printf(",\"line\":%zu", line);
         putchar('}');
@@ -50,7 +50,7 @@ void check_at(struct report *r, const char *id, enum state state, const char *de
         printf("%-8s %-16s ", labels[state], id);
         if (line)
             printf("line %-4zu ", line);
-        string(detail, false);
+        report_bytes(detail, false);
         putchar('\n');
     }
     r->count++;

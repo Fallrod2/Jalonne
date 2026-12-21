@@ -35,11 +35,14 @@ Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure
     j pause [NOTE | --stdin | --keep-note] [--json]
     j recent [--json]
     j resume [N | --project NAME] [--json | --path]
+    j resume [N | --project NAME] --changes [--json]
     j forget N | --all
 
 Save context explicitly, list projects in newest-first order and compare a saved branch and commit with the current worktree. No checkout or upload occurs.
 
 Use `j pause --stdin` with a pipe or redirected file, or `j pause --keep-note` to refresh counts and the revision while preserving the previous note for this worktree. Plain `j pause` still clears the note. Use `j resume --project api` to select a unique saved directory name, or `--project lab/api` to disambiguate. No match or multiple matches return 1. See [workspace input and matching](workspace.md#resume-by-project).
+
+Use [`j resume --changes`](workspace.md#compare-committed-paths) to inspect net path changes between the saved commit and local HEAD. The report excludes notes, working files and staged edits. A complete comparison returns 0 even if paths differ. Missing or ambiguous selection returns 1, an unavailable comparison returns 2, and invalid arguments including `--path` with `--changes` return 64.
 
 ## [Departure](departure.md)
 

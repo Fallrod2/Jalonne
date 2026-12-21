@@ -90,6 +90,8 @@ j resume 1
 
 Une nouvelle pause remplace la note du même projet. Les 32 projets les plus récents sont conservés. `j resume` compare la branche et le commit avec ceux de la pause. Tes fichiers restent sur la machine d’origine et ta branche ne change pas.
 
+Dans la version de développement 0.5.0, `j resume --changes` affiche les chemins qui diffèrent entre le commit de la pause et le commit local actuel. Pour choisir une session depuis un autre dossier, utilise `j resume --project api --changes`. Les fichiers ajoutés, supprimés, modifiés ou ayant changé de type apparaissent sans le contenu ni la note. Les changements en attente restent hors du calcul. Chaque nouvelle pause remplace le point de comparaison.
+
 Depuis la version 0.3.0, `j pause --keep-note` actualise les compteurs sans effacer ta note. Pour la lire depuis un fichier privé, utilise `j pause --stdin < "$HOME/prochaine-etape.txt"`. La note reste en clair sur ta machine. Pour retrouver un projet après une autre pause, essaie `j resume --project api`. Si deux dossiers portent le même nom, précise le chemin avec `j resume --project equipe/api`.
 
 | Question | Commande | Ce que tu obtiens |
