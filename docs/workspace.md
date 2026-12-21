@@ -33,7 +33,13 @@ Resume without a selector opens the most recent session. Resume compares the sav
 
     project=$(j resume 2 --path) && cd -- "$project"
 
-`j forget 2` removes one entry and `j forget --all` removes all entries. Neither removes project files. Use `j recent` immediately before forgetting an entry to confirm its number.
+## Forget one saved session
+
+In the 0.6.0 development build, run `j forget --project team/api` to remove one saved session and its note by name. Matching follows the same exact path rules as `resume --project`. A number after `--project` is a directory name. Use the full saved path to identify a missing directory. No Git command runs, and the checkout and project index stay untouched.
+
+A successful removal returns 0. If the name is absent or ambiguous, the history stays unchanged and the command returns 1. Check `j recent` privately before retrying. Storage errors return 2. Invalid combinations return 64.
+
+You can still use `j forget 2` to remove one entry by position or `j forget --all` to remove every session. Numbers can change when another process pauses a project.
 
 ## Compare committed paths
 

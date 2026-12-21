@@ -18,7 +18,7 @@ struct history {
     struct session items[SESSION_LIMIT];
 };
 
-/* Caller owns all arguments. Return 0 on success or -1 with errno set.
+/* Caller owns all arguments. Unless noted, return 0 on success or -1 with errno set.
  * Most recent first. Saving a root replaces its previous entry.
  * Forget uses one-based positions. Zero explicitly removes all entries. */
 /* Return an owned directory fd. NULL opens existing state for reading.
@@ -28,5 +28,10 @@ int history_load(struct history *h);
 /* keep_note copies a prior note for this root into s under the writer lock. */
 int history_save(struct session *s, bool keep_note);
 int history_forget(size_t number);
+
+/* Return the unique one-based session number, or zero for no match or a tie. */
+size_t history_project(const struct history *h, const char *query);
+/* 0 removed, 1 no unique match, -1 storage error. Resolves under the lock. */
+int history_forget_project(const char *project);
 
 #endif

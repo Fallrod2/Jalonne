@@ -2,6 +2,10 @@
 
 Help someone return to work and decide what needs attention before leaving a machine. A misleading success near a deadline blocks the affected feature. The [research and prioritization matrix](docs/research/ecosystem.md) explains the choices and what could change them.
 
+## In development for 0.6.0
+
+- Remove a saved session by exact project name without reopening the worktree.
+
 ## Shipped in [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0)
 
 - Show the paths that differ between the paused commit and the current local commit.

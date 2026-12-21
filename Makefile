@@ -31,6 +31,7 @@ test: j unit
 	python3 -B tests/receipt.py ./j
 	python3 -B tests/workspace.py ./j
 	python3 -B tests/named_sessions.py ./j
+	python3 -B tests/forget_project.py ./j
 	python3 -B tests/changes.py ./j
 	python3 -B tests/dashboard.py ./j
 	python3 -B tests/terminal.py ./j

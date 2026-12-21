@@ -1,0 +1,138 @@
+"""Forget exactly one saved project without opening or changing a checkout."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+binary = Path(sys.argv[1]).resolve()
+if not __debug__:
+    raise RuntimeError("Run with assertions enabled")
+
+
+def run(*args, cwd=None, code=0):
+    proc = sp.run([binary, *args], cwd=cwd or home, env=env, stdin=sp.DEVNULL,
+                  capture_output=True, timeout=15)
+    assert proc.returncode == code, (args, code, proc.returncode)
+    if args[0] == "forget":
+        assert b"private-note" not in proc.stdout + proc.stderr
+        if code:
+            assert not proc.stdout and proc.stderr
+    return proc.stdout
+
+
+def recent():
+    return json.loads(run("recent", "--json"))["sessions"]
+
+
+def worktrees():
+    return {p.relative_to(projects): p.read_bytes() if p.is_file() else None
+            for p in projects.rglob("*")}
+
+
+def reorder_while_waiting(db, original, target):
+    # Wait for the kernel's lock queue, never a guessed subprocess startup time.
+    locks = Path("/proc/locks")
+    if not sys.platform.startswith("linux") or not os.access(locks, os.R_OK):
+        print("skip queued writer test (Linux lock queue unavailable)")
+        return
+    run("pause", "--keep-note", cwd=target)
+    reordered = recent()
+    assert reordered[0]["root"] == str(target)
+    replacement = db.with_name("next.v1")
+    db.rename(replacement)
+    db.touch(mode=0o600)
+    db.write_bytes(original)
+    with db.with_name(".lock").open("r+b") as lock:
+        inode = os.fstat(lock.fileno()).st_ino
+        fcntl.lockf(lock, fcntl.LOCK_EX)
+        with sp.Popen([binary, "forget", "--project", "lab one/api"], cwd=home, env=env,
+                      stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE) as child:
+            try:
+                deadline = time.monotonic() + 10
+                while True:
+                    assert child.poll() is None, "forget exited before acquiring the writer lock"
+                    rows = (line.split() for line in locks.read_text().splitlines())
+                    if any(len(row) >= 7 and row[1] == "->" and row[5] == str(child.pid)
+                           and row[6].endswith(f":{inode}") for row in rows):
+                        break
+                    assert time.monotonic() < deadline, "forget did not queue on the session lock"
+                    time.sleep(0.01)
+                replacement.replace(db)
+                fcntl.lockf(lock, fcntl.LOCK_UN)
+                out, err = child.communicate(timeout=10)
+                assert child.returncode == 0 and b"private-note" not in out + err
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    assert recent() == reordered[1:], "forget used the old position instead of the selected project"
+    db.write_bytes(original)
+
+
+with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
+    home = Path(directory).resolve()
+    projects = home / "projects"
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C", GIT_ALLOW_PROTOCOL="file",
+               XDG_STATE_HOME=str(home / "state"), GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_CONFIG_NOSYSTEM="1")
+    run("forget", "--project", "missing", code=1)
+    assert recent() == []
+
+    one, two, similar, numbered = (projects / p for p in ("lab one/api", "lab two/api", "myapi", "1"))
+    for root in (one, two, numbered, similar):
+        sp.run(["git", "init", "-q", "-b", "main", root], env=env, check=True, timeout=15)
+        (root / "draft").write_text("staged")
+        sp.run(["git", "add", "draft"], env=env, cwd=root, check=True, timeout=15)
+        (root / "draft").write_text("local edits")
+        run("pause", "private-note-" + root.name, cwd=root)
+    initial = recent()
+    assert [s["root"] for s in initial] == list(map(str, (similar, numbered, two, one)))
+    db, = (home / "state").glob("*/sessions.v1")
+    original = db.read_bytes()
+    before = worktrees()
+
+    for query in ("api", "API", "absent", "one/api", "/lab one/api", "myap"):
+        run("resume", "--project", query, code=1)
+        run("forget", "--project", query, code=1)
+        assert db.read_bytes() == original
+    for args in (("--project",), ("--project", ""), ("--project", "--all"),
+                 ("--project", "myapi", "--all"), ("--all", "--project", "myapi"),
+                 ("--project", "myapi", "1"), ("1", "--project", "myapi"),
+                 ("--project", "myapi", "--project", "1"), ("--project", "myapi", "--json"),
+                 ("--project", "myapi", "--path"), ("--project", "myapi", "--changes")):
+        run("forget", *args, code=64)
+        assert db.read_bytes() == original
+
+    db.chmod(0o644)
+    run("forget", "--project", "myapi", code=2)
+    assert db.read_bytes() == original
+    db.chmod(0o600)
+    db.write_bytes(original[:3])
+    run("forget", "--project", "myapi", code=2)
+    assert db.read_bytes() == original[:3]
+    db.write_bytes(original)
+
+    reorder_while_waiting(db, original, one)
+    assert recent() == initial and worktrees() == before
+
+    # A numeric name is not a position. Matching requires complete path components.
+    run("forget", "--project", "1")
+    assert recent() == [initial[0], initial[2], initial[3]]
+    run("forget", "--project", "lab one/api")
+    assert recent() == [initial[0], initial[2]]
+    assert run("resume", "--project", "api", "--path") == os.fsencode(two) + b"\n"
+    run("forget", "--project", "api")
+    assert recent() == [initial[0]]
+    assert json.loads(run("resume", "--json"))["session"]["note"] == "private-note-myapi"
+    assert worktrees() == before
+
+    # Removing a stale entry by absolute path requires neither Git nor a live project.
+    similar.rename(projects / "moved")
+    env["PATH"] = str(home / "no-tools")
+    before = worktrees()
+    run("forget", "--project", similar)
+    assert recent() == [] and worktrees() == before
+    print("ok forget by exact project, ambiguity, invalid combinations, private state and stale roots")

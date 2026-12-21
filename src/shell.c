@@ -37,7 +37,7 @@ static const struct {
     {"pause", "--stdin --keep-note --json --help"},
     {"resume", "--project --path --changes --json --help"},
     {"recent", "--json --help"},
-    {"forget", "--all --help"},
+    {"forget", "--project --all --help"},
     {"departure", "--json --help"},
     {"spec", "template validate check --commit --json --help"},
     {"receipt", "--remote --branch --tag --expect --require --spec --offline --json --help"},
