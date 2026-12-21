@@ -25,8 +25,8 @@ def receipt(*args, code=0):
 
 
 with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
-    cwd = tmp = Path(directory)
-    env = dict(PATH=os.environ["PATH"], HOME=directory, GIT_CONFIG_NOSYSTEM="1",
+    cwd = tmp = Path(directory).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_NOSYSTEM="1",
                GIT_CONFIG_GLOBAL=os.devnull, GIT_ALLOW_PROTOCOL="file", LC_ALL="C")
     spec = tmp / "reviewed.rules"
     template = run(binary, "spec", "template")

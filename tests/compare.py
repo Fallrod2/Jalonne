@@ -29,9 +29,9 @@ def bench(label, *args):
 
 
 with tempfile.TemporaryDirectory() as directory:
-    env = dict(PATH=os.environ["PATH"], HOME=directory, GIT_CONFIG_GLOBAL=os.devnull,
-               GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C")
     root = Path(directory).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C")
     project = root / "work"
     project.mkdir()
     run("git", "init", "-b", "main")

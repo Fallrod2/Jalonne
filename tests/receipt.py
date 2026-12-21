@@ -45,7 +45,9 @@ def receipt(code, *args, cwd=None, **expected):
 
 
 with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
-    tmp = Path(directory)
+    # macOS places temporary homes below /var, a symlink to /private/var.
+    # Choose the physical path for the fixture. Jarvis rejects state aliases.
+    tmp = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_NOSYSTEM="1",
                GIT_CONFIG_GLOBAL=os.devnull, GIT_ALLOW_PROTOCOL="file",
                LC_ALL="C", GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
@@ -53,7 +55,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     repo, remote, peer = tmp/"work", tmp/"remote.git", tmp/"other"
     for opts in ((), ("--help",), ("receipt", "--help")):
         help_result = run(tmp, BIN, *opts)
-        assert help_result.returncode == 0 and b"--offline" in help_result.stdout
+        assert help_result.returncode == 0, (opts, help_result.returncode)
+        assert b"--offline" in help_result.stdout, opts
     receipt(2, cwd=tmp, repository="UNKNOWN")
     git(tmp, "init", "--bare", "-b", "main", remote)
     git(tmp, "init", "-b", "main", repo)

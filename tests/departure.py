@@ -36,10 +36,10 @@ def check(code, cwd=None, **expected):
 
 
 with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
-    root = Path(home)
+    root = Path(home).resolve()
     repo = root / "repo"
     repo.mkdir()
-    env = dict(PATH=os.environ["PATH"], HOME=home, GIT_CONFIG_GLOBAL=os.devnull,
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), GIT_CONFIG_GLOBAL=os.devnull,
                GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C",
                GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
                GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid")
