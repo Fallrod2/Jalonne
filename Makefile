@@ -3,6 +3,10 @@ CFLAGS ?= -O2 -g
 WARN = -std=c17 -Wall -Wextra -Wpedantic
 VERSION = $(shell cat VERSION)
 DEFINES = -DJARVIS_VERSION='"$(VERSION)"'
+# Strict POSIX/XSI feature sets hide O_NOFOLLOW and SIGWINCH in Apple's SDK.
+ifeq ($(shell uname -s),Darwin)
+DEFINES += -D_DARWIN_C_SOURCE
+endif
 COMMON = src/main.c src/dashboard.c src/departure.c src/doctor.c src/projects.c \
          src/overview.c src/receipt.c src/report.c src/rules.c src/screen.c \
          src/shell.c src/snapshot.c \
