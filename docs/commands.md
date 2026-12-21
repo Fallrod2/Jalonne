@@ -54,7 +54,7 @@ Use [`j forget --project NAME`](workspace.md#forget-one-saved-session) to delete
 
     j departure [--json]
 
-Check local work, other branches, stashes, linked worktrees and conflicts in the current repository. Cached evidence can be stale. Use receipt when you need the live remote.
+Check local work, other branches, stashes, linked worktrees and conflicts in the current repository. Cached evidence can be stale. Git may also push to a different destination. Use receipt when you need the live remote.
 
 ## [Assignment checklist](rules.md)
 

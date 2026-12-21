@@ -47,6 +47,7 @@ test: j unit
 	python3 -B tests/doctor.py ./j
 	python3 -B tests/shell.py ./j
 	python3 -B tests/sweep.py ./j
+	python3 -B tests/push_destination.py ./j
 	python3 -B tests/saved_env.py ./j
 
 clean:
