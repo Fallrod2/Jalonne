@@ -1,0 +1,122 @@
+"""Git process isolation checks. Only the fixture helper can launch real Git."""
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import shutil
+import signal
+import subprocess as sp
+import sys
+import tempfile
+import termios
+import time
+
+binary = Path(sys.argv[1]).resolve()
+if not __debug__:
+    raise RuntimeError("Run with assertions enabled")
+
+
+def interrupt(sig, close_pipe):
+    marker.unlink(missing_ok=True)
+    env["WAIT"] = "closed" if close_pipe else "open"
+    with sp.Popen([binary, "receipt", "--json"], env=env, cwd=project,
+                  stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE) as proc:
+        try:
+            until = time.monotonic() + 5
+            while not marker.exists() and proc.poll() is None and time.monotonic() < until:
+                time.sleep(0.01)
+            assert marker.exists(), "Git stand-in did not start"
+            pid = int(marker.read_text())
+            proc.send_signal(sig)
+            out, err = proc.communicate(timeout=3)
+            assert proc.returncode == -sig and not out and not err
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                pass
+            else:
+                raise AssertionError("Git child outlived Jarvis")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def interrupt_dashboard():
+    # Interrupt the refresh while a Git child owns a separate process group.
+    # The dashboard's previous SIGTERM handler must run after cleanup.
+    marker.unlink(missing_ok=True)
+    master, slave = pty.openpty()
+    before = termios.tcgetattr(slave)
+    try:
+        with sp.Popen([binary, "-i"], env=dict(env, WAIT="", TERM="xterm"),
+                      cwd=project, stdin=slave, stdout=slave, stderr=slave) as proc:
+            try:
+                data = b""
+                while b"q quit" not in data:
+                    assert select.select([master], [], [], 5)[0], "no dashboard"
+                    data += os.read(master, 8192)
+                (tmp / "stall").touch()
+                os.write(master, b"r")
+                until = time.monotonic() + 5
+                while not marker.exists() and time.monotonic() < until:
+                    time.sleep(0.01)
+                assert marker.exists()
+                proc.terminate()
+                assert proc.wait(timeout=3) == 0
+                assert termios.tcgetattr(slave) == before
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+with tempfile.TemporaryDirectory(prefix="jarvis-process-") as directory:
+    tmp = Path(directory).resolve()
+    project, remote, marker = tmp / "local", tmp / "origin.git", tmp / "ready"
+    git = shutil.which("git")
+    env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C", REAL_GIT=git)
+    for args in (["init", "-b", "main", project],
+                 ["-C", project, "-c", "user.name=Fixture", "-c", "user.email=a@example.invalid",
+                  "commit", "--allow-empty", "-m", "fixture"],
+                 ["clone", "--bare", project, remote],
+                 ["-C", project, "remote", "add", "origin", remote]):
+        sp.run([git, *args], env=env, cwd=tmp, capture_output=True, check=True, timeout=10)
+    helper = tmp / "git"
+    helper.write_text("""#!/bin/sh
+if [ -n "$WAIT" ] || [ -e "$HOME/stall" ]; then
+    if [ "$WAIT" = closed ]; then exec 1>&-; fi
+    echo "$$" > "$HOME/starting"
+    mv "$HOME/starting" "$HOME/ready"
+    exec sleep 8
+fi
+expected=
+for arg in "$@"; do
+    if [ "$arg" = ls-remote ]; then expected=file; fi
+done
+[ "$GIT_ALLOW_PROTOCOL" = "$expected" ] || exit 125
+[ "$GIT_TERMINAL_PROMPT" = 0 ] || exit 125
+if read -r line; then exit 125; fi
+echo diagnostic-marker >&2
+exec "$REAL_GIT" "$@"
+""")
+    helper.chmod(0o700)
+    env["PATH"] = str(tmp) + os.pathsep + env["PATH"]
+    for closed in [(), (0,), (2,), (0, 2)]:
+        def configure():
+            for fd in closed:
+                os.close(fd)
+            signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+
+        result = sp.run([binary, "receipt", "--json"], env=env, cwd=project,
+                        preexec_fn=configure, capture_output=True, input=b"unread\n", timeout=10)
+        assert not result.stderr and b"diagnostic-marker" not in result.stdout
+        assert result.returncode == 0 and json.loads(result.stdout)["exit_code"] == 0
+    interrupt(signal.SIGTERM, False)
+    interrupt(signal.SIGINT, True)
+    interrupt(signal.SIGHUP, False)
+    interrupt_dashboard()
+    print("ok local protocol limits, closed descriptors, signals and child reaping")

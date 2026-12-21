@@ -195,17 +195,38 @@ static void compare(struct report *r, struct output *o, char *local, char *live)
     }
 }
 
-static void required(struct report *r, struct output *o, char *live, char *path)
+/* Keep each argv within the adapter limit while preserving caller order.
+ * Only a complete tree listing can establish that a regular file is absent. */
+static void required(struct report *r, struct output *o, char *live, struct options *opt)
 {
-    enum state status = UNKNOWN;
-    if (live && !GIT(o, "ls-tree", "-z", "--full-tree", live, "--", path)) {
-        char *tab = strchr(o->data, '\t');
-        if (!o->len)
-            status = FAIL;
-        else if (tab && !strcmp(tab + 1, path))
-            status = !strncmp(o->data, "100", 3) ? PASS : FAIL;
+    enum { BATCH = 16 };
+    for (size_t first = 0; first < opt->count; first += BATCH) {
+        size_t count = opt->count - first;
+        if (count > BATCH)
+            count = BATCH;
+        bool present[BATCH] = {false};
+        char **paths = opt->paths + first;
+        char *args[BATCH + 6] = {"ls-tree", "-z", "--full-tree", live, "--"};
+        for (size_t j = 0; j < count; j++)
+            args[5 + j] = paths[j];
+        bool ok = live && !git_run(o, args);
+        for (size_t pos = 0; ok && pos < o->len;) {
+            const char *entry = o->data + pos;
+            const char *tab = strchr(entry, '\t');
+            size_t length = strlen(entry);
+            if (!tab || pos + length >= o->len || tab - entry < 12 || !tab[1]) {
+                ok = false;
+                break;
+            }
+            if (!strncmp(entry, "100644 blob ", 12) || !strncmp(entry, "100755 blob ", 12))
+                for (size_t j = 0; j < count; j++)
+                    if (!strcmp(paths[j], tab + 1))
+                        present[j] = true;
+            pos += length + 1;
+        }
+        for (size_t j = 0; j < count; j++)
+            check(r, "required_file", ok ? (present[j] ? PASS : FAIL) : UNKNOWN, paths[j]);
     }
-    check(r, "required_file", status, path);
 }
 
 static void inspect(struct report *r, struct output *o, struct options *opt, bool offline)
@@ -263,8 +284,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
               known && has_head && strcmp(local, live) ? "different" : "no comparison");
         check(r, "unpushed", known && has_head ? UNKNOWN : SKIPPED, "no comparison");
     }
-    for (size_t i = 0; i < opt->count; i++)
-        required(r, o, commit ? live : NULL, opt->paths[i]);
+    required(r, o, commit ? live : NULL, opt);
     if (opt->rules)
         rules_check(opt->rules, r, o, commit ? live : NULL);
     else if (!opt->count)

@@ -23,6 +23,7 @@ test: j unit
 	python3 -B tests/departure.py ./j
 	python3 -B tests/rules.py ./j
 	python3 -B tests/safety.py ./j
+	python3 -B tests/process.py ./j
 
 clean:
 	rm -f j j-mock

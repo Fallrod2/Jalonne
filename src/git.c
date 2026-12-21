@@ -11,6 +11,34 @@
 #include <time.h>
 #include <unistd.h>
 
+/* Jarvis runs Git synchronously, one child at a time. Relay termination to
+ * the original disposition only after closing the pipe and reaping Git. */
+static volatile sig_atomic_t interrupted;
+static const int signals[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGCHLD};
+
+static void cancel(int sig)
+{
+    interrupted = sig;
+}
+
+static int watch(struct sigaction *saved, size_t *count)
+{
+    struct sigaction action = {.sa_handler = cancel};
+    sigemptyset(&action.sa_mask);
+    for (; *count < sizeof signals / sizeof *signals; (*count)++) {
+        int sig = signals[*count];
+        if (sigaction(sig, NULL, &saved[*count]))
+            return -1;
+        if (sig == SIGCHLD)
+            action.sa_handler = SIG_DFL; /* Keep the child's PID until waitpid. */
+        else if (saved[*count].sa_handler == SIG_IGN)
+            continue;
+        if (sigaction(sig, &action, NULL))
+            return -1;
+    }
+    return 0;
+}
+
 static int64_t millis(void)
 {
     struct timespec ts;
@@ -43,14 +71,14 @@ static int restrict_protocols(void)
     return setenv("GIT_ALLOW_PROTOCOL", result, 1);
 }
 
-static void child(int fd[2], char *const argv[])
+static void child(int fd[2], char *const argv[], int remote)
 {
     if (setpgid(0, 0) < 0)
         _exit(125);
     close(fd[0]);
     int nullfd = open("/dev/null", O_RDWR);
-    if (nullfd < 0 || dup2(fd[1], STDOUT_FILENO) < 0 ||
-        dup2(nullfd, STDERR_FILENO) < 0 || dup2(nullfd, STDIN_FILENO) < 0)
+    if (nullfd < 0 || dup2(nullfd, STDIN_FILENO) < 0 ||
+        dup2(nullfd, STDERR_FILENO) < 0 || dup2(fd[1], STDOUT_FILENO) < 0)
         _exit(125);
     if (fd[1] > 2)
         close(fd[1]);
@@ -59,7 +87,7 @@ static void child(int fd[2], char *const argv[])
     if (setenv("GIT_TERMINAL_PROMPT", "0", 1) ||
         setenv("GIT_ASKPASS", "/bin/false", 1) ||
         setenv("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no", 1) ||
-        restrict_protocols() ||
+        (remote ? restrict_protocols() : setenv("GIT_ALLOW_PROTOCOL", "", 1)) ||
         setenv("LC_ALL", "C", 1))
         _exit(125);
     execvp("git", argv);
@@ -72,7 +100,7 @@ static int collect(pid_t pid, int fd, struct output *out)
     int64_t start = millis();
     out->len = 0;
     int eof = 0;
-    while (start >= 0) {
+    while (start >= 0 && !interrupted) {
         int64_t now = millis();
         if (now < 0 || now - start >= 10000)
             break;
@@ -89,7 +117,11 @@ static int collect(pid_t pid, int fd, struct output *out)
             continue;
         }
         struct pollfd p = {fd, POLLIN, 0};
-        int ready = poll(&p, 1, (int)(10000 - (now - start)));
+        /* Bound the race between testing interrupted and entering poll. */
+        int remaining = (int)(10000 - (now - start));
+        int ready = poll(&p, 1, remaining < 100 ? remaining : 100);
+        if (ready == 0)
+            continue;
         if (ready < 0 && errno == EINTR)
             continue;
         if (ready <= 0)
@@ -106,6 +138,32 @@ static int collect(pid_t pid, int fd, struct output *out)
     kill(pid, SIGKILL);
     while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
     return -1;
+}
+
+static int run(struct output *out, char *const argv[], int remote)
+{
+    int fd[2];
+    if (pipe(fd) < 0)
+        return -1;
+    /* A closed standard stream can become the write end of the pipe.
+     * Keep it clear of the child's stdin and stderr redirections. */
+    if (fd[1] <= STDERR_FILENO) {
+        int moved = fcntl(fd[1], F_DUPFD, STDERR_FILENO + 1);
+        if (moved < 0) {
+            close(fd[0]);
+            close(fd[1]);
+            return -1;
+        }
+        close(fd[1]);
+        fd[1] = moved;
+    }
+    pid_t pid = fork();
+    if (pid == 0)
+        child(fd, argv, remote);
+    close(fd[1]);
+    int result = pid < 0 ? -1 : collect(pid, fd[0], out);
+    close(fd[0]);
+    return result;
 }
 
 int git_run(struct output *out, char *const args[])
@@ -125,14 +183,21 @@ int git_run(struct output *out, char *const args[])
         argv[i++] = args[k];
     }
     argv[i] = NULL;
-    int fd[2];
-    if (pipe(fd) < 0)
+    if (interrupted || !args[0])
         return -1;
-    pid_t pid = fork();
-    if (pid == 0)
-        child(fd, argv);
-    close(fd[1]);
-    int result = pid < 0 ? -1 : collect(pid, fd[0], out);
-    close(fd[0]);
+    struct sigaction saved[sizeof signals / sizeof *signals];
+    size_t count = 0;
+    int result = -1;
+    if (!watch(saved, &count) && !interrupted)
+        result = run(out, argv, !strcmp(args[0], "ls-remote"));
+    while (count) {
+        count--;
+        if (sigaction(signals[count], &saved[count], NULL))
+            result = -1;
+    }
+    if (interrupted) {
+        raise(interrupted);
+        return -1;
+    }
     return result;
 }

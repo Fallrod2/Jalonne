@@ -53,6 +53,6 @@ int git_run(struct output *o, char *const args[])
         if (!strcmp(args[5],"Makefile")) v="100644 blob " B "\tMakefile";
     } else abort();
     strcpy(o->data,v);
-    o->len=strlen(v);
+    o->len = strlen(v) + (!strcmp(cmd, "ls-tree") && *v);
     return 0;
 }

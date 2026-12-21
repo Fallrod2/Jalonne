@@ -74,6 +74,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     receipt(0, "--require", "src/main.c", required_file="PASS")
     receipt(1, "--require", "src", required_file="FAIL")
     receipt(1, "--require", "link", required_file="FAIL")
+    group = ["Makefile", "src/main.c", "link", "missing"] * 16
+    args = [part for path in group for part in ("--require", path)]
+    batch = run(repo / "src", BIN, "receipt", "--json", *args)
+    assert batch.returncode == 1
+    checks = [c for c in json.loads(batch.stdout)["checks"] if c["id"] == "required_file"]
+    assert [c["detail"] for c in checks] == group
+    assert [c["status"] for c in checks] == ["PASS", "PASS", "FAIL", "FAIL"] * 16
     receipt(0, "--require", "src/main.c", cwd=repo/"src", required_file="PASS")
     git(repo, "remote", "add", "school", remote)
     git(repo, "push", "-u", "school", "main:refs/heads/handin/final")

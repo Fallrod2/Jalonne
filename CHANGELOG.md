@@ -6,3 +6,4 @@
 - Running j now shows the offline dashboard. Use j --help for the command list, j -i for interactive browsing and j --json for automation.
 - Added offline departure checks, including d in the interactive dashboard, and explicit rules for required, executable and forbidden paths via j spec and j receipt --spec.
 - Recheck branch identity and inferred target during receipt. Suppress cached counts on shallow history or local upstream branches.
+- Bound local Git transports, reap interrupted children and handle closed standard descriptors. Batch required path checks while preserving their order.
