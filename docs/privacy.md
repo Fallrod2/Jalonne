@@ -14,7 +14,7 @@ Saved data includes absolute paths and any notes you supply. No file contents, r
 
 The dashboard reads current Git status and cached upstream counts. It never polls servers or opens saved worktrees in the background. Selecting a detail in interactive mode invokes the same inspection as resume. Dashboard JSON contains paths and revision metadata. Project and branch names are visible on screen. Personal notes stay hidden in the summary.
 
-Departure inspects local branch tracking, stash presence, conflicts and the number of worktrees. It transfers nothing. A rules file is read only when explicitly selected. Its operands appear in the receipt. Keep sensitive data out of them. No directive can run a program, grant access or change the remote.
+Departure inspects local branch tracking, stash presence, conflicts and the number of worktrees. It transfers nothing. A rules file is read only when explicitly selected. Validation errors can disclose a line number and an error category. They omit the filename and rule text. The operands of a valid checklist appear in the receipt. Keep sensitive data out of them. No directive can run a program, grant access or change the remote.
 
 Git receives an empty transport allowlist for local operations. Only explicit remote advertisement queries enable file, SSH or HTTPS. Set GIT_ALLOW_PROTOCOL for a narrower policy. It overrides protocol-specific configuration. The [process audit](audit/process.md) describes the trust boundary and interrupt handling.
 

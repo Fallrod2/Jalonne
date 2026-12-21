@@ -53,6 +53,32 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
         run(binary, "spec", "validate", spec, code=64)
         run(binary, "receipt", "--spec", spec, code=64)
 
+    # Both interfaces report physical lines, even in JSON mode. Never echo input.
+    def invalid(data, reason):
+        spec.write_bytes(data)
+        for args in (("spec", "validate", spec), ("receipt", "--json", "--spec", spec)):
+            proc = sp.run([binary, *args], cwd=cwd, env=env, capture_output=True, timeout=12)
+            assert proc.returncode == 64 and not proc.stdout
+            assert proc.stderr == (reason + ". See j spec template.\n").encode(), proc.stderr
+
+    for ending in (b"\n", b"\r\n"):
+        prefix = ending.join([b"# sample", b"", b"jarvis-spec 1", b"require private",
+                              b"", b"# another comment", b""])
+        for last, reason in ((b"require private", "duplicate path"),
+                             (b"forbid private", "conflicting rules"),
+                             (b"require private/child", "conflicting rules"),
+                             (b"require ../private", "invalid path or pattern"),
+                             (b"build private", "unknown rule"),
+                             (b"require", "missing operand"),
+                             (b"# private\x00", "invalid control byte"),
+                             (b"# private\rX", "invalid control byte")):
+            invalid(prefix + last, "Invalid spec at line 7: " + reason)
+        invalid(prefix + b"require private" + ending, "Invalid spec at line 7: duplicate path")
+    invalid(b"\n# private\njarvis-spec 2", "Invalid spec at line 3: expected jarvis-spec 1")
+    invalid(b"# private\n", "Invalid spec: missing jarvis-spec 1 header")
+    invalid(b"jarvis-spec 1\n", "Invalid spec: missing rules")
+    invalid(b"x" * 65537, "Invalid or unreadable spec")
+
     cwd = tmp / "project"
     cwd.mkdir()
     run("git", "init", "-b", "main")

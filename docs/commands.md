@@ -53,6 +53,8 @@ Check local work, other branches, stashes, linked worktrees and conflicts in the
 
 The first two commands need neither a Git repository nor a network. Save a reviewed checklist outside the project. The last command checks the exact advertised revision.
 
+On invalid checklist input, validation and receipt exit 64 with a diagnostic on stderr and empty stdout, even with `receipt --json`. A malformed rule reports its one-based line number. Fix it and rerun `j spec validate FILE` before requesting a live receipt.
+
 ## Find, jump and review
 
 | Command | Behavior |
