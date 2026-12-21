@@ -50,7 +50,7 @@ jobs:
           import pathlib, re
           formula = pathlib.Path("Formula/jalonne.rb").read_text()
           version = re.search(r'/releases/download/v([0-9]+\.[0-9]+\.[0-9]+)/', formula)[1]
-          archive = f"jarvis-{version}-source.tar.gz"
+          archive = f"jalonne-{version}-source.tar.gz"
           url = f"https://github.com/Fallrod2/Jalonne/releases/download/v{version}/{archive}"
           manifest = pathlib.Path(f"docs/releases/v{version}/SHA256SUMS").read_text()
           digest, = [line.split()[0] for line in manifest.splitlines() if line.endswith("  " + archive)]
