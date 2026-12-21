@@ -202,27 +202,6 @@ static int read_note(char *text, size_t capacity)
     return 0;
 }
 
-/* Match on component boundaries, never probing an unselected checkout. */
-static size_t saved_project(const struct history *h, const char *query)
-{
-    size_t len = strlen(query), number = 0;
-    for (size_t i = 0; i < h->count; i++) {
-        const char *root = h->items[i].root;
-        size_t n = strlen(root);
-        if (n < len)
-            continue;
-        const char *suffix = root + (n - len);
-        if (strcmp(suffix, query))
-            continue;
-        if (suffix != root && (*query == '/' || suffix[-1] != '/'))
-            continue;
-        if (number)
-            return 0;
-        number = i + 1;
-    }
-    return number;
-}
-
 static int pause_project(const char *note, bool json, bool keep_note)
 {
     struct session s;
@@ -263,7 +242,7 @@ int workspace(int argc, char **argv)
              "j recent [--json]        List saved projects, newest first\n"
              "j resume [N | --project NAME] [--path | [--changes] [--json]]\n"
              "  --changes   List committed path changes since pause, without the note\n"
-             "j forget N | --all       Remove saved context only");
+             "j forget N | --project NAME | --all   Remove saved context only");
         return 0;
     }
     for (int i = 1; i < argc; i++) {
@@ -277,7 +256,7 @@ int workspace(int argc, char **argv)
             from_stdin = true;
         else if (pause && !strcmp(argv[i], "--keep-note") && !keep_note)
             keep_note = true;
-        else if (resume && !strcmp(argv[i], "--project") && !project &&
+        else if ((resume || forget) && !strcmp(argv[i], "--project") && !project &&
                  i + 1 < argc && *argv[i + 1] && argv[i + 1][0] != '-')
             project = argv[++i];
         else if (pause && !strcmp(argv[i], "--") && !arg && i + 2 == argc)
@@ -312,7 +291,7 @@ int workspace(int argc, char **argv)
     if (project && arg)
         goto usage;
     size_t number = 1;
-    if (forget && !arg)
+    if (forget && !arg && !project)
         goto usage;
     if (arg) {
         if (forget && !strcmp(arg, "--all"))
@@ -326,7 +305,10 @@ int workspace(int argc, char **argv)
         }
     }
     if (forget) {
-        if (history_forget(number))
+        int rc = project ? history_forget_project(project) : history_forget(number);
+        if (rc == 1)
+            return error_result(false, 1, "No unique saved project. Check j recent or use a longer path.");
+        if (rc)
             return error_result(false, 2, "Cannot remove entry. Check j recent and state permissions.");
         puts("Saved context removed. Worktrees are unchanged.");
         return 0;
@@ -338,7 +320,7 @@ int workspace(int argc, char **argv)
     }
     int result = 0;
     if (project)
-        number = saved_project(h, project);
+        number = history_project(h, project);
     if (!resume)
         recent(h, json);
     else if (!number)

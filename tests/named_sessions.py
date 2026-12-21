@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
                  ("pause", "note", "--stdin"), ("pause", "--stdin", "note"),
                  ("pause", "--stdin", "--stdin"), ("pause", "--keep-note", "--stdin"),
                  ("pause", "--keep-note", "text"), ("pause", "--keep-note", "--keep-note"),
-                 ("pause", "--stdin", "--", "literal"), ("forget", "--project", "api")):
+                 ("pause", "--stdin", "--", "literal")):
         run(*args, cwd=one, code=64)
     assert not db.exists()
     assert report("pause", "--keep-note", cwd=one)["session"]["note"] == ""

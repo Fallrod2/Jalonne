@@ -135,6 +135,8 @@ La validation contrôle la syntaxe. Le reçu vérifie les [règles](../rules.md)
 
 Pour `j receipt`, le code de sortie **0** indique qu’aucun problème n’a été relevé parmi les contrôles effectués. **1** signale un échec ou un avertissement. **2** indique un résultat incomplet et peut aussi accompagner un échec. **64** signale des arguments invalides. Lis chaque ligne, en particulier `UNKNOWN` (information manquante) et `SKIPPED` (contrôle ignoré).
 
+Dans la version de développement 0.6.0, `j forget --project api` efface la session et la note du projet sélectionné. Les fichiers restent en place. Si le nom est absent ou désigne plusieurs sessions, aucune entrée n’est supprimée.
+
 ## Protéger tes données
 
 Utilise uniquement tes propres copies de confiance. La configuration de Git et ses outils d’authentification peuvent exécuter des programmes. Ne mets aucun secret dans une note. Elle peut aussi rester dans l’historique de ton shell. Relis les rapports avant de les partager, car ils peuvent révéler des chemins, des références et des identifiants de commit.

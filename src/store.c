@@ -282,12 +282,40 @@ static int replace(int dir, const struct history *h)
     return 0;
 }
 
-static int update(int dir, struct session *s, size_t number, bool keep_note)
+/* Match on component boundaries, never probing an unselected checkout. */
+size_t history_project(const struct history *h, const char *query)
+{
+    size_t len = strlen(query), number = 0;
+    for (size_t i = 0; i < h->count; i++) {
+        const char *root = h->items[i].root;
+        size_t n = strlen(root);
+        if (n < len)
+            continue;
+        const char *suffix = root + (n - len);
+        if (strcmp(suffix, query))
+            continue;
+        if (suffix != root && (*query == '/' || suffix[-1] != '/'))
+            continue;
+        if (number)
+            return 0;
+        number = i + 1;
+    }
+    return number;
+}
+
+static int update(int dir, struct session *s, size_t number, bool keep_note, const char *project)
 {
     struct history *h = malloc(sizeof *h);
     if (!h)
         return -1;
     int result = load(dir, h);
+    /* Resolve only after locking and loading. A failed lookup must never
+     * reach the explicit zero that represents --all. */
+    if (!result && project) {
+        number = history_project(h, project);
+        if (!number)
+            result = 1;
+    }
     if (result == 0) {
         if (s) {
             size_t i = 0;
@@ -321,11 +349,14 @@ static int update(int dir, struct session *s, size_t number, bool keep_note)
 }
 
 /* Lock a stable inode across the entire read-modify-rename transaction. */
-static int change(struct session *s, size_t number, bool keep_note)
+static int change(struct session *s, size_t number, bool keep_note, const char *project)
 {
     int dir = state_directory(s ? s->root : NULL);
-    if (dir < 0)
-        return !s && !number && errno == ENOENT ? 0 : -1;
+    if (dir < 0) {
+        if (s || number || errno != ENOENT)
+            return -1;
+        return project ? 1 : 0;
+    }
     int fd = private_file(dir, ".lock", O_RDWR | O_CREAT);
     if (fd < 0)
         return finish(dir, -1);
@@ -335,16 +366,23 @@ static int change(struct session *s, size_t number, bool keep_note)
         result = fcntl(fd, F_SETLKW, &lock);
     } while (result < 0 && errno == EINTR);
     if (!result)
-        result = update(dir, s, number, keep_note);
+        result = update(dir, s, number, keep_note, project);
     return finish(dir, finish(fd, result));
 }
 
 int history_save(struct session *s, bool keep_note)
 {
-    return valid(s) ? change(s, 0, keep_note) : error(EINVAL);
+    return valid(s) ? change(s, 0, keep_note, NULL) : error(EINVAL);
 }
 
 int history_forget(size_t number)
 {
-    return change(NULL, number, false);
+    return change(NULL, number, false, NULL);
+}
+
+int history_forget_project(const char *project)
+{
+    if (!project || !*project)
+        return error(EINVAL);
+    return change(NULL, 0, false, project);
 }

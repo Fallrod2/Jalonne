@@ -19,3 +19,7 @@ Jalonne keeps the existing state directory, session and index signatures, checkl
 Use exact component suffixes over the at most 32 saved roots. Session numbers change when users pause another project. Only a unique saved name or path may trigger inspection. A missing worktree still counts when detecting ties. There is no new identifier, fuzzy fallback, filesystem search or change to the on-disk format.
 
 Resolve `--keep-note` inside the writer lock so a concurrent save cannot be overwritten with a stale note read earlier. Complete bounded standard input before accessing Git or taking a lock. Reject an empty stream to protect the old note against an accidentally empty producer. An explicit plain pause remains the way to clear a note while keeping a session.
+
+## Removing a session by name
+
+A session number from a previous read can identify a different project by the time the writer acquires its lock. Resolve names against the freshly loaded history under that lock. An ambiguous or absent name returns before any rewrite. Reserve removal of all entries for an explicit `--all`. Share component matching with resume and keep stale paths eligible without probing the filesystem.
