@@ -135,4 +135,20 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
     before = worktrees()
     run("forget", "--project", similar)
     assert recent() == [] and worktrees() == before
+    env["PATH"] = os.environ["PATH"]
+    dashed, option_named = projects / "-équipe=a", projects / "--all"
+    for root in (dashed, option_named):
+        sp.run(["git", "init", "-q", "-b", "main", root], env=env, check=True, timeout=15)
+        run("pause", "private-note-special", cwd=root)
+    saved = db.read_bytes()
+    for args in (("--project=",),
+                 ("--project=-équipe=a", "--project=-équipe=a"),
+                 ("--project=-équipe=a", "--project", str(dashed)),
+                 ("--project", str(dashed), "--project=-équipe=a")):
+        run("forget", *args, code=64)
+        assert db.read_bytes() == saved
+    run("forget", "--project=--all")
+    assert [s["root"] for s in recent()] == [str(dashed)]
+    run("forget", "--project=-équipe=a")
+    assert recent() == [] and dashed.is_dir() and option_named.is_dir()
     print("ok forget by exact project, ambiguity, invalid combinations, private state and stale roots")

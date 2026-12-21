@@ -2,7 +2,7 @@
 
 Run `j departure` from a trusted worktree to find work you might leave behind. It runs offline, never fetches or pushes, and transfers no files. The check covers this Git repository only. Repeat it in each project you intend to resume elsewhere.
 
-After a sweep, use `j departure --project api` from any directory to check a single saved project. A longer suffix such as `--project team/api` can resolve duplicate names. Selection follows [resume matching](workspace.md#resume-by-project). If the selection fails, the command stops before inspecting Git. Run any follow-up Git commands or live receipt inside the selected project.
+After a sweep, use `j departure --project api` from any directory to check a single saved project. A longer suffix such as `--project team/api` can resolve duplicate names. Use `--project=-lab` when the name starts with a dash. Selection follows [resume matching](workspace.md#resume-by-project). If the selection fails, the command stops before inspecting Git. Run any follow-up Git commands or live receipt inside the selected project.
 
 For a named check, Jalonne opens the selected worktree once and runs each Git child from that pinned directory. If the saved path or its `.git` marker remains moved, replaced or absent at the final identity check, the report is incomplete instead of silently continuing in the replacement checkout.
 

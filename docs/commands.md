@@ -36,13 +36,13 @@ Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure
 
     j pause [NOTE | --stdin | --keep-note] [--json]
     j recent [--json]
-    j resume [N | --project NAME] [--json | --path]
-    j resume [N | --project NAME] --changes [--json]
-    j forget N | --project NAME | --all
+    j resume [N | --project NAME | --project=NAME] [--json | --path]
+    j resume [N | --project NAME | --project=NAME] --changes [--json]
+    j forget N | --project NAME | --project=NAME | --all
 
 Save context explicitly, list projects in newest-first order and compare a saved branch and commit with the current worktree. No checkout or upload occurs.
 
-Use `j pause --stdin` with a pipe or redirected file, or `j pause --keep-note` to refresh counts and the revision while preserving the previous note for this worktree. Plain `j pause` still clears the note. Use `j resume --project api` to select a unique saved directory name, or `--project lab/api` to disambiguate. No match or multiple matches return 1. See [workspace input and matching](workspace.md#resume-by-project).
+Use `j pause --stdin` with a pipe or redirected file, or `j pause --keep-note` to refresh counts and the revision while preserving the previous note for this worktree. Plain `j pause` still clears the note. Use `j resume --project api` to select a unique saved directory name, or `--project lab/api` to disambiguate. For a name beginning with a dash, use the unambiguous form `--project=-lab`. No match or multiple matches return 1. See [workspace input and matching](workspace.md#resume-by-project).
 
 Run resume and sweep from a regular shell outside Git hooks. Inherited [repository overrides](privacy.md#saved-sessions) make saved worktree inspections unavailable (exit 2), including path lookup. You can still list or forget sessions.
 
@@ -52,11 +52,11 @@ Use [`j forget --project NAME`](workspace.md#forget-one-saved-session) to delete
 
 ## [Departure](departure.md)
 
-    j departure [--project NAME] [--json]
+    j departure [--project NAME | --project=NAME] [--json]
 
 Check local work, other branches, stashes, linked worktrees and conflicts in the current repository. Cached evidence can be stale. Git may also push to a different destination. Use receipt when you need the live remote.
 
-Use `--project NAME` for one [trusted paused checkout](departure.md) instead of the current directory. The name must select a unique saved project, as with resume. No match or ambiguous selection returns 1. Inaccessible history, a missing worktree or Git path overrides return 2. Invalid usage returns 64.
+Use `--project NAME` for one [trusted paused checkout](departure.md) instead of the current directory, or `--project=NAME` when the name begins with a dash. The name must select a unique saved project, as with resume. No match or ambiguous selection returns 1. Inaccessible history, a missing worktree or Git path overrides return 2. Invalid usage returns 64.
 
 ## [Assignment checklist](rules.md)
 

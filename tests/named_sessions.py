@@ -31,14 +31,21 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
     home = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C", GIT_ALLOW_PROTOCOL="file",
                GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
-               XDG_STATE_HOME=str(home / "state"))
+               XDG_STATE_HOME=str(home / "state"), GIT_AUTHOR_NAME="Fixture",
+               GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_NAME="Fixture",
+               GIT_COMMITTER_EMAIL="test@example.invalid")
     db = home / "state/jarvis/sessions.v1"
-    one, two, third = (home / p for p in ("lab one/api", "lab two/api", "myapi"))
-    for root in (one, two, third):
+    one, two, third, dashed = (home / p for p in
+                               ("lab one/api", "lab two/api", "myapi", "-équipe=a"))
+    for root in (one, two, third, dashed):
         sp.run(["git", "init", "-q", "-b", "main", root], env=env, check=True, timeout=15)
     for args in (("resume", "--project"), ("resume", "--project", ""),
+                 ("resume", "--project="),
                  ("resume", "--project", "--json"), ("resume", "--project", "api", "1"),
                  ("resume", "1", "--project", "api"), ("resume", "--project", "api", "--project", "api"),
+                 ("resume", "--project=api", "--project=api"),
+                 ("resume", "--project=api", "--project", "api"),
+                 ("resume", "--project", "api", "--project=api"),
                  ("pause", "note", "--stdin"), ("pause", "--stdin", "note"),
                  ("pause", "--stdin", "--stdin"), ("pause", "--keep-note", "--stdin"),
                  ("pause", "--keep-note", "text"), ("pause", "--keep-note", "--keep-note"),
@@ -65,6 +72,19 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
     assert report("resume", "--project", "lab one/api")["session"] == refreshed
     assert report("resume", "--project", one)["session"] == refreshed
     assert db.read_bytes() == before
+    (dashed / "base").write_text("base")
+    sp.run(["git", "add", "base"], env=env, cwd=dashed, check=True, timeout=15)
+    sp.run(["git", "commit", "-qm", "base"], env=env, cwd=dashed, check=True, timeout=15)
+    dashed_saved = report("pause", "dashed-note", cwd=dashed)["session"]
+    (dashed / "next").write_text("next")
+    sp.run(["git", "add", "next"], env=env, cwd=dashed, check=True, timeout=15)
+    sp.run(["git", "commit", "-qm", "next"], env=env, cwd=dashed, check=True, timeout=15)
+    assert run("resume", "--project=-équipe=a", "--path") == os.fsencode(dashed) + b"\n"
+    assert report("resume", "--project=-équipe=a")["session"] == dashed_saved
+    changed = report("resume", "--project=-équipe=a", "--changes")
+    assert changed["scope"] == "committed_paths"
+    assert changed["changes"] == [{"status": "A", "path": "next"}]
+    before = db.read_bytes()
     for bad in (b"", b"\n", b"\r\n", b"bad\0note", b"x" * 1025, b"x" * 1025 + b"\r\n"):
         run("pause", "--stdin", data=bad, code=64, cwd=one)
         assert db.read_bytes() == before

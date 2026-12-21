@@ -242,9 +242,9 @@ int workspace(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--help")) {
         puts("j pause [NOTE | --stdin | --keep-note] [--json]   Save context and up to 1024 note bytes\n"
              "j recent [--json]        List saved projects, newest first\n"
-             "j resume [N | --project NAME] [--path | [--changes] [--json]]\n"
+             "j resume [N | --project NAME | --project=NAME] [--path | [--changes] [--json]]\n"
              "  --changes   List committed path changes since pause, without the note\n"
-             "j forget N | --project NAME | --all   Remove saved context only");
+             "j forget N | --project NAME | --project=NAME | --all   Remove saved context only");
         return 0;
     }
     for (int i = 1; i < argc; i++) {
@@ -258,6 +258,10 @@ int workspace(int argc, char **argv)
             from_stdin = true;
         else if (pause && !strcmp(argv[i], "--keep-note") && !keep_note)
             keep_note = true;
+        else if ((resume || forget) && !project &&
+                 !strncmp(argv[i], "--project=", sizeof "--project=" - 1) &&
+                 argv[i][sizeof "--project=" - 1])
+            project = argv[i] + sizeof "--project=" - 1;
         else if ((resume || forget) && !strcmp(argv[i], "--project") && !project &&
                  i + 1 < argc && *argv[i + 1] && argv[i + 1][0] != '-')
             project = argv[++i];

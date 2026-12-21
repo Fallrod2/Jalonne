@@ -212,7 +212,8 @@ static void inspect_saved(struct report *r, struct output *o, const char *projec
 int departure(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--help")) {
-        puts("j departure [--project NAME] [--json]\nCheck local work before switching machines.\n"
+        puts("j departure [--project NAME | --project=NAME] [--json]\n"
+             "Check local work before switching machines.\n"
              "Use --project for a unique, trusted paused worktree.\n"
              "Only cached upstream refs are used. No network access or file transfer.\n"
              "Exit 0 no alerts, 1 review or no unique project, 2 incomplete, 64 invalid usage.");
@@ -223,11 +224,15 @@ int departure(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--json") && !r.json)
             r.json = true;
+        else if (!project &&
+                 !strncmp(argv[i], "--project=", sizeof "--project=" - 1) &&
+                 argv[i][sizeof "--project=" - 1])
+            project = argv[i] + sizeof "--project=" - 1;
         else if (!strcmp(argv[i], "--project") && !project &&
                  i + 1 < argc && *argv[i + 1] && argv[i + 1][0] != '-')
             project = argv[++i];
         else {
-            fputs("Usage: j departure [--project NAME] [--json]\n", stderr);
+            fputs("Usage: j departure [--project NAME | --project=NAME] [--json]\n", stderr);
             return 64;
         }
     }
