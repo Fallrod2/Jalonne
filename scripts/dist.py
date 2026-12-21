@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOP = {"Makefile", "VERSION", "LICENSE", "AGENTS.md", ".gitignore", ".editorconfig",
        ".clang-format", ".gitattributes"}
 TREES = {"src", "tests", "docs", "scripts", "packaging", "examples", "completions", "Formula", ".github"}
-PROJECT = "https://github.com/Fallrod2/jarvis"
+PROJECT = "https://github.com/Fallrod2/Jalonne"
 
 
 def run(*args, cwd=ROOT, timeout=60):
@@ -115,9 +115,9 @@ def build(root, stage, args):
     archive(source, root, prefix,
             [p.relative_to(root) for p in root.rglob("*") if p.is_file()], epoch)
     if args.formula:
-        template = (root / "packaging/jarvis.rb.in").read_text()
+        template = (root / "packaging/jalonne.rb.in").read_text()
         formula = template.replace("@VERSION@", version).replace("@SHA256@", digest(source))
-        (stage / "jarvis.rb").write_text(formula)
+        (stage / "jalonne.rb").write_text(formula)
     system = {"Darwin": "macos", "Linux": "linux"}.get(platform.system())
     arch = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "x86_64"}.get(platform.machine())
     if not system or not arch:

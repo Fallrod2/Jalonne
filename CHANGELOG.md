@@ -2,14 +2,15 @@
 
 ## 0.3.0 — Unreleased
 
-- Introduce the Jalonne name in the terminal, documentation and demo. The `j` command, JSON contracts, saved data, package identifiers and checklist format remain compatible.
+- Introduce the Jalonne name in the terminal, documentation and demo. The `j` command, JSON contracts, saved data and checklist format remain compatible.
+- Move the upstream repository to [Fallrod2/Jalonne](https://github.com/Fallrod2/Jalonne). Use the [new Homebrew formula](docs/distribution.md#homebrew) for stable installations.
 
 - Select a saved worktree with `j resume --project NAME`. A path suffix can distinguish projects with the same name.
 - Refresh a snapshot with `j pause --keep-note` or read a note from a pipe or redirected file with `j pause --stdin`.
 - Add a Homebrew tap for the stable source release and verify installation, testing, audit and removal on macOS.
 - Show the physical line and a short reason for an invalid checklist rule in both `j spec validate` and `j receipt --spec`. Diagnostics omit user input and stay on stderr.
 
-## [0.2.0](https://github.com/Fallrod2/jarvis/releases/tag/v0.2.0) — 2026-12-21
+## [0.2.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.2.0) — 2026-12-21
 
 - Enable Darwin declarations in macOS builds for safe file handling and terminal resize events.
 - Pin gzip compression across build hosts and test archive headers for reproducible checksums.

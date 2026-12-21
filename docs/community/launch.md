@@ -33,7 +33,7 @@ Keep only consented, aggregate findings. Record the task, date range, number who
 
 ## Draft messages
 
-Choose one relevant message for each permitted venue. Adapt it to local expectations and include the [project link](https://github.com/Fallrod2/jarvis) only after verifying public access. Avoid repeated posts or unsolicited direct messages.
+Choose one relevant message for each permitted venue. Adapt it to local expectations and include the [project link](https://github.com/Fallrod2/Jalonne) only after verifying public access. Avoid repeated posts or unsolicited direct messages.
 
 **EPITA student group**
 

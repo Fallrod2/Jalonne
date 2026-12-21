@@ -33,6 +33,16 @@ Dans le dossier de Jalonne, lance `make demo`. Trois dépôts fictifs sont cré�
 
 Dans `j -i`, utilise **s** uniquement si tu fais toujours confiance aux projets mis en pause. Le cache Git peut être ancien. La ligne **IN REPO** suggère une commande à lancer dans le projet sélectionné. Jalonne ne l’exécute pas.
 
+## Installer avec Homebrew sur macOS
+
+Vérifie que la commande `j` est libre avec `type -a j`. En cas de migration depuis une installation précédente, consulte le [guide de migration](../distribution.md#homebrew) avant de continuer. Le dépôt de formules installe la version stable 0.2.0 depuis les sources.
+
+```sh
+brew tap fallrod2/jalonne https://github.com/Fallrod2/Jalonne.git
+brew install --build-from-source fallrod2/jalonne/jalonne
+brew test fallrod2/jalonne/jalonne
+```
+
 ## Installer sans sudo
 
 Vérifie avec `command -v j` si une autre commande porte déjà ce nom. Depuis le répertoire des sources, lance ensuite ces commandes.

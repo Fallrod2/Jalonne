@@ -4,7 +4,7 @@
 
 Jalonne is a small C17 terminal tool for developers and students who move between Git projects and machines. Find the right checkout, recover your next step and spot local changes before you leave. When a deadline matters, check the exact revision a Git server advertises.
 
-[Homebrew](docs/distribution.md#homebrew) · [Download v0.2.0](https://github.com/Fallrod2/jarvis/releases/tag/v0.2.0) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
+[Homebrew](docs/distribution.md#homebrew) · [Download v0.2.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.2.0) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
 
 ![Review three paused projects with local edits, a matching cached upstream and missing tracking](docs/demo/sweep.svg)
 
@@ -59,7 +59,7 @@ For a receipt, **0** means no reported issue, **1** means a warning or failure, 
 ## Explore or contribute
 
 - [Configuration](docs/configuration.md), [JSON receipt contract](docs/specifications/receipt.md) and [example rules](examples/c.rules)
-- [Open starter issues](https://github.com/Fallrod2/jarvis/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) · [First contribution](docs/community/first-contribution.md), [development](docs/development.md), [architecture](docs/architecture.md) and [tests](docs/testing.md)
+- [Open starter issues](https://github.com/Fallrod2/Jalonne/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) · [First contribution](docs/community/first-contribution.md), [development](docs/development.md), [architecture](docs/architecture.md) and [tests](docs/testing.md)
 - [Roadmap](ROADMAP.md), [research](docs/research/ecosystem.md), [measurements](docs/audit/performance.md) and [changelog](CHANGELOG.md)
 - [Security](SECURITY.md), [conduct](CODE_OF_CONDUCT.md) and [MIT license](LICENSE)
 
