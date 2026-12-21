@@ -4,7 +4,7 @@
 
 Jalonne is a small C17 terminal tool for developers and students who move between Git projects and machines. Find the right checkout, recover your next step and spot local changes before you leave. When a deadline matters, check the exact revision a Git server advertises.
 
-[Homebrew](docs/distribution.md#homebrew) · [Download v0.3.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.3.0) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
+[Homebrew](docs/distribution.md#homebrew) · [Download v0.4.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.4.0) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
 
 ![Review three paused projects with local edits, a matching cached upstream and missing tracking](docs/demo/sweep.svg)
 
@@ -36,15 +36,15 @@ In your own trusted worktrees, use the arrow keys to browse, **Enter** for a not
 
 These commands work offline. No daemon, account, AI service or telemetry. Cached upstreams can be stale. Notes and paths stay in [unencrypted private files](docs/privacy.md). Only use Git checks in trusted clones.
 
-### What’s new in 0.3.0
+### What’s new in 0.4.0
 
-The terminal now displays Jalonne. Keep using `j` with your existing sessions.
+Check the last commit against a [reviewed checklist](docs/rules.md#check-a-local-commit) before you push. Try this offline in a trusted Git checkout of Jalonne 0.4.0 after running `make`.
 
-Run `j resume --project api` to reopen a saved session by directory name even when its number changes. Use `j pause --keep-note` to refresh the snapshot or pipe a note into `j pause --stdin`. See [workspace examples](docs/workspace.md).
+```sh
+./j spec check examples/jalonne.rules
+```
 
-### In development for 0.4.0
-
-Check a [reviewed checklist](docs/rules.md#check-a-local-commit) before you push. Run `./j spec check "$HOME/handin.rules"` in a trusted checkout using the development build. Each result points to a line in the checklist. A file you just staged will still be missing from the last commit. The stable 0.3.0 downloads and Homebrew formula do not include this command yet.
+Each result points to a line in the checklist. A newly staged file stays missing until you commit it. Use `--commit OID` for a specific local commit or `--json` for [structured results](docs/specifications/local-check.md). Use a live receipt to check what reached the server.
 
 ## Verify a hand-in or release
 

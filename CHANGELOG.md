@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 — Unreleased
+## [0.4.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.4.0) — 2026-12-21
 
 - Check the latest local commit offline with `j spec check FILE` or select a specific commit with `--commit OID`. Text and JSON identify the scope and the physical line of each rule.
 - Treat malformed tree metadata as incomplete evidence for both local and live checklists. Preserve receipt schema 1 and the meaning of `receipt --offline`.

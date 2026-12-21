@@ -1,12 +1,12 @@
 # Installation and distribution
 
-Jalonne runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.3.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.3.0) for the seven downloads listed in the [reviewed manifest](releases/v0.3.0/SHA256SUMS). For a source build, choose `jalonne-0.3.0-source.tar.gz`. GitHub also generates separate source snapshots.
+Jalonne runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.4.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.4.0) for the seven downloads listed in `SHA256SUMS`. For a source build, choose `jalonne-0.4.0-source.tar.gz`. GitHub also generates separate source snapshots.
 
 Compare the release checksums with the copy in the signed Git commit from a trusted checkout. This records the reviewed bytes. It does not certify the build environment. The macOS binaries lack Developer ID signing and notarization. Prefer a local source build on macOS. See the [Homebrew instructions](#homebrew) below.
 
 ## Name and compatibility
 
-Jalonne 0.3.0 keeps the `j` command, session and index paths and checklist format. The installer accepts both new native archives and [0.2.0 downloads](https://github.com/Fallrod2/Jalonne/releases/tag/v0.2.0) with their original filenames. See the [previous manifest](releases/v0.2.0/SHA256SUMS) for older checksums.
+Jalonne 0.4.0 keeps the `j` command, session and index paths and checklist format. The installer accepts both new native archives and [0.2.0 downloads](https://github.com/Fallrod2/Jalonne/releases/tag/v0.2.0) with their original filenames. Older checksums are available for [0.3.0](releases/v0.3.0/SHA256SUMS) and [0.2.0](releases/v0.2.0/SHA256SUMS).
 
 The Debian package is now `jalonne-cli`. Both packages provide `/usr/bin/j`. If you installed `jarvis-cli` from this project, remove it before installing the new package. Saved sessions stay in your home directory.
 

@@ -4,7 +4,7 @@
 
 [Accueil du projet](../../README.md) · [Commandes](../commands.md) · [Confidentialité](../privacy.md) · [Contribuer](../../CONTRIBUTING.md)
 
-La [version 0.3.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.3.0) affiche le nom Jalonne. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
+La [version 0.4.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.4.0) permet de vérifier un commit local avant de le pousser. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
 
 ## Essayer Jalonne en deux minutes
 
@@ -35,7 +35,7 @@ Dans `j -i`, utilise **s** uniquement si tu fais toujours confiance aux projets 
 
 ## Installer avec Homebrew sur macOS
 
-Vérifie que la commande `j` est libre avec `type -a j`. En cas de migration depuis une installation précédente, consulte le [guide de migration](../distribution.md#homebrew) avant de continuer. Le dépôt de formules installe la version stable 0.3.0 depuis les sources.
+Vérifie que la commande `j` est libre avec `type -a j`. En cas de migration depuis une installation précédente, consulte le [guide de migration](../distribution.md#homebrew) avant de continuer. Le dépôt de formules installe la version stable 0.4.0 depuis les sources.
 
 ```sh
 brew tap fallrod2/jalonne https://github.com/Fallrod2/Jalonne.git
@@ -127,7 +127,7 @@ j spec validate "$HOME/rendu.rules"
 j receipt --remote origin --branch main --spec "$HOME/rendu.rules"
 ```
 
-Dans la version de développement 0.4.0, essaie `j spec check "$HOME/rendu.rules"` avant de pousser. Chaque résultat indique la ligne de la règle. Seul le dernier commit local est examiné. Si tu viens de faire `git add Makefile`, le fichier peut donc encore manquer. Pour vérifier un ancien commit hors ligne, utilise `j spec check "$HOME/rendu.rules" --commit "$COMMIT_ATTENDU" --json` avec son identifiant complet. Cette commande ne confirme aucun envoi au serveur.
+Essaie `j spec check "$HOME/rendu.rules"` avant de pousser. Chaque résultat indique la ligne de la règle. Seul le dernier commit local est examiné. Si tu viens de faire `git add Makefile`, le fichier peut donc encore manquer. Pour vérifier un ancien commit hors ligne, utilise `j spec check "$HOME/rendu.rules" --commit "$COMMIT_ATTENDU" --json` avec son identifiant complet. Cette commande ne confirme aucun envoi au serveur.
 
 La validation contrôle la syntaxe. Le reçu vérifie les [règles](../rules.md) sans lancer la compilation ni les tests du projet. **Seule la plateforme d’évaluation peut confirmer l’acceptation du rendu.**
 
