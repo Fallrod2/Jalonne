@@ -1,0 +1,95 @@
+"""Noninteractive dashboard tests. All Git state is synthetic and local."""
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+
+BIN = Path(sys.argv[1]).resolve()
+NOTE = "PRIVATE_NOTE_MARKER"
+if not __debug__:
+    raise RuntimeError("Run with Python assertions enabled")
+
+
+def run(cwd, *args, code=0, **extra):
+    result = sp.run(args, cwd=cwd, env={**env, **extra}, stdin=sp.DEVNULL,
+                    capture_output=True, timeout=10)
+    assert result.returncode == code, (args, result.returncode, result.stderr)
+    return result
+
+
+def dashboard(cwd, *args, **extra):
+    proc = run(cwd, BIN, *args, GIT_TRACE2_EVENT=str(trace), **extra)
+    assert not proc.stderr, proc.stderr
+    assert b"\x1b" not in proc.stdout
+    assert NOTE.encode() not in proc.stdout
+    if "--json" in args:
+        data = json.loads(proc.stdout)
+        assert data["schema"] == 1
+        assert all("note" not in s for s in data["sessions"])
+        assert data["current"] is None or "note" not in data["current"]
+        return data
+    assert b"JARVIS" in proc.stdout
+    return proc.stdout
+
+
+def snapshot():
+    return {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()}
+
+
+with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
+    tmp = Path(directory).resolve()
+    home, trace = tmp / "home", tmp / "git-events"
+    home.mkdir()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), TERM="xterm-256color",
+               XDG_STATE_HOME=str(home / "state"), GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_CEILING_DIRECTORIES=str(tmp), GIT_CONFIG_NOSYSTEM="1",
+               GIT_ALLOW_PROTOCOL="file", GIT_AUTHOR_NAME="Fixture",
+               GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_NAME="Fixture",
+               GIT_COMMITTER_EMAIL="test@example.invalid")
+
+    for prefix in ((), ("dashboard",)):
+        assert b"--offline" in dashboard(home, *prefix)
+        dashboard(home, *prefix, "--plain")
+        data = dashboard(home, *prefix, "--json")
+        assert data["sessions"] == [] and data["current"] is None
+    run(home, BIN, "-i", code=64)
+    run(home, BIN, "dashboard", "--interactive", code=64)
+    assert not list(home.iterdir()), "dashboard initialized an empty home"
+
+    repo = home / "example"
+    run(home, "git", "init", "-b", "main", repo)
+    run(repo, "git", "remote", "add", "origin", tmp / "unavailable.git")
+    tracked = repo / "source"
+    tracked.write_text("initial")
+    run(repo, "git", "add", ".")
+    run(repo, "git", "commit", "-m", "baseline")
+    head = run(repo, "git", "rev-parse", "HEAD").stdout.decode().strip()
+    run(repo, BIN, "pause", NOTE)
+    tracked.write_text("staged")
+    run(repo, "git", "add", "source")
+    tracked.write_text("modified")
+    (repo / "extra").write_text("untracked")
+    before = snapshot()
+    for prefix in ((), ("dashboard",)):
+        dashboard(repo, *prefix, NO_COLOR="1")
+        dashboard(repo, *prefix, "--plain")
+        data = dashboard(repo, *prefix, "--json")
+        current = data["current"]
+        assert (current["root"], current["head"], current["branch"]) == (str(repo), head, "main")
+        assert len(data["sessions"]) == 1
+        saved = data["sessions"][0]
+        assert saved["root"] == str(repo)
+        for key in ("staged", "modified", "untracked"):
+            assert current[key] == 1 and saved[key] == 0
+    outside = dashboard(home, "--json")
+    assert outside["current"] is None and outside["sessions"] == [saved]
+    assert snapshot() == before, "dashboard changed repository or saved history"
+
+    # Trace the synthetic dashboard commands only. A blocked request is also a failure.
+    names = {event["name"] for event in map(json.loads, trace.read_text().splitlines())
+             if event["event"] == "cmd_name"}
+    assert "status" in names
+    assert not names.intersection({"fetch", "push", "pull", "ls-remote", "clone"}), names
+    print("ok dashboard text, JSON, privacy, offline mode and worktree integrity")

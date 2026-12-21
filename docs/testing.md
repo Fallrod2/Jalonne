@@ -9,3 +9,5 @@ On Debian the integration suite and scripted checks passed with strict warnings 
 For coverage, use a temporary source copy and run `make CFLAGS="-O0 -g --coverage" test` followed by `gcov -b j-git.gcno j-receipt.gcno j-report.gcno`. Validate on macOS and exercise slow helpers, malformed output and interrupt cleanup before a release.
 
 The workspace suite checks temporary worktrees, concurrent saves, local state permissions, path controls, unsafe state, private notes, missing directories and branch changes. It never uses the operator's home directory for application state.
+
+The dashboard tests use temporary Git traces to check offline behavior. A separate pseudo-terminal test covers arrow keys, opening a note, escaping terminal control characters, resize, refresh, Ctrl-C and termination. It verifies restoration of the original terminal settings.

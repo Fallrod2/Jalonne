@@ -1,10 +1,29 @@
 # Jarvis
 
-Check a submission before leaving the lab. Jarvis compares the current commit with the branch or tag advertised by a configured Git remote. It also checks local work and required files. The school alone can confirm acceptance.
+Open `j` to see your current Git worktree, recently paused projects and a suggested next step. Use `j -i` to browse with the arrow keys, Enter to view a note and q to leave. Both views work offline.
+
+    JARVIS   /   OFFLINE                                       2026-12-21 17:20
+    ---------------------------------------------------------------------------
+    NOW       compiler  /  main
+              a62b842c3   1 staged   2 modified   0 new
+    CACHED    1 ahead   0 behind
+
+    RECENT    1-2 of 2   saved locally
+       1   compiler             main                 edits    12-21 17:02
+       2   allocator            alignment            clean    12-20 11:15
+
+    NEXT      git status --short
+    ---------------------------------------------------------------------------
+
+The example uses synthetic projects. Cached counts can be stale. Check a submission before leaving the lab. Jarvis compares the current commit with the branch or tag advertised by a configured Git remote. It also checks local work and required files. The school alone can confirm acceptance.
 
 ## Build and try
 
 Use a C17 compiler, POSIX, Make, and Git 2.45 or newer. Tests require Python 3.9+. Run `make` and `make test` in the Jarvis checkout. Use the resulting executable by absolute path or add its directory to your PATH.
+
+    make
+    ./j
+    ./j -i
 
 Inside a trusted assignment clone, try these commands.
 

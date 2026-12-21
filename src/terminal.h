@@ -1,0 +1,11 @@
+#ifndef JARVIS_TERMINAL_H
+#define JARVIS_TERMINAL_H
+
+/* One interactive dashboard at a time. Close also runs on normal exit. */
+int terminal_open(void);
+void terminal_close(void);
+
+/* Up/down map to k/j, Enter to LF, resize to w, EOF or interruption to -1. */
+int terminal_key(void);
+
+#endif

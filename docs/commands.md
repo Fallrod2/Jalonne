@@ -1,6 +1,19 @@
 # Command reference
 
-Running j, j --help or j receipt --help prints local help.
+Run `j` for the offline dashboard, `j --help` for the command list or `j receipt --help` for receipt options.
+
+## Dashboard
+
+    j [--plain | --json | -i]
+    j dashboard [--plain | --json | --interactive]
+
+The current worktree is inspected once. Ahead and behind counts use the local upstream ref, which can be stale. The recent section shows saved snapshots. Only the five newest are shown in the compact view. Use `j recent` for the complete list. A tilde marks clipped text. Counts on narrow displays use S for staged, M for modified and ? for untracked.
+
+The interactive view requires a terminal of at least 38 columns and 14 rows. Move with arrows or j and k. Enter opens a saved context. Enter or Escape returns to the list. Refresh with r. Press q to exit. Ctrl-C and Ctrl-Z also exit and restore the terminal. No action checks out a branch. The compact view never waits for input. Pipes and `--plain` use unstyled text. Setting `NO_COLOR` disables color.
+
+Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream (ahead and behind counts or null), sessions (all saved projects without notes) and history_available. Unavailable history sets sessions to null and returns 2. A missing repository is normal outside a clone. Invalid options return 64.
+
+## Receipt
 
     j receipt [--json] [--offline] [--remote NAME]
               [--branch NAME | --tag NAME] [--require PATH]...
