@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="490" viewBox="0 0 1000 490" role="img" aria-labelledby="title summary">
 <title id="title">Jalonne interactive workspace</title>
-<desc id="summary">Three synthetic projects. Shell has one commit ahead of its cached upstream and staged, modified and untracked work.</desc>
+<desc id="summary">Shell is one commit ahead of its cached upstream with staged, modified and new work.</desc>
 <rect width="1000" height="490" rx="16" fill="#101825"/>
 <path d="M1 59H999" stroke="#304159"/>
 <g font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" font-size="19" xml:space="preserve">
@@ -17,7 +17,7 @@
 <text x="186" y="152" fill="#fcfdff" font-weight="bold">shell</text>
 <text x="270" y="152" fill="#a7b6ce" font-weight="normal">/</text>
 <text x="306" y="152" fill="#e0e7f2" font-weight="normal">redirects</text>
-<text x="186" y="180" fill="#e0e7f2" font-weight="normal">9a3503851</text>
+<text x="186" y="180" fill="#e0e7f2" font-weight="normal">041af246a</text>
 <text x="330" y="180" fill="#ffc674" font-weight="bold">1</text>
 <text x="354" y="180" fill="#ffc674" font-weight="bold">staged</text>
 <text x="462" y="180" fill="#ffc674" font-weight="bold">1</text>
@@ -40,7 +40,7 @@
 <text x="102" y="292" fill="#5ce4de" font-weight="bold">1</text>
 <text x="150" y="292" fill="#5ce4de" font-weight="bold">shell</text>
 <text x="426" y="292" fill="#e0e7f2" font-weight="normal">redirects</text>
-<text x="702" y="292" fill="#ffc674" font-weight="bold">edits</text>
+<text x="702" y="292" fill="#90e5ad" font-weight="normal">clean</text>
 <text x="810" y="292" fill="#a7b6ce" font-weight="normal">01-15</text>
 <text x="882" y="292" fill="#a7b6ce" font-weight="normal">10:00</text>
 <text x="102" y="320" fill="#a7b6ce" font-weight="normal">2</text>
@@ -62,14 +62,16 @@
 <path d="M42 426h912" stroke="#34475f"/>
 <text x="66" y="460" fill="#e0e7f2" font-weight="normal">j/k</text>
 <text x="114" y="460" fill="#e0e7f2" font-weight="normal">move</text>
-<text x="198" y="460" fill="#e0e7f2" font-weight="normal">Enter</text>
-<text x="270" y="460" fill="#e0e7f2" font-weight="normal">open</text>
-<text x="354" y="460" fill="#e0e7f2" font-weight="normal">s</text>
-<text x="378" y="460" fill="#e0e7f2" font-weight="normal">sweep</text>
-<text x="474" y="460" fill="#e0e7f2" font-weight="normal">d</text>
-<text x="498" y="460" fill="#e0e7f2" font-weight="normal">departure</text>
-<text x="642" y="460" fill="#e0e7f2" font-weight="normal">r</text>
-<text x="666" y="460" fill="#e0e7f2" font-weight="normal">refresh</text>
-<text x="786" y="460" fill="#e0e7f2" font-weight="normal">q</text>
-<text x="810" y="460" fill="#e0e7f2" font-weight="normal">quit</text>
+<text x="186" y="460" fill="#e0e7f2" font-weight="normal">Enter</text>
+<text x="258" y="460" fill="#e0e7f2" font-weight="normal">open</text>
+<text x="330" y="460" fill="#e0e7f2" font-weight="normal">c</text>
+<text x="354" y="460" fill="#e0e7f2" font-weight="normal">changes</text>
+<text x="462" y="460" fill="#e0e7f2" font-weight="normal">s</text>
+<text x="486" y="460" fill="#e0e7f2" font-weight="normal">sweep</text>
+<text x="570" y="460" fill="#e0e7f2" font-weight="normal">d</text>
+<text x="594" y="460" fill="#e0e7f2" font-weight="normal">depart</text>
+<text x="690" y="460" fill="#e0e7f2" font-weight="normal">r</text>
+<text x="714" y="460" fill="#e0e7f2" font-weight="normal">reload</text>
+<text x="810" y="460" fill="#e0e7f2" font-weight="normal">q</text>
+<text x="834" y="460" fill="#e0e7f2" font-weight="normal">quit</text>
 </g></svg>
