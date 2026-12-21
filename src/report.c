@@ -1,0 +1,57 @@
+#include "report.h"
+#include <stdio.h>
+
+/* Preserve arbitrary path bytes. JSON maps each byte to U+0000..U+00FF. */
+static void string(const char *s, bool json)
+{
+    if (json)
+        putchar('"');
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        if (*p < 32 || *p >= 127)
+            printf(json ? "\\u%04x" : "\\x%02x", (unsigned)*p);
+        else {
+            if (*p == '\\' || *p == '"')
+                putchar('\\');
+            putchar(*p);
+        }
+    }
+    if (json)
+        putchar('"');
+}
+
+void begin(struct report *r)
+{
+    if (r->json)
+        fputs("{\"schema\":1,\"checks\":[", stdout);
+    else
+        puts("Jarvis | Submission receipt");
+}
+
+void check(struct report *r, const char *id, enum state state, const char *detail)
+{
+    static const char *const labels[] = {"PASS", "FAIL", "WARNING", "SKIPPED", "UNKNOWN"};
+    if (state == UNKNOWN)
+        r->code = 2;
+    else if ((state == FAIL || state == WARNING) && !r->code)
+        r->code = 1;
+    if (r->json) {
+        printf("%s{\"id\":\"%s\",\"status\":\"%s\",\"detail\":",
+               r->count ? "," : "", id, labels[state]);
+        string(detail, true);
+        putchar('}');
+    } else {
+        printf("%-8s %-16s ", labels[state], id);
+        string(detail, false);
+        putchar('\n');
+    }
+    r->count++;
+}
+
+int end(struct report *r)
+{
+    if (r->json)
+        printf("],\"exit_code\":%d,\"academic_acceptance\":null}\n", r->code);
+    else
+        puts("Git evidence only. Academic acceptance remains unverified.");
+    return fflush(stdout) == EOF || ferror(stdout) ? 2 : r->code;
+}

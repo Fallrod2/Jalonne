@@ -1,0 +1,5 @@
+# Terminal UX
+
+Use [Cargo-style command help](https://doc.rust-lang.org/cargo/commands/cargo-check.html) and an explicit [GitHub CLI JSON mode](https://cli.github.com/manual/gh_help_formatting). Prioritize the observed ref, local and remote IDs, then actionable gaps. Keep reports readable on pipes, narrow terminals and NO_COLOR environments. Distinguish an unavailable remote from a confirmed missing ref. Test whether a student can identify the next action within 30 seconds.
+
+For a future dashboard, rank only intentionally visited projects, drawing on [zoxide](https://github.com/ajeetdsouza/zoxide). Scope notes to the workspace as in [Atuin](https://docs.atuin.sh/main/guide/advanced-usage/). Do not import shell history. Offer an optional [fzf preview](https://github.com/junegunn/fzf) and contextual key hints inspired by [Lazygit](https://github.com/jesseduffield/lazygit). Bound scans like [Starship](https://starship.rs/config/) and move detailed diagnostics to a [mise-style doctor command](https://mise.jdx.dev/cli/doctor.html). Escape cancels. No startup network calls.

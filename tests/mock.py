@@ -1,0 +1,44 @@
+"""Deterministic tests of the evaluator with scripted Git replies."""
+import json
+import os
+import subprocess as sp
+import sys
+
+
+def invoke(*args, scenario=""):
+    return sp.run([sys.argv[1], *args], env=dict(os.environ, SCENARIO=scenario),
+                  text=True, capture_output=True, timeout=5)
+
+
+def case(scenario, code, key, state, detail=None, opts=()):
+    res = invoke("receipt", "--json", *opts, scenario=scenario)
+    report = json.loads(res.stdout)
+    assert res.returncode == code == report["exit_code"], (scenario, report, code)
+    assert any(c["id"] == key and c["status"] == state
+               and (detail is None or c["detail"] == detail)
+               for c in report["checks"]), report
+    print(scenario, key, state)
+
+
+if not __debug__:
+    raise RuntimeError("Run with Python assertions enabled")
+case('clean', 0, 'revision', 'PASS', 'synchronized')
+case('none', 1, 'remote', 'FAIL')
+case('unavailable', 2, 'remote_commit', 'UNKNOWN')
+case('ahead', 1, 'unpushed', 'FAIL')
+case('behind', 1, 'revision', 'FAIL', 'behind')
+case('diverge', 1, 'revision', 'FAIL', 'divergent')
+case('file', 1, 'required_file', 'FAIL', 'x"\n', ('--require', 'x"\n'))
+case('present', 0, 'required_file', 'PASS', 'Makefile', ('--require', 'Makefile'))
+case('dirty', 1, 'untracked', 'WARNING')
+case('dirty', 1, 'staged', 'WARNING')
+case('dirty', 1, 'unstaged', 'WARNING')
+case('detach', 2, 'target', 'UNKNOWN')
+case('detach', 0, 'revision', 'PASS', opts=('--branch', 'main'))
+case('missing', 1, 'remote_commit', 'FAIL', opts=('--tag', 'v1'))
+case('tag', 0, 'revision', 'PASS', opts=('--tag', 'v1'))
+case('unborn', 2, 'head', 'UNKNOWN')
+case('shallow', 2, 'unpushed', 'UNKNOWN')
+case('absent', 2, 'object', 'UNKNOWN')
+case('filter', 2, 'worktree', 'UNKNOWN')
+case('offline', 2, 'remote_commit', 'UNKNOWN', opts=('--offline',))

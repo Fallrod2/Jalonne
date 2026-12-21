@@ -1,0 +1,147 @@
+"""Black-box checks using only temporary local Git repositories."""
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+
+BIN = Path(sys.argv[1]).resolve()
+MARKER = "FAKE_PRIVATE_MARKER"
+if not __debug__:
+    raise RuntimeError("Run with Python assertions enabled")
+
+
+def run(cwd, *args):
+    return sp.run(args, cwd=cwd, env=env, capture_output=True, timeout=30)
+
+
+def git(cwd, *args):
+    p = run(cwd, "git", *args)
+    p.check_returncode()
+    return p.stdout.decode().strip()
+
+
+def snapshot():
+    return {p.relative_to(tmp): os.readlink(p) if p.is_symlink() else p.read_bytes()
+            for p in tmp.rglob("*") if p.is_symlink() or p.is_file()}
+
+
+def receipt(code, *args, cwd=None, **expected):
+    before = snapshot()
+    proc = run(cwd or repo, BIN, "receipt", "--json", *args)
+    assert snapshot() == before, "receipt changed fixture files"
+    assert MARKER.encode() not in proc.stdout + proc.stderr, "remote data leaked"
+    assert proc.returncode == code, (args, proc.returncode)
+    assert not proc.stderr
+    result = json.loads(proc.stdout)
+    assert result["schema"] == 1
+    assert result["exit_code"] == code and result["academic_acceptance"] is None
+    checks = {c["id"]: c for c in result["checks"]}
+    for key, value in expected.items():
+        field = "status" if value.isupper() else "detail"
+        assert checks[key][field] == value, (args, checks, key, value)
+    print("ok", *args, expected)
+
+
+with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
+    tmp = Path(directory)
+    env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_NOSYSTEM="1",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_ALLOW_PROTOCOL="file",
+               LC_ALL="C", GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
+               GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid")
+    repo, remote, peer = tmp/"work", tmp/"remote.git", tmp/"other"
+    for opts in ((), ("--help",), ("receipt", "--help")):
+        help_result = run(tmp, BIN, *opts)
+        assert help_result.returncode == 0 and b"--offline" in help_result.stdout
+    receipt(2, cwd=tmp, repository="UNKNOWN")
+    git(tmp, "init", "--bare", "-b", "main", remote)
+    git(tmp, "init", "-b", "main", repo)
+    receipt(2, head="UNKNOWN")
+    (repo/"Makefile").write_text("all:\n\t@touch MUST_NOT_RUN\n")
+    (repo/"src").mkdir()
+    (repo/"src/main.c").write_text("int main(void) {return 0;}\n")
+    (repo/"link").symlink_to("Makefile")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "baseline")
+    receipt(1, remote="FAIL")
+    git(repo, "remote", "add", "origin", remote)
+    receipt(1, remote_commit="FAIL")
+    # Only the test fixture writes to its own disposable local bare repository.
+    git(repo, "push", "-u", "origin", "main")
+    receipt(0, revision="synchronized", unpushed="PASS")
+    receipt(0, "--require", "Makefile", cwd=repo/"src", required_file="PASS")
+    receipt(0, "--require", "src/main.c", required_file="PASS")
+    receipt(1, "--require", "src", required_file="FAIL")
+    receipt(1, "--require", "link", required_file="FAIL")
+    receipt(0, "--require", "src/main.c", cwd=repo/"src", required_file="PASS")
+    git(repo, "remote", "add", "school", remote)
+    git(repo, "push", "-u", "school", "main:refs/heads/handin/final")
+    receipt(0, remote="school", target="refs/heads/handin/final", revision="synchronized")
+    receipt(0, "--remote", "origin", target="refs/heads/main")
+    git(repo, "branch", "--set-upstream-to=origin/main", "main")
+    for key in ("remote.pushDefault", "branch.main.pushRemote"):
+        git(repo, "config", key, "school")
+        receipt(2, target="UNKNOWN")
+        receipt(0, "--remote", "origin", revision="synchronized")
+        git(repo, "config", "--unset", key)
+    git(repo, "tag", "simple")
+    git(repo, "push", "origin", "refs/tags/simple")
+    receipt(0, "--tag", "simple", target="refs/tags/simple", revision="synchronized")
+    receipt(1, "--require", "*.c", required_file="FAIL")
+    receipt(2, "--offline", remote_commit="UNKNOWN")
+    receipt(1, "--tag", "submission", remote_commit="FAIL")
+    git(repo, "tag", "-a", "submission", "-m", "fixture")
+    git(repo, "push", "origin", "refs/tags/submission")
+    receipt(0, "--tag", "submission", revision="synchronized")
+    git(repo, "remote", "add", "offline", tmp/MARKER)
+    receipt(2, "--remote", "offline", remote_commit="UNKNOWN")
+    plain = run(repo, BIN, "receipt", "--remote", "offline")
+    assert plain.returncode == 2 and MARKER.encode() not in plain.stdout + plain.stderr
+    for protocols in ("https", "", "filex:ssh"):
+        env["GIT_ALLOW_PROTOCOL"] = protocols
+        receipt(2, remote_commit="UNKNOWN")
+    env["GIT_ALLOW_PROTOCOL"] = "file"
+    git(repo, "config", "remote.origin.pushurl", tmp/"alternate.git")
+    receipt(2, remote="UNKNOWN")
+    git(repo, "config", "--unset", "remote.origin.pushurl")
+    git(repo, "switch", "--detach")
+    receipt(2, target="UNKNOWN")
+    receipt(0, "--branch", "main", revision="synchronized")
+    git(repo, "switch", "main")
+    git(repo, "config", "filter.fixture.clean", "touch MUST_NOT_RUN")
+    receipt(2, worktree="UNKNOWN")
+    git(repo, "config", "--unset", "filter.fixture.clean")
+    env["GIT_CONFIG_GLOBAL"] = str(tmp/"global.gitconfig")
+    git(repo, "config", "--global", "filter.fixture.process", "touch MUST_NOT_RUN")
+    receipt(2, worktree="UNKNOWN")
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    invalid = [("--require", path) for path in ("", "../bad", "/bad", "a//b", "a/./b", "a/")]
+    invalid.extend([("--branch", "b", "--tag", "t"), ("--remote", "-bad"),
+                    ("--tag",), ("--unknown",), ("--require", "Makefile") * 65])
+    invalid.extend((opt, "--offline") for opt in ("--branch", "--tag", "--require"))
+    invalid.append(("--require", "--json"))
+    for args in invalid:
+        bad = run(repo, BIN, "receipt", "--json", *args)
+        assert bad.returncode == 64 and not bad.stdout and bad.stderr, args
+    (repo/'new"\nfile').write_text("local only")
+    receipt(1, "--require", 'new"\nfile', untracked="WARNING", required_file="FAIL")
+    (repo/"Makefile").write_text("edited\n")
+    git(repo, "add", "Makefile")
+    (repo/"Makefile").write_text("edited again\n")
+    receipt(1, staged="WARNING", unstaged="WARNING")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "local")
+    receipt(1, revision="ahead", unpushed="FAIL")
+    git(tmp, "clone", remote, peer)
+    (peer/"peer").write_text("remote change")
+    git(peer, "add", "peer")
+    git(peer, "commit", "-m", "remote")
+    git(peer, "push", "origin", "main")
+    receipt(2, object="UNKNOWN")
+    git(repo, "fetch", "origin")
+    receipt(1, revision="divergent", unpushed="FAIL")
+    git(repo, "switch", "--detach", "submission")
+    receipt(1, "--branch", "main", revision="behind", unpushed="PASS")
+    assert not (repo/"MUST_NOT_RUN").exists()
+    assert b"Academic acceptance" in run(peer, BIN, "receipt").stdout

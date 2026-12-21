@@ -1,0 +1,55 @@
+#include "../src/git.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define A "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+#define B "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+#define SAME(x) (!strcmp(scenario,x))
+int git_run(struct output *o, char *const args[])
+{
+    const char *scenario = getenv("SCENARIO");
+    const char *cmd = args[0];
+    const char *v = "";
+    if (!strcmp(cmd,"version")) return 0;
+    if (!strcmp(cmd,"rev-parse")) {
+        if (!strcmp(args[1],"--show-toplevel")) v="/example/demo\n";
+        else if (!strcmp(args[1],"--is-shallow-repository")) v=SAME("shallow")?"true\n":"false\n";
+        else if (SAME("unborn")) return 128;
+        else v=A "\n";
+    } else if (!strcmp(cmd,"config"))
+        return SAME("filter")&&!strcmp(args[1],"--name-only") ? 0 : 1;
+    else if (!strcmp(cmd,"status")) {
+        if (SAME("dirty")) {
+            const char records[] = "?? a\nb\0MM c\0";
+            memcpy(o->data,records,sizeof records);
+            o->len=sizeof records-1;
+            return 0;
+        }
+    } else if (!strcmp(cmd,"symbolic-ref")) {
+        if (SAME("detach")) return 1;
+        v="refs/heads/main\n";
+    } else if (!strcmp(cmd,"check-ref-format")) return 0;
+    else if (!strcmp(cmd,"remote")) {
+        if (SAME("none")) return 2;
+        v="/synthetic.git\n";
+    } else if (!strcmp(cmd,"ls-remote")) {
+        if (SAME("unavailable")) return 128;
+        if (SAME("missing")) return 2;
+        if (SAME("tag")) v=B "\trefs/tags/v1\n" A "\trefs/tags/v1^{}\n";
+        else if (SAME("ahead")||SAME("behind")||SAME("diverge")||SAME("shallow")||SAME("absent"))
+            v=B "\trefs/heads/main\n";
+        else v=A "\trefs/heads/main\n";
+    } else if (!strcmp(cmd,"cat-file")) {
+        if (SAME("absent")) return 128;
+        v="commit\n";
+    } else if (!strcmp(cmd,"merge-base")) {
+        if ((SAME("ahead")&&!strcmp(args[2],B))||(SAME("behind")&&!strcmp(args[2],A))) return 0;
+        return 1;
+    } else if (!strcmp(cmd,"ls-tree")) {
+        if (!strcmp(args[5],"Makefile")) v="100644 blob " B "\tMakefile";
+    } else abort();
+    strcpy(o->data,v);
+    o->len=strlen(v);
+    return 0;
+}
