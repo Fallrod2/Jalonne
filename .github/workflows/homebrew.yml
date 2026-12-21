@@ -67,6 +67,7 @@ jobs:
           brew test "$FORMULA"
           test "$(command -v j)" = "$(brew --prefix)/bin/j"
           j --version
+          j spec check examples/jalonne.rules
       - name: Audit the formula
         run: brew audit --formula "$FORMULA"
       - name: Verify removal
