@@ -56,7 +56,7 @@ Check local work, other branches, stashes, linked worktrees and conflicts in the
 
 The first two commands need neither a Git repository nor a network. Save a reviewed checklist outside the project. The last command checks the exact advertised revision.
 
-Use `spec check` in the 0.4.0 development build for an offline preview of HEAD. Supply a full lowercase commit ID (40 or 64 hex digits) to inspect that exact local commit. Each rule shows its line number. Staged, modified and untracked files cannot change the result. See the [local JSON contract](specifications/local-check.md).
+Use `spec check` for an offline preview of HEAD. Supply a full lowercase commit ID (40 or 64 hex digits) to inspect that exact local commit. Each rule shows its line number. Staged, modified and untracked files cannot change the result. See the [local JSON contract](specifications/local-check.md).
 
 Exit 0 means every rule passed on the selected commit. Exit 1 means a rule failed. Exit 2 means incomplete evidence or an output error. If HEAD moves during the default check, rerun it. Use `receipt` to check a remote target.
 

@@ -1,0 +1,5 @@
+# Try this checklist in a trusted checkout of Jalonne 0.4.0.
+jarvis-spec 1
+require Makefile
+require src/local_check.c
+forbid *.o

@@ -2,7 +2,7 @@
 
 Help someone return to work and decide what needs attention before leaving a machine. A misleading success near a deadline blocks the affected feature. The [research and prioritization matrix](docs/research/ecosystem.md) explains the choices and what could change them.
 
-## In development for 0.4.0
+## Shipped in [0.4.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.4.0)
 
 - Check a local commit against the same reviewed rules used for a live receipt.
 - Locate each result by line and let scripts distinguish local evidence from server verification.
