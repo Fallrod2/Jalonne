@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 — Unreleased
+## [0.2.0](https://github.com/Fallrod2/jarvis/releases/tag/v0.2.0) — 2026-12-21
 
 - Enable Darwin declarations in macOS builds for safe file handling and terminal resize events.
 - Pin gzip compression across build hosts and test archive headers for reproducible checksums.
