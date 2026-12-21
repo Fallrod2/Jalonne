@@ -113,4 +113,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
                  ("required_file", "local")):
         assert checks[item] == "FAIL"
     assert not list(tmp.rglob("UNEXPECTED"))
+    # Exact checklist limits are inclusive; one past either limit is invalid.
+    for size in (65536, 65537):
+        padding = size - len(template) - 2
+        assert padding >= 0
+        spec.write_bytes(template + b"#" + b"x" * padding + b"\n")
+        assert spec.stat().st_size == size
+        run(binary, "spec", "validate", spec, code=0 if size == 65536 else 64)
+    for count in (64, 65):
+        rules = b"".join(f"require f{i}\n".encode() for i in range(count))
+        spec.write_bytes(b"jarvis-spec 1\n" + rules)
+        run(binary, "spec", "validate", spec, code=0 if count == 64 else 64)
     print("ok reviewed specs and advertised tree")
