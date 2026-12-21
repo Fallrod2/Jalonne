@@ -10,7 +10,7 @@ enum rule_kind { REQUIRE, EXECUTABLE, FORBID };
 struct rule {
     enum rule_kind kind;
     const char *path;
-    size_t len;
+    size_t len, line;
 };
 
 /* Paths borrow from text. Keep this object at a stable address. */
@@ -22,7 +22,9 @@ struct rules {
 
 /* Reports validation errors to stderr without echoing input. */
 int rules_load(struct rules *rules, const char *path);
-void rules_check(const struct rules *rules, struct report *r, struct output *o, char *live);
+void rules_check(const struct rules *rules, struct report *r, struct output *o,
+                 char *commit, bool show_lines);
+int local_check(int argc, char **argv);
 int rules_command(int argc, char **argv);
 
 #endif

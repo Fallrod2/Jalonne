@@ -1,0 +1,7 @@
+# 005. Keep local checklist evidence separate from receipts
+
+A developer may need to find a missing file before a push, even without a configured remote. Use an explicit `spec check` command. An offline receipt still leaves the remote revision unverified. Local checklist JSON has a distinct scope so an integration can label the result accurately.
+
+Resolve HEAD to a full commit ID before listing the tree. Check HEAD again afterwards and report incomplete evidence if it moved or became unreadable. This can miss a change followed by a return to the original commit. A caller can pin a full ID instead. Require the exact resolved ID to match so abbreviated IDs and annotated tag objects cannot stand in for the selected commit.
+
+Both commands evaluate the same bounded tree listing. Never inspect staged or working files to fill gaps in a commit. An invalid or incomplete listing leaves every rule unknown. Keep line numbers in the parsed checklist for local output and leave the receipt contract intact.

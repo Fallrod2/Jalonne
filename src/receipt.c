@@ -59,18 +59,6 @@ static bool line(struct output *o, char *dest, size_t size)
     return true;
 }
 
-static bool oid(const char *s)
-{
-    size_t n = strlen(s);
-    return (n == 40 || n == 64) && strspn(s, "0123456789abcdef") == n;
-}
-
-static bool head(struct output *o, char *dest)
-{
-    return !GIT(o, "rev-parse", "--verify", "HEAD^{commit}") &&
-           line(o, dest, 65) && oid(dest);
-}
-
 static void worktree(struct report *r, struct output *o)
 {
     struct session s;
@@ -164,7 +152,7 @@ static bool advertised(struct report *r, struct output *o, char *remote,
         else if (!strcmp(tab, peeled))
             tag = p;
     }
-    if (!base || !oid(base) || (tag && !oid(tag))) {
+    if (!base || !valid_oid(base) || (tag && !valid_oid(tag))) {
         check(r, "remote_commit", UNKNOWN, "exact target unresolved");
         return false;
     }
@@ -245,7 +233,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     }
     const char *name = strrchr(root, '/');
     check(r, "repository", PASS, name && name[1] ? name + 1 : root);
-    bool has_head = head(o, local);
+    bool has_head = resolve_commit(o, NULL, local);
     check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : "no local commit");
     worktree(r, o);
     check(r, "submodules", SKIPPED, "not inspected");
@@ -299,10 +287,10 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     }
     required(r, o, commit ? live : NULL, opt);
     if (opt->rules)
-        rules_check(opt->rules, r, o, commit ? live : NULL);
+        rules_check(opt->rules, r, o, commit ? live : NULL, false);
     else if (!opt->count)
         check(r, "required_file", SKIPPED, "no paths supplied");
-    if (has_head && (!head(o, after) || strcmp(local, after)))
+    if (has_head && (!resolve_commit(o, NULL, after) || strcmp(local, after)))
         check(r, "snapshot", UNKNOWN, "HEAD changed during inspection");
     else if (resolved && (!target(o, opt, &final) ||
                           strcmp(initial.branch, final.branch) ||
@@ -334,7 +322,7 @@ int receipt(int argc, char **argv)
                 opt.branch = argv[i];
             else if (!strcmp(arg, "--tag") && !opt.tag && !opt.branch)
                 opt.tag = argv[i];
-            else if (!strcmp(arg, "--expect") && !opt.expect && oid(argv[i]))
+            else if (!strcmp(arg, "--expect") && !opt.expect && valid_oid(argv[i]))
                 opt.expect = argv[i];
             else if (!strcmp(arg, "--spec") && !opt.spec)
                 opt.spec = argv[i];

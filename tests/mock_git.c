@@ -14,13 +14,18 @@ void git_set_cancel(int (*requested)(void))
 int git_run(struct output *o, char *const args[])
 {
     const char *scenario = getenv("SCENARIO");
+    if (!scenario) abort();
     if (!strcmp(args[0], "-C"))
         args += 2;
     const char *cmd = args[0];
     const char *v = "";
+    if (!strncmp(scenario, "local-", 6) && strcmp(cmd, "rev-parse") && strcmp(cmd, "ls-tree"))
+        abort();
     if (!strcmp(cmd,"version")) return 0;
     if (!strcmp(cmd,"rev-parse")) {
-        if (!strcmp(args[1],"--show-toplevel")) v="/example/demo\n";
+        static int heads;
+        if (SAME("local-moved") && heads++) v=B "\n";
+        else if (!strcmp(args[1],"--show-toplevel")) v="/example/demo\n";
         else if (!strcmp(args[1],"--is-shallow-repository")) v=SAME("shallow")?"true\n":"false\n";
         else if (SAME("unborn")) return 128;
         else v=A "\n";
@@ -55,7 +60,11 @@ int git_run(struct output *o, char *const args[])
         if ((SAME("ahead")&&!strcmp(args[2],B))||(SAME("behind")&&!strcmp(args[2],A))) return 0;
         return 1;
     } else if (!strcmp(cmd,"ls-tree")) {
-        if (!strcmp(args[5],"Makefile")) v="100644 blob " B "\tMakefile";
+        if (!strncmp(scenario, "local-", 6)) {
+            if (strcmp(args[5], A)) abort();
+            if (SAME("local-corrupt")) v="100644 blob bad\tMakefile";
+            else v="100644 blob " B "\tMakefile";
+        } else if (!strcmp(args[5],"Makefile")) v="100644 blob " B "\tMakefile";
     } else abort();
     strcpy(o->data,v);
     o->len = strlen(v) + (!strcmp(cmd, "ls-tree") && *v);

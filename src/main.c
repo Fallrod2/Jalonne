@@ -34,7 +34,7 @@ static const struct command commands[] = {
     {"sweep", sweep, "sweep", "Review all paused worktrees offline"},
     {"departure", departure, "departure", "Check branches, worktrees, stashes and edits here"},
     {"receipt", receipt, "receipt", "Verify a remote revision (--offline skips network)"},
-    {"spec", rules_command, "spec", "Create or validate a submission checklist"},
+    {"spec", rules_command, "spec", "Create, validate or check rules on a local commit"},
     {"doctor", doctor, "doctor", "Diagnose local Git and storage issues"},
     {"init", shell_command, "init SHELL", "Print a shell function for directory changes"},
     {"completion", shell_command, "completion SHELL", "Print Bash, Zsh or Fish completions"}

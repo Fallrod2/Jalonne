@@ -1,0 +1,70 @@
+#include "rules.h"
+#include "snapshot.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const char help[] =
+    "j spec check FILE [--commit OID] [--json]\n"
+    "Check the last local commit (HEAD) against a reviewed checklist offline.\n"
+    "Use a full lowercase commit ID to inspect a specific local revision.\n"
+    "Staged and working files are excluded. Use j receipt for a live target.\n"
+    "Exit 0 all rules pass, 1 mismatch, 2 incomplete, 64 invalid usage or file.";
+
+static int inspect_local(struct report *r, const struct rules *rules, const char *id)
+{
+    char commit[65], after[65];
+    struct output *out = malloc(sizeof *out);
+    if (r->json)
+        printf("{\"schema\":1,\"scope\":\"local_commit\",\"source\":\"%s\",\"checks\":[",
+               id ? "explicit" : "HEAD");
+    else
+        printf("Jalonne | Local checklist (%s, offline)\n", id ? "explicit commit" : "HEAD");
+
+    bool known = out && resolve_commit(out, id, commit);
+    check(r, "commit", known ? PASS : UNKNOWN, known ? commit : "local commit unavailable");
+    /* An unresolved commit leaves every rule unknown, including exclusions. */
+    rules_check(rules, r, out, known ? commit : NULL, true);
+    if (known && !id && (!resolve_commit(out, NULL, after) || strcmp(commit, after)))
+        check(r, "snapshot", UNKNOWN, "HEAD changed during inspection");
+    free(out);
+
+    if (r->json)
+        printf("],\"exit_code\":%d}\n", r->code);
+    else
+        puts("Committed files only. Use j receipt to verify the remote target.");
+    return r->code;
+}
+
+int local_check(int argc, char **argv)
+{
+    struct report r = {0};
+    const char *file = NULL, *id = NULL;
+    if (argc == 1 && !strcmp(argv[0], "--help")) {
+        puts(help);
+        return 0;
+    }
+    for (int i = 0; i < argc; i++) {
+        const char *arg = argv[i];
+        if (!strcmp(arg, "--json") && !r.json)
+            r.json = true;
+        else if (!strcmp(arg, "--commit") && !id && i + 1 < argc && valid_oid(argv[i + 1]))
+            id = argv[++i];
+        else if (!file && *arg && *arg != '-')
+            file = arg;
+        else
+            goto usage;
+    }
+    if (!file)
+        goto usage;
+    struct rules *rules = malloc(sizeof *rules);
+    if (!rules)
+        return 2;
+    int code = rules_load(rules, file) ? 64 : inspect_local(&r, rules, id);
+    free(rules);
+    return code;
+
+usage:
+    fputs("Invalid arguments. See j spec check --help.\n", stderr);
+    return 64;
+}
