@@ -1,0 +1,418 @@
+#define _XOPEN_SOURCE 700
+#include "projects.h"
+#include "workspace.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <wchar.h>
+#include <wctype.h>
+
+#define INDEX "projects.v1"
+#define MAGIC "JARVIS-PROJECTS-1"
+#define DIRECTORY_FLAGS (O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+enum { MAX_PROJECTS = 8192, MAX_BYTES = 4 * 1024 * 1024, PATH_CAP = 4096,
+       MAX_DEPTH = 32, MAX_ENTRIES = 200000 };
+
+struct match {
+    const char *path;
+    int score;
+};
+
+struct catalog {
+    char *bytes;
+    size_t used, count, visited;
+    const char *root;
+    struct match entries[MAX_PROJECTS];
+};
+
+static const char help[] =
+    "j scan ROOT [--json]   Replace the local index with projects under ROOT\n"
+    "j scan --clear         Remove only the local index\n"
+    "j find [QUERY] [--json]  Search names and relative paths\n"
+    "j go QUERY             Print one unambiguous worktree path\n"
+    "Example: j scan ~/dev && j find api\n"
+    "Scan only trusted directories. No fetch, checkout or repository code runs.";
+
+static int compare(const void *left, const void *right)
+{
+    const struct match *a = left, *b = right;
+    return a->score == b->score ? strcmp(a->path, b->path) : b->score - a->score;
+}
+
+/* A .git file can belong to a worktree or a submodule. Do not follow its
+ * contents or parse repository configuration while discovering projects. */
+static int marker(int fd)
+{
+    struct stat st;
+    if (fstatat(fd, ".git", &st, AT_SYMLINK_NOFOLLOW))
+        return errno == ENOENT ? 0 : -1;
+    return S_ISDIR(st.st_mode) || S_ISREG(st.st_mode);
+}
+
+static bool pruned(const char *name)
+{
+    static const char *const ignored[] = {"node_modules", "vendor", "target",
+                                          "build", "dist", "__pycache__"};
+    if (*name == '.')
+        return true;
+    for (size_t i = 0; i < sizeof ignored / sizeof *ignored; i++)
+        if (!strcmp(name, ignored[i]))
+            return true;
+    return false;
+}
+
+static const char *append(struct catalog *c, const char *path)
+{
+    size_t n = strlen(path) + 1;
+    if (n >= MAX_BYTES - c->used)
+        return NULL;
+    char *dest = c->bytes + c->used;
+    memcpy(dest, path, n);
+    c->used += n;
+    return dest;
+}
+
+/* Own fd through each recursive call. Abort on incomplete traversal so
+ * refreshing never replaces a complete index with partial results. */
+static int walk(struct catalog *c, int fd, char *path, unsigned depth)
+{
+    int repo = marker(fd);
+    if (repo != 0) {
+        if (close(fd) || repo < 0 || c->count == MAX_PROJECTS)
+            return -1;
+        const char *saved = append(c, path);
+        if (!saved)
+            return -1;
+        c->entries[c->count++].path = saved;
+        return 0;
+    }
+    DIR *stream = fdopendir(fd);
+    if (!stream) {
+        close(fd);
+        return -1;
+    }
+    size_t len = strlen(path);
+    int rc = -1;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(stream);
+        if (!entry) {
+            rc = errno ? -1 : 0;
+            break;
+        }
+        if (++c->visited > MAX_ENTRIES)
+            break;
+        const char *name = entry->d_name;
+        if (pruned(name))
+            continue;
+        struct stat st;
+        if (fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW))
+            break;
+        if (!S_ISDIR(st.st_mode))
+            continue;
+        if (depth == MAX_DEPTH || len + 1 + strlen(name) >= PATH_CAP)
+            break;
+        int child = openat(fd, name, DIRECTORY_FLAGS);
+        if (child < 0)
+            break;
+        path[len] = '/';
+        strcpy(path + len + 1, name);
+        if (walk(c, child, path, depth + 1))
+            break;
+        path[len] = 0;
+    }
+    return closedir(stream) ? -1 : rc;
+}
+
+static bool owned(const struct stat *st)
+{
+    return S_ISREG(st->st_mode) && st->st_uid == geteuid() &&
+           (st->st_mode & 0777) == 0600 && st->st_nlink == 1;
+}
+
+static int save(int dir, const struct catalog *c)
+{
+    struct stat st;
+    if (fstatat(dir, INDEX, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+        if (!owned(&st))
+            return -1;
+    } else if (errno != ENOENT)
+        return -1;
+    char name[64];
+    snprintf(name, sizeof name, ".projects.%ld", (long)getpid());
+    int fd = openat(dir, name, O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_CREAT | O_EXCL, 0600);
+    if (fd < 0)
+        return -1;
+    size_t written = 0;
+    while (written < c->used) {
+        ssize_t n = write(fd, c->bytes + written, c->used - written);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        written += (size_t)n;
+    }
+    bool ok = written == c->used && !fsync(fd);
+    if (close(fd) || !ok || renameat(dir, name, dir, INDEX)) {
+        unlinkat(dir, name, 0);
+        return -1;
+    }
+    return 0;
+}
+
+static int scan(struct catalog *c, const char *root)
+{
+    char path[PATH_CAP];
+    struct stat st;
+    size_t n = strlen(root);
+    if (!n || n >= sizeof path)
+        return -1;
+    memcpy(path, root, n + 1);
+    while (n > 1 && path[n - 1] == '/')
+        path[--n] = 0;
+    if (lstat(path, &st) || !S_ISDIR(st.st_mode))
+        return -1;
+    char *resolved = realpath(path, NULL);
+    if (!resolved)
+        return -1;
+    if (strlen(resolved) >= sizeof path || !strcmp(resolved, "/")) {
+        free(resolved);
+        return -1;
+    }
+    strcpy(path, resolved);
+    free(resolved);
+    append(c, MAGIC);
+    c->root = append(c, path);
+    if (!c->root)
+        return -1;
+    int dir = state_directory(c->root);
+    if (dir < 0)
+        return -1;
+    int fd = open(path, DIRECTORY_FLAGS);
+    if (fd < 0 || walk(c, fd, path, 0)) {
+        close(dir);
+        return -1;
+    }
+    c->bytes[c->used++] = 0;
+    int rc = save(dir, c);
+    return close(dir) ? -1 : rc;
+}
+
+static bool canonical(const char *p)
+{
+    return *p == '/' && p[1] && strlen(p) < PATH_CAP && p[strlen(p) - 1] != '/' &&
+           !strstr(p, "//") && !strstr(p, "/./") && !strstr(p, "/../") &&
+           strcmp(strrchr(p, '/'), "/.") && strcmp(strrchr(p, '/'), "/..");
+}
+
+static int decode(struct catalog *c)
+{
+    if (c->used < sizeof MAGIC + 3 || memcmp(c->bytes, MAGIC, sizeof MAGIC) ||
+        c->bytes[c->used - 1] || c->bytes[c->used - 2])
+        return -1;
+    c->root = c->bytes + sizeof MAGIC;
+    if (!canonical(c->root))
+        return -1;
+    size_t n = strlen(c->root);
+    const char *end = c->bytes + c->used - 1;
+    for (const char *p = c->root + n + 1; p < end; p += strlen(p) + 1) {
+        if (c->count == MAX_PROJECTS || !canonical(p) ||
+            strncmp(p, c->root, n) || (p[n] && p[n] != '/'))
+            return -1;
+        c->entries[c->count++].path = p;
+    }
+    return 0;
+}
+
+static int load(struct catalog *c, bool clear)
+{
+    int dir = state_directory(NULL);
+    if (dir < 0)
+        return errno == ENOENT ? 0 : -1;
+    int fd = openat(dir, INDEX, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) {
+        int rc = errno == ENOENT ? 0 : -1;
+        return close(dir) ? -1 : rc;
+    }
+    int result = -1;
+    struct stat st;
+    if (!fstat(fd, &st) && owned(&st)) {
+        if (clear)
+            result = unlinkat(dir, INDEX, 0);
+        else if (st.st_size > 0 && st.st_size <= MAX_BYTES) {
+            while (c->used < (size_t)st.st_size) {
+                ssize_t n = read(fd, c->bytes + c->used, (size_t)st.st_size - c->used);
+                if (n < 0 && errno == EINTR)
+                    continue;
+                if (n <= 0)
+                    break;
+                c->used += (size_t)n;
+            }
+            if (c->used == (size_t)st.st_size)
+                result = decode(c);
+        }
+    }
+    if (close(fd))
+        result = -1;
+    return close(dir) ? -1 : result;
+}
+
+static int fold(unsigned char c)
+{
+    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+}
+
+static int fuzzy(const char *text, const char *query)
+{
+    const char *q = query;
+    bool prefix = true;
+    for (const char *t = text; *t; t++) {
+        if (!*q)
+            return prefix ? 3 : 1;
+        if (fold(*q) == fold(*t))
+            q++;
+        else
+            prefix = false;
+    }
+    return *q ? 0 : (prefix ? 4 : 1);
+}
+
+static int rank_path(const char *root, const char *path, const char *query)
+{
+    const char *base = strrchr(path, '/') + 1;
+    const char *relative = path + strlen(root);
+    relative = *relative ? relative + 1 : base;
+    if (!query)
+        return 1;
+    if (*query == '/')
+        return !strcmp(path, query) ? 10 : 0;
+    if (strchr(query, '/') && !strcmp(relative, query))
+        return 10;
+    if (!strcmp(base, query))
+        return 9;
+    int score = fuzzy(base, query);
+    return score ? score + 4 : fuzzy(relative, query);
+}
+
+/* Reopen every component without following links. Reject paths that the
+ * shell or terminal could interpret differently from the saved directory. */
+static bool usable(const char *path)
+{
+    mbstate_t state = {0};
+    for (const char *p = path; *p;) {
+        wchar_t wc;
+        size_t n = mbrtowc(&wc, p, MB_CUR_MAX, &state);
+        if (n == (size_t)-1 || n == (size_t)-2 || !iswprint(wc) ||
+            (wc >= 0x202a && wc <= 0x202e) || (wc >= 0x2066 && wc <= 0x2069))
+            return false;
+        p += n;
+    }
+    char copy[PATH_CAP];
+    strcpy(copy, path);
+    int fd = open("/", DIRECTORY_FLAGS);
+    char *saveptr = NULL;
+    for (char *name = strtok_r(copy, "/", &saveptr); fd >= 0 && name;
+         name = strtok_r(NULL, "/", &saveptr)) {
+        int child = openat(fd, name, DIRECTORY_FLAGS);
+        close(fd);
+        fd = child;
+    }
+    if (fd < 0)
+        return false;
+    int repo = marker(fd);
+    return !close(fd) && repo == 1;
+}
+
+static int display(struct catalog *c, const char *query, bool json, bool go)
+{
+    size_t matches = 0;
+    for (size_t i = 0; i < c->count; i++) {
+        const char *path = c->entries[i].path;
+        int score = rank_path(c->root, path, query);
+        if (score)
+            c->entries[matches++] = (struct match){path, score};
+    }
+    qsort(c->entries, matches, sizeof *c->entries, compare);
+    if (go) {
+        if (!matches || (matches > 1 && c->entries[0].score == c->entries[1].score)) {
+            fputs("No unique project. Use j find and specify a longer path.\n", stderr);
+            return 1;
+        }
+        if (!usable(c->entries[0].path)) {
+            fputs("Project unavailable or unsafe. Review the path and rescan.\n", stderr);
+            return 1;
+        }
+        puts(c->entries[0].path);
+    } else if (json) {
+        fputs("{\"schema\":1,\"root\":", stdout);
+        if (c->root)
+            write_string(c->root, true);
+        else
+            fputs("null", stdout);
+        fputs(",\"projects\":[", stdout);
+        for (size_t i = 0; i < matches; i++) {
+            if (i)
+                putchar(',');
+            write_string(c->entries[i].path, true);
+        }
+        puts("]}");
+    } else if (!matches)
+        puts("No projects found. Run j scan ROOT to refresh the index.");
+    else {
+        for (size_t i = 0; i < matches; i++) {
+            write_string(c->entries[i].path, false);
+            putchar('\n');
+        }
+    }
+    return query && !matches ? 1 : 0;
+}
+
+int projects(int argc, char **argv)
+{
+    bool scanning = !strcmp(argv[0], "scan"), go = !strcmp(argv[0], "go");
+    bool clear = false, json = false;
+    const char *arg = NULL;
+    if (argc == 2 && !strcmp(argv[1], "--help")) {
+        puts(help);
+        return 0;
+    }
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--json") && !json && !go)
+            json = true;
+        else if (!strcmp(argv[i], "--clear") && scanning && !clear)
+            clear = true;
+        else if (!arg && *argv[i] && *argv[i] != '-')
+            arg = argv[i];
+        else
+            goto usage;
+    }
+    if ((clear && (arg || json)) || (!arg && !clear && (scanning || go)))
+        goto usage;
+    struct catalog *c = calloc(1, sizeof *c);
+    if (!c)
+        return 2;
+    c->bytes = malloc(MAX_BYTES);
+    int result = 2;
+    if (!c->bytes || (scanning && !clear ? scan(c, arg) : load(c, clear))) {
+        fputs("Cannot access project index. Check root, limits and private state permissions.\n", stderr);
+        if (json)
+            puts("{\"schema\":1,\"error\":\"index unavailable\"}");
+    } else if (clear) {
+        puts("Project index cleared.");
+        result = 0;
+    } else
+        result = display(c, scanning ? NULL : arg, json, go);
+    free(c->bytes);
+    free(c);
+    return result;
+usage:
+    fputs(help, stderr);
+    fputc('\n', stderr);
+    return 64;
+}

@@ -49,3 +49,16 @@ Check local work, other branches, stashes, linked worktrees and conflicts in the
     j receipt --spec FILE
 
 The first two commands need neither a Git repository nor a network. Save a reviewed checklist outside the project. The last command checks the exact advertised revision.
+
+## Find, jump and review
+
+| Command | Behavior |
+| --- | --- |
+| [j scan ROOT](projects.md) | Replace one private path index using only directory markers. Use j scan --clear to remove it. |
+| [j find QUERY](projects.md) | Search the cached paths with a fuzzy query. Omit the query to list all. |
+| [j go QUERY](shell.md) | Print one unambiguous checkout path, or change directory with the optional shell function. |
+| [j init SHELL and j completion SHELL](shell.md) | Print opt-in shell integration and static completions for bash, zsh or fish. |
+| [j sweep](sweep.md) | Compare paused worktrees against their saved context and cached upstreams offline. |
+| [j doctor](doctor.md) | Check the local Git setup and private session storage. |
+| j --version | Print the build version. |
+| j help COMMAND | Display command-specific guidance. |

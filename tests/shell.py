@@ -1,0 +1,81 @@
+"""Verify the shell adapters in temporary homes, without editing shell profiles."""
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+
+binary = Path(sys.argv[1]).resolve()
+if not __debug__:
+    raise RuntimeError("Run with assertions enabled")
+
+
+def run(*args, expected=0, extra=None):
+    proc = sp.run(args, cwd=home, env={**env, **(extra or {})}, capture_output=True, timeout=15)
+    assert proc.returncode == expected, (args, proc)
+    return proc.stdout
+
+
+def exercise(shell, flags):
+    wrapper = run(binary, "init", shell)
+    completions = run(binary, "completion", shell)
+    for token in (b"go", b"receipt", b"--spec", b"scan", b"--clear", b"doctor", b"sweep",
+                  b"init", b"completion", b"--version", b"--json"):
+        assert token in completions, token
+    assert b"eval " not in wrapper + completions
+    if not shutil.which(shell):
+        if shell == "bash":
+            raise RuntimeError("Bash is required for shell integration tests")
+        print(f"skip shell runtime {shell} (not installed)")
+        return
+    init = home / "init"
+    comp = home / "comp"
+    init.write_bytes(wrapper)
+    comp.write_bytes(completions)
+    prefix = 'source "$HOME/init" || exit 81\n'
+    cmd = [shell, *flags, "-c"]
+    # Accommodate disposable shell toolchains outside system directories.
+    extra = {key: os.environ[key] for key in ("LD_LIBRARY_PATH",) if key in os.environ}
+    for path in (init, comp):
+        run(shell, *flags, "-n", path, extra=extra)
+    assert run(*cmd, prefix + 'j go "$QUERY" && pwd', extra=extra) == os.fsencode(repo) + b"\n"
+    assert not (home / "UNEXPECTED").exists()
+    assert run(*cmd, prefix + "j go unknown || pwd", extra=extra) == os.fsencode(home) + b"\n"
+    run(*cmd, prefix + "j go unknown", expected=1, extra=extra)
+    run(*cmd, prefix + "j go extra words", expected=64, extra=extra)
+    for tail in ("go --help", "find --json", "--version"):
+        assert run(*cmd, prefix + "j " + tail, extra=extra) == run(binary, *tail.split())
+    if shell == "bash":
+        code = ('source "$HOME/comp"\nCOMP_CWORD=2\nCOMP_WORDS=(j receipt --spe)\n'
+                '_jarvis_complete\nprintf "%s\\n" "${COMPREPLY[@]}"')
+        assert run(*cmd, code, extra=extra) == b"--spec\n"
+    elif shell == "zsh":
+        # Capture registration without touching the user's completion cache.
+        code = 'compdef() { print -r -- "$@" }\nsource "$HOME/comp"'
+        assert run(*cmd, code, extra=extra) == b"_jarvis_complete j\n"
+    else:
+        code = 'source "$HOME/comp"\ncomplete -C "j rece"'
+        assert b"receipt" in run(*cmd, code, extra=extra)
+        assert b"--spec" in run(*cmd, code.replace("j rece", "j receipt --spe"), extra=extra)
+    print("ok shell", shell)
+
+
+with tempfile.TemporaryDirectory(prefix="jarvis-shell-") as directory:
+    home = Path(directory).resolve()
+    root = home / "work spaces"
+    repo = root / """quotes ' " $(touch UNEXPECTED) ; * [ ]"""
+    (home / "j").symlink_to(binary)
+    env = dict(PATH=str(home) + os.pathsep + os.environ["PATH"], HOME=str(home), QUERY=repo.name,
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file",
+               XDG_STATE_HOME=str(home / "state"))
+    run("git", "init", "-b", "main", repo)
+    run(binary, "scan", root)
+    for cmd in ("init", "completion"):
+        run(binary, cmd, "--help")
+        run(binary, cmd, "bad", expected=64)
+        run(binary, cmd, "bash", "bad", expected=64)
+    exercise("bash", ["--noprofile", "--norc"])
+    exercise("zsh", ["-f"])
+    exercise("fish", ["--no-config"])
+    assert not (home / ".bashrc").exists() and not (home / ".zshrc").exists()

@@ -53,6 +53,7 @@ with tempfile.TemporaryDirectory(prefix='jarvis-bench-') as name:
                GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
     shutil.copytree(src / 'src', work / 'src')
     shutil.copy(src / 'Makefile', work)
+    shutil.copy(src / 'VERSION', work)
     builds = []
     for _ in range(5):
         run('make', 'clean')

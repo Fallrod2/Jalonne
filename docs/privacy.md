@@ -17,3 +17,9 @@ The dashboard reads current Git status and cached upstream counts. It never poll
 Departure inspects local branch tracking, stash presence, conflicts and the number of worktrees. It transfers nothing. A rules file is read only when explicitly selected. Its operands appear in the receipt. Keep sensitive data out of them. No directive can run a program, grant access or change the remote.
 
 Git receives an empty transport allowlist for local operations. Only explicit remote advertisement queries enable file, SSH or HTTPS. Set GIT_ALLOW_PROTOCOL for a narrower policy. It overrides protocol-specific configuration. The [process audit](audit/process.md) describes the trust boundary and interrupt handling.
+
+## Indexed and paused projects
+
+An explicit scan stores the selected root and discovered paths in projects.v1. It looks for Git markers without opening the metadata or invoking Git in discovered checkouts. Use j scan --clear to remove this index separately. Search results and JSON disclose paths. Shell completion uses static text. Sourcing an optional function changes only the current shell, whose own directory hooks may run.
+
+Sweep is different. It runs Git in explicitly paused projects only. Use it only when these directories and their metadata are still trusted. It does not expose saved notes. Dashboard startup never sweeps. Doctor reads the session file to check integrity and prints no notes or paths.

@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "snapshot.h"
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 
@@ -76,4 +77,15 @@ int snapshot_at(struct session *s, struct output *o, const char *path)
 int snapshot(struct session *s, struct output *o)
 {
     return snapshot_at(s, o, ".");
+}
+
+int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned *behind)
+{
+    char *dir = (char *)path;
+    if (GIT(o, "-C", dir, "rev-parse", "--is-shallow-repository",
+            "--symbolic-full-name", "@{upstream}") ||
+        strncmp(o->data, "false\nrefs/remotes/", 19) ||
+        GIT(o, "-C", dir, "rev-list", "--left-right", "--count", "HEAD...@{upstream}", "--"))
+        return -1;
+    return sscanf(o->data, "%u%u", ahead, behind) == 2 ? 0 : -1;
 }

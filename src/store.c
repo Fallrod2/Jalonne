@@ -31,7 +31,7 @@ static int finish(int fd, int result)
 
 /* Walk an absolute state path using directory handles. Never follow links
  * or create a missing component while reading. */
-static int directory(const char *worktree)
+int state_directory(const char *worktree)
 {
     const char *path = getenv("XDG_STATE_HOME");
     int fallback = !path || path[0] != '/';
@@ -43,33 +43,24 @@ static int directory(const char *worktree)
     int n = snprintf(full, sizeof full, "%s%s/jarvis", path, fallback ? "/.local/state" : "");
     if (n < 0 || (size_t)n >= sizeof full)
         return error(ENAMETOOLONG);
-    /* A project-local state directory could put private notes in a commit.
-     * Compare normalized components before creating even the first directory. */
-    if (worktree) {
-        char normalized[sizeof full], copy[sizeof full];
-        strcpy(copy, full);
-        size_t used = 0;
-        char *save = NULL;
-        for (char *p = strtok_r(copy, "/", &save); p; p = strtok_r(NULL, "/", &save)) {
-            if (!strcmp(p, ".."))
-                return error(EINVAL);
-            if (!strcmp(p, "."))
-                continue;
-            normalized[used++] = '/';
-            strcpy(normalized + used, p);
-            used += strlen(p);
-        }
-        size_t len = strlen(worktree);
-        if (len == 1 || (!strncmp(normalized, worktree, len) &&
-                         (normalized[len] == '/' || !normalized[len])))
-            return error(EACCES);
-    }
+    /* Match opened ancestors by inode, including aliases on case-insensitive
+     * filesystems. No state may be created in the worktree being saved. */
+    struct stat protected;
+    if (worktree && stat(worktree, &protected))
+        return -1;
 
     int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
     int fd = open("/", flags);
     char *cursor = NULL;
     for (char *part = strtok_r(full, "/", &cursor); fd >= 0 && part;
          part = strtok_r(NULL, "/", &cursor)) {
+        if (worktree) {
+            struct stat ancestor;
+            if (fstat(fd, &ancestor))
+                return finish(fd, -1);
+            if (ancestor.st_dev == protected.st_dev && ancestor.st_ino == protected.st_ino)
+                return finish(fd, error(EACCES));
+        }
         if (!strcmp(part, ".."))
             return finish(fd, error(EINVAL));
         int next = openat(fd, part, flags);
@@ -86,6 +77,8 @@ static int directory(const char *worktree)
     struct stat st;
     if (fstat(fd, &st))
         return finish(fd, -1);
+    if (worktree && st.st_dev == protected.st_dev && st.st_ino == protected.st_ino)
+        return finish(fd, error(EACCES));
     if (st.st_uid != geteuid() || (st.st_mode & 0777) != 0700)
         return finish(fd, error(EACCES));
     return fd;
@@ -248,7 +241,7 @@ static int load(int dir, struct history *h)
 int history_load(struct history *h)
 {
     h->count = 0;
-    int dir = directory(NULL);
+    int dir = state_directory(NULL);
     if (dir < 0)
         return errno == ENOENT ? 0 : -1;
     return finish(dir, load(dir, h));
@@ -327,7 +320,7 @@ static int update(int dir, const struct session *s, size_t number)
 /* Lock a stable inode across the entire read-modify-rename transaction. */
 static int change(const struct session *s, size_t number)
 {
-    int dir = directory(s ? s->root : NULL);
+    int dir = state_directory(s ? s->root : NULL);
     if (dir < 0)
         return !s && !number && errno == ENOENT ? 0 : -1;
     int fd = private_file(dir, ".lock", O_RDWR | O_CREAT);

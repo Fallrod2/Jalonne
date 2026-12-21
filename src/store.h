@@ -19,6 +19,9 @@ struct history {
 /* Caller owns all arguments. Return 0 on success or -1 with errno set.
  * Most recent first. Saving a root replaces its previous entry.
  * Forget uses one-based positions. Zero explicitly removes all entries. */
+/* Return an owned directory fd. NULL opens existing state for reading.
+ * A worktree path requests creation outside that root. */
+int state_directory(const char *worktree);
 int history_load(struct history *h);
 int history_save(const struct session *s);
 int history_forget(size_t number);

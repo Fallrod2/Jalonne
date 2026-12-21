@@ -1,0 +1,114 @@
+#include "shell.h"
+
+#include <stdio.h>
+#include <string.h>
+
+/* All output is static. No path, argument or repository data enters these scripts. */
+static const char sh_init[] =
+    "function j {\n"
+    "  if [[ $# == 2 && $1 == go && $2 != --help ]]; then\n"
+    "    local jarvis_dir\n"
+    "    jarvis_dir=$(command j go \"$2\") || return $?\n"
+    "    [[ $jarvis_dir == /* && $jarvis_dir != *$'\\n'* ]] || return 1\n"
+    "    builtin cd -- \"$jarvis_dir\"\n"
+    "  else\n"
+    "    command j \"$@\"\n"
+    "  fi\n"
+    "}";
+
+static const char fish_init[] =
+    "function j --description 'Jarvis workspace'\n"
+    "    if test (count $argv) -eq 2; and test \"$argv[1]\" = go; and test \"$argv[2]\" != --help\n"
+    "        set -l jarvis_dir (command j go \"$argv[2]\")\n"
+    "        or return $status\n"
+    "        test (count $jarvis_dir) -eq 1; and string match -q -- '/*' \"$jarvis_dir\"\n"
+    "        or return 1\n"
+    "        builtin cd \"$jarvis_dir\"\n"
+    "    else\n"
+    "        command j $argv\n"
+    "    end\n"
+    "end";
+
+static const struct {
+    const char *name;
+    const char *words;
+} commands[] = {
+    {"dashboard", "-i --interactive --plain --json --help"},
+    {"pause", "--json --help"},
+    {"resume", "--path --json --help"},
+    {"recent", "--json --help"},
+    {"forget", "--all --help"},
+    {"departure", "--json --help"},
+    {"spec", "template validate --help"},
+    {"receipt", "--remote --branch --tag --require --spec --offline --json --help"},
+    {"scan", "--json --clear --help"},
+    {"find", "--json --help"},
+    {"go", "--help"},
+    {"doctor", "--json --help"},
+    {"sweep", "--json --help"},
+    {"init", "bash zsh fish --help"},
+    {"completion", "bash zsh fish --help"},
+    {NULL, NULL}
+};
+
+static void top_level(void)
+{
+    for (size_t i = 0; commands[i].name; i++)
+        printf("%s ", commands[i].name);
+    fputs("help --help --version --plain --json -i --interactive", stdout);
+}
+
+static void completion(const char *shell)
+{
+    if (!strcmp(shell, "fish")) {
+        fputs("complete -c j -f -n 'test (count (commandline -opc)) -eq 1' -a '", stdout);
+        top_level();
+        puts("'");
+        for (size_t i = 0; commands[i].name; i++)
+            printf("complete -c j -n 'test (count (commandline -opc)) -ge 2; and test (commandline -opc)[2] = %s' -a '%s'\n",
+                   commands[i].name, commands[i].words);
+        return;
+    }
+    int bash = !strcmp(shell, "bash");
+    puts("_jarvis_complete() {");
+    if (bash)
+        puts("  local jarvis_word\n  local -a choices\n  COMPREPLY=()\n  if (( COMP_CWORD == 1 )); then");
+    else
+        puts("  local -a choices\n  if (( CURRENT == 2 )); then");
+    fputs("    choices=(", stdout);
+    top_level();
+    puts(")\n  else");
+    puts(bash ? "    case ${COMP_WORDS[1]} in" : "    case ${words[2]} in");
+    for (size_t i = 0; commands[i].name; i++)
+        printf("      %s) choices=(%s) ;;\n", commands[i].name, commands[i].words);
+    puts("    esac\n  fi");
+    if (bash)
+        puts("  for jarvis_word in \"${choices[@]}\"; do\n"
+             "    if [[ $jarvis_word == \"${COMP_WORDS[COMP_CWORD]}\"* ]]; then\n"
+             "      COMPREPLY+=(\"$jarvis_word\")\n"
+             "    fi\n"
+             "  done\n"
+             "}\ncomplete -o default -F _jarvis_complete j");
+    else
+        puts("  compadd -- \"${choices[@]}\"\n}\ncompdef _jarvis_complete j");
+}
+
+int shell_command(int argc, char **argv)
+{
+    if (argc == 1 || (argc == 2 && !strcmp(argv[1], "--help"))) {
+        puts("j init bash|zsh|fish         Print a shell function that lets j go change directory\n"
+             "j completion bash|zsh|fish   Print static completions for the chosen shell\n"
+             "Review the output before sourcing. No startup files are modified.");
+        return 0;
+    }
+    if (argc != 2 || (strcmp(argv[1], "bash") && strcmp(argv[1], "zsh") &&
+                      strcmp(argv[1], "fish"))) {
+        fputs("Choose bash, zsh or fish. See j init --help.\n", stderr);
+        return 64;
+    }
+    if (!strcmp(argv[0], "init"))
+        puts(!strcmp(argv[1], "fish") ? fish_init : sh_init);
+    else
+        completion(argv[1]);
+    return 0;
+}

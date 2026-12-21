@@ -1,0 +1,144 @@
+#define _XOPEN_SOURCE 700
+#include "sweep.h"
+#include "snapshot.h"
+#include "workspace.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+/* A moved project must not silently resolve to a parent repository or symlink.
+ * A replacement clone at the same path still requires the user's trust. */
+static bool accessible(const char *root)
+{
+    char *actual = realpath(root, NULL);
+    bool same = actual && !strcmp(actual, root);
+    free(actual);
+    if (!same)
+        return false;
+    char marker[sizeof ((struct session *)0)->root + 5];
+    snprintf(marker, sizeof marker, "%s/.git", root);
+    struct stat st;
+    return !lstat(marker, &st) && (S_ISDIR(st.st_mode) || S_ISREG(st.st_mode));
+}
+
+struct observation {
+    struct session now;
+    bool available, tracked, changed;
+    unsigned ahead, behind;
+};
+
+static int inspect(const struct session *saved, struct observation *obs, struct output *o)
+{
+    obs->available = accessible(saved->root) && !snapshot_at(&obs->now, o, saved->root);
+    if (!obs->available)
+        return 2;
+    const struct session *s = &obs->now;
+    obs->changed = strcmp(s->branch, saved->branch) || strcmp(s->head, saved->head);
+    obs->tracked = *s->head && *s->branch &&
+        !cached_counts(o, s->root, &obs->ahead, &obs->behind);
+    if (s->staged < 0 || !obs->tracked)
+        return 2;
+    if (obs->changed || obs->ahead || obs->behind ||
+        s->staged || s->modified || s->untracked)
+        return 1;
+    /* Never report a clean result across a branch or commit transition. */
+    if (GIT(o, "-C", obs->now.root, "symbolic-ref", "--quiet", "HEAD") ||
+        o->len != strlen(s->branch) + 12 || strncmp(o->data, "refs/heads/", 11) ||
+        strncmp(o->data + 11, s->branch, strlen(s->branch)) ||
+        GIT(o, "-C", obs->now.root, "rev-parse", "--verify", "HEAD^{commit}") ||
+        o->len != strlen(s->head) + 1 || strncmp(o->data, s->head, strlen(s->head))) {
+        obs->tracked = false;
+        return 2;
+    }
+    return 0;
+}
+
+static void row(const struct session *s, const struct observation *obs,
+                size_t number, int code, bool json)
+{
+    const char *status = code == 2 ? "UNKNOWN" : code ? "REVIEW" : "CLEAN";
+    if (json) {
+        printf("%s{\"number\":%zu,\"status\":\"%s\",\"saved\":",
+               number == 1 ? "" : ",", number, status);
+        session_json(s, false);
+        fputs(",\"current\":", stdout);
+        if (obs->available)
+            session_json(&obs->now, false);
+        else
+            fputs("null", stdout);
+        printf(",\"changed\":%s,\"cached_upstream\":",
+               !obs->available ? "null" : obs->changed ? "true" : "false");
+        if (obs->tracked)
+            printf("{\"ahead\":%u,\"behind\":%u}", obs->ahead, obs->behind);
+        else
+            fputs("null", stdout);
+        putchar('}');
+        return;
+    }
+    printf("%-8s  j resume %-2zu   ", status, number);
+    write_string(project_name(s), false);
+    if (!obs->available) {
+        puts("   worktree unavailable");
+        return;
+    }
+    if (obs->changed)
+        fputs("   revision changed", stdout);
+    if (obs->now.staged < 0)
+        fputs("   changes unknown", stdout);
+    else if (obs->now.staged || obs->now.modified || obs->now.untracked)
+        printf("   %d staged, %d modified, %d new", obs->now.staged,
+               obs->now.modified, obs->now.untracked);
+    if (obs->tracked)
+        printf("   %u ahead, %u behind", obs->ahead, obs->behind);
+    else
+        fputs("   upstream unknown", stdout);
+    putchar('\n');
+}
+
+int sweep(int argc, char **argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "--help")) {
+        puts("j sweep [--json]   Inspect up to 32 trusted, explicitly paused worktrees.\n"
+             "Offline, current branches only. No live verification, transfer or saved notes.\n"
+             "Exit 0 clean, 1 review, 2 incomplete, 64 invalid arguments.");
+        return 0;
+    }
+    bool json = argc == 2 && !strcmp(argv[1], "--json");
+    if (argc != 1 && !json) {
+        fputs("Usage: j sweep [--json]\n", stderr);
+        return 64;
+    }
+    struct history *h = malloc(sizeof *h);
+    struct output *o = malloc(sizeof *o);
+    if (!h || !o || history_load(h) || getenv("GIT_DIR") || getenv("GIT_WORK_TREE") ||
+        getenv("GIT_INDEX_FILE") || getenv("GIT_COMMON_DIR")) {
+        if (json)
+            puts("{\"schema\":1,\"exit_code\":2,\"projects\":null}");
+        fputs("Cannot inspect sessions. Check private history and Git path overrides.\n", stderr);
+        free(h);
+        free(o);
+        return 2;
+    }
+    if (json)
+        fputs("{\"schema\":1,\"offline\":true,\"projects\":[", stdout);
+    else
+        puts("JARVIS   /   PAUSED PROJECTS   /   cached upstreams may be stale");
+    int result = 0;
+    for (size_t i = 0; i < h->count; i++) {
+        struct observation obs = {0};
+        int code = inspect(&h->items[i], &obs, o);
+        row(&h->items[i], &obs, i + 1, code, json);
+        if (code > result)
+            result = code;
+    }
+    if (json)
+        printf("],\"exit_code\":%d}\n", result);
+    else if (!h->count)
+        puts("Nothing to inspect. Use j pause in each project you want to review.");
+    else
+        puts("Run j departure inside a project for other branches, stashes and worktrees.");
+    free(o);
+    free(h);
+    return result;
+}

@@ -1,55 +1,83 @@
-#include "departure.h"
-#include "rules.h"
 #include "dashboard.h"
+#include "departure.h"
+#include "doctor.h"
+#include "projects.h"
 #include "receipt.h"
+#include "rules.h"
+#include "shell.h"
+#include "sweep.h"
 #include "workspace.h"
 #include <locale.h>
 #include <stdio.h>
 #include <string.h>
 
-static void help(void)
-{
-    puts("Jarvis   /   local developer workspace\n"
-         "\n  j                   Show this worktree and saved projects"
-         "\n  j -i                Browse recent sessions interactively"
-         "\n  j dashboard         Offline dashboard (--plain or --json)"
-         "\n  j pause [NOTE]      Save this project and a next step"
-         "\n  j resume [N]        Compare a saved session with its worktree"
-         "\n  j recent            List saved projects"
-         "\n  j forget N|--all    Remove local session metadata"
-         "\n  j departure         Review local work before switching devices"
-         "\n  j spec              Create or validate a submission checklist"
-         "\n  j receipt           Verify a submission (--offline skips network)"
-         "\n\nUse j COMMAND --help for options and examples.");
-}
+#ifndef JARVIS_VERSION
+#define JARVIS_VERSION "development"
+#endif
+
+struct command {
+    const char *name;
+    int (*run)(int, char **);
+    const char *usage;
+    const char *description;
+};
+
+static const struct command commands[] = {
+    {"dashboard", dashboard, "dashboard", "Current worktree and paused projects (--plain or --json)"},
+    {"scan", projects, "scan ROOT", "Index checkouts under one trusted directory"},
+    {"find", projects, "find [QUERY]", "Search project names and paths offline"},
+    {"go", projects, "go QUERY", "Resolve one path or jump with shell integration"},
+    {"pause", workspace, "pause [NOTE]", "Save project context and a next step"},
+    {"recent", workspace, "recent", "List paused projects, newest first"},
+    {"resume", workspace, "resume [N]", "Review the note and compare revisions"},
+    {"forget", workspace, "forget N|--all", "Remove local session metadata"},
+    {"sweep", sweep, "sweep", "Review all paused worktrees offline"},
+    {"departure", departure, "departure", "Check branches, worktrees, stashes and edits here"},
+    {"receipt", receipt, "receipt", "Verify a remote revision (--offline skips network)"},
+    {"spec", rules_command, "spec", "Create or validate a submission checklist"},
+    {"doctor", doctor, "doctor", "Diagnose local Git and storage issues"},
+    {"init", shell_command, "init SHELL", "Print a shell function for directory changes"},
+    {"completion", shell_command, "completion SHELL", "Print Bash, Zsh or Fish completions"}
+};
 
 static int dispatch(int argc, char **argv)
 {
+    size_t count = sizeof commands / sizeof *commands;
     if (!argc || !strcmp(argv[0], "-i") || !strcmp(argv[0], "--interactive") ||
         !strcmp(argv[0], "--plain") || !strcmp(argv[0], "--json"))
         return dashboard(argc, argv);
-    if (!strcmp(argv[0], "dashboard"))
-        return dashboard(argc - 1, argv + 1);
-    if (!strcmp(argv[0], "--help") || !strcmp(argv[0], "help")) {
-        help();
+    if (argc == 1 && !strcmp(argv[0], "--version")) {
+        puts("Jarvis " JARVIS_VERSION);
         return 0;
     }
-    if (!strcmp(argv[0], "departure"))
-        return departure(argc, argv);
-    if (!strcmp(argv[0], "spec"))
-        return rules_command(argc, argv);
-    if (!strcmp(argv[0], "receipt"))
-        return receipt(argc, argv);
-    if (!strcmp(argv[0], "pause") || !strcmp(argv[0], "resume") ||
-        !strcmp(argv[0], "recent") || !strcmp(argv[0], "forget"))
-        return workspace(argc, argv);
-    fputs("Unknown command. See j --help.\n", stderr);
+    if (argc == 1 && (!strcmp(argv[0], "--help") || !strcmp(argv[0], "help"))) {
+        puts("Jarvis " JARVIS_VERSION "   /   local developer workspace\n"
+             "\n  j                   Show the dashboard"
+             "\n  j -i                Browse saved sessions interactively");
+        for (size_t i = 0; i < count; i++)
+            printf("  j %-17s %s\n", commands[i].usage, commands[i].description);
+        puts("\nUse j COMMAND --help for options and examples.");
+        return 0;
+    }
+    for (size_t i = 0; i < count; i++) {
+        const struct command *c = &commands[i];
+        if (!strcmp(c->name, argv[0])) {
+            int skip = c->run == dashboard;
+            return c->run(argc - skip, argv + skip);
+        }
+        if (argc == 2 && !strcmp(argv[0], "help") && !strcmp(c->name, argv[1])) {
+            char *help[] = {argv[1], "--help", NULL};
+            int skip = c->run == dashboard;
+            return c->run(2 - skip, help + skip);
+        }
+    }
+    fputs("Unknown command or invalid arguments. See j --help.\n", stderr);
     return 64;
 }
 
 int main(int argc, char **argv)
 {
-    if (!setlocale(LC_CTYPE, "C.UTF-8"))
+    if (!setlocale(LC_CTYPE, "C.UTF-8") && !setlocale(LC_CTYPE, "en_US.UTF-8"))
         setlocale(LC_CTYPE, "");
     int result = dispatch(argc - 1, argv + 1);
     return fflush(stdout) == EOF || ferror(stdout) ? 2 : result;

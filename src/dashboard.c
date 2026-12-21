@@ -96,11 +96,7 @@ static int refresh(struct board *b)
     b->history_error = history_load(&b->history) != 0;
     b->repo = !snapshot(&b->here, o);
     b->tracking = b->repo && *b->here.head && *b->here.branch &&
-        !GIT(o, "rev-parse", "--is-shallow-repository") && !strcmp(o->data, "false\n") &&
-        !GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}") &&
-        !strncmp(o->data, "refs/remotes/", 13) &&
-        !GIT(o, "rev-list", "--left-right", "--count", "HEAD...@{upstream}", "--") &&
-        sscanf(o->data, "%u%u", &b->ahead, &b->behind) == 2;
+        !cached_counts(o, ".", &b->ahead, &b->behind);
     free(o);
     return 0;
 }
