@@ -1,12 +1,14 @@
 #ifndef JARVIS_STORE_H
 #define JARVIS_STORE_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #define SESSION_LIMIT 32
+#define NOTE_LIMIT 1024
 
 struct session {
-    char root[4096], branch[4096], head[65], note[1025];
+    char root[4096], branch[4096], head[65], note[NOTE_LIMIT + 1];
     long long saved;
     int staged, modified, untracked;
 };
@@ -23,7 +25,8 @@ struct history {
  * A worktree path requests creation outside that root. */
 int state_directory(const char *worktree);
 int history_load(struct history *h);
-int history_save(const struct session *s);
+/* keep_note copies a prior note for this root into s under the writer lock. */
+int history_save(struct session *s, bool keep_note);
 int history_forget(size_t number);
 
 #endif

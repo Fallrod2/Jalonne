@@ -1,6 +1,6 @@
 # A local checkpoint for your next session
 
-Run these commands from a trusted clone. The optional note replaces the previous one, including when you omit it. Your edits, branch and files stay where they are.
+Run these commands from a trusted clone. A plain pause replaces the previous note, clearing it when you omit the note. Your edits, branch and files stay where they are.
 
     j pause "Check the last dependency before submitting"
     j recent
@@ -8,9 +8,28 @@ Run these commands from a trusted clone. The optional note replaces the previous
 
 Pause stores one entry per absolute worktree root. Each entry contains the local time of observation as Unix seconds, branch, revision, counts of staged, unstaged and untracked paths, and an optional note up to 1024 bytes. Renames count as delete and add. Pass a note beginning with a dash after `--`. Never include secrets. Arguments may be visible to local processes or saved in shell history.
 
+## Refresh or pipe a note
+
+Use `j pause --keep-note` from the saved checkout to record the latest branch, commit and edit counts while retaining its note. A first pause with this option saves an empty note. The update uses the same lock as other history changes.
+
+If a tool already produces your next step, send the text through a pipe or redirect a private file from outside the checkout.
+
+    j pause --stdin < "$HOME/next-step.txt"
+
+Jarvis reads until EOF or the input limit. It removes one final LF or CRLF and preserves internal line breaks. The remaining note must be 1 to 1024 bytes and contain no NUL. Empty, oversized or interactive input returns 64. A read error returns 2. Invalid input leaves saved entries unchanged. Choose exactly one note source. Use `j pause -- --stdin` to save the literal word `--stdin`. Keep secrets out of notes and use `--json` only if you intend to print the note.
+
+## Resume by project
+
 Recent lists up to 32 entries in order of last pause, newest first. Saving a 33rd distinct project drops the oldest entry. The list omits notes. Numbers can change after another pause or deletion.
 
-Resume with no number opens the most recent session. Resume compares the saved and current revisions and shows the note, even if the directory has moved. The comparison cannot identify different edits with the same counts. It never switches branches, replays commands or changes your shell's directory. To navigate in a POSIX shell, check the result first.
+Use a name when the position changes. If you have paused both `team/api` and `labs/api`, the short name `api` is ambiguous. Use a longer suffix or the full saved path.
+
+    j resume --project team/api
+    j resume --project team/api --path
+
+Matching is exact and case-sensitive, on complete path components. An absolute path must match the entire saved path. Use the full path for names starting with a dash. The command consults only saved sessions, including missing directories, and refuses ties before inspecting any worktree. It never uses the scan index. A missing or ambiguous match returns 1 without printing candidate paths or notes. Inspect `j recent` privately to choose a longer suffix.
+
+Resume without a selector opens the most recent session. Resume compares the saved and current revisions and shows the note, even if the directory has moved. The comparison cannot identify different edits with the same counts. It never switches branches, replays commands or changes your shell's directory. To navigate in a POSIX shell, check the result first.
 
     project=$(j resume 2 --path) && cd -- "$project"
 

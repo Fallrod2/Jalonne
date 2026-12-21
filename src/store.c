@@ -282,7 +282,7 @@ static int replace(int dir, const struct history *h)
     return 0;
 }
 
-static int update(int dir, const struct session *s, size_t number)
+static int update(int dir, struct session *s, size_t number, bool keep_note)
 {
     struct history *h = malloc(sizeof *h);
     if (!h)
@@ -293,6 +293,9 @@ static int update(int dir, const struct session *s, size_t number)
             size_t i = 0;
             while (i < h->count && strcmp(h->items[i].root, s->root))
                 i++;
+            /* The matching entry may move or be evicted during insertion. */
+            if (keep_note && i < h->count)
+                strcpy(s->note, h->items[i].note);
             if (i == SESSION_LIMIT)
                 i--;
             else if (i == h->count)
@@ -318,7 +321,7 @@ static int update(int dir, const struct session *s, size_t number)
 }
 
 /* Lock a stable inode across the entire read-modify-rename transaction. */
-static int change(const struct session *s, size_t number)
+static int change(struct session *s, size_t number, bool keep_note)
 {
     int dir = state_directory(s ? s->root : NULL);
     if (dir < 0)
@@ -332,16 +335,16 @@ static int change(const struct session *s, size_t number)
         result = fcntl(fd, F_SETLKW, &lock);
     } while (result < 0 && errno == EINTR);
     if (!result)
-        result = update(dir, s, number);
+        result = update(dir, s, number, keep_note);
     return finish(dir, finish(fd, result));
 }
 
-int history_save(const struct session *s)
+int history_save(struct session *s, bool keep_note)
 {
-    return valid(s) ? change(s, 0) : error(EINVAL);
+    return valid(s) ? change(s, 0, keep_note) : error(EINVAL);
 }
 
 int history_forget(size_t number)
 {
-    return change(NULL, number);
+    return change(NULL, number, false);
 }

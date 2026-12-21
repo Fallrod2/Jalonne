@@ -36,6 +36,10 @@ In your own trusted worktrees, use the arrow keys to browse, **Enter** for a not
 
 These commands work offline. No daemon, account, AI service or telemetry. Cached upstreams can be stale. Notes and paths stay in [unencrypted private files](docs/privacy.md). Only use Git checks in trusted clones.
 
+### Coming in 0.3.0
+
+On the development branch, run `j resume --project api` to reopen a saved session by directory name even when its number changes. Use `j pause --keep-note` to refresh the snapshot or pipe a note into `j pause --stdin`. See [workspace examples](docs/workspace.md). The 0.2.0 downloads use numbered sessions.
+
 ## Verify a hand-in or release
 
 Confirm the remote and target with the project owner. In that checkout, run one of the following.

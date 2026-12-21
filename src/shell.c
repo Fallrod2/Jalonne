@@ -34,8 +34,8 @@ static const struct {
     const char *words;
 } commands[] = {
     {"dashboard", "-i --interactive --plain --json --help"},
-    {"pause", "--json --help"},
-    {"resume", "--path --json --help"},
+    {"pause", "--stdin --keep-note --json --help"},
+    {"resume", "--project --path --json --help"},
     {"recent", "--json --help"},
     {"forget", "--all --help"},
     {"departure", "--json --help"},

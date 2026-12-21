@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — Unreleased
+
+- Select a saved worktree with `j resume --project NAME`. A path suffix can distinguish projects with the same name.
+- Refresh a snapshot with `j pause --keep-note` or read a note from a pipe or redirected file with `j pause --stdin`.
 
 - Show the physical line and a short reason for an invalid checklist rule in both `j spec validate` and `j receipt --spec`. Diagnostics omit user input and stay on stderr.
 

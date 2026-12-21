@@ -1,0 +1,96 @@
+"""Exercise opt-in note input and unambiguous saved-project lookup."""
+import json
+import os
+from pathlib import Path
+import pty
+import subprocess as sp
+import sys
+import tempfile
+
+binary = Path(sys.argv[1]).resolve()
+if not __debug__:
+    raise RuntimeError("Run with assertions enabled")
+
+
+def run(*args, cwd=None, data=b"", code=0):
+    proc = sp.run([binary, *args], cwd=cwd or home, env=env, input=data,
+                  capture_output=True, timeout=15)
+    assert proc.returncode == code, (args, proc.returncode)
+    if code and "--json" not in args:
+        assert not proc.stdout
+    return proc.stdout
+
+
+def report(*args, **kwargs):
+    obj = json.loads(run(*args, "--json", **kwargs))
+    assert obj["schema"] == 1
+    return obj
+
+
+with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
+    home = Path(directory).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C", GIT_ALLOW_PROTOCOL="file",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+               XDG_STATE_HOME=str(home / "state"))
+    db = home / "state/jarvis/sessions.v1"
+    one, two, third = (home / p for p in ("lab one/api", "lab two/api", "myapi"))
+    for root in (one, two, third):
+        sp.run(["git", "init", "-q", "-b", "main", root], env=env, check=True, timeout=15)
+    for args in (("resume", "--project"), ("resume", "--project", ""),
+                 ("resume", "--project", "--json"), ("resume", "--project", "api", "1"),
+                 ("resume", "1", "--project", "api"), ("resume", "--project", "api", "--project", "api"),
+                 ("pause", "note", "--stdin"), ("pause", "--stdin", "note"),
+                 ("pause", "--stdin", "--stdin"), ("pause", "--keep-note", "--stdin"),
+                 ("pause", "--keep-note", "text"), ("pause", "--keep-note", "--keep-note"),
+                 ("pause", "--stdin", "--", "literal"), ("forget", "--project", "api")):
+        run(*args, cwd=one, code=64)
+    assert not db.exists()
+    assert report("pause", "--keep-note", cwd=one)["session"]["note"] == ""
+    note = "Revoir le cas vide"
+    result = run("pause", "--stdin", data=note.encode() + b"\r\n", cwd=one)
+    assert note.encode() not in result
+    assert report("resume", "--project", "api")["session"]["note"] == note
+    run("pause", "other", cwd=third)
+    assert run("resume", "--path", "--project", "api") == os.fsencode(one) + b"\n"
+    (one / "scratch").touch()
+    refreshed = report("pause", "--keep-note", cwd=one)["session"]
+    assert refreshed["note"] == note and refreshed["untracked"] == 1
+    assert report("resume")["session"] == refreshed
+    run("pause", "unrelated", cwd=two)
+    before = db.read_bytes()
+    for query in ("api", "API", "absent", "one/api"):
+        obj = report("resume", "--project", query, code=1)
+        assert set(obj) == {"schema", "error"} and note not in obj["error"]
+        run("resume", "--project", query, "--path", code=1)
+    assert report("resume", "--project", "lab one/api")["session"] == refreshed
+    assert report("resume", "--project", one)["session"] == refreshed
+    assert db.read_bytes() == before
+    for bad in (b"", b"\n", b"\r\n", b"bad\0note", b"x" * 1025, b"x" * 1025 + b"\r\n"):
+        run("pause", "--stdin", data=bad, code=64, cwd=one)
+        assert db.read_bytes() == before
+    # Interactive stdin must never wait for a note. A read error must not save one.
+    master, slave = pty.openpty()
+    try:
+        proc = sp.run([binary, "pause", "--stdin"], cwd=one, env=env, stdin=slave,
+                      capture_output=True, timeout=5)
+        assert proc.returncode == 64 and not proc.stdout
+    finally:
+        os.close(slave)
+        os.close(master)
+    with open(os.devnull, "wb") as write_only:
+        proc = sp.run([binary, "pause", "--stdin", "--json"], cwd=one, env=env,
+                      stdin=write_only, capture_output=True, timeout=5)
+        assert proc.returncode == 2 and "error" in json.loads(proc.stdout)
+    assert db.read_bytes() == before
+    for raw in (b"--stdin", b"x" * 1024, b"line 1\nline 2", "é".encode() * 512):
+        for ending in (b"", b"\n", b"\r\n"):
+            obj = report("pause", "--stdin", cwd=one, data=raw + ending)
+            assert obj["session"]["note"] == raw.decode()
+    run("pause", "--", "--stdin", cwd=one)
+    assert report("resume")["session"]["note"] == "--stdin"
+    assert report("pause", cwd=one)["session"]["note"] == ""
+    two.rename(home / "moved")
+    run("resume", "--project", "api", code=1)
+    missing = report("resume", "--project", "lab two/api", code=1)
+    assert missing["current"] is None and missing["session"]["note"] == "unrelated"
+    print("ok bounded note input, retained notes and exact saved-project selection")
