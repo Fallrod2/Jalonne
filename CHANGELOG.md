@@ -3,6 +3,7 @@
 ## 0.6.0 — Unreleased
 
 - Remove a single saved session with `j forget --project NAME`. Resolve the name under the writer lock so a concurrent pause cannot change the selected position.
+- Mark a live receipt incomplete if the resolved Git destination changes or disappears during inspection.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

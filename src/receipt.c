@@ -130,6 +130,27 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
     return true;
 }
 
+/* Resolve the effective fetch and push destinations locally. Never include
+ * these values in reports or pass them in arguments to another command. */
+static bool destination_url(struct report *r, struct output *o, char *remote, char *url)
+{
+    char push[WIDTH];
+    int rc = GIT(o, "remote", "get-url", "--all", "--", remote);
+    if (rc) {
+        if (r)
+            check(r, "remote", rc == 2 ? FAIL : UNKNOWN, remote);
+        return false;
+    }
+    if (!line(o, url, WIDTH) ||
+        GIT(o, "remote", "get-url", "--push", "--all", "--", remote) ||
+        !line(o, push, WIDTH) || strcmp(url, push)) {
+        if (r)
+            check(r, "remote", UNKNOWN, "multiple or different fetch and push URLs");
+        return false;
+    }
+    return true;
+}
+
 static bool advertised(struct report *r, struct output *o, char *remote,
                        char *ref, char *dest)
 {
@@ -222,7 +243,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
 {
     char root[WIDTH], local[65], live[65], type[16], after[65];
     struct destination initial = {0}, final = {0};
-    char *remote = initial.remote, *ref = initial.ref, fetch[WIDTH], push[WIDTH];
+    char *remote = initial.remote, *ref = initial.ref, fetch[WIDTH], final_fetch[WIDTH];
     if (GIT(o, "version")) {
         check(r, "git", UNKNOWN, "Git 2.45 or newer required");
         return;
@@ -237,25 +258,20 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : "no local commit");
     worktree(r, o);
     check(r, "submodules", SKIPPED, "not inspected");
-    bool known = false, typed = false, commit = false;
+    bool known = false, typed = false, commit = false, queried = false;
     bool resolved = target(o, opt, &initial);
     if (!resolved) {
         check(r, "target", UNKNOWN, "specify a valid remote and branch or tag");
     } else {
         check(r, "target", PASS, ref);
-        int rc = GIT(o, "remote", "get-url", "--all", "--", remote);
-        if (rc) {
-            check(r, "remote", rc == 2 ? FAIL : UNKNOWN, remote);
-        } else if (!line(o, fetch, WIDTH) ||
-                   GIT(o, "remote", "get-url", "--push", "--all", "--", remote) ||
-                   !line(o, push, WIDTH) || strcmp(fetch, push)) {
-            check(r, "remote", UNKNOWN, "multiple or different fetch and push URLs");
-        } else {
+        if (destination_url(r, o, remote, fetch)) {
             check(r, "remote", PASS, remote);
             if (offline)
                 check(r, "remote_commit", UNKNOWN, "offline by request");
-            else
+            else {
+                queried = true;
                 known = advertised(r, o, remote, ref, live);
+            }
         }
     }
     if (known) {
@@ -296,6 +312,9 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
                           strcmp(initial.branch, final.branch) ||
                           strcmp(initial.remote, final.remote) || strcmp(initial.ref, final.ref)))
         check(r, "snapshot", UNKNOWN, "branch or target changed during inspection");
+    else if (queried && (!destination_url(NULL, o, remote, final_fetch) ||
+                         strcmp(fetch, final_fetch)))
+        check(r, "snapshot", UNKNOWN, "remote destination changed or unavailable");
 }
 
 int receipt(int argc, char **argv)
