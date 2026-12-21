@@ -35,3 +35,20 @@ test: j unit
 
 clean:
 	rm -f j j-mock
+
+PREFIX ?= $(HOME)/.local
+DESTDIR ?=
+export PREFIX DESTDIR
+
+.PHONY: install uninstall dist check-format
+install: j
+	sh scripts/local-install.sh install
+
+uninstall:
+	sh scripts/local-install.sh uninstall
+
+dist:
+	python3 -B scripts/dist.py
+
+check-format:
+	python3 -B scripts/check-format.py

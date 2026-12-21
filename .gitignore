@@ -1,3 +1,7 @@
 /j
 *.o
 /j-mock
+/dist/
+*.gcda
+*.gcno
+*.gcov

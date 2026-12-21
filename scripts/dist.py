@@ -1,0 +1,162 @@
+"""Build local Jarvis artifacts from committed files. Never publish or tag."""
+import argparse
+import gzip
+import hashlib
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess as sp
+import sys
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+TOP = {"Makefile", "VERSION", "LICENSE", "AGENTS.md", ".gitignore", ".editorconfig",
+       ".clang-format", ".gitattributes"}
+TREES = {"src", "tests", "docs", "scripts", "packaging", "examples", "completions", ".github"}
+PROJECT = "https://github.com/Fallrod2/jarvis"
+
+
+def run(*args, cwd=ROOT, timeout=60):
+    return sp.check_output(args, cwd=cwd, timeout=timeout, text=True).strip()
+
+
+def snapshot(root):
+    """Select regular blobs explicitly. Ignore the index, checkout and local files."""
+    commit = run("git", "rev-parse", "--verify", "HEAD^{commit}")
+    epoch = int(run("git", "show", "-s", "--format=%ct", commit))
+    records = sp.check_output(["git", "ls-tree", "-r", "-z", commit], cwd=ROOT, timeout=30)
+    for record in records.rstrip(b"\0").split(b"\0"):
+        meta, raw = record.split(b"\t", 1)
+        mode, kind, oid = meta.decode().split()
+        path = Path(raw.decode())
+        if path.is_absolute() or ".." in path.parts or path.as_posix() != raw.decode():
+            raise ValueError("unsafe tracked path")
+        if path.parts[0] not in TREES and not (len(path.parts) == 1 and
+                                             (path.name in TOP or path.suffix == ".md")):
+            raise ValueError(f"review unexpected top-level entry before packaging: {path}")
+        if (kind != "blob" or mode not in ("100644", "100755") or
+                set(path.parts) & {"private", ".private", "__pycache__", ".git", "sessions.v1",
+                                   "projects.v1", ".lock", "j", "j-mock"} or
+                path.name.startswith(".env") or path.suffix in
+                {".o", ".lock", ".gcov", ".pyc", ".gcda", ".gcno", ".key", ".pem", ".deb", ".dylib", ".so"}):
+            raise ValueError(f"review unsafe release entry: {path}")
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as file:
+            sp.run(["git", "cat-file", "blob", oid], cwd=ROOT, check=True, stdout=file, timeout=30)
+        target.chmod(int(mode[-3:], 8))
+    version = (root / "VERSION").read_text().strip()
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version):
+        raise ValueError("expected a committed MAJOR.MINOR.PATCH version")
+    print(f"Packaging commit {commit} ({version}). Local changes are excluded.")
+    return version, epoch
+
+
+def archive(destination, source, prefix, paths, epoch):
+    with destination.open("xb") as output:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0) as compressed:
+            with tarfile.open(fileobj=compressed, mode="w|", format=tarfile.PAX_FORMAT) as tar:
+                for path in sorted(paths):
+                    item = source / path
+                    info = tarfile.TarInfo(f"{prefix}/{path.as_posix()}")
+                    info.mtime = epoch
+                    info.mode = 0o755 if item.stat().st_mode & 0o111 else 0o644
+                    info.size = item.stat().st_size
+                    with item.open("rb") as file:
+                        tar.addfile(info, file)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def deb(root, stage, version, epoch):
+    arch = run("dpkg", "--print-architecture")
+    package = root / "debian/jarvis-cli"
+    binary = package / "usr/bin"
+    docs = package / "usr/share/doc/jarvis-cli"
+    control = package / "DEBIAN"
+    for folder in (binary, docs, control):
+        folder.mkdir(parents=True)
+    shutil.copyfile(root / "j", binary / "j")
+    shutil.copyfile(root / "LICENSE", docs / "copyright")
+    deps = run("dpkg-shlibdeps", "-O", "debian/jarvis-cli/usr/bin/j", cwd=root)
+    libs = deps.removeprefix("shlibs:Depends=")
+    if libs == deps or not libs.startswith("libc6 "):
+        raise ValueError("could not determine native libc dependency")
+    (control / "control").write_text(f"""Package: jarvis-cli
+Version: {version}
+Architecture: {arch}
+Section: devel
+Priority: optional
+Maintainer: Jarvis maintainers <145602422+Fallrod2@users.noreply.github.com>
+Homepage: {PROJECT}
+Depends: git (>= 1:2.45), {libs}
+Description: offline Git workspace and submission checks
+ Inspect local changes, verify advertised revisions and resume projects.
+""")
+    for path in [package, *package.rglob("*")]:
+        path.chmod(0o755 if path.is_dir() or path == binary / "j" else 0o644)
+        os.utime(path, (epoch, epoch))
+    run("dpkg-deb", "--root-owner-group", "-Zxz", "--build", package,
+        stage / f"jarvis-cli_{version}_{arch}.deb")
+
+
+def build(root, stage, args):
+    version, epoch = snapshot(root)
+    os.environ.update(SOURCE_DATE_EPOCH=str(epoch), LC_ALL="C", TZ="UTC")
+    prefix = f"jarvis-{version}"
+    source = stage / f"{prefix}-source.tar.gz"
+    archive(source, root, prefix,
+            [p.relative_to(root) for p in root.rglob("*") if p.is_file()], epoch)
+    if args.formula:
+        template = (root / "packaging/jarvis.rb.in").read_text()
+        formula = template.replace("@VERSION@", version).replace("@SHA256@", digest(source))
+        (stage / "jarvis.rb").write_text(formula)
+    system = {"Darwin": "macos", "Linux": "linux"}.get(platform.system())
+    arch = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "x86_64"}.get(platform.machine())
+    if not system or not arch:
+        raise ValueError("native binary packaging needs Linux or macOS on x86_64 or arm64")
+    run("make", "-j1", "CFLAGS=-O2", "j", cwd=root, timeout=180)
+    if version not in run("./j", "--version", cwd=root).split():
+        raise ValueError("executable version mismatch")
+    archive(stage / f"{prefix}-{system}-{arch}.tar.gz", root, prefix,
+            [Path(name) for name in ("j", "VERSION", "LICENSE", "README.md")], epoch)
+    if args.deb:
+        if system != "linux":
+            raise ValueError("--deb requires a Debian-family build host")
+        (root / "debian").mkdir()
+        (root / "debian/control").write_text("Source: jarvis-cli\n")
+        deb(root, stage, version, epoch)
+    sums = "".join(f"{digest(p)}  {p.name}\n" for p in sorted(stage.iterdir()))
+    (stage / "SHA256SUMS").write_text(sums)
+
+
+def main():
+    os.umask(0o022)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=ROOT / "dist")
+    parser.add_argument("--formula", action="store_true", help="generate a Homebrew formula")
+    parser.add_argument("--deb", action="store_true", help="build a native Debian package")
+    args = parser.parse_args()
+    output = args.output.absolute()
+    if output.is_symlink() or (output.exists() and any(output.iterdir())):
+        raise ValueError("select an empty output directory with --output")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="jarvis-src-") as source, \
+            tempfile.TemporaryDirectory(dir=output.parent, prefix=".jarvis-dist-") as work:
+        stage = Path(work) / "artifacts"
+        stage.mkdir()
+        build(Path(source), stage, args)
+        stage.rename(output)
+    print(f"Wrote {output}/SHA256SUMS")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, sp.SubprocessError) as error:
+        sys.exit(f"dist: {error}")

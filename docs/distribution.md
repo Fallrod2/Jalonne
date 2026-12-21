@@ -1,0 +1,39 @@
+# Installation and distribution
+
+Jarvis runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. No package or public release is implied by these instructions.
+
+## Install from source
+
+Use a C17 compiler and Make. Tests require Python 3.9+. Verify the chosen commit with the maintainer, then run these commands from its checkout.
+
+    make
+    make test
+    make install
+    "$HOME/.local/bin/j" --version
+
+Add `$HOME/.local/bin` to PATH if needed. Check `command -v j` for name conflicts. Use an absolute, trusted `PREFIX` for installation and removal. `DESTDIR` stages the installation for packaging. Installation refuses any existing j. Removal requires the identical local binary and rejects symlinks. To update, test the replacement first and keep a copy of the old executable. Use `make uninstall` from the installed checkout before reinstalling. To erase the path index run `j scan --clear` before uninstalling. Remove session state separately with `j forget --all` only if you intend to delete that history.
+
+## Verify and install a native build
+
+Use a reviewed copy of scripts/install.py from the trusted source, an unrenamed local archive for your system and a SHA-256 digest obtained independently through an authenticated channel. Set ARCHIVE to the path and DIGEST to the 64 hexadecimal digits.
+
+    python3 scripts/install.py "$ARCHIVE" --sha256 "$DIGEST"
+
+The installer verifies the archive before processing it and only writes the executable. It uses `~/.local/bin/j` by default. Choose a trusted, symlink-free directory with `--prefix DIR`. Check the existing executable before using `--replace` for an update or rollback. The installer does not run the downloaded program. A checksum distributed alongside an archive detects accidental corruption but cannot authenticate the publisher. Never execute an installer from an unverified download.
+
+## Build a candidate locally
+
+1. Review the complete committed tree and history for secrets, ownership and redistribution rights. Verify VERSION, LICENSE, changelog, tests and the candidate commit. Build from a clean trusted Git checkout with native tools. Packaging deliberately ignores local and staged changes.
+2. Run `make dist` for the default dist directory. For Debian and a Homebrew formula use `python3 scripts/dist.py --deb --formula --output candidate` instead. Use an empty, separate directory for each build. No tool here uploads, tags or publishes.
+3. Run `python3 -B tests/distribution.py` from Git. It compares two builds, checks the source inventory, verifies the formula pin, extracts a Debian package when supported and exercises installation in temporary prefixes. Check the actual candidate with `(cd candidate && shasum -a 256 -c SHA256SUMS)`. On Linux, sha256sum can replace shasum -a 256.
+4. Test the extracted executable on the actual target. Confirm CLI behavior, Git version and binary dependencies. Preserve the digest and toolchain details. Inspect differences before combining artifacts. If source archives differ between hosts, select one canonical source and regenerate the formula from that build. Recompute the final checksum list over the selected files only.
+5. Before any future publication, obtain owner authorization, verify the release tag matches VERSION and the reviewed commit, and sign or attest the final manifest via an independent authenticated channel. Never claim these local build results are published assets.
+
+The source tarball contains regular Git blobs under a versioned prefix. File ordering, times, permissions and ownership are normalized following [reproducible archive guidance](https://reproducible-builds.org/docs/archives/). The binary tarball contains j, README, LICENSE and VERSION. Repeatability is scoped to the same commit, host ABI and toolchain, including compression libraries. A build may differ across platforms.
+
+## Platform checklist
+
+- Debian and Ubuntu need a recent Git, build-essential and Python for tests. The optional native package needs dpkg-dev. Inspect with `dpkg-deb --info FILE` and extract into a temporary directory before considering system installation. It targets /usr/bin/j and uses [dpkg-shlibdeps](https://manpages.debian.org/trixie/dpkg-dev/dpkg-shlibdeps.1.en.html) for the libc constraint.
+- Fedora and Arch Linux can use a native source build with GCC or Clang, Make and Git. WSL users should build inside their Linux distribution and keep private state on its native filesystem. Linux binaries depend on the build host ABI. Prefer building locally on older distributions or musl.
+- Build separately on x86_64 and arm64 for Linux and macOS. Use native compiler tools on each target. Apple Silicon should use a native terminal, avoiding architecture translation. Verify Git 2.45+ separately. Unsigned local macOS artifacts need a distribution signing and notarization decision before public use.
+- The optional jarvis.rb is a candidate [Homebrew formula](https://docs.brew.sh/Formula-Cookbook). It references the future vVERSION source release and its measured SHA-256. After the exact archive is available, validate in a private test tap with brew audit, brew install --build-from-source and brew test using the fully qualified formula name. Check conflicts with existing commands. Do not claim Homebrew availability before a tested tap or accepted submission.

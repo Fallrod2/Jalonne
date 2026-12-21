@@ -1,0 +1,120 @@
+name: Verify Jarvis
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / ${{ matrix.cc }}
+    timeout-minutes: 15
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            cc: gcc
+          - os: ubuntu-24.04
+            cc: clang
+          - os: ubuntu-24.04-arm
+            cc: gcc
+          - os: macos-15
+            cc: clang
+          - os: macos-15-intel
+            cc: clang
+    env:
+      CC: ${{ matrix.cc }}
+      CFLAGS: -O2 -g -Werror
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record toolchain and verify Git capabilities
+        run: |
+          uname -sm
+          "$CC" --version
+          python3 --version
+          git --no-lazy-fetch version
+      - name: Build and test in disposable fixtures
+        run: make test
+      - name: Check packaging and installation
+        run: python3 -B tests/distribution.py
+
+  quality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check formatting
+        run: make check-format
+      - name: Analyze each C source and fail on diagnostics
+        shell: bash
+        run: |
+          reports=$(mktemp -d)
+          for unit in src/*.c; do
+            clang --analyze -std=c17 -Xanalyzer -analyzer-output=plist \
+              "$unit" -o "$reports/$(basename "$unit").plist"
+          done
+          python3 - "$reports" <<'PY'
+          import pathlib, plistlib, sys
+          directory = pathlib.Path(sys.argv[1])
+          count = 0
+          for unit in pathlib.Path("src").glob("*.c"):
+              report = plistlib.loads((directory / (unit.name + ".plist")).read_bytes())
+              for diagnostic in report["diagnostics"]:
+                  count += 1
+                  print(unit, diagnostic["location"]["line"], diagnostic["type"])
+          sys.exit(int(count > 0))
+          PY
+      - name: Test with AddressSanitizer and UndefinedBehaviorSanitizer
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: |
+          make CC=clang CFLAGS="-O1 -g -Werror -fsanitize=address,undefined -fno-omit-frame-pointer" test
+          python3 -B tests/safety.py ./j --slow
+
+  stage:
+    name: Stage for review / ${{ matrix.os }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [test, quality]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rebuild twice and compare the archives
+        shell: bash
+        run: |
+          make dist
+          second="$RUNNER_TEMP/second-build"
+          python3 -B scripts/dist.py --output "$second"
+          diff -r dist "$second"
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+      - name: Store candidates for seven days
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jarvis-${{ matrix.os }}-${{ github.sha }}
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

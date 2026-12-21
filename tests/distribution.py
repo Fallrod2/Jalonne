@@ -1,0 +1,121 @@
+"""Rebuild two copies, check the artifacts, then install into disposable prefixes."""
+import hashlib
+import io
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import sys
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+if not __debug__:
+    raise RuntimeError("Run with assertions enabled")
+
+
+def run(*args, fail=False, cwd=ROOT):
+    proc = sp.run(args, cwd=cwd, env=env, timeout=180, capture_output=True)
+    if bool(proc.returncode) != fail:
+        raise AssertionError((args, proc.returncode, proc.stderr.decode(errors="replace")))
+    return proc.stdout
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+with tempfile.TemporaryDirectory(prefix="jarvis-packaging-") as directory:
+    tmp = Path(directory).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C")
+    if os.getenv("CC"):
+        env["CC"] = os.environ["CC"]
+    dist = [sys.executable, "-B", "scripts/dist.py", "--formula"]
+    deb = all(shutil.which(x) for x in ("dpkg", "dpkg-deb", "dpkg-shlibdeps"))
+    if deb:
+        dist.append("--deb")
+    first = tmp / "output with spaces"
+    second = tmp / "second"
+    run(*dist, "--output", first)
+    run(*dist, "--output", second)
+    run(*dist, "--output", first, fail=True)
+    sums = (first / "SHA256SUMS").read_text().splitlines()
+    for folder in (first, second):
+        assert (folder / "SHA256SUMS").read_text().splitlines() == sums
+        assert {file.name for file in folder.iterdir()} == {
+            line.split("  ")[1] for line in sums} | {"SHA256SUMS"}
+        for line in sums:
+            sha, name = line.split("  ")
+            assert digest(folder / name) == sha
+    version = run("git", "show", "HEAD:VERSION").decode().strip()
+    prefix = f"jarvis-{version}"
+    source = first / f"{prefix}-source.tar.gz"
+    native, = (p for p in first.glob("*.tar.gz") if p != source)
+    assert digest(source) in (first / "jarvis.rb").read_text()
+    with tarfile.open(source) as tar:
+        committed = run("git", "ls-tree", "-r", "--name-only", "-z", "HEAD").decode()
+        assert {member.name for member in tar} == {
+            prefix + "/" + path for path in committed.split("\0") if path}
+        for member in tar:
+            assert member.isfile() and member.uid == member.gid == 0
+            assert Path(member.name).name not in ("j", "j-mock", "sessions.v1", ".env")
+            dest = tmp / member.name
+            assert dest.resolve().is_relative_to(tmp / prefix)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(tar.extractfile(member).read())
+    print("ok byte-identical builds, SHA-256 manifest and Homebrew source pin")
+
+    checkout = tmp / prefix
+    staging = tmp / "package root"
+    installed = staging / "usr/local/bin/j"
+    make = ["make", "PREFIX=/usr/local", f"DESTDIR={staging}"]
+    run(*make, "install", cwd=checkout)
+    assert version.encode() in run(installed, "--version")
+    run(*make, "install", fail=True, cwd=checkout)
+    run(*make, "uninstall", cwd=checkout)
+    assert not installed.exists()
+    installed.write_text("unrelated")
+    run(*make, "install", fail=True, cwd=checkout)
+    run(*make, "uninstall", fail=True, cwd=checkout)
+    assert installed.read_text() == "unrelated"
+    installed.unlink()
+    installed.symlink_to(checkout / "j")
+    run(*make, "install", fail=True, cwd=checkout)
+    run(*make, "uninstall", fail=True, cwd=checkout)
+    assert installed.is_symlink()
+    print("ok source rebuild, staged install, removal and command collisions")
+
+    if deb:
+        package, = first.glob("*.deb")
+        assert run("dpkg-deb", "-f", package, "Version").decode().strip() == version
+        run("dpkg-deb", "--extract", package, tmp / "debian")
+        assert version.encode() in run(tmp / "debian/usr/bin/j", "--version")
+        print("ok Debian package metadata and extracted binary")
+
+    dest = tmp / "user prefix"
+    installer = [sys.executable, "-B", ROOT / "scripts/install.py", "--prefix", dest]
+    binary = dest / "bin/j"
+    run(*installer, native, "--sha256", "0" * 64, fail=True)
+    assert not dest.exists()
+    run(*installer, native, "--sha256", digest(native))
+    assert version.encode() in run(binary, "--version")
+    assert binary.stat().st_mode & 0o777 == 0o755
+    binary.write_text("existing executable")
+    run(*installer, native, "--sha256", digest(native), fail=True)
+    assert binary.read_text() == "existing executable"
+    run(*installer, native, "--sha256", digest(native), "--replace")
+    assert version.encode() in run(binary, "--version")
+    binary.unlink()
+    binary.symlink_to(source)
+    run(*installer, native, "--sha256", digest(native), "--replace", fail=True)
+    assert binary.is_symlink()
+    binary.unlink()
+    fake = tmp / native.name
+    with tarfile.open(fake, "w:gz") as tar:
+        entry = tarfile.TarInfo("../outside")
+        entry.size = 1
+        tar.addfile(entry, io.BytesIO(b"x"))
+    run(*installer, fake, "--sha256", digest(fake), fail=True, cwd=tmp)
+    assert not binary.exists() and not (tmp / "outside").exists()
+    print("ok native install, explicit update and refusal of wrong hashes, links and paths")

@@ -1,0 +1,97 @@
+"""Install a local Jarvis native archive after checking an independent SHA-256."""
+import argparse
+import gzip
+import hashlib
+import io
+import os
+from pathlib import Path
+import platform
+import re
+import stat
+import sys
+import tarfile
+import tempfile
+
+LIMIT = 16 * 1024 * 1024
+
+
+def payload(archive, expected):
+    system = {"Darwin": "macos", "Linux": "linux"}.get(platform.system())
+    arch = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "x86_64"}.get(platform.machine())
+    match = re.fullmatch(r"jarvis-([0-9]+\.[0-9]+\.[0-9]+)-" + f"{system}-{arch}" +
+                         r"\.tar\.gz", archive.name)
+    if not match or not system or not arch:
+        raise ValueError("use the unrenamed native archive for this platform")
+    if not re.fullmatch("[0-9a-fA-F]{64}", expected):
+        raise ValueError("supply an independently trusted 64-character SHA-256 digest")
+    if not archive.is_file():
+        raise ValueError("a local regular archive is required")
+    with archive.open("rb") as file:
+        data = file.read(LIMIT + 1)
+    if len(data) > LIMIT or hashlib.sha256(data).hexdigest() != expected.lower():
+        raise ValueError("archive too large or SHA-256 mismatch")
+    with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+        raw = stream.read(LIMIT + 1)
+    if len(raw) > LIMIT:
+        raise ValueError("archive expands beyond size limit")
+    prefix = f"jarvis-{match[1]}/"
+    allowed = {prefix + item for item in ("j", "VERSION", "LICENSE", "README.md")}
+    # No archive-controlled paths or permissions are ever used on disk.
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
+        for member in tar:
+            if member.name not in allowed or not member.isfile() or not 0 < member.size <= LIMIT:
+                raise ValueError("unexpected archive member")
+            allowed.remove(member.name)
+        if allowed:
+            raise ValueError("incomplete archive")
+        if tar.extractfile(prefix + "VERSION").read().strip() != match[1].encode():
+            raise ValueError("version mismatch")
+        return tar.extractfile(prefix + "j").read()
+
+
+def install(binary, prefix, replace):
+    folder = prefix.expanduser().absolute() / "bin"
+    if ".." in folder.parts:
+        raise ValueError("use a prefix without parent traversal")
+    for path in [*reversed(folder.parents), folder]:
+        if path.is_symlink():
+            raise ValueError("use a trusted prefix without symlinks")
+        path.mkdir(mode=0o755, exist_ok=True)
+    target = folder / "j"
+    if target.is_symlink():
+        raise ValueError("refusing to replace a symlink")
+    if target.exists():
+        info = target.stat()
+        if not replace:
+            raise ValueError("j already exists. Verify ownership and pass --replace to update")
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+            raise ValueError("refusing to replace an unowned or special file")
+    with tempfile.TemporaryDirectory(dir=folder, prefix=".jarvis-") as directory:
+        tmp = Path(directory) / "j"
+        with tmp.open("xb") as file:
+            file.write(binary)
+            file.flush()
+            os.fchmod(file.fileno(), 0o755)
+            os.fsync(file.fileno())
+        if replace:
+            os.replace(tmp, target)
+        else:
+            os.link(tmp, target)
+    print(f"Installed {target}. Run it with --version to check the installation.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--sha256", required=True, help="trusted digest for this exact archive")
+    parser.add_argument("--prefix", type=Path, default=Path("~/.local"))
+    parser.add_argument("--replace", action="store_true", help="replace an existing user-owned j")
+    args = parser.parse_args()
+    install(payload(args.archive, args.sha256), args.prefix, args.replace)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, EOFError, ValueError, tarfile.TarError) as error:
+        sys.exit(f"install: {error}")
