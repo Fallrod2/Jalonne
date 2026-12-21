@@ -12,6 +12,8 @@ import tempfile
 import termios
 import time
 
+from pty_checks import assert_restored
+
 binary = str(Path(sys.argv[1]).resolve())
 if not __debug__:
     raise RuntimeError("Run with assertions enabled")
@@ -78,7 +80,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                     proc.terminate()
                 assert proc.wait(timeout=5) == 0
                 until(b"\x1b[?1049l")
-                assert termios.tcgetattr(slave) == original
+                assert_restored(slave, original)
             finally:
                 if proc.poll() is None:
                     proc.kill()

@@ -13,6 +13,8 @@ import tempfile
 import termios
 import time
 
+from pty_checks import assert_restored
+
 binary = str(Path(sys.argv[1]).resolve())
 if not __debug__:
     raise RuntimeError("Run with assertions enabled")
@@ -78,7 +80,7 @@ def paging():
                 assert "32 of 32" in read_frame(b"j")
                 read_frame(b"q", end=b"\x1b[?1049l")
                 assert proc.wait(timeout=5) == 0
-                assert termios.tcgetattr(slave) == original
+                assert_restored(slave, original)
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -131,7 +133,7 @@ def exercise(narrow):
                     assert "JARVIS" in read_frame(ESC, end=b"j/k move")
                 read_frame(b"q", end=b"\x1b[?1049l")
                 assert proc.wait(timeout=5) == 0
-                assert termios.tcgetattr(slave) == original
+                assert_restored(slave, original)
             finally:
                 if proc.poll() is None:
                     proc.kill()

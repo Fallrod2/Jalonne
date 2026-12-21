@@ -12,6 +12,8 @@ import tempfile
 import termios
 import time
 
+from pty_checks import assert_restored
+
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
     raise RuntimeError("Run with assertions enabled")
@@ -88,7 +90,7 @@ def interrupt_dashboard(sweep=False):
                 else:
                     proc.terminate()
                 assert proc.wait(timeout=3) == 0
-                assert termios.tcgetattr(slave) == before
+                assert_restored(slave, before)
             finally:
                 if proc.poll() is None:
                     proc.kill()
