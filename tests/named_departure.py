@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -44,6 +45,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-named-") as tmp:
                GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C",
                GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
                GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid")
+    real_git = shutil.which("git")
+    assert real_git
     clean = root / "clean" / "private-lab"
     dirty = root / "other folder" / "private-lab"
     seed = root / "seed"
@@ -82,6 +85,62 @@ with tempfile.TemporaryDirectory(prefix="jalonne-named-") as tmp:
     for key in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"):
         checks = report(clean, 2, *target, **{key: str(clean / ".git")})
         assert checks["project"] == "UNKNOWN" and "current_branch" not in checks
+
+    # Pinning a saved directory must not reinterpret a relative PATH from that
+    # directory. Resolve Git while still in the caller's trusted cwd.
+    sentinel_hit = root / "sentinel-hit"
+    sentinel = clean / "git"
+    sentinel.write_text(f"#!/bin/sh\n: > {str(sentinel_hit)!r}\nexit 99\n")
+    sentinel.chmod(0o700)
+    with (clean / ".git/info/exclude").open("a") as exclude:
+        exclude.write("/git\n")
+    relative_path = f".{os.pathsep}{Path(real_git).parent}"
+    trusted = report(root, 0, "--project", "clean/private-lab", PATH=relative_path)
+    assert trusted["current_branch"] == trusted["stash"] == trusted["worktrees"] == "PASS"
+    assert not sentinel_hit.exists()
+    sentinel.unlink()
+
+    # Replace the selected checkout after its initial snapshot but before the
+    # remaining Git observations. A result assembled from two repositories
+    # must be incomplete, even when both individual snapshots look clean.
+    replacement = root / "replacement"
+    parked = root / "parked-clean"
+    git(root, "clone", seed, replacement)
+    git(replacement, "branch", "private-replacement")
+    replacement_marker = replacement / "private-replacement-file"
+    replacement_marker.touch()
+    git(replacement, "stash", "push", "--include-untracked")
+    replacement_linked = root / "private-replacement-linked"
+    git(replacement, "worktree", "add", "--detach", replacement_linked)
+    wrapper_dir = root / "wrapper"
+    wrapper_dir.mkdir()
+    swap_done = root / "swap-done"
+    wrapper = wrapper_dir / "git"
+    wrapper.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os\n"
+        "from pathlib import Path\n"
+        "import sys\n"
+        f"target = Path({str(clean)!r})\n"
+        f"replacement = Path({str(replacement)!r})\n"
+        f"parked = Path({str(parked)!r})\n"
+        f"done = Path({str(swap_done)!r})\n"
+        "if 'for-each-ref' in sys.argv and not done.exists():\n"
+        "    target.rename(parked)\n"
+        "    replacement.rename(target)\n"
+        "    done.write_text('1')\n"
+        f"os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])\n"
+    )
+    wrapper.chmod(0o700)
+    drift = report(dirty, 2, "--project", "clean/private-lab",
+                   PATH=f"{wrapper_dir}{os.pathsep}{env['PATH']}")
+    assert swap_done.exists()
+    assert drift["repository"] == "UNKNOWN"
+    for key in ("staged", "modified", "untracked", "conflicts", "current_branch",
+                "other_branches", "stash", "worktrees"):
+        assert drift[key] == "PASS", (key, drift)
+    clean.rename(replacement)
+    parked.rename(clean)
 
     dirty.rename(root / "moved")
     assert report(clean, 2, *target)["repository"] == "UNKNOWN"

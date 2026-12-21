@@ -26,6 +26,8 @@ The dashboard reads current Git status and cached upstream counts. It never poll
 
 Departure inspects local branch tracking, stash presence, conflicts and the number of worktrees. It transfers nothing. A rules file is read only when explicitly selected. Validation errors can disclose a line number and an error category. They omit the filename and rule text. The operands of a valid checklist appear in the receipt and local checklist report. `j spec check` uses local commit and tree metadata only. It displays the selected commit ID and rule line numbers. An explicit commit ID and the checklist filename may also appear in shell history. It stores no result and never looks up the remote. Keep sensitive data out of them. No directive can run a program, grant access or change the remote.
 
+A named departure check pins the opened worktree directory for its Git children and compares the saved path and `.git` identity before and after the inspection. A persistent move, replacement or disappearance produces incomplete evidence without printing the path. This prevents a path swap from redirecting later Git commands to another checkout; it does not make untrusted Git metadata safe or authenticate a replacement at the same path.
+
 Git receives an empty transport allowlist for local operations. Only explicit remote advertisement queries enable file, SSH or HTTPS. Set GIT_ALLOW_PROTOCOL for a narrower policy. It overrides protocol-specific configuration. The [process audit](audit/process.md) describes the trust boundary and interrupt handling.
 
 ## Indexed and paused projects

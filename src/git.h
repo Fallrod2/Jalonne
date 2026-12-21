@@ -15,6 +15,11 @@ struct output {
  * The callback must not re-enter Git. Clear it before leaving the view. */
 void git_set_cancel(int (*requested)(void));
 int git_run(struct output *out, char *const args[]);
+/* Run Git with the child process rooted at an already opened directory.
+ * The parent process never changes its working directory. */
+int git_run_at(struct output *out, int dirfd, char *const args[]);
 #define GIT(out, ...) git_run((out), (char *const[]){__VA_ARGS__, NULL})
+#define GIT_AT(out, dirfd, ...) \
+    git_run_at((out), (dirfd), (char *const[]){__VA_ARGS__, NULL})
 
 #endif

@@ -70,3 +70,9 @@ int git_run(struct output *o, char *const args[])
     o->len = strlen(v) + (!strcmp(cmd, "ls-tree") && *v);
     return 0;
 }
+
+int git_run_at(struct output *o, int dirfd, char *const args[])
+{
+    (void)dirfd;
+    return git_run(o, args);
+}
