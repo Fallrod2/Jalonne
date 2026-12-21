@@ -93,10 +93,7 @@ static const char *compare(struct output *o, const struct session *s, bool json)
 
 const char *show_changes(const struct session *s, bool json)
 {
-    /* -C changes directory but inherited repository overrides can still
-     * select a different object store or HEAD, even with a matching root. */
-    if (getenv("GIT_DIR") || getenv("GIT_WORK_TREE") || getenv("GIT_COMMON_DIR") ||
-        getenv("GIT_OBJECT_DIRECTORY") || getenv("GIT_ALTERNATE_OBJECT_DIRECTORIES"))
+    if (!saved_git_allowed())
         return "Run j resume --changes outside a Git hook without repository overrides.";
     struct output *o = malloc(sizeof *o);
     if (!o)

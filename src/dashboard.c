@@ -221,7 +221,9 @@ static int browse(struct board *b, struct screen *v)
             draw(b, v);
         else {
             fputs("\033[H\033[2J", stdout);
-            if (view == DETAIL)
+            if (view == DETAIL && !saved_git_allowed())
+                puts("  RESUME   Git path overrides set");
+            else if (view == DETAIL)
                 show_session(&b->history.items[v->selected], false, false);
             else {
                 char *args[] = {"departure", NULL};

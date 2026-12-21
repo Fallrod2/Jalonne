@@ -1,0 +1,116 @@
+"""A hook's local Git paths must never select metadata for a saved session."""
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import shutil
+import subprocess as sp
+import sys
+import termios
+import tempfile
+import time
+
+from pty_checks import assert_restored
+
+binary = Path(sys.argv[1]).resolve()
+if not __debug__:
+    raise RuntimeError("Run with assertions enabled")
+
+
+def run(cwd, *args, extra=None, code=0):
+    proc = sp.run(args, cwd=cwd, env={**env, **(extra or {})}, capture_output=True, timeout=15)
+    assert proc.returncode == code, (args[1], proc.returncode)
+    return proc
+
+
+def frame(end, key=b""):
+    if key:
+        os.write(master, key)
+    data = b""
+    until = time.monotonic() + 6
+    while end not in data:
+        assert select.select([master], [], [], max(0, until - time.monotonic()))[0]
+        data += os.read(master, 8192)
+    assert b"private-marker" not in data
+    return data
+
+
+with tempfile.TemporaryDirectory(prefix="jalonne-saved-env-") as tmp:
+    home = Path(tmp).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), TERM="xterm-256color",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="",
+               GIT_CEILING_DIRECTORIES=str(home), NO_COLOR="1", LC_ALL="C",
+               GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="test@example.invalid",
+               GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
+    saved, other = home / "saved", home / "private-marker-foreign"
+    run(home, "git", "init", "-b", "main", saved)
+    run(saved, "git", "commit", "--allow-empty", "-m", "base")
+    run(saved, binary, "pause", "private-marker-note")
+    db = home / ".local/state/jarvis/sessions.v1"
+    before = db.read_bytes()
+    # Both repositories share the paused revision. The other has a newer HEAD
+    # and a distinct index, even if --show-toplevel still names the saved root.
+    shutil.copytree(saved, other)
+    (other / "extra").touch()
+    run(other, "git", "add", "extra")
+    run(other, "git", "commit", "-m", "advance")
+    normal = json.loads(run(home, binary, "resume", "--json").stdout)
+    assert normal["changed"] is False and normal["current"]["staged"] == 0
+
+    git_dir = other / ".git"
+    trace = home / "trace"
+    for name, value in (
+        ("GIT_DIR", git_dir), ("GIT_WORK_TREE", other), ("GIT_COMMON_DIR", git_dir),
+        ("GIT_INDEX_FILE", git_dir / "index"), ("GIT_CONFIG", git_dir / "config"),
+        ("GIT_OBJECT_DIRECTORY", git_dir / "objects"),
+        ("GIT_ALTERNATE_OBJECT_DIRECTORIES", git_dir / "objects"),
+        ("GIT_SHALLOW_FILE", git_dir / "shallow"), ("GIT_GRAFT_FILE", git_dir / "info/grafts"),
+        ("GIT_IMPLICIT_WORK_TREE", "0"), ("GIT_INDEX_FILE", ""),
+    ):
+        overrides = {name: str(value), "GIT_TRACE2_EVENT": str(trace)}
+        for args in (("resume",), ("resume", "--path"), ("resume", "--json"),
+                     ("resume", "--project", "saved", "--changes", "--json"),
+                     ("sweep",), ("sweep", "--json")):
+            proc = run(home, binary, *args, extra=overrides, code=2)
+            assert b"private-marker" not in proc.stdout + proc.stderr
+            if "--json" not in args:
+                assert not proc.stdout and b"overrides" in proc.stderr
+            elif args[0] == "resume":
+                assert "overrides" in json.loads(proc.stdout)["error"]
+            else:
+                assert json.loads(proc.stdout)["projects"] is None
+        assert not trace.exists(), "an unsafe session reached Git"
+
+    # An explicit current worktree still honors the caller's index.
+    override = {"GIT_INDEX_FILE": str(git_dir / "index")}
+    current = json.loads(run(saved, binary, "--json", extra=override).stdout)
+    assert current["current"]["staged"] == 1
+    assert len(json.loads(run(home, binary, "recent", "--json", extra=override).stdout)["sessions"]) == 1
+
+    master, slave = pty.openpty()
+    original = termios.tcgetattr(slave)
+    try:
+        with sp.Popen([binary, "-i"], cwd=saved, env={**env, **override},
+                      stdin=slave, stdout=slave, stderr=slave) as proc:
+            try:
+                frame(b"q quit")
+                assert b"overrides" in frame(b"Enter back", b"\r")
+                frame(b"q quit", b"\r")
+                assert b"overrides" in frame(b"q quit", b"s")
+                frame(b"\x1b[?1049l", b"q")
+                assert proc.wait(timeout=5) == 0
+                assert_restored(slave, original)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    finally:
+        os.close(master)
+        os.close(slave)
+    # No attributes select this filter. GIT_CONFIG must not hide it from the probe.
+    run(saved, "git", "config", "filter.fixture.clean", "false")
+    filtered = json.loads(run(saved, binary, "--json", extra={"GIT_CONFIG": os.devnull}).stdout)
+    assert filtered["current"]["staged"] == -1
+
+    assert db.read_bytes() == before
+    print("ok saved session Git override isolation and current index compatibility")

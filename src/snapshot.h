@@ -4,6 +4,8 @@
 #include "git.h"
 #include "store.h"
 
+/* Check before inspecting saved sessions. Current-directory Git is unaffected. */
+bool saved_git_allowed(void);
 bool valid_oid(const char *s);
 /* NULL selects HEAD. Explicit IDs must resolve to that exact commit. */
 bool resolve_commit(struct output *o, const char *id, char dest[65]);
