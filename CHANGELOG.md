@@ -11,7 +11,7 @@
 - Pin resume, path lookup and committed-path comparison to the opened saved worktree so a path replacement cannot mix or disclose evidence from another checkout.
 - Keep `offline: true` in sweep JSON when session inspection cannot start.
 - Keep session and project-index writes available when a crashed writer left its PID-named temporary file, without deleting the collision.
-- Reject malformed or duplicate remote-advertisement records instead of treating ambiguous target evidence as exact.
+- Reject malformed, duplicate or branch-peeled remote-advertisement records instead of treating ambiguous target evidence as exact.
 - Mark a live receipt incomplete if the resolved Git destination changes or disappears during inspection.
 - Refuse saved-project inspections when inherited Git settings could select the wrong metadata. Keep Git configuration probes consistent with worktree checks.
 - Clarify in sweep and departure that the cached upstream may differ from the push destination.

@@ -78,6 +78,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-advertisement-") as directory:
         "    annotated = 'refs/tags/annotated'\n"
         "    records = {\n"
         "        'branch': f'{head}\\t{branch}\\n',\n"
+        "        'branch-peeled': f'{alternate}\\t{branch}\\n{head}\\t{branch}^{{}}\\n',\n"
         "        'duplicate-base': f'{alternate}\\t{branch}\\n{head}\\t{branch}\\n',\n"
         "        'malformed-tail': f'{head}\\t{branch}\\n{marker}\\n',\n"
         "        'lightweight': f'{head}\\t{light}\\n',\n"
@@ -96,7 +97,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-advertisement-") as directory:
     wrapper.chmod(0o700)
     env["PATH"] = f"{wrapper_dir}{os.pathsep}{env['PATH']}"
 
-    for case, args in (("duplicate-base", ("--branch", "main", "--expect", head)),
+    for case, args in (("branch-peeled", ("--branch", "main", "--expect", head)),
+                       ("duplicate-base", ("--branch", "main", "--expect", head)),
                        ("malformed-tail", ("--branch", "main", "--expect", head)),
                        ("duplicate-peeled", ("--tag", "annotated", "--expect", head))):
         checks = receipt(case, *args, code=2)

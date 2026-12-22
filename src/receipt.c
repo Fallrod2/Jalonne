@@ -164,6 +164,7 @@ static bool advertised(struct report *r, struct output *o, char *remote,
     }
     char base[65] = "", tag[65] = "";
     size_t ref_len = strlen(ref), peeled_len = strlen(peeled), pos = 0;
+    bool tag_ref = !strncmp(ref, "refs/tags/", sizeof "refs/tags/" - 1);
     unsigned bases = 0, tags = 0;
     bool valid = o->len > 0;
     while (valid && pos < o->len) {
@@ -192,7 +193,8 @@ static bool advertised(struct report *r, struct output *o, char *remote,
             valid = ++bases == 1;
             if (valid)
                 strcpy(base, oid);
-        } else if (name_len == peeled_len && !memcmp(name, peeled, peeled_len)) {
+        } else if (tag_ref && name_len == peeled_len &&
+                   !memcmp(name, peeled, peeled_len)) {
             valid = ++tags == 1;
             if (valid)
                 strcpy(tag, oid);
