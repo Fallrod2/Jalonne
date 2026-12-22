@@ -80,6 +80,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     check(1, modified="WARNING")
     git("add", "private-marker")
     check(1, staged="WARNING")
+    marker.write_text("revised draft\n")
+    check(1, staged="WARNING", modified="WARNING")
     git("stash", "push", "-m", "private-marker")
     check(1, stash="WARNING")
     git("stash", "drop")
