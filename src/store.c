@@ -349,7 +349,7 @@ static int update(int dir, struct session *s, size_t number, bool keep_note, con
             memmove(h->items + 1, h->items, i * sizeof *s);
             h->items[0] = *s;
         } else if (number > h->count) {
-            result = error(ENOENT);
+            result = 1;
         } else if (number) {
             memmove(h->items + number - 1, h->items + number,
                     (h->count - number) * sizeof *h->items);
@@ -371,9 +371,9 @@ static int change(struct session *s, size_t number, bool keep_note, const char *
 {
     int dir = state_directory(s ? s->root : NULL);
     if (dir < 0) {
-        if (s || number || errno != ENOENT)
+        if (s || errno != ENOENT)
             return -1;
-        return project ? 1 : 0;
+        return number || project ? 1 : 0;
     }
     int fd = private_file(dir, ".lock", O_RDWR | O_CREAT);
     if (fd < 0)

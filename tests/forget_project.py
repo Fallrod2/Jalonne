@@ -19,6 +19,7 @@ def run(*args, cwd=None, code=0):
     assert proc.returncode == code, (args, code, proc.returncode)
     if args[0] == "forget":
         assert b"private-note" not in proc.stdout + proc.stderr
+        assert os.fsencode(home) not in proc.stdout + proc.stderr
         if code:
             assert not proc.stdout and proc.stderr
     return proc.stdout
@@ -78,6 +79,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
     env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C", GIT_ALLOW_PROTOCOL="file",
                XDG_STATE_HOME=str(home / "state"), GIT_CONFIG_GLOBAL=os.devnull,
                GIT_CONFIG_NOSYSTEM="1")
+    run("forget", "1", code=1)
+    assert not (home / "state").exists()
     run("forget", "--project", "missing", code=1)
     assert recent() == []
 
@@ -94,6 +97,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
     original = db.read_bytes()
     before = worktrees()
 
+    # A missing position is a selection miss, not a storage failure.
+    run("forget", str(len(initial) + 1), code=1)
+    assert db.read_bytes() == original and worktrees() == before
+
     for query in ("api", "API", "absent", "one/api", "/lab one/api", "myap"):
         run("resume", "--project", query, code=1)
         run("forget", "--project", query, code=1)
@@ -107,12 +114,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
         assert db.read_bytes() == original
 
     db.chmod(0o644)
-    run("forget", "--project", "myapi", code=2)
-    assert db.read_bytes() == original
+    for args in (("--project", "myapi"), ("1",)):
+        run("forget", *args, code=2)
+        assert db.read_bytes() == original
     db.chmod(0o600)
     db.write_bytes(original[:3])
-    run("forget", "--project", "myapi", code=2)
-    assert db.read_bytes() == original[:3]
+    for args in (("--project", "myapi"), ("1",)):
+        run("forget", *args, code=2)
+        assert db.read_bytes() == original[:3]
     db.write_bytes(original)
 
     reorder_while_waiting(db, original, one)
@@ -151,4 +160,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
     assert [s["root"] for s in recent()] == [str(dashed)]
     run("forget", "--project=-équipe=a")
     assert recent() == [] and dashed.is_dir() and option_named.is_dir()
+
+    # Resubmitting the last removed position stays a generic, private miss.
+    run("pause", "private-note-resubmitted", cwd=dashed)
+    before = worktrees()
+    run("forget", "1")
+    assert not db.exists()
+    run("forget", "1", code=1)
+    assert not db.exists() and worktrees() == before
     print("ok forget by exact project, ambiguity, invalid combinations, private state and stale roots")

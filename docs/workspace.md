@@ -38,7 +38,7 @@ Resume without a selector opens the most recent session. Resume compares the sav
 
 In the 0.6.0 development build, run `j forget --project team/api` to remove one saved session and its note by name. Matching follows the same exact path rules as `resume --project`, including `--project=-lab` for a leading dash. A number after `--project` is a directory name. Use the full saved path to identify a missing directory. No Git command runs, and the checkout and project index stay untouched.
 
-A successful removal returns 0. If the name is absent or ambiguous, the history stays unchanged and the command returns 1. Check `j recent` privately before retrying. Storage errors return 2. Invalid combinations return 64.
+A successful removal returns 0. If the selected position is absent or the project name is absent or ambiguous, saved history stays unchanged and the command returns 1. Exit 2 reports a storage or I/O failure; check `j recent` privately before retrying because a late close failure can occur after the update commits. Forget never changes worktrees. Invalid combinations return 64.
 
 You can still use `j forget 2` to remove one entry by position or `j forget --all` to remove every session. Numbers can change when another process pauses a project.
 
