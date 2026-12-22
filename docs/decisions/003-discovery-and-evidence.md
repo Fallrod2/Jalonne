@@ -8,6 +8,8 @@ Named departure checks share the unique paused-session selector, environment gua
 
 Apply the same directory pinning to every row of standalone and interactive sweep. Snapshot, cached-upstream counts and final branch checks must use one descriptor. Revalidate the saved path and `.git` identity before accepting CLEAN; persistent drift yields UNKNOWN even when the pinned checkout itself looked clean.
 
+Resume, path lookup and committed-path comparison also use one opened saved-worktree directory. Revalidate the saved path and `.git` marker before publishing current state, a navigation path or committed filenames. Persistent drift makes ordinary resume unavailable and makes the comparison fail without a partial list. This prevents a later Git command from following a replacement checkout, but cannot detect a temporary marker replacement restored before the final sample.
+
 A local checkout and a remote tag can move together. For a live receipt, let a caller provide an earlier full commit ID using `--expect`. Compare it independently of HEAD and apply the existing incomplete-evidence policy. Avoid automatic retention of target names, identifiers and timestamps. Users control the earlier observation and must confirm they selected the same destination.
 
 A remote name can stay the same while its URL changes, including through Git URL rewriting. Recheck the effective URLs locally after the single advertisement to catch persistent changes without another network request or storing endpoints. These samples cannot prove the identity of the server or provide an atomic snapshot.
