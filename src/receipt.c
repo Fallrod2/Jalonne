@@ -162,22 +162,50 @@ static bool advertised(struct report *r, struct output *o, char *remote,
               rc == 2 ? "ref not advertised" : "remote unavailable");
         return false;
     }
-    char *base = NULL, *tag = NULL, *save = NULL;
-    for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
-        char *tab = strchr(p, '\t');
-        if (!tab)
-            continue;
-        *tab++ = 0;
-        if (!strcmp(tab, ref))
-            base = p;
-        else if (!strcmp(tab, peeled))
-            tag = p;
+    char base[65] = "", tag[65] = "";
+    size_t ref_len = strlen(ref), peeled_len = strlen(peeled), pos = 0;
+    unsigned bases = 0, tags = 0;
+    bool valid = o->len > 0;
+    while (valid && pos < o->len) {
+        const char *line = o->data + pos;
+        const char *end = memchr(line, '\n', o->len - pos);
+        size_t length = end ? (size_t)(end - line) : 0;
+        const char *tab = end ? memchr(line, '\t', length) : NULL;
+        valid = end && length && tab && tab != line &&
+                !memchr(line, 0, length) &&
+                !memchr(tab + 1, '\t', (size_t)(end - tab - 1));
+        if (!valid)
+            break;
+        size_t oid_len = (size_t)(tab - line);
+        char oid[65];
+        if ((oid_len != 40 && oid_len != 64) || oid_len >= sizeof oid) {
+            valid = false;
+            break;
+        }
+        memcpy(oid, line, oid_len);
+        oid[oid_len] = 0;
+        const char *name = tab + 1;
+        size_t name_len = (size_t)(end - name);
+        if (!valid_oid(oid))
+            valid = false;
+        else if (name_len == ref_len && !memcmp(name, ref, ref_len)) {
+            valid = ++bases == 1;
+            if (valid)
+                strcpy(base, oid);
+        } else if (name_len == peeled_len && !memcmp(name, peeled, peeled_len)) {
+            valid = ++tags == 1;
+            if (valid)
+                strcpy(tag, oid);
+        } else
+            valid = false;
+        pos = (size_t)(end - o->data) + 1;
     }
-    if (!base || !valid_oid(base) || (tag && !valid_oid(tag))) {
+    if (!valid || bases != 1 || tags > 1 ||
+        (tags && strlen(tag) != strlen(base))) {
         check(r, "remote_commit", UNKNOWN, "exact target unresolved");
         return false;
     }
-    strcpy(dest, tag ? tag : base);
+    strcpy(dest, tags ? tag : base);
     check(r, "remote_commit", PASS, dest);
     return true;
 }
