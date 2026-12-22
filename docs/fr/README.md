@@ -20,9 +20,15 @@ make test
 
 Dans la vue interactive, utilise les flèches ou **j** et **k** pour te déplacer. **Entrée** ouvre une session, **Échap** revient à la liste, **r** actualise et **q** quitte. **d** vérifie le dépôt du répertoire courant, même si tu as sélectionné un autre projet. Sur une connexion SSH ou dans un petit terminal, essaie `./j --plain`.
 
+## Un push réussi, un Makefile absent du rendu
+
+Dans la version de développement des sources, lance `make demo-receipt` avec Python 3.9 ou plus récent. La démo crée un dépôt temporaire et un serveur Git local, puis les supprime à la fin. Elle fonctionne sans réseau.
+
+Le tag `submission` précède l’ajout du Makefile. Le push de `main` réussit et le répertoire est propre. Pourtant, le contrôle du fichier affiche `FAIL` sur le tag et `PASS` sur la branche. Vérifie la référence demandée pour ton rendu. Seule la plateforme peut confirmer son acceptation.
+
 ## Essayer la vue multi-projets
 
-Dans le dossier de Jalonne, lance `make demo`. Trois dépôts fictifs sont créés dans un espace temporaire. Avec **shell** sélectionné, appuie sur **c** pour voir les fichiers ajoutés, supprimés ou modifiés dans les commits depuis la pause. Utilise **j** et **k** pour changer de page, puis **Échap** pour revenir à la sélection. Appuie sur **s** pour voir les trois situations. Le projet shell a des changements locaux, lexer correspond au cache Git et allocator n’a pas de branche distante suivie. Pour approfondir le diagnostic d’un projet en pause depuis un autre dossier, utilise `j departure --project NOM` hors de la démo.
+Dans le dossier de Jalonne, lance `make demo`. Trois dépôts fictifs sont créés dans un espace temporaire. Dans la version de développement, avec **shell** sélectionné, appuie sur **c** pour voir les fichiers ajoutés, supprimés ou modifiés dans les commits depuis la pause. Utilise **j** et **k** pour changer de page, puis **Échap** pour revenir à la sélection. Appuie sur **s** pour voir les trois situations. Le projet shell a des changements locaux, lexer correspond au cache Git et allocator n’a pas de branche distante suivie. Sur cette même version, pour approfondir le diagnostic d’un projet en pause depuis un autre dossier, utilise `j departure --project NOM` hors de la démo.
 
 ![Vue des projets à vérifier](../demo/sweep.svg)
 

@@ -17,7 +17,10 @@ SRC = src/git.c $(COMMON)
 j: $(SRC) $(HEADERS) VERSION
 	$(CC) $(CPPFLAGS) $(DEFINES) $(CFLAGS) $(WARN) $(SRC) $(LDFLAGS) -o $@
 
-.PHONY: test clean unit demo
+.PHONY: test clean unit demo demo-receipt
+demo-receipt: j
+	python3 -B scripts/demo_receipt.py
+
 demo: j
 	python3 -B scripts/demo.py --live
 
@@ -27,7 +30,7 @@ j-mock: tests/mock_git.c $(COMMON) $(HEADERS) VERSION
 unit: j-mock
 	python3 -B tests/mock.py ./j-mock
 
-test: j unit
+test: j unit demo-receipt
 	python3 -B tests/receipt.py ./j
 	python3 -B tests/advertisement_validation.py ./j
 	python3 -B tests/target_drift.py ./j

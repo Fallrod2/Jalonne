@@ -2,6 +2,7 @@
 
 ## 0.6.0 — Unreleased
 
+- Try `make demo-receipt` from source to see how a successful push to main can leave a submission tag without a required file.
 - Press **c** in the dashboard to page through committed path changes for the highlighted pause. Try it in the [30-second demo](docs/demo/README.md).
 - Remove a single saved session with `j forget --project NAME`. Resolve the name under the writer lock so a concurrent pause cannot change the selected position.
 - Run `j departure --project NAME` from anywhere to inspect one trusted paused checkout offline.

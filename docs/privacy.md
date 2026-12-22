@@ -6,6 +6,10 @@ Online inspection contacts the selected Git service. Git may use your normal cre
 
 Submodules and ignored files are outside worktree inspection. Configuration of clean or process filters, including global Git LFS filters, causes an UNKNOWN worktree result. This conservative choice can affect unrelated clones. Git index flags such as assume-unchanged can hide edits. Passing checks establish neither instructor intent nor academic acceptance.
 
+## Local receipt demo
+
+`make demo-receipt` trusts the source checkout, the build tools, Python and the executables on PATH. The fixture runs Git and the local binary with a temporary home, synthetic identity, empty Git templates and file transport only. It prints selected checks and removes the temporary repositories on normal exit.
+
 ## Saved sessions
 
 Resume, sweep, `departure --project` and interactive inspections of saved worktrees refuse the following environment variables even when empty. Git hooks may set these for a different repository.
