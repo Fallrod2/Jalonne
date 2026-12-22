@@ -16,7 +16,7 @@ Departure tests cover conflicts, isolated stashes, linked worktrees, multiple br
 
 The process suite exercises closed descriptors, inherited signal policies and interrupted subprocess groups. Receipt tests also verify 64 required paths in order, including duplicates, absent paths and symlinks.
 
-Project tests include duplicate names, unusual Unicode paths, control bytes, gitfiles, stale markers, permission errors, symlinks and scan depth limits. Sweep tests inspect only paused temporary worktrees, including a disconnected remote. Doctor runs in isolated environments. Bash is required to exercise the shell wrapper. Zsh and Fish are tested when installed.
+Project tests include duplicate names, unusual Unicode paths, control bytes, gitfiles, stale markers, permission errors, symlinks and scan depth limits. Sweep tests inspect only paused temporary worktrees, including a disconnected remote. Doctor runs in isolated environments and rejects truncated or malformed Git records without copying their private bytes into diagnostics. Bash is required to exercise the shell wrapper. Zsh and Fish are tested when installed.
 
 For an optional Linux Memcheck pass, run `make -B CFLAGS="-O2 -g" j` then `python3 -B tests/memcheck.py ./j` with Valgrind and matching system debug symbols. Additional arguments after the binary are passed to Valgrind. The fixture uses a bare local remote and checks the exit code of every command, including an incomplete offline receipt.
 
