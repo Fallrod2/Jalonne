@@ -24,7 +24,7 @@ Run `python3 -B tests/changes.py ./j` to compare paused and current commits offl
 
 Run `python3 -B tests/local_check.py ./j` to check offline rules in SHA-1 and SHA-256 repositories. It covers staged changes, detached HEAD, subdirectories, missing objects, exact commit selection and index preservation. The mock Git adapter rejects unexpected Git commands and simulates movement of HEAD and malformed tree metadata.
 
-The receipt suite checks a prior commit against a later synchronized checkout, an annotated tag, a non-commit tag, an inaccessible object and a SHA-256 repository. Also run `python3 -B tests/distribution.py` from a committed checkout for archive and installer checks. See [performance](audit/performance.md) for the separate paired benchmark.
+The receipt suite checks a prior commit against a later synchronized checkout, an annotated tag, a non-commit tag, an inaccessible object and a SHA-256 repository. Also run `python3 -B tests/distribution.py` from a committed checkout for archive and installer checks. The distribution fixture verifies that staged and local files, replacement refs and inherited Git repository selectors cannot redirect the packaged snapshot away from the repository containing the packager. See [performance](audit/performance.md) for the separate paired benchmark.
 
 Run `python3 -B tests/overview.py ./j` to exercise the sweep in a pseudo-terminal. The test covers all three statuses, filtered row identity, changing branches without changing commits, a missing project, hidden notes, refresh and paging through all 32 sessions at 38×14. The process fixture cancels a stalled sweep, verifies the Git child exited and starts a second sweep in the same terminal. Use `make demo` to explore a disposable session by hand.
 
