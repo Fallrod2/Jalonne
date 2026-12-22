@@ -16,6 +16,7 @@
 - Mark a live receipt incomplete if the resolved Git destination changes or disappears during inspection.
 - Refuse saved-project inspections when inherited Git settings could select the wrong metadata. Keep Git configuration probes consistent with worktree checks.
 - Clarify in sweep and departure that the cached upstream may differ from the push destination.
+- Preserve non-printable Unicode scalars above U+FFFF in JSON output by escaping them as UTF-16 surrogate pairs.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

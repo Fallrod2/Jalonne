@@ -24,9 +24,17 @@ void write_string(const char *text, bool json)
             continue;
         }
         if (!iswprint(wc) || (wc >= 0x202a && wc <= 0x202e) ||
-            (wc >= 0x2066 && wc <= 0x2069))
-            printf("\\u%04x", (unsigned)wc);
-        else {
+            (wc >= 0x2066 && wc <= 0x2069)) {
+            unsigned value = (unsigned)wc;
+            if (json && value > 0xffff) {
+                value -= 0x10000;
+                printf("\\u%04x\\u%04x", 0xd800 + (value >> 10),
+                       0xdc00 + (value & 0x3ff));
+            } else if (value > 0xffff)
+                printf("\\U%08x", value);
+            else
+                printf("\\u%04x", value);
+        } else {
             if (json && (*p == '"' || *p == '\\'))
                 putchar('\\');
             fwrite(p, 1, n, stdout);
