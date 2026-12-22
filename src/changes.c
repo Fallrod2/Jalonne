@@ -5,13 +5,35 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* A moved checkout must not silently resolve to a parent repository. */
-static bool current_head(struct output *o, const char *root, char head[65])
+static bool read_line(const struct output *o, char *dest, size_t size)
 {
-    size_t n = strlen(root);
-    return !GIT(o, "-C", (char *)root, "rev-parse", "--show-toplevel") &&
-           o->len == n + 1 && o->data[n] == '\n' && !memcmp(o->data, root, n) &&
-           resolve_commit_at(o, root, NULL, head);
+    if (o->len < 2 || o->len > size || o->data[o->len - 1] != '\n' ||
+        memchr(o->data, 0, o->len) || memchr(o->data, '\n', o->len - 1))
+        return false;
+    memcpy(dest, o->data, o->len - 1);
+    dest[o->len - 1] = 0;
+    return true;
+}
+
+static bool resolve_commit_at_fd(struct output *o, int dirfd, const char *id,
+                                 char dest[65])
+{
+    char ref[80];
+    if (id && !valid_oid(id))
+        return false;
+    int n = snprintf(ref, sizeof ref, "%s^{commit}", id ? id : "HEAD");
+    return n > 0 && (size_t)n < sizeof ref &&
+           !GIT_AT(o, dirfd, "rev-parse", "--verify", ref) &&
+           read_line(o, dest, 65) && valid_oid(dest) && (!id || !strcmp(dest, id));
+}
+
+/* A moved checkout must not silently resolve to a parent repository. */
+static bool current_head(struct output *o, int dirfd, const char *root, char head[65])
+{
+    char observed[sizeof ((struct session *)0)->root];
+    return !GIT_AT(o, dirfd, "rev-parse", "--show-toplevel") &&
+           read_line(o, observed, sizeof observed) && !strcmp(observed, root) &&
+           resolve_commit_at_fd(o, dirfd, NULL, head);
 }
 
 /* With rename detection off, each record is one status byte, NUL, path, NUL.
@@ -64,20 +86,22 @@ static void display(const struct changed_paths *paths, bool json)
     }
 }
 
-static const char *compare(struct output *o, const struct session *s, struct changed_paths *paths)
+static const char *compare(struct output *o, const struct session *s,
+                           const struct saved_worktree *worktree,
+                           struct changed_paths *paths)
 {
     char *from = paths->from, *to = paths->to, after[65];
     if (!*s->head)
         return "No commit was saved at pause.";
-    if (!current_head(o, s->root, to))
+    if (!current_head(o, worktree->fd, s->root, to))
         return "Saved worktree or current commit unavailable.";
-    if (!resolve_commit_at(o, s->root, s->head, from))
+    if (!resolve_commit_at_fd(o, worktree->fd, s->head, from))
         return "Saved commit unavailable locally.";
 
-    int rc = GIT(o, "-C", (char *)s->root, "diff-tree", "-r", "--name-status", "-z",
-                 "--no-renames", "--no-ext-diff", "--no-textconv", "--no-relative",
-                 "--ignore-submodules=none", "--no-color", "--no-commit-id", "--exit-code",
-                 from, to, "--");
+    int rc = GIT_AT(o, worktree->fd, "diff-tree", "-r", "--name-status", "-z",
+                    "--no-renames", "--no-ext-diff", "--no-textconv", "--no-relative",
+                    "--ignore-submodules=none", "--no-color", "--no-commit-id", "--exit-code",
+                    from, to, "--");
     if (rc < 0 || !complete(o, rc, &paths->count))
         return "Cannot obtain a complete local comparison.";
     size_t len = o->len;
@@ -85,7 +109,7 @@ static const char *compare(struct output *o, const struct session *s, struct cha
     if (!data)
         return "Out of memory.";
     memcpy(data, o->data, len);
-    bool stable = current_head(o, s->root, after) && !strcmp(to, after);
+    bool stable = current_head(o, worktree->fd, s->root, after) && !strcmp(to, after);
     if (!stable) {
         free(data);
         return "Worktree or HEAD changed during comparison. Retry the same selection.";
@@ -102,7 +126,18 @@ const char *load_changes(const struct session *s, struct changed_paths *paths)
     struct output *o = malloc(sizeof *o);
     if (!o)
         return "Out of memory.";
-    const char *error = compare(o, s, paths);
+    struct saved_worktree worktree;
+    if (!saved_worktree_open(&worktree, s->root)) {
+        free(o);
+        return "Saved worktree or current commit unavailable.";
+    }
+    const char *error = compare(o, s, &worktree, paths);
+    if (!saved_worktree_unchanged(&worktree, s->root)) {
+        free(paths->data);
+        *paths = (struct changed_paths){0};
+        error = "Worktree changed during comparison. Retry the same selection.";
+    }
+    saved_worktree_close(&worktree);
     free(o);
     return error;
 }

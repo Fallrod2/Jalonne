@@ -139,7 +139,12 @@ int show_session(const struct session *s, bool json, bool path_only)
     struct output *o = malloc(sizeof *o);
     if (!o)
         return error_result(json, 2, "Out of memory.");
-    bool available = !snapshot_at(&now, o, s->root) && !strcmp(now.root, s->root);
+    struct saved_worktree worktree;
+    bool opened = saved_worktree_open(&worktree, s->root);
+    bool available = opened && !snapshot_at_fd(&now, o, worktree.fd, s->root) &&
+                     saved_worktree_unchanged(&worktree, s->root);
+    if (opened)
+        saved_worktree_close(&worktree);
     free(o);
     bool changed = available && (strcmp(s->head, now.head) || strcmp(s->branch, now.branch));
     if (path_only) {

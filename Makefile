@@ -34,6 +34,7 @@ test: j unit
 	python3 -B tests/named_sessions.py ./j
 	python3 -B tests/forget_project.py ./j
 	python3 -B tests/changes.py ./j
+	python3 -B tests/resume_drift.py ./j
 	python3 -B tests/dashboard.py ./j
 	python3 -B tests/dashboard_changes.py ./j
 	python3 -B tests/terminal.py ./j

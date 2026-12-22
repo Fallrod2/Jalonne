@@ -8,6 +8,7 @@
 - Select saved project names beginning with `-` through the unambiguous `--project=NAME` form.
 - Pin named departure checks to the opened worktree and report incomplete evidence if its saved path changes during inspection.
 - Pin sweep and interactive review to each opened worktree so a path replacement cannot produce a clean result.
+- Pin resume, path lookup and committed-path comparison to the opened saved worktree so a path replacement cannot mix or disclose evidence from another checkout.
 - Mark a live receipt incomplete if the resolved Git destination changes or disappears during inspection.
 - Refuse saved-project inspections when inherited Git settings could select the wrong metadata. Keep Git configuration probes consistent with worktree checks.
 - Clarify in sweep and departure that the cached upstream may differ from the push destination.
