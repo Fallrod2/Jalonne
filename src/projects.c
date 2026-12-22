@@ -144,9 +144,8 @@ static int save(int dir, const struct catalog *c)
             return -1;
     } else if (errno != ENOENT)
         return -1;
-    char name[64];
-    snprintf(name, sizeof name, ".projects.%ld", (long)getpid());
-    int fd = openat(dir, name, O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_CREAT | O_EXCL, 0600);
+    char name[STATE_TEMP_NAME];
+    int fd = state_temporary_file(dir, ".projects", name);
     if (fd < 0)
         return -1;
     size_t written = 0;

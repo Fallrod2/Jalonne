@@ -46,6 +46,7 @@ test: j unit
 	python3 -B tests/safety.py ./j
 	python3 -B tests/process.py ./j
 	python3 -B tests/projects.py ./j
+	python3 -B tests/state_temp_recovery.py ./j
 	python3 -B tests/doctor.py ./j
 	python3 -B tests/shell.py ./j
 	python3 -B tests/sweep.py ./j

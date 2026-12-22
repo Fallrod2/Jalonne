@@ -4,6 +4,8 @@ Use a private versioned file for at most 32 entries. Reading and replacing a few
 
 The format includes a magic header, bounded NUL-delimited strings, big-endian integers and a checksum for accidental corruption. A process lock serializes changes. Writers sync a private temporary file and rename it in the same directory. Readers see a complete old or new snapshot. The checksum provides no authentication. Permissions protect ordinary access. The file is unencrypted.
 
+A forced stop can leave a PID-named temporary file. On a later name collision, try a bounded sequence of suffixed names with exclusive creation instead of removing or reusing the existing object. Retry only when a candidate already exists, validate every newly created private file and clean up only that file after an error. This preserves the old complete state and avoids following or deleting a symlink, directory, FIFO or temporary file that another process may still own. The bounded sequence fails closed when every candidate is occupied. Orphans may remain until the user removes them; Jalonne performs no automatic garbage collection.
+
 A pause within the same root intentionally replaces the previous snapshot. Refuse to overwrite corrupt or unsafe state. The file is local to one user and device. An absolute path alone cannot authenticate a replacement repository.
 
 ## Reading context at startup
