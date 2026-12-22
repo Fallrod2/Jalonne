@@ -98,6 +98,25 @@ static int private_file(int dir, const char *name, int flags)
     return fd;
 }
 
+int state_temporary_file(int dir, const char *prefix, char name[STATE_TEMP_NAME])
+{
+    enum { ATTEMPTS = 64 };
+    for (unsigned attempt = 0; attempt < ATTEMPTS; attempt++) {
+        int n = attempt ? snprintf(name, STATE_TEMP_NAME, "%s.%ld.%u", prefix,
+                                   (long)getpid(), attempt) :
+                          snprintf(name, STATE_TEMP_NAME, "%s.%ld", prefix,
+                                   (long)getpid());
+        if (n < 0 || n >= STATE_TEMP_NAME)
+            return error(ENAMETOOLONG);
+        int fd = private_file(dir, name, O_CREAT | O_EXCL | O_WRONLY);
+        if (fd >= 0)
+            return fd;
+        if (errno != EEXIST)
+            return -1;
+    }
+    return -1;
+}
+
 static int valid(const struct session *s)
 {
     size_t n = strnlen(s->head, sizeof s->head);
@@ -255,9 +274,8 @@ static int replace(int dir, const struct history *h)
     if (!buf)
         return -1;
     size_t len = encode(buf, h), written = 0;
-    char tmp[64];
-    snprintf(tmp, sizeof tmp, ".sessions.%ld", (long)getpid());
-    int fd = private_file(dir, tmp, O_CREAT | O_EXCL | O_WRONLY);
+    char tmp[STATE_TEMP_NAME];
+    int fd = state_temporary_file(dir, ".sessions", tmp);
     if (fd < 0) {
         free(buf);
         return -1;

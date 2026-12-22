@@ -6,6 +6,7 @@
 
 #define SESSION_LIMIT 32
 #define NOTE_LIMIT 1024
+#define STATE_TEMP_NAME 64
 
 struct session {
     char root[4096], branch[4096], head[65], note[NOTE_LIMIT + 1];
@@ -24,6 +25,9 @@ struct history {
 /* Return an owned directory fd. NULL opens existing state for reading.
  * A worktree path requests creation outside that root. */
 int state_directory(const char *worktree);
+/* Create one private temporary without disturbing an existing collision.
+ * name receives the relative name owned by the caller on success. */
+int state_temporary_file(int dir, const char *prefix, char name[STATE_TEMP_NAME]);
 int history_load(struct history *h);
 /* keep_note copies a prior note for this root into s under the writer lock. */
 int history_save(struct session *s, bool keep_note);
