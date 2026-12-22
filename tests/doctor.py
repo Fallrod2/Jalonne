@@ -22,12 +22,15 @@ def files():
             for p in root.rglob("*")}
 
 
-def check(code=0, **expected):
+def check(code=0, order=None, **expected):
     before = files()
     proc = run(binary, "doctor", "--json", code=code)
     assert not proc.stderr and b"private-marker" not in proc.stdout
     report = json.loads(proc.stdout)
+    assert set(report) == {"schema", "checks", "exit_code"}
     assert report["schema"] == 1 and report["exit_code"] == code
+    if order is not None:
+        assert [row["id"] for row in report["checks"]] == order
     checks = {c["id"]: c["status"] for c in report["checks"]}
     for key, value in expected.items():
         assert checks[key] == value, checks
@@ -42,6 +45,100 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     check(git="PASS", state="SKIPPED", worktree="SKIPPED")
     run(binary, "doctor", "--unknown", code=64)
     run(binary, "doctor", "--help")
+
+    shim_dir = root / "shim"
+    shim_dir.mkdir()
+    shim = shim_dir / "git"
+    shim.write_text(
+        f"#!{sys.executable}\n"
+        "import os\n"
+        "import sys\n"
+        "args = sys.argv[1:]\n"
+        "target = os.environ.get('DOCTOR_TARGET')\n"
+        "variant = os.environ.get('DOCTOR_VARIANT')\n"
+        "if args[-1:] == ['version']:\n"
+        "    command = 'version'\n"
+        "    reply = b'git version 2.45.1\\n'\n"
+        "elif '--is-inside-work-tree' in args:\n"
+        "    command = 'worktree'\n"
+        "    reply = b'true\\n'\n"
+        "elif 'config' in args:\n"
+        "    raise SystemExit(1)\n"
+        "elif args[-1:] == ['remote']:\n"
+        "    command = 'remote'\n"
+        "    reply = b'origin\\n'\n"
+        "elif '@{upstream}' in args:\n"
+        "    command = 'upstream'\n"
+        "    reply = b'refs/remotes/origin/main\\n'\n"
+        "else:\n"
+        "    raise SystemExit(125)\n"
+        "if command == target:\n"
+        "    if variant == 'no_lf':\n"
+        "        reply = reply[:-1]\n"
+        "    elif variant == 'multiline':\n"
+        "        reply += b'private-marker-diagnostic\\n'\n"
+        "    elif variant == 'nul':\n"
+        "        reply = reply[:-1] + b'\\0private-marker-diagnostic\\n'\n"
+        "    elif variant == 'empty':\n"
+        "        reply = b''\n"
+        "    elif variant == 'blank_line':\n"
+        "        reply += b'\\n'\n"
+        "    elif variant == 'apple':\n"
+        "        reply = b'git version 2.45.1 (Apple Git-154)\\n'\n"
+        "    elif variant == 'vendor':\n"
+        "        reply = b'git version 2.45.1.vendor.7\\n'\n"
+        "    elif variant == 'false':\n"
+        "        reply = b'false\\n'\n"
+        "    elif variant == 'multiple':\n"
+        "        reply = b'origin\\nsecond\\n'\n"
+        "    elif variant == 'local':\n"
+        "        reply = b'refs/heads/main\\n'\n"
+        "    elif variant == 'empty_remote_ref':\n"
+        "        reply = b'refs/remotes/\\n'\n"
+        "    elif variant == 'absent':\n"
+        "        raise SystemExit(128)\n"
+        "os.write(1, reply)\n"
+    )
+    shim.chmod(0o700)
+    original_path = env["PATH"]
+    env["PATH"] = str(shim_dir) + os.pathsep + original_path
+    short = ["git", "state", "history"]
+    worktree_short = ["git", "worktree", "state", "history"]
+    full = ["git", "worktree", "filters", "remotes", "upstream", "state", "history"]
+    for target, order in (("version", short), ("worktree", worktree_short),
+                          ("upstream", full)):
+        env["DOCTOR_TARGET"] = target
+        for variant in ("no_lf", "multiline", "nul", "empty"):
+            env["DOCTOR_VARIANT"] = variant
+            check(2, order=order, **{target if target != "version" else "git": "UNKNOWN"})
+    env["DOCTOR_TARGET"] = "remote"
+    for variant in ("no_lf", "nul", "blank_line"):
+        env["DOCTOR_VARIANT"] = variant
+        check(2, order=full, remotes="UNKNOWN")
+
+    # Complete command-specific formats retain their established meanings.
+    env["DOCTOR_TARGET"] = "version"
+    for variant in ("apple", "vendor"):
+        env["DOCTOR_VARIANT"] = variant
+        check(order=full, git="PASS", worktree="PASS", remotes="PASS", upstream="PASS")
+    env["DOCTOR_TARGET"] = "worktree"
+    env["DOCTOR_VARIANT"] = "false"
+    check(order=worktree_short, git="PASS", worktree="SKIPPED")
+    env["DOCTOR_TARGET"] = "remote"
+    env["DOCTOR_VARIANT"] = "empty"
+    check(1, order=full, remotes="WARNING")
+    env["DOCTOR_VARIANT"] = "multiple"
+    check(1, order=full, remotes="WARNING")
+    env["DOCTOR_TARGET"] = "upstream"
+    for variant in ("local", "absent"):
+        env["DOCTOR_VARIANT"] = variant
+        check(1, order=full, upstream="WARNING")
+    env["DOCTOR_VARIANT"] = "empty_remote_ref"
+    check(2, order=full, upstream="UNKNOWN")
+    env.pop("DOCTOR_TARGET")
+    env.pop("DOCTOR_VARIANT")
+    env["PATH"] = original_path
+
     project = root / "private-marker-repo"
     run("git", "init", "-b", "private-marker-branch", project)
     cwd = project

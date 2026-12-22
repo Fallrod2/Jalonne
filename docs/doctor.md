@@ -14,9 +14,11 @@ Run `j doctor` from any directory to check the Git executable and Jalonne sessio
 
 The storage check reads existing session metadata and validates its format. It cannot confirm future writes will succeed. It does not inspect the project search index. The worktree probe reports a missing or inaccessible Git context as skipped when Git cannot distinguish the two. A cached upstream can be stale even with a passing check.
 
+Each Git probe accepts only complete LF-terminated records in its expected format. A truncated reply, missing terminator or malformed record makes the affected check UNKNOWN and the command exit 2. Doctor reports a generic detail instead of relaying the rejected Git output, which can contain private repository data.
+
 ## Automation
 
-`j doctor --json` emits one schema 1 object with `checks` and `exit_code`. Each check includes `id`, `status` and `detail`. Check the status by ID. Tests that require an unavailable prerequisite may be omitted. Results omit paths, URLs, refs and notes.
+`j doctor --json` emits one schema 1 object with `checks` and `exit_code`. Each check includes `id`, `status` and `detail`. Check the status by ID. Tests that require an unavailable prerequisite may be omitted. Results omit paths, URLs, refs and notes. Reply validation adds no fields or status values.
 
 - 0 means no alerts, including optional skipped checks.
 - 1 means at least one warning or failure needs review.

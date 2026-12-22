@@ -3,26 +3,82 @@
 #include "report.h"
 #include "store.h"
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-static bool supported(const char *version)
+static bool complete_line(const struct output *o, size_t *length)
 {
-    const char prefix[] = "git version ";
-    if (strncmp(version, prefix, sizeof prefix - 1))
+    if (o->len < 2 || o->data[o->len - 1] != '\n' ||
+        memchr(o->data, '\0', o->len) || memchr(o->data, '\n', o->len - 1))
         return false;
-    const char *p = version + sizeof prefix - 1;
-    char *end;
-    errno = 0;
-    unsigned long major = strtoul(p, &end, 10);
-    if (errno || *p < '0' || *p > '9' || *end != '.')
+    *length = o->len - 1;
+    return true;
+}
+
+static bool number(const char **cursor, const char *end, unsigned long *value)
+{
+    const char *p = *cursor;
+    if (p == end || *p < '0' || *p > '9')
         return false;
-    p = end + 1;
-    unsigned long minor = strtoul(p, &end, 10);
-    return !errno && *p >= '0' && *p <= '9' && *end == '.' &&
-           (major > 2 || (major == 2 && minor >= 45));
+    unsigned long result = 0;
+    do {
+        unsigned digit = (unsigned)(*p - '0');
+        if (result > (ULONG_MAX - digit) / 10)
+            return false;
+        result = result * 10 + digit;
+        p++;
+    } while (p != end && *p >= '0' && *p <= '9');
+    *cursor = p;
+    *value = result;
+    return true;
+}
+
+enum version_state { VERSION_MALFORMED, VERSION_OLD, VERSION_SUPPORTED };
+
+static enum version_state version(const struct output *o)
+{
+    static const char prefix[] = "git version ";
+    size_t length;
+    if (!complete_line(o, &length) || length < sizeof prefix - 1 ||
+        memcmp(o->data, prefix, sizeof prefix - 1))
+        return VERSION_MALFORMED;
+    const char *p = o->data + sizeof prefix - 1;
+    const char *end = o->data + length;
+    unsigned long major, minor, patch;
+    if (!number(&p, end, &major) || p == end || *p++ != '.' ||
+        !number(&p, end, &minor) || p == end || *p++ != '.' ||
+        !number(&p, end, &patch))
+        return VERSION_MALFORMED;
+    (void)patch;
+    while (p != end) {
+        unsigned char c = (unsigned char)*p++;
+        if (c < 0x20 || c > 0x7e)
+            return VERSION_MALFORMED;
+    }
+    return major > 2 || (major == 2 && minor >= 45) ?
+           VERSION_SUPPORTED : VERSION_OLD;
+}
+
+static bool complete_lines(const struct output *o, size_t *count)
+{
+    *count = 0;
+    if (!o->len)
+        return true;
+    if (o->data[o->len - 1] != '\n' || memchr(o->data, '\0', o->len))
+        return false;
+    size_t start = 0;
+    for (size_t i = 0; i < o->len; i++) {
+        if (o->data[i] != '\n')
+            continue;
+        if (i == start)
+            return false;
+        (*count)++;
+        start = i + 1;
+    }
+    return start == o->len;
 }
 
 static void state_checks(struct report *r)
@@ -55,8 +111,13 @@ static void state_checks(struct report *r)
 static void worktree_checks(struct report *r, struct output *o)
 {
     int rc = GIT(o, "rev-parse", "--is-inside-work-tree");
-    if (rc || strcmp(o->data, "true\n")) {
-        bool absent = rc == 128 || (!rc && !strcmp(o->data, "false\n"));
+    size_t length;
+    bool line = !rc && complete_line(o, &length);
+    bool inside = line && length == sizeof "true" - 1 &&
+                  !memcmp(o->data, "true", length);
+    if (!inside) {
+        bool absent = rc == 128 || (line && length == sizeof "false" - 1 &&
+                                    !memcmp(o->data, "false", length));
         check(r, "worktree", absent ? SKIPPED : UNKNOWN,
               "no accessible worktree, retry in a trusted clone");
         return;
@@ -70,19 +131,27 @@ static void worktree_checks(struct report *r, struct output *o)
     else
         check(r, "filters", UNKNOWN, "cannot inspect filter configuration");
 
-    if (GIT(o, "remote"))
+    rc = GIT(o, "remote");
+    size_t remotes;
+    if (rc)
         check(r, "remotes", UNKNOWN, "cannot list remotes");
-    else if (!o->len)
+    else if (!complete_lines(o, &remotes))
+        check(r, "remotes", UNKNOWN, "cannot list remotes");
+    else if (!remotes)
         check(r, "remotes", WARNING, "no remote configured for receipt");
-    else if (memchr(o->data, '\n', o->len - 1))
+    else if (remotes > 1)
         check(r, "remotes", WARNING, "multiple remotes, select one with j receipt --remote NAME");
     else
         check(r, "remotes", PASS, "one configured remote, connectivity untested");
 
     rc = GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}");
-    if (rc == 128 || (!rc && strncmp(o->data, "refs/remotes/", 13)))
+    line = !rc && complete_line(o, &length);
+    bool empty_remote = line && length == sizeof "refs/remotes/" - 1 &&
+                        !memcmp(o->data, "refs/remotes/", length);
+    if (rc == 128 || (line && !empty_remote &&
+                      strncmp(o->data, "refs/remotes/", 13)))
         check(r, "upstream", WARNING, "no usable cached upstream, specify a remote and ref");
-    else if (rc)
+    else if (rc || !line || empty_remote)
         check(r, "upstream", UNKNOWN, "cannot inspect local tracking configuration");
     else
         check(r, "upstream", PASS, "cached tracking ref present, possibly stale");
@@ -112,11 +181,18 @@ int doctor(int argc, char **argv)
         int rc = GIT(o, "version");
         if (rc < 0 || rc == 125)
             check(&r, "git", UNKNOWN, "Git process unavailable or timed out");
-        else if (rc || !supported(o->data))
+        else if (rc)
             check(&r, "git", FAIL, "install Git 2.45 or newer on PATH");
         else {
-            check(&r, "git", PASS, "Git 2.45+ with required flags");
-            worktree_checks(&r, o);
+            enum version_state state = version(o);
+            if (state == VERSION_MALFORMED)
+                check(&r, "git", UNKNOWN, "Git process returned malformed output");
+            else if (state == VERSION_OLD)
+                check(&r, "git", FAIL, "install Git 2.45 or newer on PATH");
+            else {
+                check(&r, "git", PASS, "Git 2.45+ with required flags");
+                worktree_checks(&r, o);
+            }
         }
     }
     free(o);
