@@ -2,11 +2,13 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
 
 binary = Path(sys.argv[1]).resolve()
+COUNT_MARKER = b"PRIVATE_COUNT_MARKER"
 if not __debug__:
     raise RuntimeError("Run with assertions enabled")
 
@@ -19,7 +21,7 @@ def run(cwd, *args, code=0):
 
 def sweep(code):
     raw = run(tmp, binary, "sweep", "--json", code=code)
-    assert b"secret-note" not in raw
+    assert b"secret-note" not in raw and COUNT_MARKER not in raw
     report = json.loads(raw)
     assert report["exit_code"] == code and report["offline"]
     return report["projects"]
@@ -47,6 +49,50 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     assert row["changed"] and row["current"]["untracked"] == 1
     assert row["cached_upstream"] == {"ahead": 1, "behind": 0}
     assert b"secret-note" not in run(tmp, binary, "sweep", code=1)
+
+    # Cached counts require the complete bounded Git record: <uint>\t<uint>\n.
+    real_git = shutil.which("git", path=env["PATH"])
+    assert real_git
+    shim_dir = tmp / "shim"
+    shim_dir.mkdir()
+    shim = shim_dir / "git"
+    shim.write_text(
+        f"#!{sys.executable}\n"
+        "import os\n"
+        "import sys\n"
+        "if 'rev-list' in sys.argv and '--count' in sys.argv:\n"
+        "    replies = {\n"
+        "        'exact': b'0\\t0\\n',\n"
+        "        'no_lf': b'0\\t0',\n"
+        "        'suffix': b'0\\t0PRIVATE_COUNT_MARKER\\n',\n"
+        "        'nul': b'0\\t0\\0PRIVATE_COUNT_MARKER\\n',\n"
+        "        'separator': b'0 0\\n',\n"
+        "        'overflow': b'999999999999999999999999\\t0\\n',\n"
+        "    }\n"
+        "    os.write(1, replies[os.environ['COUNT_VARIANT']])\n"
+        "    raise SystemExit(0)\n"
+        "real = os.environ['REAL_GIT']\n"
+        "os.execv(real, [real, *sys.argv[1:]])\n"
+    )
+    shim.chmod(0o700)
+    env["REAL_GIT"] = real_git
+    original_path = env["PATH"]
+    env["PATH"] = str(shim_dir) + os.pathsep + original_path
+
+    def fixture_files():
+        return {p.relative_to(tmp): p.read_bytes() for p in tmp.rglob("*") if p.is_file()}
+
+    env["COUNT_VARIANT"] = "exact"
+    assert sweep(1)[0]["cached_upstream"] == {"ahead": 0, "behind": 0}
+    before_malformed = fixture_files()
+    for variant in ("no_lf", "suffix", "nul", "separator", "overflow"):
+        env["COUNT_VARIANT"] = variant
+        assert sweep(2)[0]["cached_upstream"] is None
+        assert fixture_files() == before_malformed
+    env.pop("COUNT_VARIANT")
+    env.pop("REAL_GIT")
+    env["PATH"] = original_path
+
     run(repo, binary, "pause")
     both = sweep(2)
     assert both[0]["status"] == "UNKNOWN" and both[1]["number"] == 2

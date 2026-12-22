@@ -2,6 +2,7 @@
 #include "snapshot.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -272,6 +273,35 @@ int snapshot(struct session *s, struct output *o)
     return snapshot_at(s, o, ".");
 }
 
+static bool count_field(const char **cursor, const char *end, unsigned *value)
+{
+    const char *p = *cursor;
+    if (p == end || *p < '0' || *p > '9')
+        return false;
+    unsigned result = 0;
+    do {
+        unsigned digit = (unsigned)(*p - '0');
+        if (result > (UINT_MAX - digit) / 10)
+            return false;
+        result = result * 10 + digit;
+        p++;
+    } while (p != end && *p >= '0' && *p <= '9');
+    *cursor = p;
+    *value = result;
+    return true;
+}
+
+static bool parse_counts(const struct output *o, unsigned *ahead, unsigned *behind)
+{
+    if (o->len < 4 || o->data[o->len - 1] != '\n' ||
+        memchr(o->data, 0, o->len))
+        return false;
+    const char *p = o->data;
+    const char *end = o->data + o->len - 1;
+    return count_field(&p, end, ahead) && p != end && *p++ == '\t' &&
+           count_field(&p, end, behind) && p == end;
+}
+
 int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned *behind)
 {
     char *dir = (char *)path;
@@ -280,7 +310,7 @@ int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned 
         strncmp(o->data, "false\nrefs/remotes/", 19) ||
         GIT(o, "-C", dir, "rev-list", "--left-right", "--count", "HEAD...@{upstream}", "--"))
         return -1;
-    return sscanf(o->data, "%u%u", ahead, behind) == 2 ? 0 : -1;
+    return parse_counts(o, ahead, behind) ? 0 : -1;
 }
 
 int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *behind)
@@ -291,5 +321,5 @@ int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *
         GIT_AT(o, dirfd, "rev-list", "--left-right", "--count",
                "HEAD...@{upstream}", "--"))
         return -1;
-    return sscanf(o->data, "%u%u", ahead, behind) == 2 ? 0 : -1;
+    return parse_counts(o, ahead, behind) ? 0 : -1;
 }
