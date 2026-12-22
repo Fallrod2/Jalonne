@@ -59,18 +59,20 @@ static bool line(struct output *o, char *dest, size_t size)
     return true;
 }
 
-static void worktree(struct report *r, struct output *o)
+static bool worktree(struct report *r, struct output *o, struct session *s)
 {
-    struct session s;
-    int rc = scan_changes(&s, o, ".");
+    int rc = scan_changes(s, o, ".");
     if (rc) {
         check(r, "worktree", UNKNOWN, rc == 1 ? "external filters configured" :
                                               "status unavailable");
-        return;
+        return false;
     }
-    check(r, "staged", s.staged ? WARNING : PASS, s.staged ? "changes staged" : "none");
-    check(r, "unstaged", s.modified ? WARNING : PASS, s.modified ? "changes present" : "none");
-    check(r, "untracked", s.untracked ? WARNING : PASS, s.untracked ? "files present" : "none");
+    check(r, "staged", s->staged ? WARNING : PASS, s->staged ? "changes staged" : "none");
+    check(r, "unstaged", s->modified ? WARNING : PASS,
+          s->modified ? "changes present" : "none");
+    check(r, "untracked", s->untracked ? WARNING : PASS,
+          s->untracked ? "files present" : "none");
+    return true;
 }
 
 /* Read a single configured value. Multiple values are ambiguous. */
@@ -286,7 +288,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     check(r, "repository", PASS, name && name[1] ? name + 1 : root);
     bool has_head = resolve_commit(o, NULL, local);
     check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : "no local commit");
-    worktree(r, o);
+    struct session initial_worktree;
+    bool worktree_known = worktree(r, o, &initial_worktree);
     check(r, "submodules", SKIPPED, "not inspected");
     bool known = false, typed = false, commit = false, queried = false;
     bool resolved = target(o, opt, &initial);
@@ -336,15 +339,28 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         rules_check(opt->rules, r, o, commit ? live : NULL, false);
     else if (!opt->count)
         check(r, "required_file", SKIPPED, "no paths supplied");
+    const char *snapshot_error = NULL;
     if (has_head && (!resolve_commit(o, NULL, after) || strcmp(local, after)))
-        check(r, "snapshot", UNKNOWN, "HEAD changed during inspection");
+        snapshot_error = "HEAD changed during inspection";
     else if (resolved && (!target(o, opt, &final) ||
                           strcmp(initial.branch, final.branch) ||
                           strcmp(initial.remote, final.remote) || strcmp(initial.ref, final.ref)))
-        check(r, "snapshot", UNKNOWN, "branch or target changed during inspection");
+        snapshot_error = "branch or target changed during inspection";
     else if (queried && (!destination_url(NULL, o, remote, final_fetch) ||
                          strcmp(fetch, final_fetch)))
-        check(r, "snapshot", UNKNOWN, "remote destination changed or unavailable");
+        snapshot_error = "remote destination changed or unavailable";
+    if (worktree_known) {
+        struct session final_worktree;
+        if (scan_changes(&final_worktree, o, ".") ||
+            initial_worktree.staged != final_worktree.staged ||
+            initial_worktree.modified != final_worktree.modified ||
+            initial_worktree.untracked != final_worktree.untracked) {
+            if (!snapshot_error)
+                snapshot_error = "worktree changed or unavailable during inspection";
+        }
+    }
+    if (snapshot_error)
+        check(r, "snapshot", UNKNOWN, snapshot_error);
 }
 
 int receipt(int argc, char **argv)
