@@ -78,6 +78,27 @@ Par défaut, `j go` affiche le chemin. Pour que ton shell change aussi de réper
 
 Ces commandes affichent du code sans modifier ton profil. Si tu souhaites l’activer, copie le code vérifié dans `~/.bashrc`, `~/.zshrc` ou `~/.config/fish/config.fish`, puis ouvre un nouveau terminal. Sous Zsh, charge la complétion après `compinit`. Voir le [guide des projets](../projects.md).
 
+### Quand deux projets portent le même nom
+
+Chaque scan remplace l’index précédent. Pour essayer cet exemple sans toucher à ton index habituel, copie le bloc entier dans un shell POSIX avec `j` sur ton `PATH`. Les parenthèses isolent les changements d’environnement. Deux dossiers `.git` vides suffisent à simuler les projets pour le scan.
+
+```sh
+(
+    set -eu
+    demo=$(mktemp -d /tmp/jalonne.XXXXXXXX)
+    trap 'rm -r "$demo"' EXIT
+    HOME=$(cd "$demo" && pwd -P)
+    export HOME XDG_STATE_HOME="$HOME/etat"
+    mkdir -p "$HOME/projets/labs/api/.git" "$HOME/projets/team/api/.git"
+    command j scan "$HOME/projets"
+    command j find api
+    command j go api || test "$?" -eq 1
+    command j go team/api
+)
+```
+
+`j find api` liste les deux projets. `j go api` est ambigu et refuse de choisir à ta place (code 1). Précise le dossier parent avec `j go team/api`. Ici, `command j` appelle directement l’exécutable, qui affiche le chemin absolu sans changer ton dossier courant. L’[intégration au shell](../shell.md) permet à `j go` de changer de dossier. Les fichiers de l’exemple sont supprimés à la fin du bloc.
+
 ## Reprendre le fil avant de changer de machine
 
 Dans ton dépôt, note la prochaine action à effectuer.
