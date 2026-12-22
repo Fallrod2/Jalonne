@@ -6,6 +6,8 @@ After a sweep, use `j departure --project api` from any directory to check a sin
 
 For a named check, Jalonne opens the selected worktree once and runs each Git child from that pinned directory. If the saved path or its `.git` marker remains moved, replaced or absent at the final identity check, the report is incomplete instead of silently continuing in the replacement checkout.
 
+For both current and named checks, Jalonne takes another snapshot from the same worktree after inspecting branches, stashes and linked worktrees. If the root, branch, commit or staged, modified and untracked counts remain different, the report adds snapshot UNKNOWN and exits 2. This prevents a persistent transition during inspection from being reported as a complete clean result. It cannot detect a transition that is fully restored before the final snapshot.
+
 - Review staged edits, modifications, untracked files and unresolved index conflicts with `git status`. A path with both staged and unstaged edits contributes to both counts. When external filters prevent a passive scan, the affected counts are unknown.
 - Compare the current branch and all other local branches with their **cached** remote-tracking refs. Ahead and divergent tips can represent work missing from another machine. Behind tips indicate a newer cached history. Inspect individual branches with `git branch -vv`.
 - Check `git stash list` for saved changes and `git worktree list` for other checkouts. Run the command separately in those checkouts. Their working files are outside this scan.
@@ -15,7 +17,7 @@ Detached or unborn HEAD, branches without usable remote-tracking refs, shallow h
 
 ## Automation
 
-`j departure --json` uses schema 1 with an ordered checks array and exit_code. The live_remote check is always SKIPPED. Reports omit paths, ref names, messages, credentials and URLs. The plain report is also suitable for a pipe. An unsuccessful named selection adds a project check with FAIL for an absent or ambiguous name and UNKNOWN for inaccessible history or inherited overrides. An unavailable worktree or one whose saved identity changes during inspection yields repository UNKNOWN.
+`j departure --json` uses schema 1 with an ordered checks array and exit_code. The live_remote check is always SKIPPED. Reports omit paths, ref names, messages, credentials and URLs. The plain report is also suitable for a pipe. An unsuccessful named selection adds a project check with FAIL for an absent or ambiguous name and UNKNOWN for inaccessible history or inherited overrides. An unavailable worktree or one whose saved identity changes during inspection yields repository UNKNOWN. A persistent change between the opening and closing snapshots adds snapshot UNKNOWN.
 
 | Exit | Meaning |
 | --- | --- |
