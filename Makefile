@@ -51,6 +51,7 @@ test: j unit
 	python3 -B tests/broken_pipe.py ./j
 	python3 -B tests/projects.py ./j
 	python3 -B tests/state_temp_recovery.py ./j
+	python3 -B tests/state_file_limit.py ./j
 	python3 -B tests/doctor.py ./j
 	python3 -B tests/shell.py ./j
 	python3 -B tests/sweep.py ./j

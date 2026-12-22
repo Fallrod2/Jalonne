@@ -164,7 +164,9 @@ static void child(int fd[2], int dirfd, const char *executable,
                   char *const argv[], int remote)
 {
     struct sigaction action = {.sa_handler = SIG_DFL};
-    if (sigemptyset(&action.sa_mask) || sigaction(SIGPIPE, &action, NULL))
+    if (sigemptyset(&action.sa_mask) ||
+        sigaction(SIGPIPE, &action, NULL) ||
+        sigaction(SIGXFSZ, &action, NULL))
         _exit(125);
     if (setpgid(0, 0) < 0)
         _exit(125);

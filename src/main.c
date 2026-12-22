@@ -80,7 +80,9 @@ static int dispatch(int argc, char **argv)
 int main(int argc, char **argv)
 {
     struct sigaction action = {.sa_handler = SIG_IGN};
-    if (sigemptyset(&action.sa_mask) || sigaction(SIGPIPE, &action, NULL))
+    if (sigemptyset(&action.sa_mask) ||
+        sigaction(SIGPIPE, &action, NULL) ||
+        sigaction(SIGXFSZ, &action, NULL))
         return 2;
     if (!setlocale(LC_CTYPE, "C.UTF-8") && !setlocale(LC_CTYPE, "en_US.UTF-8"))
         setlocale(LC_CTYPE, "");
