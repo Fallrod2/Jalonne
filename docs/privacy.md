@@ -36,4 +36,6 @@ An explicit scan stores the selected root and discovered paths in projects.v1. I
 
 Sweep is different. It runs Git in explicitly paused projects only. Use it only when these directories and their metadata are still trusted. The standalone command omits saved notes. Dashboard startup never sweeps. Pressing s in the interactive list checks the paused projects shown in that dashboard session. Enter in the resulting view reveals a saved path and note on screen. Keep this in mind when sharing a terminal. The review does not persist results. Doctor reads the session file to check integrity and prints no notes or paths.
 
+Sweep and interactive review pin each opened worktree directory for all Git children, then compare the saved path and `.git` identity after inspection. A persistent move, replacement or disappearance produces UNKNOWN. This prevents later commands from following a replacement path; it does not authenticate Git metadata or detect a temporary marker swap restored before the final check.
+
 An expected commit ID is used for comparison in memory. It can appear in process listings and shell history. Keep any earlier receipt, target and observation time in your own private storage. Jalonne never saves receipts automatically.

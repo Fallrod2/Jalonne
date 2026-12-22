@@ -1,10 +1,12 @@
 #define _XOPEN_SOURCE 700
 #include "snapshot.h"
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 /* Git -C changes directories, but inherited repository paths still take
  * precedence. Refuse these before inspecting a separately saved worktree.
@@ -23,19 +25,62 @@ bool saved_git_allowed(void)
     return true;
 }
 
-/* A moved project must not silently resolve to a parent repository or symlink.
- * A replacement clone at the same path still requires the user's trust. */
-bool saved_root_accessible(const char *root)
+static bool worktree_identity(const char *root, struct saved_worktree *worktree)
 {
-    char *actual = realpath(root, NULL);
-    bool same = actual && !strcmp(actual, root);
-    free(actual);
-    if (!same)
-        return false;
+    struct stat root_status, marker_status;
     char marker[sizeof ((struct session *)0)->root + 5];
-    snprintf(marker, sizeof marker, "%s/.git", root);
-    struct stat st;
-    return !lstat(marker, &st) && (S_ISDIR(st.st_mode) || S_ISREG(st.st_mode));
+    int n = snprintf(marker, sizeof marker, "%s/.git", root);
+    if (n < 0 || (size_t)n >= sizeof marker || lstat(root, &root_status) ||
+        !S_ISDIR(root_status.st_mode) || lstat(marker, &marker_status) ||
+        (!S_ISDIR(marker_status.st_mode) && !S_ISREG(marker_status.st_mode)))
+        return false;
+    worktree->root_device = root_status.st_dev;
+    worktree->root_inode = root_status.st_ino;
+    worktree->marker_device = marker_status.st_dev;
+    worktree->marker_inode = marker_status.st_ino;
+    worktree->marker_directory = S_ISDIR(marker_status.st_mode);
+    return true;
+}
+
+bool saved_worktree_unchanged(const struct saved_worktree *worktree, const char *root)
+{
+    struct saved_worktree after = {.fd = -1};
+    return worktree_identity(root, &after) &&
+           after.root_device == worktree->root_device &&
+           after.root_inode == worktree->root_inode &&
+           after.marker_device == worktree->marker_device &&
+           after.marker_inode == worktree->marker_inode &&
+           after.marker_directory == worktree->marker_directory;
+}
+
+bool saved_worktree_open(struct saved_worktree *worktree, const char *root)
+{
+    memset(worktree, 0, sizeof *worktree);
+    worktree->fd = -1;
+    char *actual = realpath(root, NULL);
+    bool canonical = actual && !strcmp(actual, root);
+    free(actual);
+    if (!canonical || !worktree_identity(root, worktree))
+        return false;
+    int fd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat opened;
+    bool pinned = fd >= 0 && !fstat(fd, &opened) && S_ISDIR(opened.st_mode) &&
+                  opened.st_dev == worktree->root_device &&
+                  opened.st_ino == worktree->root_inode;
+    if (!pinned || !saved_worktree_unchanged(worktree, root)) {
+        if (fd >= 0)
+            close(fd);
+        return false;
+    }
+    worktree->fd = fd;
+    return true;
+}
+
+void saved_worktree_close(struct saved_worktree *worktree)
+{
+    if (worktree->fd >= 0)
+        close(worktree->fd);
+    worktree->fd = -1;
 }
 
 static int read_line(const struct output *o, char *dest, size_t size)
@@ -197,6 +242,17 @@ int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned 
             "--symbolic-full-name", "@{upstream}") ||
         strncmp(o->data, "false\nrefs/remotes/", 19) ||
         GIT(o, "-C", dir, "rev-list", "--left-right", "--count", "HEAD...@{upstream}", "--"))
+        return -1;
+    return sscanf(o->data, "%u%u", ahead, behind) == 2 ? 0 : -1;
+}
+
+int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *behind)
+{
+    if (GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository",
+               "--symbolic-full-name", "@{upstream}") ||
+        strncmp(o->data, "false\nrefs/remotes/", 19) ||
+        GIT_AT(o, dirfd, "rev-list", "--left-right", "--count",
+               "HEAD...@{upstream}", "--"))
         return -1;
     return sscanf(o->data, "%u%u", ahead, behind) == 2 ? 0 : -1;
 }
