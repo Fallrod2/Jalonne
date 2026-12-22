@@ -47,6 +47,7 @@ def receipt(code, *args, cwd=None, **expected):
         field = "status" if value.isupper() else "detail"
         assert checks[key][field] == value, (args, checks, key, value)
     print("ok", *args, expected)
+    return checks
 
 
 with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
@@ -184,3 +185,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     full = git(sha256, "rev-parse", "HEAD")
     assert len(full) == 64
     receipt(0, "--expect", full, cwd=sha256, expected_commit="PASS")
+
+    literal = tmp / "literal"
+    git(tmp, "init", "-b", "main", literal)
+    (literal / "*.c").write_text("/* fixture */\n")
+    git(literal, "add", ".")
+    git(literal, "commit", "-m", "literal asterisk")
+    git(tmp, "clone", "--bare", literal, tmp / "literal.git")
+    git(literal, "remote", "add", "origin", tmp / "literal.git")
+    checks = receipt(0, "--require", "*.c", cwd=literal, required_file="PASS")
+    assert checks["required_file"]["detail"] == "*.c"
