@@ -17,7 +17,7 @@ Press **c** on the main list to compare the highlighted pause with that project'
 
 Press **s** on the main list to [review all trusted paused projects offline](sweep.md). Use **f** to filter alerts, **Enter** to toggle a saved note, **r** to rescan and **Esc** to cancel or go back. Only the main list reloads the history file on refresh.
 
-Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream (ahead and behind counts or null), sessions (all saved projects without notes) and history_available. Unavailable history sets sessions to null and returns 2. A missing repository is normal outside a clone. Invalid options return 64.
+Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream (ahead and behind counts or null), sessions (all saved projects without notes) and history_available. Cached counts require one complete `<ahead>\t<behind>\n` Git record; malformed or truncated output leaves cached_upstream null and is not copied into diagnostics. Unavailable history sets sessions to null and returns 2. A missing repository is normal outside a clone. Invalid options return 64. Reply validation does not change the schema.
 
 ## Receipt
 
