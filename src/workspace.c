@@ -331,7 +331,9 @@ int workspace(int argc, char **argv)
     if (forget) {
         int rc = project ? history_forget_project(project) : history_forget(number);
         if (rc == 1)
-            return error_result(false, 1, "No unique saved project. Check j recent or use a longer path.");
+            return error_result(false, 1, project ?
+                "No unique saved project. Check j recent or use a longer path." :
+                "No such saved project. Try j recent or j pause.");
         if (rc)
             return error_result(false, 2, "Cannot remove entry. Check j recent and state permissions.");
         puts("Saved context removed. Worktrees are unchanged.");
