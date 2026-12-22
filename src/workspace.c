@@ -148,16 +148,21 @@ int show_session(const struct session *s, bool json, bool path_only)
     if (!o)
         return error_result(json, 2, "Out of memory.");
     struct saved_worktree worktree;
-    bool opened = saved_worktree_open(&worktree, s->root);
-    bool available = opened && !snapshot_at_fd(&now, o, worktree.fd, s->root) &&
-                     saved_worktree_unchanged(&worktree, s->root);
-    if (opened)
+    enum saved_worktree_state state = saved_worktree_open(&worktree, s->root);
+    if (state == SAVED_WORKTREE_AVAILABLE) {
+        int inspected = snapshot_at_fd(&now, o, worktree.fd, s->root);
+        enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
+        state = after != SAVED_WORKTREE_AVAILABLE ? after :
+                inspected ? SAVED_WORKTREE_ERROR : SAVED_WORKTREE_AVAILABLE;
         saved_worktree_close(&worktree);
+    }
     free(o);
+    bool available = state == SAVED_WORKTREE_AVAILABLE;
+    int unavailable = state == SAVED_WORKTREE_UNAVAILABLE;
     bool changed = available && (strcmp(s->head, now.head) || strcmp(s->branch, now.branch));
     if (path_only) {
         if (!available)
-            return error_result(false, 1, "Saved worktree unavailable.");
+            return error_result(false, unavailable ? 1 : 2, "Saved worktree unavailable.");
         for (const unsigned char *p = (const unsigned char *)s->root; *p; p++)
             if (*p < 32 || *p == 127)
                 return error_result(false, 2, "Unsafe terminal path.");
@@ -195,7 +200,7 @@ int show_session(const struct session *s, bool json, bool path_only)
         }
         putchar('\n');
     }
-    return available ? 0 : 1;
+    return available ? 0 : unavailable ? 1 : 2;
 }
 
 /* One optional LF or CRLF and one extra byte to detect overflow. */

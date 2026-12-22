@@ -157,13 +157,13 @@ static void inspect_saved(struct report *r, struct output *o, const char *projec
     else {
         const char *root = h->items[number - 1].root;
         struct saved_worktree worktree;
-        if (!saved_worktree_open(&worktree, root))
+        if (saved_worktree_open(&worktree, root) != SAVED_WORKTREE_AVAILABLE)
             check(r, "repository", UNKNOWN, "saved worktree unavailable");
         else {
             if (!r->json)
                 puts("Run follow-up commands in the selected worktree. Check its push destination.");
             inspect(r, o, root, worktree.fd);
-            if (!saved_worktree_unchanged(&worktree, root))
+            if (saved_worktree_unchanged(&worktree, root) != SAVED_WORKTREE_AVAILABLE)
                 check(r, "repository", UNKNOWN, "saved worktree changed during inspection");
             saved_worktree_close(&worktree);
         }

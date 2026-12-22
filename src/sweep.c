@@ -15,7 +15,7 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
 {
     memset(obs, 0, sizeof *obs);
     struct saved_worktree worktree;
-    if (!saved_worktree_open(&worktree, saved->root))
+    if (saved_worktree_open(&worktree, saved->root) != SAVED_WORKTREE_AVAILABLE)
         return 2;
     int result = 2;
     obs->available = !snapshot_at_fd(&obs->now, o, worktree.fd, saved->root);
@@ -42,7 +42,7 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     else
         result = 0;
 done:
-    if (!saved_worktree_unchanged(&worktree, saved->root)) {
+    if (saved_worktree_unchanged(&worktree, saved->root) != SAVED_WORKTREE_AVAILABLE) {
         obs->tracked = false;
         result = 2;
     }

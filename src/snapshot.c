@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "snapshot.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,55 +26,91 @@ bool saved_git_allowed(void)
     return true;
 }
 
-static bool worktree_identity(const char *root, struct saved_worktree *worktree)
+static bool unavailable_error(int error)
+{
+    return error == ENOENT || error == ENOTDIR || error == ELOOP;
+}
+
+static enum saved_worktree_state close_after(int fd, enum saved_worktree_state state)
+{
+    int saved = errno;
+    if (close(fd))
+        return SAVED_WORKTREE_ERROR;
+    if (state == SAVED_WORKTREE_ERROR)
+        errno = saved;
+    return state;
+}
+
+static enum saved_worktree_state worktree_identity(const char *root,
+                                                    struct saved_worktree *worktree)
 {
     struct stat root_status, marker_status;
     char marker[sizeof ((struct session *)0)->root + 5];
     int n = snprintf(marker, sizeof marker, "%s/.git", root);
-    if (n < 0 || (size_t)n >= sizeof marker || lstat(root, &root_status) ||
-        !S_ISDIR(root_status.st_mode) || lstat(marker, &marker_status) ||
-        (!S_ISDIR(marker_status.st_mode) && !S_ISREG(marker_status.st_mode)))
-        return false;
+    if (n < 0 || (size_t)n >= sizeof marker) {
+        errno = ENAMETOOLONG;
+        return SAVED_WORKTREE_ERROR;
+    }
+    if (lstat(root, &root_status))
+        return unavailable_error(errno) ? SAVED_WORKTREE_UNAVAILABLE : SAVED_WORKTREE_ERROR;
+    if (!S_ISDIR(root_status.st_mode))
+        return SAVED_WORKTREE_UNAVAILABLE;
+    if (lstat(marker, &marker_status))
+        return unavailable_error(errno) ? SAVED_WORKTREE_UNAVAILABLE : SAVED_WORKTREE_ERROR;
+    if (!S_ISDIR(marker_status.st_mode) && !S_ISREG(marker_status.st_mode))
+        return SAVED_WORKTREE_UNAVAILABLE;
     worktree->root_device = root_status.st_dev;
     worktree->root_inode = root_status.st_ino;
     worktree->marker_device = marker_status.st_dev;
     worktree->marker_inode = marker_status.st_ino;
     worktree->marker_directory = S_ISDIR(marker_status.st_mode);
-    return true;
+    return SAVED_WORKTREE_AVAILABLE;
 }
 
-bool saved_worktree_unchanged(const struct saved_worktree *worktree, const char *root)
+enum saved_worktree_state saved_worktree_unchanged(const struct saved_worktree *worktree,
+                                                    const char *root)
 {
     struct saved_worktree after = {.fd = -1};
-    return worktree_identity(root, &after) &&
-           after.root_device == worktree->root_device &&
-           after.root_inode == worktree->root_inode &&
-           after.marker_device == worktree->marker_device &&
-           after.marker_inode == worktree->marker_inode &&
-           after.marker_directory == worktree->marker_directory;
+    enum saved_worktree_state state = worktree_identity(root, &after);
+    if (state != SAVED_WORKTREE_AVAILABLE)
+        return state;
+    return after.root_device == worktree->root_device &&
+                   after.root_inode == worktree->root_inode &&
+                   after.marker_device == worktree->marker_device &&
+                   after.marker_inode == worktree->marker_inode &&
+                   after.marker_directory == worktree->marker_directory ?
+               SAVED_WORKTREE_AVAILABLE : SAVED_WORKTREE_UNAVAILABLE;
 }
 
-bool saved_worktree_open(struct saved_worktree *worktree, const char *root)
+enum saved_worktree_state saved_worktree_open(struct saved_worktree *worktree,
+                                              const char *root)
 {
     memset(worktree, 0, sizeof *worktree);
     worktree->fd = -1;
     char *actual = realpath(root, NULL);
-    bool canonical = actual && !strcmp(actual, root);
+    if (!actual)
+        return unavailable_error(errno) ? SAVED_WORKTREE_UNAVAILABLE : SAVED_WORKTREE_ERROR;
+    bool canonical = !strcmp(actual, root);
     free(actual);
-    if (!canonical || !worktree_identity(root, worktree))
-        return false;
+    if (!canonical)
+        return SAVED_WORKTREE_UNAVAILABLE;
+    enum saved_worktree_state state = worktree_identity(root, worktree);
+    if (state != SAVED_WORKTREE_AVAILABLE)
+        return state;
     int fd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return unavailable_error(errno) ? SAVED_WORKTREE_UNAVAILABLE : SAVED_WORKTREE_ERROR;
     struct stat opened;
-    bool pinned = fd >= 0 && !fstat(fd, &opened) && S_ISDIR(opened.st_mode) &&
-                  opened.st_dev == worktree->root_device &&
-                  opened.st_ino == worktree->root_inode;
-    if (!pinned || !saved_worktree_unchanged(worktree, root)) {
-        if (fd >= 0)
-            close(fd);
-        return false;
-    }
+    if (fstat(fd, &opened))
+        return close_after(fd, SAVED_WORKTREE_ERROR);
+    if (!S_ISDIR(opened.st_mode) || opened.st_dev != worktree->root_device ||
+        opened.st_ino != worktree->root_inode)
+        return close_after(fd, SAVED_WORKTREE_UNAVAILABLE);
+    state = saved_worktree_unchanged(worktree, root);
+    if (state != SAVED_WORKTREE_AVAILABLE)
+        return close_after(fd, state);
     worktree->fd = fd;
-    return true;
+    return SAVED_WORKTREE_AVAILABLE;
 }
 
 void saved_worktree_close(struct saved_worktree *worktree)
