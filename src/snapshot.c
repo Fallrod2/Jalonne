@@ -10,6 +10,8 @@
 #include <time.h>
 #include <unistd.h>
 
+extern char **environ;
+
 /* Git -C changes directories, but inherited repository paths still take
  * precedence. Refuse these before inspecting a separately saved worktree.
  * Never strip them globally, as current-worktree commands may depend on them. */
@@ -23,6 +25,12 @@ bool saved_git_allowed(void)
     };
     for (size_t i = 0; i < sizeof overrides / sizeof *overrides; i++)
         if (getenv(overrides[i]))
+            return false;
+    if (getenv("GIT_CONFIG_COUNT") || getenv("GIT_CONFIG_PARAMETERS"))
+        return false;
+    for (char **entry = environ; *entry; entry++)
+        if (!strncmp(*entry, "GIT_CONFIG_KEY_", sizeof "GIT_CONFIG_KEY_" - 1) ||
+            !strncmp(*entry, "GIT_CONFIG_VALUE_", sizeof "GIT_CONFIG_VALUE_" - 1))
             return false;
     return true;
 }

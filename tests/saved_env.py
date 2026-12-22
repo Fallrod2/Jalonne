@@ -60,6 +60,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-env-") as tmp:
 
     git_dir = other / ".git"
     trace = home / "trace"
+    trace.write_bytes(b"trace-sentinel\n")
+    trace_before = trace.read_bytes()
     for name, value in (
         ("GIT_DIR", git_dir), ("GIT_WORK_TREE", other), ("GIT_COMMON_DIR", git_dir),
         ("GIT_INDEX_FILE", git_dir / "index"), ("GIT_CONFIG", git_dir / "config"),
@@ -67,6 +69,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-env-") as tmp:
         ("GIT_ALTERNATE_OBJECT_DIRECTORIES", git_dir / "objects"),
         ("GIT_SHALLOW_FILE", git_dir / "shallow"), ("GIT_GRAFT_FILE", git_dir / "info/grafts"),
         ("GIT_IMPLICIT_WORK_TREE", "0"), ("GIT_INDEX_FILE", ""),
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_PARAMETERS", "'core.hooksPath=private-marker'"),
+        ("GIT_CONFIG_KEY_0", "core.hooksPath"),
+        ("GIT_CONFIG_VALUE_0", "private-marker"),
+        ("GIT_CONFIG_KEY_17", "core.fsmonitor"),
+        ("GIT_CONFIG_VALUE_17", "private-marker"),
     ):
         overrides = {name: str(value), "GIT_TRACE2_EVENT": str(trace)}
         for args in (("resume",), ("resume", "--path"), ("resume", "--json"),
@@ -80,7 +88,16 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-env-") as tmp:
                 assert "overrides" in json.loads(proc.stdout)["error"]
             else:
                 assert json.loads(proc.stdout)["projects"] is None
-        assert not trace.exists(), "an unsafe session reached Git"
+        assert trace.read_bytes() == trace_before, "an unsafe session reached Git"
+        assert db.read_bytes() == before
+
+    # Global and system configuration paths remain supported under the
+    # existing trusted-environment policy for saved-session inspection.
+    config_paths = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+    allowed = json.loads(run(home, binary, "resume", "--json", extra=config_paths).stdout)
+    assert allowed["changed"] is False and allowed["current"]["staged"] == 0
+    allowed_sweep = run(home, binary, "sweep", "--json", extra=config_paths, code=2)
+    assert json.loads(allowed_sweep.stdout)["projects"]
 
     # An explicit current worktree still honors the caller's index.
     override = {"GIT_INDEX_FILE": str(git_dir / "index")}
