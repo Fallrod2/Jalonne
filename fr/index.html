@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Jalonne : reprends tes projets Git là où tu t’es arrêté</title>
+<meta name="description" content="Un petit outil libre en ligne de commande pour Linux et macOS. Mets un projet Git en pause, puis vois ce qui a changé au retour.">
+<link rel="canonical" href="https://fallrod2.github.io/Jalonne/fr/">
+<link rel="alternate" hreflang="en" href="https://fallrod2.github.io/Jalonne/">
+<link rel="alternate" hreflang="fr" href="https://fallrod2.github.io/Jalonne/fr/">
+<link rel="alternate" hreflang="x-default" href="https://fallrod2.github.io/Jalonne/">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Jalonne : reprends tes projets Git là où tu t’es arrêté">
+<meta property="og:description" content="Un petit outil libre en ligne de commande pour Linux et macOS. Mets un projet Git en pause, puis vois ce qui a changé au retour.">
+<meta property="og:url" content="https://fallrod2.github.io/Jalonne/fr/">
+<meta property="og:image" content="https://fallrod2.github.io/Jalonne/media/social.jpg">
+<meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+<header class="wrap">
+<span class="brand"><img src="../favicon.svg" alt="" width="32" height="32">Jalonne</span>
+<a href="https://github.com/Fallrod2/Jalonne/blob/v0.5.0/docs/fr/README.md">Guide</a>
+<a href="https://github.com/Fallrod2/Jalonne">GitHub</a>
+<a href="../" lang="en" hreflang="en">English</a>
+</header>
+<main class="wrap">
+<div class="hero">
+<h1>Reprends tes projets Git sans chercher où tu en étais</h1>
+<p class="lead">Jalonne est un petit outil en ligne de commande pour Linux et macOS. Il garde ton commit et une note quand tu t’arrêtes. Au retour, il te montre ce qui a changé.</p>
+<p class="actions"><a class="button" href="#install">Installer</a><a href="https://github.com/Fallrod2/Jalonne">Code sur GitHub</a></p>
+</div>
+<ol class="trail">
+<li class="mark"><span class="when">Vendredi, avant de partir</span><h2>Laisse un repère</h2><p>Enregistre le commit actuel avec une note pour toi. Tes fichiers ne bougent pas.</p>
+<pre tabindex="0">$ <b>j pause "Wire the entry point"</b>
+Paused   api   main  cc92d951dc
+         clean
+<span class="dim">Context saved locally. Files stay here. Run j resume to return.</span></pre></li>
+<li><span class="when">Lundi, depuis n’importe quel dossier</span><h2>Vois quels fichiers ont changé</h2><p>Compare le commit enregistré avec ton <code>HEAD</code> local. Ça marche hors ligne.</p>
+<pre tabindex="0">$ <b>j resume --project api --changes</b>
+COMMITTED PATHS   /   pause cc92d951dc -&gt; HEAD 1c262cf9b9
+  M  README.md
+  A  src/main.c
+<span class="dim">2 changed paths. Staged and working changes excluded.
+A added   D deleted   M modified   T type changed</span></pre>
+<p class="note">Seuls les changements commités sont listés. Lance <code>j resume</code> pour voir ta note et le travail non commité.</p>
+<figure><video controls preload="none" playsinline width="1920" height="1080" poster="../media/resume-changes-fr.jpg" aria-label="Vidéo : j resume --changes liste README.md modifié et src/main.c ajouté"><source src="../media/resume-changes-fr.mp4" type="video/mp4"></video>
+<figcaption>Le terminal de cette vidéo de 14 secondes est reconstitué. Les résultats sont réels, obtenus avec la version 0.5.0 sur un dépôt de test.</figcaption></figure></li>
+<li><span class="when">Avant de fermer l’ordi</span><h2>Vérifie tous tes projets en pause</h2><p><code>j sweep</code> montre les projets qui ont des modifications locales. Dans <code>j -i</code>, la touche <code>s</code> ouvre la même vue.</p>
+<figure><img src="../media/jalonne-sweep-v0.5.0.png" width="2000" height="1036" loading="lazy" alt="Vue sweep de Jalonne avec trois projets fictifs : shell a des modifications locales, lexer est propre, allocator n’a pas de suivi en cache">
+<figcaption>Projets fictifs de la démo intégrée. Le suivi vient du cache local de Git et peut être ancien.</figcaption></figure></li>
+<li><span class="when">Avant de rendre</span><h2>Vérifie le tag sur le serveur</h2><p>Tu as poussé <code>main</code>, mais le tag peut encore pointer sur un ancien commit. <code>j receipt</code> interroge le serveur et cherche les fichiers demandés.</p>
+<pre tabindex="0">$ <b>j receipt --remote origin --tag submission --require Makefile</b>
+PASS target refs/tags/submission
+<span class="warn">FAIL revision ahead
+FAIL required_file Makefile</span></pre>
+<p class="note">Extrait. Jalonne signale le problème et ne déplace pas le tag. Seule la personne qui reçoit ton travail peut confirmer qu’elle l’accepte.</p></li>
+</ol>
+<section id="install">
+<h2>Installer la version 0.5.0</h2>
+<p>Il te faut Git 2.45 ou plus récent. Vérifie d’abord qu’aucun autre programme ne s’appelle <code>j</code> : <code>type -a j</code>.</p>
+<p>Avec Homebrew, depuis le tap du projet :</p>
+<pre tabindex="0">brew tap fallrod2/jalonne https://github.com/Fallrod2/Jalonne.git
+brew install --build-from-source fallrod2/jalonne/jalonne</pre>
+<p>Depuis les sources, avec Make et un compilateur C17 :</p>
+<pre tabindex="0">git clone --branch v0.5.0 --depth 1 https://github.com/Fallrod2/Jalonne.git
+cd Jalonne
+make
+make install
+"$HOME/.local/bin/j" --version</pre>
+<p>Des archives pour Linux et macOS et un paquet Debian sont sur la <a href="https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0">page de la version</a>. Les archives macOS ne sont pas signées par Apple : préfère Homebrew ou les sources.</p>
+</section>
+<section>
+<h2>Bon à savoir</h2>
+<ul class="plain">
+<li>Logiciel libre, licence MIT.</li>
+<li>Pas de compte, pas de télémétrie, pas de service d’IA.</li>
+<li>Les notes et les chemins restent sur ta machine, sans chiffrement. N’y mets pas de secret. <a href="https://github.com/Fallrod2/Jalonne/blob/v0.5.0/docs/privacy.md">Détails (en anglais)</a></li>
+<li>À utiliser seulement dans des dépôts de confiance.</li>
+</ul>
+</section>
+</main>
+<footer><div class="wrap"><a href="https://github.com/Fallrod2/Jalonne">GitHub</a><a href="https://github.com/Fallrod2/Jalonne/issues">Signaler un problème</a><a href="https://github.com/Fallrod2/Jalonne/blob/v0.5.0/LICENSE">Licence MIT</a></div></footer>
+</body>
+</html>
