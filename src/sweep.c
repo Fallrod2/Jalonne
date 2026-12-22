@@ -109,7 +109,7 @@ int sweep(int argc, char **argv)
     struct output *o = malloc(sizeof *o);
     if (!h || !o || history_load(h) || !saved_git_allowed()) {
         if (json)
-            puts("{\"schema\":1,\"exit_code\":2,\"projects\":null}");
+            puts("{\"schema\":1,\"offline\":true,\"projects\":null,\"exit_code\":2}");
         fputs("Cannot inspect sessions. Check private history and Git path overrides.\n", stderr);
         free(h);
         free(o);
