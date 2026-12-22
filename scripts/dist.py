@@ -17,17 +17,41 @@ TOP = {"Makefile", "VERSION", "LICENSE", "AGENTS.md", ".gitignore", ".editorconf
        ".clang-format", ".gitattributes"}
 TREES = {"src", "tests", "docs", "scripts", "packaging", "examples", "completions", "Formula", ".github"}
 PROJECT = "https://github.com/Fallrod2/Jalonne"
+GIT_CONTEXT = {
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_INDEX_FILE", "GIT_NAMESPACE",
+    "GIT_REPLACE_REF_BASE", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE",
+    "GIT_IMPLICIT_WORK_TREE", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",
+    "GIT_PREFIX", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+}
 
 
 def run(*args, cwd=ROOT, timeout=60):
     return sp.check_output(args, cwd=cwd, timeout=timeout, text=True).strip()
 
 
+def git(*args, timeout=60, binary=False, stdout=None):
+    environment = os.environ.copy()
+    for name in list(environment):
+        if (name in GIT_CONTEXT or name == "GIT_CONFIG_COUNT" or
+                name.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))):
+            environment.pop(name)
+    command = ["git", "--no-replace-objects", "--no-lazy-fetch",
+               "-C", str(ROOT), *args]
+    if stdout is not None:
+        sp.run(command, cwd=ROOT, env=environment, check=True, stdout=stdout,
+               timeout=timeout)
+        return None
+    result = sp.check_output(command, cwd=ROOT, env=environment, timeout=timeout,
+                             text=not binary)
+    return result if binary else result.strip()
+
+
 def snapshot(root):
     """Select regular blobs explicitly. Ignore the index, checkout and local files."""
-    commit = run("git", "rev-parse", "--verify", "HEAD^{commit}")
-    epoch = int(run("git", "show", "-s", "--format=%ct", commit))
-    records = sp.check_output(["git", "ls-tree", "-r", "-z", commit], cwd=ROOT, timeout=30)
+    commit = git("rev-parse", "--verify", "HEAD^{commit}")
+    epoch = int(git("show", "-s", "--format=%ct", commit))
+    records = git("ls-tree", "-r", "-z", commit, timeout=30, binary=True)
     for record in records.rstrip(b"\0").split(b"\0"):
         meta, raw = record.split(b"\t", 1)
         mode, kind, oid = meta.decode().split()
@@ -46,7 +70,7 @@ def snapshot(root):
         target = root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("xb") as file:
-            sp.run(["git", "cat-file", "blob", oid], cwd=ROOT, check=True, stdout=file, timeout=30)
+            git("cat-file", "blob", oid, timeout=30, stdout=file)
         target.chmod(int(mode[-3:], 8))
     version = (root / "VERSION").read_text().strip()
     if not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version):

@@ -14,8 +14,9 @@ if not __debug__:
     raise RuntimeError("Run with assertions enabled")
 
 
-def run(*args, fail=False, cwd=ROOT):
-    proc = sp.run(args, cwd=cwd, env=env, timeout=180, capture_output=True)
+def run(*args, fail=False, cwd=ROOT, extra_env=None):
+    proc = sp.run(args, cwd=cwd, env={**env, **(extra_env or {})},
+                  timeout=180, capture_output=True)
     if bool(proc.returncode) != fail:
         raise AssertionError((args, proc.returncode, proc.stderr.decode(errors="replace")))
     return proc.stdout
@@ -31,6 +32,85 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
                GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C")
     if os.getenv("CC"):
         env["CC"] = os.environ["CC"]
+
+    # Package one complete disposable clone while hostile repository context
+    # points Git elsewhere. Replacements and local checkout state must not
+    # influence the reviewed HEAD snapshot.
+    real_status = run("git", "--no-optional-locks", "status", "--porcelain=v1", "-z",
+                      "--untracked-files=all")
+    real_refs = run("git", "for-each-ref", "--format=%(refname)%00%(objectname)")
+
+    def checkout_files():
+        result = {}
+        for path in ROOT.rglob("*"):
+            name = path.relative_to(ROOT)
+            if name.parts[0] == ".git" or not (path.is_symlink() or path.is_file()):
+                continue
+            result[name.as_posix()] = (path.lstat().st_mode,
+                                      os.readlink(path) if path.is_symlink() else path.read_bytes())
+        return result
+
+    real_files = checkout_files()
+    clone, foreign = tmp / "hostile clone", tmp / "foreign checkout"
+    run("git", "clone", "--no-local", ROOT, clone)
+    # Exercise the implementation under test before its eventual commit while
+    # retaining the clone's committed tree as the packaging source of truth.
+    shutil.copyfile(ROOT / "scripts/dist.py", clone / "scripts/dist.py")
+    expected_commit = run("git", "--no-replace-objects", "-C", clone,
+                          "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+    expected_version = run("git", "--no-replace-objects", "-C", clone,
+                           "show", "HEAD:VERSION").decode().strip()
+    expected_readme = run("git", "--no-replace-objects", "-C", clone,
+                          "show", "HEAD:README.md")
+    expected_paths = run("git", "--no-replace-objects", "-C", clone,
+                         "ls-tree", "-r", "--name-only", "-z", "HEAD").decode().split("\0")[:-1]
+    replace_marker = ("PRIVATE_REPLACED_" + "README_MARKER").encode()
+    replacement = sp.run(["git", "-C", clone, "hash-object", "-w", "--stdin"],
+                         cwd=clone, env=env, input=replace_marker + b"\n",
+                         capture_output=True, check=True, timeout=30).stdout.strip().decode()
+    original = run("git", "--no-replace-objects", "-C", clone,
+                   "rev-parse", "HEAD:README.md").decode().strip()
+    run("git", "-C", clone, "replace", original, replacement)
+    assert replace_marker in run("git", "-C", clone, "show", "HEAD:README.md")
+
+    run("git", "clone", "--no-local", clone, foreign)
+    foreign_marker = ("PRIVATE_FOREIGN_" + "README_MARKER").encode()
+    (foreign / "README.md").write_bytes(foreign_marker + b"\n")
+    run("git", "-C", foreign, "add", "README.md")
+    run("git", "-C", foreign, "-c", "user.name=Fixture", "-c",
+        "user.email=test@example.invalid", "commit", "-m", "foreign")
+    foreign_head = run("git", "-C", foreign, "rev-parse", "HEAD").decode().strip()
+    assert foreign_head != expected_commit
+
+    hostile_output = tmp / "hostile output"
+    override_keys = ("GIT_DIR", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY",
+                     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_REPLACE_REF_BASE")
+    inherited = {key: os.environ.get(key) for key in override_keys}
+    announced = run(sys.executable, "-B", "scripts/dist.py", "--output", hostile_output,
+                    cwd=clone, extra_env={"GIT_DIR": str(foreign / ".git"),
+                                         "GIT_WORK_TREE": str(foreign)})
+    assert f"Packaging commit {expected_commit} ({expected_version}).".encode() in announced
+    assert foreign_head.encode() not in announced
+    hostile_prefix = f"jalonne-{expected_version}"
+    hostile_source = hostile_output / f"{hostile_prefix}-source.tar.gz"
+    with tarfile.open(hostile_source) as tar:
+        members = [member for member in tar if member.isfile()]
+        assert {member.name for member in members} == {
+            f"{hostile_prefix}/{name}" for name in expected_paths}
+        readme = tar.extractfile(f"{hostile_prefix}/README.md").read()
+        assert readme == expected_readme
+        for member in members:
+            data = tar.extractfile(member).read()
+            assert replace_marker not in data and foreign_marker not in data
+    assert replace_marker not in announced and foreign_marker not in announced
+    assert {key: os.environ.get(key) for key in override_keys} == inherited
+    assert run("git", "--no-replace-objects", "-C", clone, "rev-parse", "HEAD").decode().strip() == expected_commit
+    assert run("git", "--no-optional-locks", "status", "--porcelain=v1", "-z",
+               "--untracked-files=all") == real_status
+    assert run("git", "for-each-ref", "--format=%(refname)%00%(objectname)") == real_refs
+    assert checkout_files() == real_files
+    print("ok distribution ignores replacement refs and inherited repository overrides")
+
     dist = [sys.executable, "-B", "scripts/dist.py", "--formula"]
     deb = all(shutil.which(x) for x in ("dpkg", "dpkg-deb", "dpkg-shlibdeps"))
     if deb:
