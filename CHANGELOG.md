@@ -7,6 +7,7 @@
 - Run `j departure --project NAME` from anywhere to inspect one trusted paused checkout offline.
 - Select saved project names beginning with `-` through the unambiguous `--project=NAME` form.
 - Pin named departure checks to the opened worktree and report incomplete evidence if its saved path changes during inspection.
+- Recheck the departure snapshot before reporting success so a persistent branch, commit or worktree-count transition leaves evidence incomplete.
 - Pin sweep and interactive review to each opened worktree so a path replacement cannot produce a clean result.
 - Pin resume, path lookup and committed-path comparison to the opened saved worktree so a path replacement cannot mix or disclose evidence from another checkout.
 - Keep `offline: true` in sweep JSON when session inspection cannot start.

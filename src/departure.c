@@ -81,6 +81,16 @@ static void branches(struct report *r, struct output *o, const struct session *s
         puts("         Review individual branches with git branch -vv");
 }
 
+static bool same_snapshot(const struct session *before, const struct session *after)
+{
+    return !strcmp(before->root, after->root) &&
+           !strcmp(before->branch, after->branch) &&
+           !strcmp(before->head, after->head) &&
+           before->staged == after->staged &&
+           before->modified == after->modified &&
+           before->untracked == after->untracked;
+}
+
 static void inspect(struct report *r, struct output *o, const char *path, int dirfd)
 {
     struct session s = {0};
@@ -123,6 +133,12 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     else
         check(r, "worktrees", total > 1 ? WARNING : PASS,
               total > 1 ? "inspect other worktrees with git worktree list" : "current only");
+
+    struct session after = {0};
+    int final = dirfd >= 0 ? snapshot_at_fd(&after, o, dirfd, path) :
+                             snapshot_at(&after, o, path);
+    if (final || !same_snapshot(&s, &after))
+        check(r, "snapshot", UNKNOWN, "worktree changed during inspection");
 }
 
 static void inspect_saved(struct report *r, struct output *o, const char *project)

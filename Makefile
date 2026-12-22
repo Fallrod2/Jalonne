@@ -42,6 +42,7 @@ test: j unit
 	python3 -B tests/overview.py ./j
 	python3 -B tests/departure.py ./j
 	python3 -B tests/named_departure.py ./j
+	python3 -B tests/departure_transition.py ./j
 	python3 -B tests/rules.py ./j
 	python3 -B tests/local_check.py ./j
 	python3 -B tests/safety.py ./j
