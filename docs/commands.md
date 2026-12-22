@@ -2,6 +2,8 @@
 
 Run `j` for the offline dashboard, `j --help` for the command list or `j receipt --help` for receipt options.
 
+All commands return 2 if their standard output cannot be written. This includes a pipe that closes early, allowing shells with `pipefail` enabled to detect truncated output.
+
 ## Dashboard
 
     j [--plain | --json | -i]
