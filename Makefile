@@ -31,6 +31,7 @@ test: j unit
 	python3 -B tests/receipt.py ./j
 	python3 -B tests/advertisement_validation.py ./j
 	python3 -B tests/target_drift.py ./j
+	python3 -B tests/receipt_worktree_drift.py ./j
 	python3 -B tests/workspace.py ./j
 	python3 -B tests/json_unicode.py ./j
 	python3 -B tests/named_sessions.py ./j
