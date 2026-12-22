@@ -127,12 +127,12 @@ const char *load_changes(const struct session *s, struct changed_paths *paths)
     if (!o)
         return "Out of memory.";
     struct saved_worktree worktree;
-    if (!saved_worktree_open(&worktree, s->root)) {
+    if (saved_worktree_open(&worktree, s->root) != SAVED_WORKTREE_AVAILABLE) {
         free(o);
         return "Saved worktree or current commit unavailable.";
     }
     const char *error = compare(o, s, &worktree, paths);
-    if (!saved_worktree_unchanged(&worktree, s->root)) {
+    if (saved_worktree_unchanged(&worktree, s->root) != SAVED_WORKTREE_AVAILABLE) {
         free(paths->data);
         *paths = (struct changed_paths){0};
         error = "Worktree changed during comparison. Retry the same selection.";

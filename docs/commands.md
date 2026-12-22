@@ -48,6 +48,8 @@ Use `j pause --stdin` with a pipe or redirected file, or `j pause --keep-note` t
 
 Run resume and sweep from a regular shell outside Git hooks. Inherited [repository overrides](privacy.md#saved-sessions) make saved worktree inspections unavailable (exit 2), including path lookup. You can still list or forget sessions.
 
+Ordinary resume returns 1 for a missing selection or an absent or replaced saved worktree. Inspection, process and I/O failures return 2 without changing its text or JSON shape.
+
 Use [`j resume --changes`](workspace.md#compare-committed-paths) to inspect net path changes between the saved commit and local HEAD. The report excludes notes, working files and staged edits. A complete comparison returns 0 even if paths differ. Missing or ambiguous selection returns 1, an unavailable comparison returns 2, and invalid arguments including `--path` with `--changes` return 64.
 
 Use [`j forget --project NAME`](workspace.md#forget-one-saved-session) to delete the saved context for one uniquely matching worktree, even if its directory has moved. The selector is exclusive with a position or `--all`.

@@ -14,10 +14,18 @@ struct saved_worktree {
     bool marker_directory;
 };
 
+enum saved_worktree_state {
+    SAVED_WORKTREE_ERROR = -1,
+    SAVED_WORKTREE_UNAVAILABLE,
+    SAVED_WORKTREE_AVAILABLE
+};
+
 /* Check before inspecting saved sessions. Current-directory Git is unaffected. */
 bool saved_git_allowed(void);
-bool saved_worktree_open(struct saved_worktree *worktree, const char *root);
-bool saved_worktree_unchanged(const struct saved_worktree *worktree, const char *root);
+enum saved_worktree_state saved_worktree_open(struct saved_worktree *worktree,
+                                               const char *root);
+enum saved_worktree_state saved_worktree_unchanged(const struct saved_worktree *worktree,
+                                                    const char *root);
 void saved_worktree_close(struct saved_worktree *worktree);
 bool valid_oid(const char *s);
 /* NULL selects HEAD. Explicit IDs must resolve to that exact commit. */

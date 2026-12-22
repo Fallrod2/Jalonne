@@ -1,0 +1,120 @@
+"""Distinguish a failed saved-worktree inspection from an unavailable root."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+
+binary = Path(sys.argv[1]).resolve()
+diagnostic = b"PRIVATE_GIT_DIAGNOSTIC_MARKER"
+replacement_marker = b"PRIVATE_REPLACEMENT_MARKER"
+if not __debug__:
+    raise RuntimeError("Run with assertions enabled")
+
+
+def run(cwd, *args, code=0, **overrides):
+    proc = sp.run(args, cwd=cwd, env={**env, **overrides}, stdin=sp.DEVNULL,
+                  stdout=sp.PIPE, stderr=sp.PIPE, timeout=15)
+    assert proc.returncode == code, (args, code, proc.returncode, proc.stderr)
+    return proc
+
+
+def git(cwd, *args):
+    run(cwd, real_git, "-c", "maintenance.auto=false", *args)
+
+
+def check_modes(code, path, *private):
+    for mode in ((), ("--json",), ("--path",)):
+        proc = run(caller, binary, "resume", *mode, code=code, PATH=path)
+        for marker in (diagnostic, replacement_marker, *private):
+            assert marker not in proc.stdout + proc.stderr
+        if mode == ("--json",):
+            report = json.loads(proc.stdout)
+            assert report["schema"] == 1
+            assert report["current"] is None and report["changed"] is None
+            assert not proc.stderr
+        elif mode == ("--path",):
+            assert not proc.stdout and proc.stderr
+        else:
+            assert b"RESUME" in proc.stdout and b"Saved worktree unavailable" in proc.stdout
+            assert not proc.stderr
+
+
+with tempfile.TemporaryDirectory(prefix="jalonne-resume-inspection-") as directory:
+    root = Path(directory).resolve()
+    real_git = shutil.which("git")
+    assert real_git
+    caller = root / "caller"
+    target = root / "saved-worktree"
+    replacement = root / "replacement"
+    parked = root / "parked"
+    caller.mkdir()
+    env = dict(PATH=os.environ["PATH"], HOME=str(root),
+               XDG_STATE_HOME=str(root / "state"), LC_ALL="C",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+               GIT_ALLOW_PROTOCOL="file", GIT_AUTHOR_NAME="Fixture",
+               GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_NAME="Fixture",
+               GIT_COMMITTER_EMAIL="test@example.invalid")
+    for repo in (target, replacement):
+        git(root, "init", "-b", "main", repo)
+        git(repo, "commit", "--allow-empty", "-m", "fixture")
+    (replacement / replacement_marker.decode()).touch()
+    run(target, binary, "pause", "synthetic note")
+
+    failed_git = root / "failed-git"
+    failed_git.mkdir()
+    (failed_git / "git").write_text(
+        "#!/bin/sh\nprintf '%s\\n' PRIVATE_GIT_DIAGNOSTIC_MARKER >&2\nexit 125\n"
+    )
+    (failed_git / "git").chmod(0o700)
+    check_modes(2, str(failed_git))
+
+    # A root absent before inspection remains an unavailable-worktree result.
+    target.rename(parked)
+    check_modes(1, env["PATH"])
+    parked.rename(target)
+
+    # A persistent replacement during inspection is also unavailable, not a
+    # Git execution failure. Restore the disposable repositories after each mode.
+    wrapper_dir = root / "swap-git"
+    wrapper_dir.mkdir()
+    swapped = root / "swapped"
+    wrapper = wrapper_dir / "git"
+    wrapper.write_text(
+        f"#!{sys.executable}\n"
+        "import os\n"
+        "from pathlib import Path\n"
+        "import sys\n"
+        f"real = {real_git!r}\n"
+        f"target = Path({str(target)!r})\n"
+        f"replacement = Path({str(replacement)!r})\n"
+        f"parked = Path({str(parked)!r})\n"
+        f"swapped = Path({str(swapped)!r})\n"
+        "if not swapped.exists():\n"
+        "    target.rename(parked)\n"
+        "    replacement.rename(target)\n"
+        "    swapped.touch()\n"
+        "os.execv(real, [real, *sys.argv[1:]])\n"
+    )
+    wrapper.chmod(0o700)
+    swap_path = str(wrapper_dir) + os.pathsep + env["PATH"]
+    for mode in ((), ("--json",), ("--path",)):
+        proc = run(caller, binary, "resume", *mode, code=1, PATH=swap_path)
+        assert replacement_marker not in proc.stdout + proc.stderr
+        if mode == ("--json",):
+            report = json.loads(proc.stdout)
+            assert report["schema"] == 1
+            assert report["current"] is None and report["changed"] is None
+            assert not proc.stderr
+        elif mode == ("--path",):
+            assert not proc.stdout and proc.stderr
+        else:
+            assert b"Saved worktree unavailable" in proc.stdout and not proc.stderr
+        assert swapped.exists()
+        target.rename(replacement)
+        parked.rename(target)
+        swapped.unlink()
+
+    print("ok resume distinguishes Git failure from unavailable saved roots")
