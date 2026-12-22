@@ -3,15 +3,28 @@
 
 #include "git.h"
 #include "store.h"
+#include <sys/types.h>
+
+struct saved_worktree {
+    int fd;
+    dev_t root_device;
+    ino_t root_inode;
+    dev_t marker_device;
+    ino_t marker_inode;
+    bool marker_directory;
+};
 
 /* Check before inspecting saved sessions. Current-directory Git is unaffected. */
 bool saved_git_allowed(void);
-bool saved_root_accessible(const char *root);
+bool saved_worktree_open(struct saved_worktree *worktree, const char *root);
+bool saved_worktree_unchanged(const struct saved_worktree *worktree, const char *root);
+void saved_worktree_close(struct saved_worktree *worktree);
 bool valid_oid(const char *s);
 /* NULL selects HEAD. Explicit IDs must resolve to that exact commit. */
 bool resolve_commit(struct output *o, const char *id, char dest[65]);
 bool resolve_commit_at(struct output *o, const char *path, const char *id, char dest[65]);
 int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned *behind);
+int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *behind);
 int snapshot(struct session *s, struct output *o);
 int snapshot_at(struct session *s, struct output *o, const char *path);
 /* Inspect the saved root through a directory descriptor pinned by the caller. */

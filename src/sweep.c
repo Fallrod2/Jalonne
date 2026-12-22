@@ -14,28 +14,40 @@ const char *sweep_status(int code)
 int sweep_inspect(const struct session *saved, struct observation *obs, struct output *o)
 {
     memset(obs, 0, sizeof *obs);
-    obs->available = saved_root_accessible(saved->root) && !snapshot_at(&obs->now, o, saved->root);
-    if (!obs->available)
+    struct saved_worktree worktree;
+    if (!saved_worktree_open(&worktree, saved->root))
         return 2;
+    int result = 2;
+    obs->available = !snapshot_at_fd(&obs->now, o, worktree.fd, saved->root);
+    if (!obs->available)
+        goto done;
     const struct session *s = &obs->now;
     obs->changed = strcmp(s->branch, saved->branch) || strcmp(s->head, saved->head);
     obs->tracked = *s->head && *s->branch &&
-        !cached_counts(o, s->root, &obs->ahead, &obs->behind);
+        !cached_counts_at_fd(o, worktree.fd, &obs->ahead, &obs->behind);
     if (s->staged < 0 || !obs->tracked)
-        return 2;
-    if (obs->changed || obs->ahead || obs->behind ||
-        s->staged || s->modified || s->untracked)
-        return 1;
+        goto done;
+    if (obs->changed || obs->ahead || obs->behind || s->staged ||
+        s->modified || s->untracked) {
+        result = 1;
+        goto done;
+    }
     /* Never report a clean result across a branch or commit transition. */
-    if (GIT(o, "-C", obs->now.root, "symbolic-ref", "--quiet", "HEAD") ||
+    if (GIT_AT(o, worktree.fd, "symbolic-ref", "--quiet", "HEAD") ||
         o->len != strlen(s->branch) + 12 || strncmp(o->data, "refs/heads/", 11) ||
         strncmp(o->data + 11, s->branch, strlen(s->branch)) ||
-        GIT(o, "-C", obs->now.root, "rev-parse", "--verify", "HEAD^{commit}") ||
-        o->len != strlen(s->head) + 1 || strncmp(o->data, s->head, strlen(s->head))) {
+        GIT_AT(o, worktree.fd, "rev-parse", "--verify", "HEAD^{commit}") ||
+        o->len != strlen(s->head) + 1 || strncmp(o->data, s->head, strlen(s->head)))
         obs->tracked = false;
-        return 2;
+    else
+        result = 0;
+done:
+    if (!saved_worktree_unchanged(&worktree, saved->root)) {
+        obs->tracked = false;
+        result = 2;
     }
-    return 0;
+    saved_worktree_close(&worktree);
+    return result;
 }
 
 static void row(const struct session *s, const struct observation *obs,

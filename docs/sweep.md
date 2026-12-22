@@ -10,13 +10,13 @@ Each row links the project to its session number. Use `j resume N` to see the la
 | REVIEW | Edits, a changed branch or revision, or a difference from the cached upstream needs attention. |
 | UNKNOWN | A saved directory, Git evidence or a safe worktree scan is unavailable. This takes precedence over review. |
 
-Run only when you trust the saved paths and their Git metadata. Folder replacement at the same path can change what is inspected. The scan is sequential and bounded to 32 entries. No network verification, uploads, state updates or file transfers occur. Local caches can be stale. A CLEAN row compares against the cached upstream. Your configured push destination can be [different](departure.md) or even lack that branch. Ignored files, submodule contents, stashes and other branches are outside this command. Empty history returns 0 with no observations.
+Run only when you trust the saved paths and their Git metadata. Jalonne opens each worktree once and runs its Git checks from that pinned directory. If the saved path or `.git` marker remains moved, replaced or absent at the final identity check, the row is UNKNOWN rather than CLEAN. The scan is sequential and bounded to 32 entries. No network verification, uploads, state updates or file transfers occur. Local caches can be stale. A CLEAN row compares against the cached upstream. Your configured push destination can be [different](departure.md) or even lack that branch. Ignored files, submodule contents, stashes and other branches are outside this command. Empty history returns 0 with no observations.
 
 `j sweep --json` returns schema 1 with an ordered projects array, offline and exit_code. Rows carry number, status, saved metadata, current metadata or null, changed and cached_upstream. The snapshots omit notes but include absolute paths. Changed compares the branch and commit only. A null result means insufficient evidence. State failure returns 2 with projects set to null. Exit codes are 0 for no alerts, 1 for review, 2 for incomplete and 64 for usage.
 
 ## Interactive review
 
-From the main list in `j -i`, press **s** when you trust the saved worktrees. Jalonne checks the dashboard's current list in order. Progress shows the active project. Escape cancels a running sweep, discards partial results and returns to the list. A blocking filesystem call can delay cancellation.
+From the main list in `j -i`, press **s** when you trust the saved worktrees. Jalonne checks the dashboard's current list in order with the same pinned-worktree inspection as the standalone command. Progress shows the active project. Escape cancels a running sweep, discards partial results and returns to the list. A blocking filesystem call can delay cancellation.
 
 ![Offline review of a project with local edits, a matching cached branch and a project without tracking](demo/sweep.svg)
 

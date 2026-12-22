@@ -6,6 +6,8 @@ A pause is a separate choice to save context for one worktree. Only an explicit 
 
 Named departure checks share the unique paused-session selector, environment guard and root checks with resume and sweep. Open the selected worktree without following a symlink and run every Git child from that pinned directory, including stash and branch checks. Recheck the saved path and `.git` identity around the inspection; persistent movement or replacement makes the evidence incomplete. Failed selection or later path drift cannot fall back to the caller's repository or a replacement checkout. Keep the saved path, query and note out of reports.
 
+Apply the same directory pinning to every row of standalone and interactive sweep. Snapshot, cached-upstream counts and final branch checks must use one descriptor. Revalidate the saved path and `.git` identity before accepting CLEAN; persistent drift yields UNKNOWN even when the pinned checkout itself looked clean.
+
 A local checkout and a remote tag can move together. For a live receipt, let a caller provide an earlier full commit ID using `--expect`. Compare it independently of HEAD and apply the existing incomplete-evidence policy. Avoid automatic retention of target names, identifiers and timestamps. Users control the earlier observation and must confirm they selected the same destination.
 
 A remote name can stay the same while its URL changes, including through Git URL rewriting. Recheck the effective URLs locally after the single advertisement to catch persistent changes without another network request or storing endpoints. These samples cannot prove the identity of the server or provide an atomic snapshot.
