@@ -32,6 +32,7 @@ test: j unit
 	python3 -B tests/advertisement_validation.py ./j
 	python3 -B tests/target_drift.py ./j
 	python3 -B tests/workspace.py ./j
+	python3 -B tests/json_unicode.py ./j
 	python3 -B tests/named_sessions.py ./j
 	python3 -B tests/forget_project.py ./j
 	python3 -B tests/changes.py ./j
