@@ -18,6 +18,7 @@
 - Clarify in sweep and departure that the cached upstream may differ from the push destination.
 - Preserve non-printable Unicode scalars above U+FFFF in JSON output by escaping them as UTF-16 surrogate pairs.
 - Return exit 2 when standard output cannot be written, including when a pipe closes early, so `pipefail` can detect truncated output.
+- Fail state updates with exit 2 under a filesystem quota or file-size limit, preserving the previous snapshot and removing the failed write's temporary file.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
