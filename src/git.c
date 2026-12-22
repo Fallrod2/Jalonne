@@ -163,6 +163,9 @@ static char *git_executable(void)
 static void child(int fd[2], int dirfd, const char *executable,
                   char *const argv[], int remote)
 {
+    struct sigaction action = {.sa_handler = SIG_DFL};
+    if (sigemptyset(&action.sa_mask) || sigaction(SIGPIPE, &action, NULL))
+        _exit(125);
     if (setpgid(0, 0) < 0)
         _exit(125);
     if (dirfd >= 0 && fchdir(dirfd) < 0)

@@ -1,3 +1,4 @@
+#define _XOPEN_SOURCE 700
 #include "dashboard.h"
 #include "departure.h"
 #include "doctor.h"
@@ -8,6 +9,7 @@
 #include "sweep.h"
 #include "workspace.h"
 #include <locale.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -77,6 +79,9 @@ static int dispatch(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+    struct sigaction action = {.sa_handler = SIG_IGN};
+    if (sigemptyset(&action.sa_mask) || sigaction(SIGPIPE, &action, NULL))
+        return 2;
     if (!setlocale(LC_CTYPE, "C.UTF-8") && !setlocale(LC_CTYPE, "en_US.UTF-8"))
         setlocale(LC_CTYPE, "");
     int result = dispatch(argc - 1, argv + 1);
