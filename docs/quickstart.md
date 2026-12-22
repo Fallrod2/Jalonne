@@ -10,6 +10,17 @@ Use a trusted checkout. On Linux or macOS, check for a C17 compiler, Make, Pytho
 
 Doctor may flag missing tracking or an existing Git filter. Read [its checks](doctor.md) before changing any settings. For a permanent install, check `command -v j`, then follow [installation](distribution.md).
 
+## One command, two revisions
+
+Run `make demo-receipt` from the development source tree with Python 3.9+. The target builds `j`, then creates and removes two temporary repositories. It pushes a tag to a local bare repository, adds a Makefile in the next commit and pushes `main`. The working tree is clean.
+
+| Remote target | Revision compared with local HEAD | Required Makefile | Receipt exit |
+| --- | --- | --- | --- |
+| `submission` tag | Local HEAD is ahead | FAIL | 1 |
+| `main` branch | Synchronized | PASS | 0 |
+
+The demo checks both JSON reports and succeeds when it observes this difference. Check the exact ref your recipient expects. Ask about resubmission rules before replacing a published tag. A Git receipt cannot confirm acceptance by another system.
+
 ## Try a safe hand-in
 
 Run this block from the Jalonne root. It creates a private temporary directory and runs in a subshell. Use an ordinary shell without Git path overrides. Keep the printed path for manual cleanup.
