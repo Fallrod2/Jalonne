@@ -29,12 +29,6 @@ Check the [open starter issues](https://github.com/Fallrod2/Jalonne/issues?q=is%
 
 Add a troubleshooting table to [the command reference](../commands.md). Cover a missing target, an unreachable remote and a missing local tree. Demonstrate which check is unknown, which failure remains actionable, and how to inspect the intended branch safely. Verify every example against a disposable repository. Keep account information and real URLs out.
 
-### Check the exact checklist size boundary
-
-**Reader:** A course assistant wants to know whether a generated set of rules will be accepted.
-
-Extend [tests/rules.py](../../tests/rules.py) with a 65,536-byte valid checklist padded with a comment, then append one byte. Confirm the exact limit is accepted and the oversized file exits 64. Use the same rule text in both tests. Also verify the documented count limit of 64 valid rules. Do not exercise a live service.
-
 ### Protect the terminal from an overlong branch label
 
 **Reader:** A developer uses SSH from a narrow window.
