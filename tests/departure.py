@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess as sp
 import sys
 import tempfile
+import unicodedata
 
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -299,6 +300,100 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     git("reset", "--hard", "origin/main")
 
     operations()
+
+    # Git exits 0 after omitting evidence it cannot read. Never call that clean.
+    heads = repo / ".git/refs/heads"
+    (heads / "leftover.lock").touch()
+    check(0, other_branches="PASS")
+    (heads / "leftover.lock").unlink()
+    git("branch", "private-marker/one", "--track", "origin/main")
+    loose = heads / "private-marker/one"
+    tip = loose.read_bytes()
+    check(0, other_branches="PASS")
+    for damaged in (b"", b"0" * 40 + b"\n", b"ref: refs/heads/private-marker/none\n"):
+        loose.write_bytes(damaged)
+        check(2, current_branch="PASS", other_branches="UNKNOWN", worktrees="PASS")
+    loose.write_bytes(tip)
+    if os.geteuid():
+        loose.parent.chmod(0)
+        try:
+            check(2, current_branch="PASS", other_branches="UNKNOWN", worktrees="PASS")
+        finally:
+            loose.parent.chmod(0o700)
+    # A linked branch file is one entry. A linked directory is never followed,
+    # as nested links could expand without end.
+    link = heads / "private-marker/link"
+    link.symlink_to("one")
+    git("branch", "--set-upstream-to=origin/main", "private-marker/link")
+    check(0, other_branches="PASS")
+    link.unlink()
+    link.symlink_to(root / "outside")
+    (root / "outside").mkdir()
+    check(2, other_branches="UNKNOWN")
+    chain = [root / "outside", *(root / f"outside-{i}" for i in range(79))]
+    for i, (source, target) in enumerate(zip(chain, chain[1:])):
+        target.mkdir()
+        # Git stops at the kernel link limit before the expanding part.
+        for name in ("a",) if i < 42 else ("a", "b"):
+            (source / name).symlink_to(target)
+    check(2, other_branches="UNKNOWN")
+    link.unlink()
+    git("config", "--remove-section", "branch.private-marker/link")
+    # Empty directories are harmless up to the depth limit.
+    deep = heads.joinpath(*["d"] * 64)
+    deep.mkdir(parents=True)
+    check(0, other_branches="PASS")
+    (deep / "d").mkdir()
+    check(2, other_branches="UNKNOWN")
+    (heads / "d").rename(root / "deep")
+    # Git on macOS lists the composed spelling of a decomposed file name.
+    # Elsewhere both sides use the stored bytes and this is a plain match.
+    decomposed = unicodedata.normalize("NFD", "private-marker-\u00e9/\u00e9t\u00e9")
+    git("branch", decomposed, "--track", "origin/main")
+    stored = heads / decomposed
+    composed = heads / unicodedata.normalize("NFC", decomposed)
+    if sys.platform == "darwin":
+        # Git may have stored the composed form. Recreate both levels decomposed.
+        composed.unlink()
+        composed.parent.rmdir()
+        stored.parent.mkdir()
+        stored.write_bytes(tip)
+    check(0, other_branches="PASS")
+    stored.write_bytes(b"")
+    check(2, other_branches="UNKNOWN")
+    stored.write_bytes(tip)
+    git("branch", "-D", decomposed)
+    # A broken loose ref hides the packed one. Healthy packed refs need no file.
+    git("pack-refs", "--all")
+    assert not loose.exists()
+    check(0, other_branches="PASS")
+    loose.parent.mkdir(exist_ok=True)
+    loose.touch()
+    check(2, other_branches="UNKNOWN")
+    loose.unlink()
+    git("branch", "-D", "private-marker/one")
+    nested = repo / "nested"
+    nested.mkdir()
+    for name in ("private-marker-a", "private-marker-b"):
+        git("worktree", "add", "--detach", root / name)
+    entry = repo / ".git/worktrees/private-marker-a/gitdir"
+    target = entry.read_bytes()
+    entry.write_bytes(b"")
+    check(2, other_branches="PASS", worktrees="UNKNOWN")
+    git("worktree", "remove", root / "private-marker-b")
+    for cwd in (repo, nested, root / "private-marker-a"):
+        check(2, cwd=cwd, worktrees="UNKNOWN")
+    entry.unlink()
+    check(2, worktrees="UNKNOWN")
+    entry.write_bytes(target)
+    check(1, worktrees="WARNING")
+    git("worktree", "remove", root / "private-marker-a")
+    nested.rmdir()
+    check(0, other_branches="PASS", worktrees="PASS")
+    # Reftable stores no branch files. Its placeholder is not a damaged ref.
+    tables = root / "reftable"
+    git("clone", "--ref-format=reftable", root / "disconnected.git", tables)
+    check(0, cwd=tables, current_branch="PASS", other_branches="PASS", worktrees="PASS")
     git("config", "filter.example.clean", "touch SHOULD_NOT_RUN")
     check(2, modified="UNKNOWN")
     git("config", "--unset", "filter.example.clean")

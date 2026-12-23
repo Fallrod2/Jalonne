@@ -2,9 +2,14 @@
 #include "departure.h"
 #include "report.h"
 #include "snapshot.h"
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define DEPARTURE_GIT(out, dirfd, path, ...) \
     ((dirfd) >= 0 ? GIT_AT((out), (dirfd), __VA_ARGS__) : \
@@ -21,16 +26,208 @@ static void changes(struct report *r, const char *id, int count)
     check(r, id, count ? WARNING : PASS, detail);
 }
 
+/* Git output is capped at 1 MiB, so its list always holds fewer names. */
+enum { MAX_ENTRIES = 100000, MAX_DEPTH = 64 };
+
+struct branch_names {
+    char **items;
+    size_t count, visited;
+    int heads;
+    char name[4096];
+};
+
+static int compare_names(const void *a, const void *b)
+{
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/* Call after a failed fstatat. An entry removed by a concurrent delete or pack
+ * is absent, but a dangling link is still there and stays unexplained. */
+static bool absent(int dir, const char *name)
+{
+    struct stat st;
+    return errno == ENOENT && fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) &&
+           errno == ENOENT;
+}
+
+static DIR *open_directory(int parent, const char *name, int flags)
+{
+    int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | flags);
+    DIR *stream = fd < 0 ? NULL : fdopendir(fd);
+    if (!stream && fd >= 0)
+        close(fd);
+    return stream;
+}
+
+#ifdef __APPLE__
+static size_t characters(const char *s)
+{
+    size_t n = 0;
+    for (; *s; s++)
+        n += ((unsigned char)*s & 0xc0) != 0x80;
+    return n;
+}
+
+/* Git on macOS lists precomposed names while readdir returns the stored bytes.
+ * Accept a shorter listed spelling that the filesystem resolves to this entry.
+ * Requiring fewer characters keeps case variants from standing in for it. */
+static bool precomposed_listed(struct branch_names *b, const struct stat *entry)
+{
+    size_t length = characters(b->name);
+    if (length == strlen(b->name))
+        return false;
+    for (size_t i = 0; i < b->count; i++) {
+        size_t n = characters(b->items[i]);
+        if (n >= length || n == strlen(b->items[i]))
+            continue;
+        if (++b->visited > MAX_ENTRIES)
+            return false;
+        struct stat st;
+        if (!fstatat(b->heads, b->items[i], &st, AT_SYMLINK_NOFOLLOW) &&
+            st.st_dev == entry->st_dev && st.st_ino == entry->st_ino)
+            return true;
+    }
+    return false;
+}
+#endif
+
+static bool listed(struct branch_names *b, const struct stat *entry)
+{
+    char *name = b->name;
+    if (bsearch(&name, b->items, b->count, sizeof *b->items, compare_names))
+        return true;
+#ifdef __APPLE__
+    return precomposed_listed(b, entry);
+#else
+    (void)entry;
+    return false;
+#endif
+}
+
+/* Git exits 0 after omitting loose refs it cannot read, sometimes without a
+ * warning. Require every loose entry in its list. Only file names are read.
+ * Below refs/heads, never follow links: relative opens would bypass the kernel
+ * link limit and let a few directories expand into an endless walk. */
+static bool loose_listed(struct branch_names *b, int parent, const char *entry,
+                         size_t length, int depth)
+{
+    struct stat st;
+    if (fstatat(parent, entry, &st, depth ? AT_SYMLINK_NOFOLLOW : 0))
+        return absent(parent, entry);
+    if (!S_ISDIR(st.st_mode))
+        return depth && listed(b, &st);
+    if (depth > MAX_DEPTH)
+        return false;
+    DIR *stream = open_directory(parent, entry, depth ? O_NOFOLLOW : 0);
+    if (!stream)
+        return false;
+    if (depth)
+        b->name[length++] = '/';
+    else
+        b->heads = dirfd(stream);
+    bool complete = true;
+    while (complete) {
+        errno = 0;
+        struct dirent *item = readdir(stream);
+        if (!item) {
+            complete = !errno;
+            break;
+        }
+        if (++b->visited > MAX_ENTRIES) {
+            complete = false;
+            break;
+        }
+        /* Git ignores hidden entries and its own lock files. */
+        size_t n = strlen(item->d_name);
+        if (*item->d_name == '.' || (n >= 5 && !strcmp(item->d_name + n - 5, ".lock")))
+            continue;
+        complete = n + 2 <= sizeof b->name - length;
+        if (complete) {
+            memcpy(b->name + length, item->d_name, n + 1);
+            complete = loose_listed(b, dirfd(stream), item->d_name, length + n,
+                                    depth + 1);
+        }
+    }
+    closedir(stream);
+    return complete;
+}
+
+/* Count administrative entries, as Git omits those it cannot read. */
+static int linked_entries(int common)
+{
+    struct stat st;
+    if (fstatat(common, "worktrees", &st, 0))
+        return absent(common, "worktrees") ? 0 : -1;
+    DIR *stream = open_directory(common, "worktrees", 0);
+    if (!stream)
+        return -1;
+    int count = 0, visited = 0;
+    while (count >= 0) {
+        errno = 0;
+        struct dirent *item = readdir(stream);
+        if (!item) {
+            if (errno)
+                count = -1;
+            break;
+        }
+        if (++visited > MAX_ENTRIES) {
+            count = -1;
+            break;
+        }
+        if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, ".."))
+            continue;
+        if (!fstatat(dirfd(stream), item->d_name, &st, 0))
+            count += S_ISDIR(st.st_mode);
+        else if (!absent(dirfd(stream), item->d_name))
+            count = -1;
+    }
+    closedir(stream);
+    return count;
+}
+
+/* Git prints a path relative to the directory where it ran. */
+static int open_common(struct output *o, const char *path, int dirfd, bool *reftable)
+{
+    if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--show-ref-format", "--git-common-dir"))
+        return -1;
+    char *common = strchr(o->data, '\n');
+    if (!common || o->data[o->len - 1] != '\n')
+        return -1;
+    *common++ = 0;
+    if (!*common)
+        return -1;
+    o->data[o->len - 1] = 0;
+    *reftable = !strcmp(o->data, "reftable");
+    return openat(dirfd >= 0 ? dirfd : AT_FDCWD, common, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+}
+
+static bool branches_complete(struct branch_names *b, int common, bool reftable)
+{
+    if (common < 0 || !b->items)
+        return false;
+    /* Reftable has no per-branch files to compare. See docs/departure.md. */
+    if (reftable)
+        return true;
+    qsort(b->items, b->count, sizeof *b->items, compare_names);
+    return loose_listed(b, common, "refs/heads", 0, 0);
+}
+
 static void branches(struct report *r, struct output *o, const struct session *s,
-                     const char *path, int dirfd, bool damaged)
+                     const char *path, int dirfd, bool damaged, int common,
+                     bool reftable)
 {
     /* Tab and LF cannot occur in ref names. Never print refs or remote URLs. */
     if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref",
-                      "--format=%(HEAD)%09%(upstream)%09%(upstream:trackshort)",
+                      "--format=%(HEAD)%09%(upstream)%09%(upstream:trackshort)%09"
+                      "%(refname:lstrip=2)",
                       "refs/heads")) {
         check(r, "branches", UNKNOWN, "cannot inspect cached tracking refs");
         return;
     }
+    size_t lines = 0;
+    for (const char *p = o->data; (p = strchr(p, '\n')); p++)
+        lines++;
+    struct branch_names names = {.items = malloc((lines + 1) * sizeof *names.items)};
     const char *current = NULL;
     enum state status = UNKNOWN;
     int missing = 0, ahead = 0, behind = 0, other = 0;
@@ -38,11 +235,16 @@ static void branches(struct report *r, struct output *o, const struct session *s
     for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
         char *sep = strchr(p, '\t');
         char *track = sep ? strchr(sep + 1, '\t') : NULL;
-        if (!track || sep != p + 1 || (*p != '*' && *p != ' ')) {
+        char *name = track ? strchr(track + 1, '\t') : NULL;
+        if (!name || sep != p + 1 || (*p != '*' && *p != ' ')) {
             check(r, "branches", UNKNOWN, "unexpected Git reply");
+            free(names.items);
             return;
         }
         *track++ = 0;
+        *name++ = 0;
+        if (names.items)
+            names.items[names.count++] = name;
         bool remote = !strncmp(sep + 1, "refs/remotes/", 13);
         bool equal = remote && !strcmp(track, "=");
         bool local = remote && (!strcmp(track, ">") || !strcmp(track, "<>"));
@@ -75,12 +277,15 @@ static void branches(struct report *r, struct output *o, const struct session *s
     /* Git can omit damaged refs from a successful list. Never pass on absence. */
     enum state clear = damaged ? UNKNOWN : PASS;
     check(r, "current_branch", status == PASS ? clear : status, current);
-    char summary[128];
+    bool complete = branches_complete(&names, common, reftable);
+    free(names.items);
+    char summary[160];
     snprintf(summary, sizeof summary,
-             "%d total, %d ahead or divergent, %d behind, %d without cached upstream",
-             other, ahead, behind, missing);
-    check(r, "other_branches", missing ? UNKNOWN : ahead || behind ? WARNING : clear, summary);
-    if (!r->json && (missing || ahead || behind))
+             "%d total, %d ahead or divergent, %d behind, %d without cached upstream%s",
+             other, ahead, behind, missing, complete ? "" : ", list incomplete");
+    check(r, "other_branches", missing || !complete ? UNKNOWN :
+                               ahead || behind ? WARNING : clear, summary);
+    if (!r->json && (missing || ahead || behind || !complete))
         puts("         Review individual branches with git branch -vv");
 }
 
@@ -142,7 +347,9 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
             puts("         Find mode 160000 with git ls-files --stage :/");
     }
 
-    branches(r, o, &s, path, dirfd, damaged);
+    bool reftable = false;
+    int common = open_common(o, path, dirfd, &reftable);
+    branches(r, o, &s, path, dirfd, damaged, common, reftable);
     if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--is-shallow-repository") ||
         strcmp(o->data, "false\n"))
         check(r, "history", UNKNOWN, "history may be incomplete");
@@ -161,13 +368,20 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     if (DEPARTURE_GIT(o, dirfd, path, "worktree", "list", "--porcelain", "-z") ||
         !o->len) {
         check(r, "worktrees", UNKNOWN, "worktree list unavailable");
+        if (common >= 0)
+            close(common);
         return;
     }
     int total = 0;
     for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1)
         total += !strncmp(o->data + i, "worktree ", 9);
+    int linked = common < 0 ? -1 : linked_entries(common);
+    if (common >= 0)
+        close(common);
     if (!total)
         check(r, "worktrees", UNKNOWN, "unexpected Git reply");
+    else if (linked < 0 || linked >= total)
+        check(r, "worktrees", UNKNOWN, "linked worktree list incomplete");
     else
         check(r, "worktrees", total > 1 ? WARNING : PASS,
               total > 1 ? "inspect other worktrees with git worktree list" : "current only");
