@@ -19,15 +19,26 @@ Try the [synthetic C checklist](../examples/c.rules) with `./j spec validate exa
 
 ## Format and limits
 
-Use a regular file up to 65,536 bytes. The final path component cannot be a symlink. Empty lines and lines beginning with # are ignored. Use LF or CRLF. Start with the exact version header and add 1 to 64 rules. Separate each keyword and its operand with one space. Paths are literal, case-sensitive, repository-relative and at most 4,095 bytes. Spaces inside names are allowed. Do not quote names. Leading or trailing spaces, control bytes, backslashes, glob characters, empty components and dot segments are invalid.
+Use a regular file up to 65,536 bytes. The final path component cannot be a symlink. Empty lines and lines beginning with # are ignored. Use LF or CRLF. Start with the exact version header and add 1 to 64 rules. Separate each keyword and its operand with one space. Paths are literal (with [one exception](#unseen-characters) for `forbid`), case-sensitive, repository-relative and at most 4,095 bytes. Spaces inside names are allowed. Do not quote names. Leading or trailing spaces, control bytes, backslashes, glob characters, empty components and dot segments are invalid.
 
 - `require` checks for a regular file. Symlinks and directories fail.
 - `executable` also requires the tracked Git mode 100755. It never runs the file.
 - `forbid` rejects any matching entry including trees and symlinks. The only pattern syntax is a leading `*.` followed by a literal suffix without slashes. It applies at every depth, including hidden names.
 
-Trailing comments are not supported. Put each comment on its own line starting with #. A `forbid` operand that contains a space or an invisible character (listed below) followed by #, or starts with # followed by one of them, is invalid because the comment would become part of the name and the rule would never match. This also excludes real names of that form. Forbid its parent directory or a `*.` suffix instead. A name at the repository root without a suffix, such as `notes #1`, cannot be forbidden in this version. A # without that spacing is part of the name, as in `a#b` or `#main.c#`. `require` and `executable` accept names such as `TP #1.pdf`, so a trailing comment there reports `FAIL` unless a file has that exact name.
+Trailing comments are not supported. Put each comment on its own line starting with #. A `forbid` operand that contains a space, a joiner or an invisible character (listed below) followed by #, or starts with # followed by one of them, is invalid because the comment would become part of the name and the rule would never match. This also excludes real names of that form. Forbid its parent directory or a `*.` suffix instead. A name at the repository root without a suffix, such as `notes #1`, cannot be forbidden in this version. A # without that spacing is part of the name, as in `a#b` or `#main.c#`. `require` and `executable` accept names such as `TP #1.pdf`, so a trailing comment there reports `FAIL` unless a file has that exact name.
 
-A `forbid` operand cannot start or end with a space or an invisible character. Text pasted from a PDF or a web page can carry one, and the rule would then never match and always pass. This covers the Unicode White_Space characters, such as the no-break space U+00A0, and these zero-width or formatting characters: U+00AD, U+061C, U+180E, U+200B to U+200F, U+202A to U+202E, U+2060 to U+206F and U+FEFF. Retype the operand by hand to remove it. The same characters inside a name stay valid, so check pasted names carefully. Real names that start or end with one can only be excluded through their parent directory or, for a hidden start, a `*.` suffix. `require` and `executable` accept these characters and report `FAIL` unless a file has that exact name.
+### Unseen characters
+
+Text pasted from a PDF or a web page can carry characters that you cannot see. A `forbid` rule holding one would never match and always pass, so these limits apply to its operand:
+
+- It cannot contain an invisible character: U+00AD, U+034F, U+061C, U+115F, U+1160, U+17B4, U+17B5, U+180E, U+200B, U+200E, U+200F, U+202A to U+202E, U+2060 to U+206F, U+2800, U+3164, U+FEFF, U+FFA0, U+FFF0 to U+FFFB, U+1BCA0 to U+1BCA3 or U+1D173 to U+1D17A.
+- It cannot start or end with a space, including Unicode White_Space such as the no-break space U+00A0, or with a joiner (U+200C or U+200D).
+- Joiners are needed in Persian, in Indic scripts and in emoji. Variation selectors and tags (U+180B to U+180D, U+180F, U+FE00 to U+FE0F, U+E0000 to U+E0FFF) are needed in emoji, Mongolian and some Japanese names. Both are valid after a visible character other than a dot or a slash.
+- An operand that contains a joiner, a selector or a Unicode space is compared by appearance: joiners and selectors are ignored and every space counts as an ordinary one, in the rule and in committed names. `forbid TP 1` typed with a no-break space therefore rejects a committed `TP 1`. Any other operand is compared byte for byte.
+
+Retype the operand by hand to remove an unwanted character. A real name that contains a refused character can only be excluded through its parent directory or a `*.` suffix without that character. `require` and `executable` accept all these characters and report `FAIL` unless a file has that exact name.
+
+### Other invalid input
 
 Invalid input, duplicate operands and a required path matching a forbidden operand return 64. Use executable alone for a required executable. Validate the rules against your instructions separately. The parser cannot infer which files or destinations your instructor intended.
 

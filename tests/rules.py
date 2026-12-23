@@ -107,6 +107,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
                   *(b"\xe2\x80" + bytes([c]) for c in range(0x8b, 0x90)),
                   *(b"\xe2\x80" + bytes([c]) for c in range(0xaa, 0xaf)),
                   *(b"\xe2\x81" + bytes([c]) for c in range(0xa0, 0xb0)), b"\xef\xbb\xbf")
+    joiners = (b"\xe2\x80\x8c", b"\xe2\x80\x8d")
     assert len(spaces) == 19 and len(zero_width) == 30
     for blank in (*spaces, *zero_width, b" "):
         for operand in (b"build" + blank, blank + b"build", b"*.o" + blank, blank + b"*.o",
@@ -117,17 +118,40 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
                         b"#" + blank + b"x"):
             invalid(b"jarvis-spec 1\nforbid " + operand + b"\n",
                     "Invalid spec at line 2: inline comment in forbid rule")
-        # The same characters inside a name are legitimate, for example in Persian.
-        spec.write_bytes(b"jarvis-spec 1\nforbid a" + blank + b"b\nforbid *.a" + blank + b"b\n")
-        run(binary, "spec", "validate", spec)
+        # Inside a name, only spaces and the two joiners have a legitimate use.
+        if blank in zero_width and blank not in joiners:
+            for operand in (b"a" + blank + b"b", b"*.a" + blank + b"b", b"*." + blank + b"o",
+                            b"build" + blank + b"/x", b"a/" + blank + b"b"):
+                invalid(b"jarvis-spec 1\nforbid " + operand + b"\n",
+                        "Invalid spec at line 2: invisible character in forbid rule")
+        else:
+            spec.write_bytes(b"jarvis-spec 1\nforbid a" + blank + b"b\nforbid *.a" + blank +
+                             b"b\n")
+            run(binary, "spec", "validate", spec)
         if blank != b" ":
             # A mistyped requirement stays valid because it reports FAIL below.
             spec.write_bytes(b"jarvis-spec 1\nrequire a" + blank +
                              b"\nexecutable " + blank + b"b\n")
             run(binary, "spec", "validate", spec)
+    # Rarer characters that show nothing, or only a gap, are refused inside too.
+    for blank in "\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff9\U0001bca0\U0001d173":
+        for operand in ("a" + blank + "b", "*.o" + blank + "x"):
+            invalid(f"jarvis-spec 1\nforbid {operand}\n".encode(),
+                    "Invalid spec at line 2: invisible character in forbid rule")
+    # A joiner or selector needs a visible character before it.
+    for mark in "\u200c\u200d\u180b\ufe0f\U000e0041":
+        for operand in ("*." + mark + "o", "a/" + mark + "/b", "a/." + mark + "./b",
+                        "a/" + mark + "b", "a\xa0" + mark + "b"):
+            invalid(f"jarvis-spec 1\nforbid {operand}\n".encode(),
+                    "Invalid spec at line 2: invisible character in forbid rule")
+    for operand in ("\ufe0f", "\ufe0fbuild", "\u180b"):
+        invalid(f"jarvis-spec 1\nforbid {operand}\n".encode(),
+                "Invalid spec at line 2: invisible character in forbid rule")
+    invalid(b"jarvis-spec 1\nrequire TP 1\nforbid TP\xc2\xa01\n",
+            "Invalid spec at line 3: conflicting rules")
     # Neighbouring code points and names sharing their final bytes are ordinary.
     for name in ("\xe0", "\u0160", "\u0420", "\u061b", "\u2010", "\u2027", "\u2030", "\u205e",
-                 "\u2070", "\u3001", "\u1681", "\u180b", "\ufefc", "\u5b9f", "\u2764\ufe0f", "\U0001f468",
+                 "\u2070", "\u3001", "\u1681", "\ufefc", "\u5b9f", "\u2764\ufe0f", "\U0001f468",
                  "\U0001f468\u200d\U0001f4bb",
                  "\u0646\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"):
         spec.write_text(f"jarvis-spec 1\nforbid {name}\nforbid *.{name}\nforbid #{name}\n"
@@ -240,3 +264,46 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
         remote = receipt(code=1)
         assert {key: remote.get(key) for key in wanted} == wanted, (kind, remote)
     print("ok rules on symlinks, a gitlink and a path below a symlinked directory")
+
+    # Accepted characters that a reader cannot see never hide a committed name.
+    cwd = tmp / "lookalikes"
+    cwd.mkdir()
+    run("git", "init", "-b", "main")
+    persian = "\u0646\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+    coder = "\U0001f468\u200d\U0001f4bb"
+    heart = "\u2764\ufe0f"
+    (cwd / "build").mkdir()
+    for name in ("build/x", "main.o", "TP 1", "nb\xa0sp", persian, coder, heart, "plain\u2764"):
+        (cwd / name).touch()
+    run("git", "add", ".")
+    run("git", "update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",vendor")
+    run("git", *identity, "commit", "-m", "lookalikes")
+
+    def forbidden(operand):
+        spec.write_text(f"jarvis-spec 1\nforbid {operand}\n", encoding="utf-8")
+        proc = sp.run([binary, "spec", "check", spec, "--json"], cwd=cwd, env=env,
+                      capture_output=True, timeout=12)
+        row = json.loads(proc.stdout)["checks"][1]
+        assert row["detail"] == operand.encode().decode("latin-1")
+        assert proc.returncode == {"PASS": 0, "FAIL": 1, "UNKNOWN": 2}[row["status"]]
+        return row["status"]
+
+    for operand in ("bu\u200cild", "build\u200d/x", "build\ufe0f", "build\U000e0041", "*.o\ufe0f",
+                    "ma\u200din.o", "TP\xa01", "TP\u202f1", "TP\u30001", "nb\xa0sp", "nb\u2009sp",
+                    persian, persian.replace("\u200c", "\u200d"), coder, heart, "plain" + heart):
+        assert forbidden(operand) == "FAIL", ascii(operand)
+    for operand in ("vendor\u200c/main.o", "ven\u200ddor/a/b"):
+        assert forbidden(operand) == "UNKNOWN", ascii(operand)
+    # A match elsewhere is not weakened by a submodule that looks the same.
+    run("git", "update-index", "--add", "--cacheinfo",
+        "100644," + run("git", "rev-parse", ":main.o").decode().strip() + ",mod/a")
+    run("git", "update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",mo\u200dd")
+    run("git", *identity, "commit", "-m", "both")
+    assert forbidden("mod\u200c/a") == "FAIL"
+    # Other names, partial names and longer names stay unrelated.
+    for operand in ("bu\u200cil", "u\u200cild", "build\u200cx", "*.\u0646\u200c\u0645", "TP\xa02",
+                    "T\xa0P 1", "*.x\xa0o", "vendo\u200d/main.o", "vendor\u200cs/main.o",
+                    # Without an unseen character the comparison stays exact.
+                    "nb sp", persian.replace("\u200c", ""), "\u2764"):
+        assert forbidden(operand) == "PASS", ascii(operand)
+    print("ok unseen characters in exclusions are refused or compared by appearance")

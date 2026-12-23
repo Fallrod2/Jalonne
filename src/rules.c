@@ -26,42 +26,117 @@ static bool valid_operand(const struct rule *rule)
     }
 }
 
+/* Characters that cannot be told apart, or seen at all, in a pasted name. */
+enum glyph { PLAIN, SPACE, HIDDEN, JOINER, SELECTOR };
+
+/* Unicode White_Space without ASCII controls, Default_Ignorable_Code_Point, and
+ * a few more blanks, in order. Fixed here so a checklist means the same in every locale.
+ * Joiners and selectors are part of correct names in some scripts and in emoji. */
+static enum glyph glyph_at(const char *s, size_t *len)
+{
+    static const struct {
+        unsigned first, last;
+        enum glyph kind;
+    } table[] = {
+        {0x85, 0x85, SPACE}, {0xa0, 0xa0, SPACE}, {0xad, 0xad, HIDDEN},
+        {0x34f, 0x34f, HIDDEN}, {0x61c, 0x61c, HIDDEN}, {0x115f, 0x1160, HIDDEN},
+        {0x1680, 0x1680, SPACE}, {0x17b4, 0x17b5, HIDDEN}, {0x180b, 0x180d, SELECTOR},
+        {0x180e, 0x180e, HIDDEN}, {0x180f, 0x180f, SELECTOR}, {0x2000, 0x200a, SPACE},
+        {0x200b, 0x200b, HIDDEN}, {0x200c, 0x200d, JOINER}, {0x200e, 0x200f, HIDDEN},
+        {0x2028, 0x2029, SPACE}, {0x202a, 0x202e, HIDDEN}, {0x202f, 0x202f, SPACE},
+        {0x205f, 0x205f, SPACE}, {0x2060, 0x206f, HIDDEN}, {0x2800, 0x2800, HIDDEN},
+        {0x3000, 0x3000, SPACE}, {0x3164, 0x3164, HIDDEN}, {0xfe00, 0xfe0f, SELECTOR},
+        {0xfeff, 0xfeff, HIDDEN}, {0xffa0, 0xffa0, HIDDEN}, {0xfff0, 0xfffb, HIDDEN},
+        {0x1bca0, 0x1bca3, HIDDEN}, {0x1d173, 0x1d17a, HIDDEN}, {0xe0000, 0xe0fff, SELECTOR},
+    };
+    const unsigned char *u = (const unsigned char *)s;
+    *len = 1;
+    if (*u < 0xc2 || *u > 0xf4)
+        return *u == ' ' ? SPACE : PLAIN;
+    size_t n = *u < 0xe0 ? 2 : *u < 0xf0 ? 3 : 4;
+    unsigned c = *u & (0xffu >> (n + 1));
+    /* The terminating NUL is not a continuation byte, so this never overreads. */
+    for (size_t i = 1; i < n; i++) {
+        if ((u[i] & 0xc0) != 0x80)
+            return PLAIN;
+        c = c << 6 | (u[i] & 0x3fu);
+    }
+    for (size_t i = 0; i < sizeof table / sizeof *table && c >= table[i].first; i++)
+        if (c <= table[i].last) {
+            *len = n;
+            return table[i].kind;
+        }
+    return PLAIN;
+}
+
+/* The glyph ending at s + end. An ordinary one counts as its last byte only. */
+static enum glyph glyph_before(const char *s, size_t end, size_t *len)
+{
+    size_t n = 1;
+    while (n < 4 && n < end && ((unsigned char)s[end - n] & 0xc0) == 0x80)
+        n++;
+    enum glyph kind = glyph_at(s + end - n, len);
+    if (kind != PLAIN && *len == n)
+        return kind;
+    *len = 1;
+    return PLAIN;
+}
+
+/* Remove the last byte, skipping joiners and selectors. Any space is ' '. */
+static int pop(const char *s, size_t *end)
+{
+    while (*end) {
+        size_t n;
+        enum glyph kind = glyph_before(s, *end, &n);
+        if (kind == HIDDEN)
+            n = 1;
+        *end -= n;
+        if (kind == SPACE)
+            return ' ';
+        if (kind != JOINER && kind != SELECTOR)
+            return (unsigned char)s[*end];
+    }
+    return -1;
+}
+
+/* Compare what a reader sees, from the end so that a suffix works the same way. */
+static bool looks_like(const char *a, size_t alen, const char *b, size_t blen, bool suffix)
+{
+    for (;;) {
+        int x = pop(a, &alen), y = pop(b, &blen);
+        if (x < 0)
+            return suffix || y < 0;
+        if (x != y)
+            return false;
+    }
+}
+
 static bool matches(const struct rule *rule, const char *name, size_t len)
 {
-    if (*rule->path == '*') {
-        size_t suffix = rule->len - 1;
-        return len >= suffix && !memcmp(name + len - suffix, rule->path + 1, suffix);
-    }
-    return rule->len == len && !memcmp(name, rule->path, len);
+    bool suffix = *rule->path == '*';
+    const char *text = rule->path + suffix;
+    size_t n = rule->len - suffix;
+    if (rule->loose)
+        return looks_like(text, n, name, len, suffix);
+    return (suffix ? len >= n : len == n) && !memcmp(name + len - n, text, n);
 }
 
-/* Length of the space or zero-width character starting at s, or 0. This is the
- * Unicode White_Space set without ASCII controls, plus U+00AD, U+061C, U+180E,
- * U+FEFF and the format characters of U+2000..U+206F, whatever the locale. */
-static size_t blank_at(const char *s)
+/* Selectors can end a visible emoji name, so they do not count as blank. */
+static bool blank(enum glyph kind)
 {
-    const unsigned char *u = (const unsigned char *)s;
-    if (*u == ' ')
-        return 1;
-    if (*u == 0xc2)
-        return u[1] == 0x85 || u[1] == 0xa0 || u[1] == 0xad ? 2 : 0;
-    if (*u == 0xd8)
-        return u[1] == 0x9c ? 2 : 0;
-    /* The terminating NUL is not a continuation byte, so this never overreads. */
-    if (*u < 0xe1 || *u > 0xef || (u[1] & 0xc0) != 0x80 || (u[2] & 0xc0) != 0x80)
-        return 0;
-    unsigned c = (*u & 0x0fu) << 12 | (u[1] & 0x3fu) << 6 | (u[2] & 0x3fu);
-    return (c >= 0x2000 && c <= 0x200f) || (c >= 0x2028 && c <= 0x202f) ||
-           (c >= 0x205f && c <= 0x206f) || c == 0x1680 || c == 0x180e ||
-           c == 0x3000 || c == 0xfeff ? 3 : 0;
+    return kind != PLAIN && kind != SELECTOR;
 }
 
-static bool blank_before(const char *start, const char *end)
+static bool blank_at(const char *s)
 {
-    for (size_t n = 1; n <= 3 && n <= (size_t)(end - start); n++)
-        if (blank_at(end - n) == n)
-            return true;
-    return false;
+    size_t n;
+    return blank(glyph_at(s, &n));
+}
+
+static bool blank_before(const char *s, size_t end)
+{
+    size_t n;
+    return blank(glyph_before(s, end, &n));
 }
 
 /* A trailing comment would silently join the name and an exclusion that matches
@@ -72,7 +147,7 @@ static bool inline_comment(const struct rule *rule)
     if (rule->kind != FORBID)
         return false;
     for (const char *p = strchr(s, '#'); p; p = strchr(p + 1, '#'))
-        if (p == s ? blank_at(p + 1) > 0 : blank_before(s, p))
+        if (p == s ? blank_at(p + 1) : blank_before(s, (size_t)(p - s)))
             return true;
     return false;
 }
@@ -81,7 +156,31 @@ static bool inline_comment(const struct rule *rule)
 static bool blank_edge(const struct rule *rule)
 {
     return rule->kind == FORBID &&
-           (blank_at(rule->path) || blank_before(rule->path, rule->path + rule->len));
+           (blank_at(rule->path) || blank_before(rule->path, rule->len));
+}
+
+/* Refuse what is never needed in a name. Joiners, selectors and Unicode spaces
+ * are kept but matched loosely, so they cannot make an exclusion pass unnoticed.
+ * A joiner or selector with nothing visible to modify is a mistake too. */
+static bool hidden_inside(struct rule *rule)
+{
+    const char *s = rule->path;
+    rule->loose = false;
+    if (rule->kind != FORBID)
+        return false;
+    for (size_t i = 0, n; i < rule->len; i += n) {
+        enum glyph kind = glyph_at(s + i, &n);
+        if (kind == HIDDEN)
+            return true;
+        if (kind == JOINER || kind == SELECTOR) {
+            if (!i || s[i - 1] == '/' || s[i - 1] == '.' || blank_before(s, i))
+                return true;
+            rule->loose = true;
+        } else if (n > 1) {
+            rule->loose = true;
+        }
+    }
+    return false;
 }
 
 /* Every ancestor of a required file must be a permitted directory. */
@@ -118,6 +217,8 @@ static const char *add_rule(struct rules *rules, char *line)
         return "inline comment in forbid rule";
     if (blank_edge(item))
         return "space or invisible character at edge of forbid rule";
+    if (hidden_inside(item))
+        return "invisible character in forbid rule";
     if (!valid_operand(item))
         return "invalid path or pattern";
     for (size_t i = 0; i < rules->count; i++) {
@@ -210,7 +311,12 @@ int rules_load(struct rules *rules, const char *path)
 /* The listing stops at a gitlink, so it cannot show that a path below is absent. */
 static bool below(const struct rule *rule, const char *name, size_t len)
 {
-    return rule->len > len && rule->path[len] == '/' && !memcmp(rule->path, name, len);
+    if (!rule->loose)
+        return rule->len > len && rule->path[len] == '/' && !memcmp(rule->path, name, len);
+    for (const char *p = strchr(rule->path, '/'); p; p = strchr(p + 1, '/'))
+        if (looks_like(rule->path, (size_t)(p - rule->path), name, len, false))
+            return true;
+    return false;
 }
 
 /* Reject partial records before inferring that a forbidden path is absent. */
@@ -251,7 +357,7 @@ static bool inspect_tree(const struct rules *rules, struct output *o, char *comm
         *gitlink |= link;
         for (size_t i = 0; i < rules->count; i++) {
             const struct rule *rule = &rules->entries[i];
-            if (link && rule->kind == FORBID && below(rule, name, len))
+            if (link && rule->kind == FORBID && results[i] == PASS && below(rule, name, len))
                 results[i] = UNKNOWN;
             if (!matches(rule, name, len))
                 continue;

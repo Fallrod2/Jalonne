@@ -11,6 +11,7 @@ struct rule {
     enum rule_kind kind;
     const char *path;
     size_t len, line;
+    bool loose; /* Compare what is visible, not bytes. Exclusions only. */
 };
 
 /* Paths borrow from text. Keep this object at a stable address. */
