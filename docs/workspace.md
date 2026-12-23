@@ -70,6 +70,7 @@ Pause, recent and resume exit 2 and name the cause when Jalonne can identify it.
 | Unsafe or unwritable state | Check ownership, directory mode 0700, file mode 0600, file types, hard links and that the filesystem is writable. |
 | No usable state location | Set `HOME` or `XDG_STATE_HOME` to an absolute path without `..`. |
 | Damaged or incompatible history | Back up `sessions.v1` before troubleshooting. |
+| Change visible but not confirmed on disk | The entry was updated. Check `j recent` before retrying. |
 
 Other failures keep the general advice to check state permissions and format. See [privacy](privacy.md#saved-sessions) for the storage rules.
 

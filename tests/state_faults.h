@@ -67,6 +67,7 @@ static inline int fault_fsync(int fd)
     fault_event(S_ISDIR(st.st_mode) ? "sync-directory" : "sync-file", inode);
     if (S_ISDIR(st.st_mode)) {
         int code = fault_setting("FAULT_SYNC", "EIO") ? EIO :
+                   fault_setting("FAULT_SYNC", "ENOSPC") ? ENOSPC :
                    fault_setting("FAULT_SYNC", "EINVAL") ? EINVAL :
                    fault_setting("FAULT_SYNC", "ENOTSUP") ? ENOTSUP :
                    fault_setting("FAULT_SYNC", "EINTR") && !interrupted++ ? EINTR : 0;

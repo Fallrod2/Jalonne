@@ -125,9 +125,11 @@ def directory_sync():
         assert report(first, "resume")["session"]["note"] == code
 
     # The change is visible but unconfirmed, so report exit 2 and keep it.
-    failed = report(first, "pause", "unconfirmed", code=2, FAULT_SYNC="EIO")
-    assert set(failed) == {"schema", "error"}
-    assert report(first, "resume")["session"]["note"] == "unconfirmed"
+    for code in ("EIO", "ENOSPC"):
+        failed = report(first, "pause", f"unconfirmed {code}", code=2, FAULT_SYNC=code)
+        assert set(failed) == {"schema", "error"}
+        assert "visible but may not survive a power loss" in failed["error"], failed
+        assert report(first, "resume")["session"]["note"] == f"unconfirmed {code}"
     run(first, binary, "forget", "1", code=2, FAULT_SYNC="EIO")
     assert not sessions.exists() and not list(state.glob(".sessions.*"))
 

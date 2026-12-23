@@ -76,7 +76,7 @@ static int sync_ancestor(int fd)
 }
 
 /* Causes that errno alone cannot tell apart. */
-static enum { BY_ERRNO, IN_WORKTREE, NO_LOCATION, DAMAGED } failure;
+static enum { BY_ERRNO, IN_WORKTREE, NO_LOCATION, DAMAGED, UNCONFIRMED } failure;
 
 const char *state_failure(void)
 {
@@ -89,6 +89,9 @@ const char *state_failure(void)
     if (failure == DAMAGED)
         return "Saved history is damaged or incompatible. Back up the session file "
                "before troubleshooting.";
+    if (failure == UNCONFIRMED)
+        return "The change is visible but may not survive a power loss. Check j recent "
+               "before retrying.";
     switch (errno) {
     case ENOSPC:
     case EDQUOT:
@@ -373,12 +376,21 @@ int history_load(struct history *h)
     return finish(dir, load(dir, h));
 }
 
+/* Name a failed sync of a visible change, whatever errno says. */
+static int confirm(int dir)
+{
+    int rc = sync_directory(dir);
+    if (rc)
+        failure = UNCONFIRMED;
+    return rc;
+}
+
 /* A failed directory sync returns -1 although the change is already visible.
  * An absent file still needs the sync when a previous removal went unconfirmed. */
 static int replace(int dir, const struct history *h)
 {
     if (!h->count)
-        return unlinkat(dir, FILE_NAME, 0) && errno != ENOENT ? -1 : sync_directory(dir);
+        return unlinkat(dir, FILE_NAME, 0) && errno != ENOENT ? -1 : confirm(dir);
     char *buf = malloc(BUFFER_SIZE);
     if (!buf)
         return -1;
@@ -406,7 +418,7 @@ static int replace(int dir, const struct history *h)
         unlinkat(dir, tmp, 0);
         return error(saved);
     }
-    return sync_directory(dir);
+    return confirm(dir);
 }
 
 /* Match on component boundaries, never probing an unselected checkout. */
