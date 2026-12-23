@@ -912,6 +912,47 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     details(1, other_branches=summary(1, ahead=1))
     grafts.unlink()
 
+    # Refs that no configured remote fetches are not evidence of publication.
+    def config(*args):
+        git("config", *args)
+
+    unpublished = summary(1, missing=1)
+    git("branch", "--unset-upstream", "feature")
+    git("update-ref", "refs/remotes/backup/feature", "feature")
+    details(2, other_branches=unpublished)
+    git("switch", "feature")
+    details(2, current_branch="no usable cached remote upstream")
+    git("switch", "main")
+    git("remote", "add", "backup", "https://example.invalid/backup.git")
+    details(0, other_branches=summary(1, elsewhere=1))
+    # A refspec for one ref covers that ref only.
+    config("remote.backup.fetch", "+refs/heads/feature:refs/remotes/backup/feature")
+    details(0, other_branches=summary(1, elsewhere=1))
+    config("remote.backup.fetch", "+refs/heads/f:refs/remotes/backup")
+    details(2, other_branches=unpublished)
+    config("remote.backup.fetch", "+refs/heads/*:refs/cached/backup/*")
+    details(2, other_branches=unpublished)
+    config("remote.backup.fetch", "+refs/heads/*:refs/remotes/backup/*")
+    # A remote that is this repository is no other copy.
+    git("worktree", "add", "--detach", root / "side")
+    for url in (".", str(repo), f"file://{repo}/.git", str(root / "side"),
+                str(root / "side" / ".git")):
+        config("remote.backup.url", url)
+        details(2, other_branches=unpublished)
+    config("remote.backup.url", "self:x")
+    details(1, other_branches=summary(1, elsewhere=1))
+    config("url...insteadOf", "self:x")
+    details(2, other_branches=unpublished)
+    git("worktree", "remove", root / "side")
+    config("remote.backup.url", str(fork))
+    details(0, other_branches=summary(1, elsewhere=1))
+
+    # core.bare=true in an ordinary clone still leaves files to inspect.
+    git("worktree", "add", root / "beside", "feature")
+    git("branch", "--set-upstream-to=backup/feature", "feature")
+    config("core.bare", "true")
+    check(1, cwd=root / "beside", other_branches="PASS", worktrees="WARNING")
+
     # Shallow history never relaxes a verdict.
     repo = root
     git("clone", "--depth=1", "--no-single-branch", "file://" + str(server), root / "shallow")

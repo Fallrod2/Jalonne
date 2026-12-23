@@ -212,16 +212,116 @@ static bool refs_complete(struct ref_names *b, const char *root, int common, boo
     return loose_listed(b, common, root, 0, 0);
 }
 
+/* A remote that is this very repository, or one of its worktrees, holds nothing
+ * that another machine could fetch. Unclear addresses count as this one. */
+static bool same_repository(struct output *o, const char *root, int dirfd,
+                            char *remote, const char *common)
+{
+    if (DEPARTURE_GIT(o, dirfd, root, "remote", "get-url", "--", remote) ||
+        !o->len || o->data[o->len - 1] != '\n')
+        return true;
+    o->data[--o->len] = 0;
+    const char *url = o->data;
+    if (!strncmp(url, "file://", 7)) {
+        url += 7;
+        if (strchr(url, '%'))
+            return true;
+    } else if (url[strcspn(url, ":/")] == ':')
+        return false; /* Another scheme or an SSH address. */
+    size_t n = strlen(url);
+    /* A worktree has a .git file, which cannot be entered. */
+    if (n > 5 && !strcmp(url + n - 5, "/.git"))
+        n -= 5;
+    char *dir = malloc(n + sizeof ".git");
+    if (!dir)
+        return true;
+    memcpy(dir, url, n);
+    bool same = false;
+    /* Git also accepts an address without its .git suffix. */
+    for (int suffix = 0; suffix < 2 && !same; suffix++) {
+        strcpy(dir + n, suffix ? ".git" : "");
+        same = !DEPARTURE_GIT(o, dirfd, root, "-C", dir, "rev-parse",
+                              "--path-format=absolute", "--git-common-dir") &&
+               !strcmp(o->data, common);
+    }
+    free(dir);
+    return same;
+}
+
+/* Collect --glob options for the refs that configured remotes fetch into. Any
+ * other ref below refs/remotes can be hand-made or left by a removed remote.
+ * Skipping one only hides evidence of publication. */
+static size_t remote_globs(struct output *o, struct output *config, const char *root,
+                           int dirfd, char *globs[], size_t max)
+{
+    size_t count = 0;
+    if (DEPARTURE_GIT(o, dirfd, root, "rev-parse", "--path-format=absolute",
+                      "--git-common-dir"))
+        return 0;
+    char *common = strdup(o->data);
+    if (!common || DEPARTURE_GIT(config, dirfd, root, "config", "-z", "--get-regexp",
+                                 "^remote\\..*\\.fetch$")) {
+        free(common);
+        return 0;
+    }
+    size_t next;
+    for (size_t i = 0; i < config->len && count < max; i = next) {
+        char *name = config->data + i + sizeof "remote." - 1;
+        next = i + strlen(config->data + i) + 1;
+        char *spec = strchr(config->data + i, '\n');
+        char *ref = spec ? strchr(spec, ':') : NULL;
+        if (!ref || spec[1] == '^' || strncmp(++ref, "refs/remotes/", 13) || !ref[13])
+            continue;
+        spec[-(int)(sizeof ".fetch" - 1)] = 0;
+        if (same_repository(o, root, dirfd, name, common))
+            continue;
+        size_t size = strlen(ref) + sizeof "--glob=[]";
+        char *glob = malloc(size);
+        if (!glob)
+            break;
+        /* The brackets keep Git from treating a single ref as a directory. */
+        if (strchr(ref, '*'))
+            snprintf(glob, size, "--glob=%s", ref);
+        else
+            snprintf(glob, size, "--glob=%.*s[%s]", (int)strlen(ref) - 1, ref,
+                     ref + strlen(ref) - 1);
+        globs[count++] = glob;
+    }
+    free(common);
+    return count;
+}
+
 /* Commits of local branches that no cached remote branch contains, or NULL
  * when that cannot be established. A tip absent from the list is published. */
-static struct output *unpublished_commits(const char *path, int dirfd)
+static struct output *unpublished_commits(const char *root, int dirfd)
 {
-    struct output *list = malloc(sizeof *list);
-    if (list &&
-        !DEPARTURE_GIT(list, dirfd, path, "rev-parse", "--is-shallow-repository") &&
+    enum { GLOBS = 16 }; /* Fits the argument limit of git_run. */
+    char *globs[GLOBS + 1] = {0};
+    struct output *list = malloc(sizeof *list), *config = malloc(sizeof *config);
+    bool known = list && config &&
+        !DEPARTURE_GIT(list, dirfd, root, "rev-parse", "--is-shallow-repository") &&
         !strcmp(list->data, "false\n") &&
-        !DEPARTURE_GIT(list, dirfd, path, "rev-list", "--branches", "--not",
-                       "--remotes", "--"))
+        remote_globs(list, config, root, dirfd, globs, GLOBS);
+    free(config);
+    if (known) {
+        char *args[GLOBS + 7];
+        size_t n = 0;
+        if (dirfd < 0) {
+            args[n++] = "-C";
+            args[n++] = (char *)root;
+        }
+        args[n++] = "rev-list";
+        args[n++] = "--branches";
+        args[n++] = "--not";
+        for (size_t i = 0; globs[i]; i++)
+            args[n++] = globs[i];
+        args[n++] = "--";
+        args[n] = NULL;
+        known = !(dirfd < 0 ? git_run(list, args) : git_run_at(list, dirfd, args));
+    }
+    for (size_t i = 0; i < GLOBS; i++)
+        free(globs[i]);
+    if (known)
         return list;
     free(list);
     return NULL;
@@ -273,7 +373,7 @@ static void branches(struct report *r, struct output *o, const struct session *s
         bool published = false;
         if (!equal && !older) {
             if (!queried) {
-                unpublished = unpublished_commits(path, dirfd);
+                unpublished = unpublished_commits(s->root, dirfd);
                 queried = true;
             }
             published = unpublished && !strstr(unpublished->data, tip);
@@ -474,6 +574,19 @@ static void directory(struct report *r, struct output *o, const char *root)
     }
 }
 
+/* core.bare=true in an ordinary clone hides a checkout that still has files. */
+static bool has_index(const char *root)
+{
+    size_t size = strlen(root) + sizeof "/.git/index";
+    char *index = malloc(size);
+    if (!index)
+        return true;
+    snprintf(index, size, "%s/.git/index", root);
+    bool found = !access(index, F_OK);
+    free(index);
+    return found;
+}
+
 static bool same_snapshot(const struct session *before, const struct session *after)
 {
     return !strcmp(before->root, after->root) &&
@@ -555,12 +668,14 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         return;
     }
     int total = 0, bare = 0, here = 0, prunable = 0;
+    const char *root = NULL;
     for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1) {
         const char *field = o->data + i;
-        bare += !strcmp(field, "bare");
+        bare += root && !strcmp(field, "bare") && !has_index(root);
         if (!strncmp(field, "worktree ", 9)) {
             total++;
-            here |= !strcmp(field + 9, s.root);
+            root = field + 9;
+            here |= !strcmp(root, s.root);
         } else
             prunable += !strncmp(field, "prunable", 8);
     }
