@@ -27,7 +27,7 @@ struct match {
 struct catalog {
     char *bytes;
     size_t used, count, visited;
-    const char *root;
+    const char *root, *cause;
     struct match entries[MAX_PROJECTS];
 };
 
@@ -130,10 +130,12 @@ static int walk(struct catalog *c, int fd, char *path, unsigned depth)
     return closedir(stream) ? -1 : rc;
 }
 
+/* Zero links means that another scan replaced or cleared the index after this
+ * one was opened. The old snapshot stays complete. Refuse extra hard links. */
 static bool owned(const struct stat *st)
 {
     return S_ISREG(st->st_mode) && st->st_uid == geteuid() &&
-           (st->st_mode & 0777) == 0600 && st->st_nlink == 1;
+           (st->st_mode & 0777) == 0600 && st->st_nlink <= 1;
 }
 
 static int save(int dir, const struct catalog *c)
@@ -191,8 +193,10 @@ static int scan(struct catalog *c, const char *root)
     if (!c->root)
         return -1;
     int dir = state_directory(c->root);
-    if (dir < 0)
+    if (dir < 0) {
+        c->cause = state_failure();
         return -1;
+    }
     int fd = open(path, DIRECTORY_FLAGS);
     if (fd < 0 || walk(c, fd, path, 0)) {
         close(dir);
@@ -314,11 +318,11 @@ static bool usable(const char *path)
     }
     char copy[PATH_CAP];
     strcpy(copy, path);
-    int fd = open("/", DIRECTORY_FLAGS);
+    int fd = directory_search(AT_FDCWD, "/");
     char *saveptr = NULL;
     for (char *name = strtok_r(copy, "/", &saveptr); fd >= 0 && name;
          name = strtok_r(NULL, "/", &saveptr)) {
-        int child = openat(fd, name, DIRECTORY_FLAGS);
+        int child = directory_search(fd, name);
         close(fd);
         fd = child;
     }
@@ -399,7 +403,11 @@ int projects(int argc, char **argv)
     c->bytes = malloc(MAX_BYTES);
     int result = 2;
     if (!c->bytes || (scanning && !clear ? scan(c, arg) : load(c, clear))) {
-        fputs("Cannot access project index. Check root, limits and private state permissions.\n", stderr);
+        if (c->cause)
+            fprintf(stderr, "Cannot access project index. %s\n", c->cause);
+        else
+            fputs("Cannot access project index. Check root, limits and private state permissions.\n",
+                  stderr);
         if (json)
             puts("{\"schema\":1,\"error\":\"index unavailable\"}");
     } else if (clear) {

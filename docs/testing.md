@@ -18,7 +18,9 @@ Departure tests cover conflicts, isolated stashes, linked worktrees, multiple br
 
 The process suite exercises closed descriptors, inherited signal policies, interrupted subprocess groups and keyboard cancellation of stalled dashboard actions. Receipt tests also verify 64 required paths in order, including duplicates, absent paths and symlinks.
 
-Project tests include duplicate names, unusual Unicode paths, control bytes, gitfiles, stale markers, permission errors, symlinks and scan depth limits. Sweep tests inspect only paused temporary worktrees, including a disconnected remote. Doctor runs in isolated environments and rejects truncated or malformed Git records without copying their private bytes into diagnostics. Bash is required to exercise the shell wrapper. Zsh and Fish are tested when installed.
+`make test` also builds `j-state-faults`, the production sources with [wrappers](../tests/state_faults.h) around four file calls. Its driver, `python3 -B tests/state_faults.py ./j-state-faults`, commits a replacement or removal between a reader's open and its checks, records the order of sync calls and makes directory sync fail. It simulates no power loss.
+
+Project tests include duplicate names, unusual Unicode paths, control bytes, gitfiles, stale markers, permission errors, symlinks and scan depth limits. Sweep tests inspect only paused temporary worktrees, including a disconnected remote. Doctor runs in isolated environments and rejects truncated or malformed Git records without copying their private bytes into diagnostics. Bash is required to exercise the shell wrapper. Zsh and Fish are tested when installed. Set `JALONNE_REQUIRE_SHELLS=1` to fail instead of skipping a missing shell.
 
 For an optional Linux Memcheck pass, run `make -B CFLAGS="-O2 -g" j` then `python3 -B tests/memcheck.py ./j` with Valgrind and matching system debug symbols. Additional arguments after the binary are passed to Valgrind. The fixture uses a bare local remote and checks the exit code of every command, including an incomplete offline receipt.
 

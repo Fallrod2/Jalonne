@@ -14,14 +14,42 @@ If you cloned the repository before the move, check `git remote -v` privately. O
 
 ## Install from source
 
-Use a C17 compiler and Make. Tests require Python 3.9+. Verify the chosen commit with the maintainer, then run these commands from its checkout.
+Use a C17 compiler and Make. Tests require Python 3.9+. CI [does not test](ci.md#floors-not-tested-in-ci) these minimum versions or musl. Verify the chosen commit with the maintainer, then run these commands from its checkout.
 
     make
     make test
     make install
     "$HOME/.local/bin/j" --version
 
-Add `$HOME/.local/bin` to PATH if needed. Check `command -v j` for name conflicts. Use an absolute, trusted `PREFIX` for installation and removal. `DESTDIR` stages the installation for packaging. Installation refuses any existing j. Removal requires the identical local binary and rejects symlinks. To update, test the replacement first and keep a copy of the old executable. Use `make uninstall` from the installed checkout before reinstalling. To erase the path index run `j scan --clear` before uninstalling. Remove session state separately with `j forget --all` only if you intend to delete that history.
+Add `$HOME/.local/bin` to PATH if needed. Check `command -v j` for name conflicts. Use an absolute, trusted `PREFIX` for installation and removal. `DESTDIR` stages the installation for packaging. Installation refuses any existing j. Removal requires the identical local binary and rejects symlinks. To update an installed copy, follow the upgrade steps below. A rebuild changes `./j`, so `make uninstall` can refuse the older copy. To erase the path index run `j scan --clear` before uninstalling. Remove session state separately with `j forget --all` only if you intend to delete that history.
+
+### Upgrade a 0.5.0 source install to 0.6.0
+
+`make install` never replaces an existing `j`, and it keeps no record of what it installed. Check the old copy yourself and move it aside. In the verified 0.6.0 checkout, run `make` and `make test`. Then inspect the installed command, using the same prefix as before. Run it only if you recognize it as your Jalonne copy.
+
+```sh
+prefix="$HOME/.local"
+old="$prefix/bin/j"
+backup="$prefix/bin/j-0.5.0"
+ls -l "$old"
+"$old" --version
+```
+
+Continue in the same shell only if `$old` is the regular file you installed and it prints `Jalonne 0.5.0`. The next command stops without moving anything if the file is a link, reports another version or the backup name is taken.
+
+```sh
+test -f "$old" && test ! -L "$old" && test "$("$old" --version)" = "Jalonne 0.5.0" &&
+    test ! -e "$backup" && test ! -L "$backup" && mv "$old" "$backup" &&
+    make install PREFIX="$prefix" && "$old" --version
+```
+
+It should end with `Jalonne 0.6.0`. Saved sessions and the path index are not touched. If installation fails after the move, the old copy remains at `$backup`. To return to it after a successful upgrade, run this before rebuilding. It restores the backup only after `make uninstall` accepts the installed copy.
+
+```sh
+make uninstall PREFIX="$prefix" && mv "$backup" "$old"
+```
+
+Delete the backup yourself once you no longer need it.
 
 ## Verify and install a native build
 
@@ -31,20 +59,37 @@ Use a reviewed copy of scripts/install.py from the trusted source, an unrenamed 
 
 The installer verifies the archive before processing it and only writes the executable. It uses `~/.local/bin/j` by default. Choose a trusted, symlink-free directory with `--prefix DIR`. On macOS, use a physical path such as the output of `pwd -P` inside the chosen prefix. Standard aliases like /tmp can be symbolic links. Check the existing executable before using `--replace` for an update or rollback. The installer does not run the downloaded program. A checksum distributed alongside an archive detects accidental corruption but cannot authenticate the publisher. Never execute an installer from an unverified download.
 
+## Minimum platform versions
+
+These limits apply to staged native candidates from the current source. The published v0.5.0 archives predate them and record no minimum. Source and Homebrew builds use the toolchain of the building host.
+
+- macOS: 13.0 or newer on Apple Silicon and Intel. `scripts/dist.py` pins `MACOSX_DEPLOYMENT_TARGET`, and staging checks it with `otool -l`. Tests run on macOS 15 only, so startup on macOS 13 and 14 has not been verified.
+- Linux: glibc 2.34 or newer on x86_64 and arm64. Staging checks the required symbol versions with `readelf -V` and fails above this ceiling. There is no musl archive. Build from source on older or musl systems.
+
+A local `make dist` also targets macOS 13.0 but does not enforce the glibc ceiling. Check it with `python3 -B scripts/release.py floor linux PATH_TO_J`. The installer does not check these minimums, so run `j --version` after installing. Git 2.45 or newer is still required.
+
 ## Build a candidate locally
 
 1. Review the complete committed tree and history for secrets, ownership and redistribution rights. Verify VERSION, LICENSE, changelog, tests and the candidate commit. Build from a clean trusted Git checkout with native tools. The packager reads the repository containing `scripts/dist.py`, not a repository selected by the caller's directory or inherited Git repository, worktree, index or object-store variables. It also ignores Git replacement refs. Packaging deliberately ignores local and staged changes.
-2. Run `make dist` for the default dist directory. For Debian and a Homebrew formula use `python3 scripts/dist.py --deb --formula --output candidate` instead. Use an empty, separate directory for each build. No tool here uploads, tags or publishes.
+2. Run `make dist` for the default dist directory. The [staging job](ci.md#manual-staging-only) also builds the formula and, on Linux, the Debian package. For Debian and a Homebrew formula use `python3 scripts/dist.py --deb --formula --output candidate` instead. Use an empty, separate directory for each build. No tool here uploads, tags or publishes.
 3. Run `python3 -B tests/distribution.py` from Git. It compares two builds, checks the source inventory, verifies the formula pin, extracts a Debian package when supported and exercises installation in temporary prefixes. Check the actual candidate with `(cd candidate && shasum -a 256 -c SHA256SUMS)`. On Linux, sha256sum can replace shasum -a 256.
-4. Test the extracted executable on the actual target. Confirm CLI behavior, Git version and binary dependencies. Preserve the digest and toolchain details. Inspect differences before combining artifacts. If source archives differ between hosts, select one canonical source and regenerate the formula from that build. Recompute the final checksum list over the selected files only.
+4. Test the extracted executable on the actual target. Confirm CLI behavior, Git version and binary dependencies. Preserve the digest and toolchain details. The [manual staging run](ci.md#manual-staging-only) compares the four source archives and formulas and writes one checksum list covering every staged download. If the shared files differ, it fails. Find the cause before combining any artifacts. If you publish only some of the files, recompute the checksum list over that selection.
 5. Before any future publication, obtain owner authorization, verify the release tag matches VERSION and the reviewed commit, and sign or attest the final manifest via an independent authenticated channel. Never claim these local build results are published assets.
 
+The native build uses the compiler named by `CC`, or `cc`, with `-O2` and the [hardening options](#binary-hardening). The packager ignores inherited compiler, linker and Make settings such as `CFLAGS`, `CPPFLAGS`, `LDFLAGS`, `MAKEFLAGS`, `CPATH`, `LIBRARY_PATH` and `LD_RUN_PATH`, and names the ones it dropped on standard error, except `MAKEFLAGS` and `MFLAGS`, which `make dist` sets itself. It prints the compiler, its first version line and the exact `CFLAGS` and `LDFLAGS` it passes, but stores no record in the artifacts, so keep the output with a candidate. `PATH`, the content of `CC` and the macOS SDK selection (`SDKROOT`, `DEVELOPER_DIR`) still choose the toolchain. Put an option that a custom or cross toolchain needs in `CC`, where it is printed.
+
 The source tarball contains regular Git blobs from the committed HEAD of the packager's repository under a versioned prefix. The index, working tree and replacement refs do not supply archive content. Git lazy fetching is disabled: every HEAD blob must already exist in the local object database, or packaging fails instead of contacting a promisor remote. This selection does not authenticate the commit or repository. Trust the checked-out packager, Git executable, repository metadata and object database. Gzip compression is pinned to level 9 to keep Python defaults from changing the source digest. File ordering, times, permissions and ownership are normalized following [reproducible archive guidance](https://reproducible-builds.org/docs/archives/). The binary tarball contains j, README, LICENSE and VERSION. Repeatability is scoped to the same commit, host ABI and toolchain, including compression libraries. A build may differ across platforms.
+
+### Binary hardening
+
+The packager builds the native binary, which the Debian package also contains, with `-O2`, a strong stack protector and FORTIFY. On Linux it also requests PIE and full RELRO with immediate binding (`BIND_NOW`). macOS uses its default position independent linking and receives no ELF linker options. Each option is first tried with the selected `CC`. If one is unsupported, packaging fails and writes no candidate. Only for an old compiler, `python3 scripts/dist.py --allow-missing-hardening` omits the unsupported options and reports each one with a `hardening omitted` warning on standard error. Do not publish such a build without reviewing that list. The staging job never passes this option. The check proves that the options link, not that they take effect. `python3 -B tests/distribution.py` checks the Linux properties with `readelf` (binutils) on glibc. A musl toolchain may not provide FORTIFY.
+
+These options apply to packaged binaries only. `make`, `make install` and the Homebrew source build keep their own `CFLAGS` and `LDFLAGS`. The packager sets both itself and ignores your `CFLAGS`, `CPPFLAGS` and `LDFLAGS`. The `Native build` line shows the values it used, without any omitted option.
 
 ## Platform checklist
 
 - Debian and Ubuntu need a recent Git, build-essential and Python for tests. The optional native package needs dpkg-dev. Inspect with `dpkg-deb --info FILE` and extract into a temporary directory before considering system installation. It targets /usr/bin/j and uses [dpkg-shlibdeps](https://manpages.debian.org/trixie/dpkg-dev/dpkg-shlibdeps.1.en.html) for the libc constraint.
-- Fedora and Arch Linux can use a native source build with GCC or Clang, Make and Git. WSL users should build inside their Linux distribution and keep private state on its native filesystem. Linux binaries depend on the build host ABI. Prefer building locally on older distributions or musl.
+- Fedora and Arch Linux can use a native source build with GCC or Clang, Make and Git. WSL users should build inside their Linux distribution and keep private state on its native filesystem. Linux binaries depend on the build host ABI. See [minimum platform versions](#minimum-platform-versions). Prefer building locally on older distributions or musl.
 - Build separately on x86_64 and arm64 for Linux and macOS. Use native compiler tools on each target. Apple Silicon should use a native terminal, avoiding architecture translation. Verify Git 2.45+ separately. Unsigned local macOS artifacts need a distribution signing and notarization decision before public use.
 
 ## Homebrew

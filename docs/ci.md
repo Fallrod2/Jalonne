@@ -11,9 +11,11 @@
 | macos-15 | Apple Silicon | Apple Clang | Native macOS tests and packaging |
 | macos-15-intel | Intel | Apple Clang | Native macOS tests and packaging |
 
+The x86-64 GCC job and the Apple Silicon job install Zsh and Fish and set `JALONNE_REQUIRE_SHELLS=1`, so a missing shell fails them. Other jobs and local runs skip a shell that is not installed. The installed shell versions follow the runner's package manager.
+
 The matrix is a test plan. Verify the actual results for the proposed commit before advertising compatibility. [Runner availability and resource limits](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) can change. Mac and Arm capacity may affect queue times. Check Actions quotas before enabling private runs.
 
-The quality job runs on Ubuntu x86-64. It checks text formatting, parses Clang static analyzer reports for production sources and runs the test suite with address, leak and undefined-behavior checks. The extra slow test deliberately stalls a fake Git process. Analyzer diagnostics require investigation and an explicit fix or documented resolution.
+The quality job runs on Ubuntu x86-64. It checks text formatting, parses Clang static analyzer reports for production sources and runs the test suite with address, leak and undefined-behavior checks. Any sanitizer finding is fatal. `-fno-sanitize-recover=all` stops at the first undefined operation, and [tests/sanitizer_options.c](../tests/sanitizer_options.c) compiles exit status 86 into the build because most suites start j with a fresh environment. [tests/sanitizer.py](../tests/sanitizer.py) checks both with deliberately faulty programs before the suite. The extra slow test deliberately stalls a fake Git process. Analyzer diagnostics require investigation and an explicit fix or documented resolution.
 
 For a local approximation, run these commands in a disposable, trusted checkout with the build and test dependencies installed.
 
@@ -21,13 +23,27 @@ For a local approximation, run these commands in a disposable, trusted checkout 
     make -B CC=gcc CFLAGS="-O2 -g -Werror" test
     make -B CC=clang CFLAGS="-O2 -g -Werror" test
     python3 -B tests/distribution.py
-    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
-      make -B CC=clang CFLAGS="-O1 -g -Werror -fsanitize=address,undefined -fno-omit-frame-pointer" test
+    export CC=clang LDFLAGS=tests/sanitizer_options.c
+    export CFLAGS="-O1 -g -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+    python3 -B tests/sanitizer.py
+    make -B CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" test
     python3 -B tests/safety.py ./j --slow
+    unset CC CFLAGS LDFLAGS
 
 Run the analyzer step from the workflow in Bash for the exact diagnostic gate. With actionlint installed, run `actionlint .github/workflows/ci.yml` to validate workflow edits. The Python formatting check never rewrites sources. It requires UTF-8, Unix line endings, a final newline, no trailing whitespace, no tabs in C, Python or YAML, valid Python syntax and no leading space before Makefile recipe tabs. It also checks inline relative Markdown links and images against the available files, without visiting external URLs. It checks tracked and non-ignored new source files, with a directory-based fallback in source archives.
 
 The package test checks formatting and the example rules from the rebuilt source archive. Linux runners also compare the live pseudo-terminal replay and preview with the committed demonstration.
+
+## Floors not tested in CI
+
+The documentation requires Git 2.45+ to run j and Python 3.9+ to run the tests, and directs musl systems to a source build. No job verifies any of these three. The hosted images supply glibc or Apple libc with their current Git and Python, and each test job prints the versions it used. Check the floor you depend on by hand.
+
+Two jobs would close the gap. Both are blocked until a maintainer approves container images pinned by digest, because the repository pins none:
+
+- musl: a musl image such as Alpine with a C17 compiler, Make, Bash, Python 3 and Git 2.45+.
+- Minimum toolchain: an image providing Python 3.9 and Git 2.45. The job must fail if `python3 --version` or `git version` reports another minor release.
+
+Each job should run `make CFLAGS="-O2 -g -Werror" test` as an unprivileged user, since root bypasses the permission failures the tests provoke. Pin packages or source archives added to an image as well.
 
 ## Maintainer controls
 
@@ -37,9 +53,24 @@ The package test checks formatting and the example rules from the rebuilt source
 
 ## Manual staging only
 
-When an approved revision is on main, a maintainer can select **Actions → Verify Jalonne → Run workflow → main**. The workflow must already be on the default branch. The candidate jobs require all checks to pass. Each native runner builds two independent sets of archives, compares their bytes, verifies SHA-256 checksums and stores candidates for seven days as workflow artifacts. A failed comparison blocks that platform. This tests repeatability on one runner, without establishing reproducibility across compilers, images or hosts.
+When an approved revision is on main, a maintainer can select **Actions → Verify Jalonne → Run workflow → main**. The workflow must already be on the default branch. The candidate jobs require all checks to pass. Each native runner builds two independent sets of candidates, compares their bytes, verifies SHA-256 checksums and stores candidates for seven days as workflow artifacts. A failed comparison blocks that platform. Each runner also checks its executable against the [minimum platform versions](distribution.md#minimum-platform-versions). This tests repeatability on one runner, without establishing reproducibility across compilers, images or hosts.
 
-Confirm the source revision, review the candidate contents and compare source archives across platforms. Independently validate the installation and document the runtime requirements for each platform. Publish checksums through a trusted channel only after a separate release decision. Artifacts are accessible to eligible repository readers. The workflow has no tag, release, signing or external upload step beyond GitHub's short-lived workflow artifact storage. See [distribution](distribution.md).
+| Download | Staging job |
+| --- | --- |
+| jalonne-VERSION-linux-x86_64.tar.gz | ubuntu-24.04 |
+| jalonne-VERSION-linux-arm64.tar.gz | ubuntu-24.04-arm |
+| jalonne-VERSION-macos-arm64.tar.gz | macos-15 |
+| jalonne-VERSION-macos-x86_64.tar.gz | macos-15-intel |
+| jalonne-cli_VERSION_amd64.deb | ubuntu-24.04 |
+| jalonne-cli_VERSION_arm64.deb | ubuntu-24.04-arm |
+| jalonne-VERSION-source.tar.gz | All four. The copies must be identical. |
+| jalonne.rb | All four. The copies must be identical. |
+
+The formula pins the digest of the source archive built beside it. Each runner's SHA256SUMS covers only its own files. The staging job does not install the candidate formula with Homebrew.
+
+After all four runners succeed, one more job downloads their artifacts. It fails if the source archives or formulas differ, the formula does not pin that source archive, a checksum does not match, or a runner's file set is incomplete, unexpected or for another version. Otherwise it stores the source archive, the formula, the four native archives, both Debian packages and one `SHA256SUMS` covering them as `release-candidate-COMMIT` for seven days.
+
+Confirm the source revision and review the combined candidate contents. Independently validate the installation and state the minimum platform versions in the release notes. Publish checksums through a trusted channel only after a separate release decision. Artifacts are accessible to eligible repository readers. The workflow has no tag, release, signing or external upload step beyond GitHub's short-lived workflow artifact storage. See [distribution](distribution.md).
 
 ## Homebrew release checks
 
