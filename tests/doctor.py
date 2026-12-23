@@ -224,9 +224,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     env.pop("DOCTOR_TARGET")
     env.pop("DOCTOR_VARIANT")
 
-    # Differences are fine, a Git error fails and a failed probe is unknown.
+    # A Git error fails and a failed probe or unexpected status is unknown.
     for metadata, ref, code, status in (
-            ("1", "125", 0, "PASS"), ("125", "125", 2, "UNKNOWN"),
+            ("1", "125", 2, "UNKNOWN"), ("125", "125", 2, "UNKNOWN"),
             ("128", "0", 1, "FAIL"), ("128", "1", 1, "FAIL"),
             ("128", "2", 0, "PASS"), ("128", "125", 2, "UNKNOWN")):
         env.update(DOCTOR_METADATA=metadata, DOCTOR_REF=ref)
@@ -326,6 +326,44 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         check(1, metadata="FAIL")
         run(binary, "departure", code=2)
         (root / "lost").rename(lost)
+    # A staged change listed first must not hide a missing subtree after it.
+    (project / "private-marker-tree").mkdir()
+    (project / "private-marker-tree" / "file").write_text("one\n")
+    run("git", "add", "private-marker-tree")
+    run("git", "-c", "user.name=Sample", "-c", "user.email=a@example.invalid",
+        "commit", "-m", "private-marker")
+    oid = run("git", "rev-parse", "HEAD:private-marker-tree").stdout.decode().strip()
+    (project / "a-staged").write_text("one\n")
+    (project / "private-marker-tree" / "file").write_text("two\n")
+    run("git", "add", ".")
+    check(metadata="PASS")
+    lost = project / ".git" / "objects" / oid[:2] / oid[2:]
+    lost.rename(root / "lost")
+    run(binary, "departure", code=2)
+    check(1, metadata="FAIL")
+    (root / "lost").rename(lost)
+    run("git", "reset", "--hard", "HEAD~1")
+
+    # Trees that a partial clone has not fetched are unknown, not damaged.
+    source = root / "disconnected"
+    run("git", "-C", source, "config", "uploadpack.allowFilter", "true")
+    partial = root / "private-marker-partial"
+    run("git", "clone", "--no-checkout", "--filter=tree:0", source.as_uri(), partial)
+    cwd = partial
+    check(2, metadata="UNKNOWN", remotes="PASS", upstream="PASS")
+    partial_index = cwd / ".git" / "index"
+    partial_index.write_bytes(b"private-marker-garbage")
+    check(1, metadata="FAIL")
+    partial_index.unlink()
+    head = cwd / ".git" / "refs" / "heads" / "private-marker-branch"
+    original = head.read_bytes()
+    head.write_bytes(b"1" * 40 + b"\n")
+    check(1, metadata="FAIL")
+    head.write_bytes(original)
+    run("git", "read-tree", "HEAD")
+    check(metadata="PASS")
+    cwd = project
+
     run("git", "checkout", "--detach")
     check(1, metadata="PASS", upstream="WARNING")
     run("git", "checkout", "private-marker-branch")

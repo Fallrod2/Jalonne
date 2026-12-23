@@ -185,19 +185,34 @@ static int unborn(struct output *o)
     return rc == 2 ? 1 : rc == 0 || rc == 1 ? 0 : -1;
 }
 
+/* A partial clone can lack HEAD trees until Git fetches them, which passive
+ * checks never do. Its index and HEAD commit are still expected locally. */
+static bool trees_not_fetched(struct output *o)
+{
+    return !GIT(o, "config", "--name-only", "--get-regexp",
+                "^(extensions\\.partialclone|remote\\..*\\.promisor)$") &&
+           !GIT(o, "cat-file", "-e", "HEAD^{commit}") &&
+           !GIT(o, "ls-files", "--sparse", "--", ".git");
+}
+
 /* Compare the index with the HEAD tree, as Git status does, without reading
- * any worktree file. Differences are normal: only the ability to read counts. */
+ * any worktree file. Differences are normal: only the ability to read counts.
+ * Avoid --quiet, which stops at the first difference and can miss damage. */
 static void metadata_check(struct report *r, struct output *o)
 {
-    int rc = GIT(o, "diff-index", "--cached", "--quiet", "HEAD", "--");
+    int rc = GIT(o, "diff-index", "--cached", "--no-patch", "HEAD", "--");
     if (rc == 128) {
         int state = unborn(o);
         if (state < 0)
             rc = -1;
         else if (state) /* No tree yet. Read the index, listing no entry. */
-            rc = GIT(o, "ls-files", "--", ".git");
+            rc = GIT(o, "ls-files", "--sparse", "--", ".git");
+        else if (trees_not_fetched(o)) {
+            check(r, "metadata", UNKNOWN, "partial clone lacks HEAD trees, not fetched by doctor");
+            return;
+        }
     }
-    if (rc == 0 || rc == 1)
+    if (rc == 0)
         check(r, "metadata", PASS, "Git can open the index and HEAD, contents not verified");
     else if (rc == 128)
         check(r, "metadata", FAIL, "Git cannot read the index or HEAD tree, see git status");
