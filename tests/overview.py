@@ -131,6 +131,12 @@ def exercise(narrow):
                     (home / "alpha" / "draft").unlink()
                     refreshed = read_frame(b"r")
                     rows(refreshed, [("alpha", "CLEAN"), ("beta", "UNKNOWN"), expected[2]])
+                    head = run(home / "alpha", "git", "rev-parse", "HEAD").decode().strip()
+                    run(home / "alpha", "git", "update-ref", "MERGE_AUTOSTASH", head)
+                    pending = read_frame(b"r")
+                    rows(pending, [("alpha", "REVIEW"), ("beta", "UNKNOWN"), expected[2]])
+                    assert "Operation pending" in pending and "j departure" in pending
+                    assert max(map(len, pending.splitlines())) < width, pending
                     assert "JALONNE" in read_frame(ESC)
                 read_frame(b"q", end=b"\x1b[?1049l")
                 assert proc.wait(timeout=5) == 0

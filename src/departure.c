@@ -84,6 +84,22 @@ static void branches(struct report *r, struct output *o, const struct session *s
         puts("         Review individual branches with git branch -vv");
 }
 
+static void operation(struct report *r, struct output *o, int dirfd)
+{
+    struct operation op;
+    char detail[80];
+    if (pending_operation(&op, o, dirfd)) {
+        check(r, "operation", UNKNOWN, "operation state unavailable");
+        return;
+    }
+    if (!strcmp(op.kind, "none"))
+        strcpy(detail, op.autostash ? "edits held in autostash" : "none");
+    else
+        snprintf(detail, sizeof detail, "unfinished %s, %s", op.kind,
+                 op.autostash ? "edits held in autostash" : "review git status");
+    check(r, "operation", operation_pending(&op) ? WARNING : PASS, detail);
+}
+
 static bool same_snapshot(const struct session *before, const struct session *after)
 {
     return !strcmp(before->root, after->root) &&
@@ -121,14 +137,16 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         strcmp(o->data, "false\n"))
         check(r, "history", UNKNOWN, "history may be incomplete");
 
-    int rc = DEPARTURE_GIT(o, dirfd, path, "show-ref", "--verify", "--quiet",
-                           "refs/stash");
-    if (rc != 0 && rc != 1)
+    /* Only exit 2 means absent. --verify then rejects a missing stash object. */
+    int rc = DEPARTURE_GIT(o, dirfd, path, "show-ref", "--exists", "refs/stash");
+    if (rc != 2 && (rc || DEPARTURE_GIT(o, dirfd, path, "show-ref", "--verify", "--quiet",
+                                        "refs/stash")))
         check(r, "stash", UNKNOWN, "stash unavailable");
     else if (rc && damaged)
         check(r, "stash", UNKNOWN, "no readable stash");
     else
         check(r, "stash", rc ? PASS : WARNING, rc ? "none" : "review git stash list");
+    operation(r, o, dirfd);
 
     if (DEPARTURE_GIT(o, dirfd, path, "worktree", "list", "--porcelain", "-z") ||
         !o->len) {

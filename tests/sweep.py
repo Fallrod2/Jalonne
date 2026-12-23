@@ -27,6 +27,54 @@ def sweep(code):
     return report["projects"]
 
 
+def operations(repo):
+    """Unfinished work must not look CLEAN when the index and worktree match HEAD."""
+    clean = {"kind": "none", "autostash": False}
+    linked = tmp / "linked"
+    run(repo, "git", "worktree", "add", "-b", "topic", "--track", linked, "origin/main")
+    run(linked, binary, "pause")
+    rows = sweep(0)
+    assert [r["operation"] for r in rows] == [clean, clean]
+    side, queued = (run(repo, "git", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", name).decode().strip()
+                    for name in ("side", "queued"))
+    patch = tmp / "patch"
+    patch.write_text("From: Fixture <test@example.invalid>\nSubject: patch\n\n---\n"
+                     "--- a/absent\n+++ b/absent\n@@ -1 +1 @@\n-old\n+new\n")
+    merge = ("merge", "--autostash", "--no-commit", "--no-ff", "-s", "ours", side)
+    # Rows are newest first. State belongs to one worktree, never to its sibling.
+    for index, cwd in enumerate((linked, repo)):
+        for args, code, undo, kind, autostash in (
+                (merge, 0, ("merge", "--abort"), "merge", True),
+                (("cherry-pick", side, queued), 1, ("cherry-pick", "--abort"), "cherry-pick", False),
+                (("am", patch), 128, ("am", "--abort"), "am", False)):
+            if autostash:
+                (cwd / "draft").touch()
+                run(cwd, "git", "add", "draft")
+            run(cwd, "git", *args, code=code)
+            rows = sweep(1)
+            row = rows[index]
+            assert row["status"] == "REVIEW" and not row["changed"], row
+            assert row["operation"] == {"kind": kind, "autostash": autostash}, row
+            current = row["current"]
+            assert current["staged"] == current["modified"] == current["untracked"] == 0, row
+            assert rows[1 - index]["status"] == "CLEAN" and rows[1 - index]["operation"] == clean
+            plain = run(tmp, binary, "sweep", code=1)
+            assert f"unfinished {kind}".encode() in plain
+            assert (b"autostash pending" in plain) == autostash
+            run(cwd, "git", *undo)
+            if autostash:
+                run(cwd, "git", "rm", "--force", "draft")
+    damaged = repo / ".git/CHERRY_PICK_HEAD"
+    damaged.touch()
+    row = sweep(2)[1]
+    assert row["status"] == "UNKNOWN" and row["operation"] is None
+    assert b"operation unknown" in run(tmp, binary, "sweep", code=2)
+    damaged.unlink()
+    run(tmp, binary, "forget", "--project", "linked")
+    run(repo, "git", "worktree", "remove", linked)
+    run(repo, "git", "branch", "-D", "topic")
+
+
 with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     tmp = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_GLOBAL=os.devnull,
@@ -58,6 +106,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
             hidden.chmod(0o700)
         shutil.rmtree(hidden)
         assert sweep(0)[0]["status"] == "CLEAN"
+    operations(peer)
+    assert sweep(0)[0]["status"] == "CLEAN"
     run(peer, "git", "commit", "--allow-empty", "-m", "local")
     (peer / "local file").touch()
     row = sweep(1)[0]
@@ -147,7 +197,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     assert sweep(2)[0]["cached_upstream"] is None
     repo.rename(tmp / "moved")
     repo.symlink_to(peer)
-    assert sweep(2)[0]["current"] is None
+    row = sweep(2)[0]
+    assert row["current"] is None and row["operation"] is None
 
     def counted(code, status, staged, modified, untracked):
         before = fixture_files()

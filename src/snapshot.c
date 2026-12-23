@@ -201,6 +201,71 @@ static int read_line(const struct output *o, char *dest, size_t size)
     return 0;
 }
 
+/* 1 for any entry, 0 without one, -1 if unreadable. */
+static int entry_at(int fd, const char *name)
+{
+    struct stat st;
+    if (!fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW))
+        return 1;
+    return errno == ENOENT ? 0 : -1;
+}
+
+int pending_operation(struct operation *op, struct output *o, int dirfd)
+{
+    /* Ask Git for refs, which need not be files with the reftable backend.
+     * The other state lives in the Git directory of each linked worktree. */
+    enum { MERGE, PICK, REVERT, MERGE_STASH, REFS };
+    static char *const refs[REFS] = {
+        "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "MERGE_AUTOSTASH"
+    };
+    enum { REBASE, APPLY, APPLYING, REBASE_STASH, APPLY_STASH, SEQUENCE, ENTRIES };
+    static const char *const entries[ENTRIES] = {
+        "rebase-merge", "rebase-apply", "rebase-apply/applying",
+        "rebase-merge/autostash", "rebase-apply/autostash", "sequencer"
+    };
+    bool ref[REFS], entry[ENTRIES];
+    char dir[sizeof ((struct session *)0)->root];
+    op->kind = NULL;
+    op->autostash = false;
+    for (size_t i = 0; i < REFS; i++) {
+        int rc = dirfd >= 0 ? GIT_AT(o, dirfd, "show-ref", "--exists", refs[i]) :
+                              GIT(o, "show-ref", "--exists", refs[i]);
+        /* 2 means absent. Any other failure leaves the ref unknown. */
+        if (rc != 0 && rc != 2)
+            return -1;
+        ref[i] = !rc;
+    }
+    if ((dirfd >= 0 ? GIT_AT(o, dirfd, "rev-parse", "--git-dir") :
+                      GIT(o, "rev-parse", "--git-dir")) || read_line(o, dir, sizeof dir))
+        return -1;
+    int fd = openat(dirfd >= 0 ? dirfd : AT_FDCWD, dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    bool readable = true;
+    for (size_t i = 0; i < ENTRIES; i++) {
+        int found = entry_at(fd, entries[i]);
+        readable = readable && found >= 0;
+        entry[i] = found > 0;
+    }
+    close(fd);
+    if (!readable)
+        return -1;
+    /* A rebase or am session can stop inside a merge or a pick of its own. */
+    op->kind = entry[APPLYING] ? "am" :
+               entry[REBASE] || entry[APPLY] ? "rebase" :
+               ref[MERGE] ? "merge" :
+               ref[PICK] ? "cherry-pick" :
+               ref[REVERT] ? "revert" :
+               entry[SEQUENCE] ? "cherry-pick or revert" : "none";
+    op->autostash = ref[MERGE_STASH] || entry[REBASE_STASH] || entry[APPLY_STASH];
+    return 0;
+}
+
+bool operation_pending(const struct operation *op)
+{
+    return op->kind && (op->autostash || strcmp(op->kind, "none"));
+}
+
 bool valid_oid(const char *s)
 {
     size_t n = strlen(s);

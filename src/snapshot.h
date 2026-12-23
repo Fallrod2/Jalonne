@@ -27,6 +27,12 @@ enum saved_worktree_state {
     SAVED_WORKTREE_AVAILABLE
 };
 
+/* Unfinished Git work in one worktree. Fixed strings only, never refs or messages. */
+struct operation {
+    const char *kind; /* "none" without one, NULL without complete evidence. */
+    bool autostash;   /* Uncommitted edits are held outside the worktree and stash list. */
+};
+
 /* Check before inspecting saved sessions. Current-directory Git is unaffected. */
 bool saved_git_allowed(void);
 enum saved_worktree_state saved_worktree_open(struct saved_worktree *worktree,
@@ -44,6 +50,11 @@ int snapshot(struct session *s, struct output *o);
 int snapshot_at(struct session *s, struct output *o, const char *path);
 /* Inspect the saved root through a directory descriptor pinned by the caller. */
 int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
+/* Inspect the worktree at dirfd, or the current directory when it is negative.
+ * 0 on success, -1 if any part of the state is unreadable. */
+int pending_operation(struct operation *op, struct output *o, int dirfd);
+/* Known unfinished work. False for incomplete evidence, so test kind first. */
+bool operation_pending(const struct operation *op);
 /* 0 on success, 1 for configured filters, 2 for index flags that can hide
  * edits, -1 if unavailable. */
 int scan_changes(struct session *s, struct output *o, const char *path);

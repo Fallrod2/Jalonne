@@ -6,6 +6,7 @@
 
 struct observation {
     struct session now;
+    struct operation operation;
     bool available, tracked, changed;
     unsigned ahead, behind;
 };

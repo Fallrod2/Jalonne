@@ -118,6 +118,10 @@ static const char *reason(const struct observation *o)
         return "Status unavailable";
     if (!o->tracked)
         return "No cached counts";
+    if (!o->operation.kind)
+        return "Operation unknown";
+    if (operation_pending(&o->operation))
+        return "Operation pending";
     if (o->now.staged || o->now.modified || o->now.untracked)
         return "Local edits";
     if (o->ahead && o->behind)
@@ -223,6 +227,7 @@ static void details(const struct history *h, const struct review *r, const struc
         snprintf(text, sizeof text, "%.9s  unchanged", *s->head ? s->head : "unborn");
     line(v, "REVISION", text);
     line(v, "IN REPO", s->staged < 0 ? "j doctor" :
+         !o->operation.kind || operation_pending(&o->operation) ? "j departure" :
          s->staged || s->modified || s->untracked ? "git status --short" :
          !o->tracked ? "j doctor" : o->ahead || o->behind ? "j receipt (live)" :
          o->changed ? "Review branch and HEAD" : "j departure");

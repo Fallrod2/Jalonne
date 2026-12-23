@@ -14,7 +14,7 @@ The workspace suite checks temporary worktrees, concurrent saves, local state pe
 
 The dashboard tests use temporary Git traces to check offline behavior. A separate pseudo-terminal test covers arrow keys, opening a note, escaping terminal control characters, resize, refresh, Ctrl-C and termination. It verifies restoration of the original terminal settings.
 
-Departure tests cover conflicts, isolated stashes, linked worktrees, multiple branches and stale tracking refs with the remote disconnected. Rules tests inspect literal paths, modes, forbidden suffixes and invalid files. The safety suite exercises a tree-filtered partial clone and an oversized Git reply. Run `python3 -B tests/safety.py ./j --slow` to include a deliberate ten-second Git timeout.
+Departure tests cover conflicts, isolated and damaged stashes, unfinished operations, linked worktrees, multiple branches and stale tracking refs with the remote disconnected. Rules tests inspect literal paths, modes, forbidden suffixes and invalid files. The safety suite exercises a tree-filtered partial clone and an oversized Git reply. Run `python3 -B tests/safety.py ./j --slow` to include a deliberate ten-second Git timeout.
 
 The process suite exercises closed descriptors, inherited signal policies and interrupted subprocess groups. Receipt tests also verify 64 required paths in order, including duplicates, absent paths and symlinks.
 

@@ -50,6 +50,96 @@ def check(code, cwd=None, locked=None, mode=0, **expected):
     return {c["id"]: c["detail"] for c in report["checks"]}
 
 
+def stop(*args, cwd=None):
+    """Run a Git command expected to leave its operation unfinished."""
+    proc = sp.run(["git", "-c", "maintenance.auto=false", *args], env=env, cwd=cwd or repo,
+                  stdin=sp.DEVNULL, capture_output=True, timeout=15)
+    assert proc.returncode, args
+
+
+def side_commit(cwd, parent="HEAD"):
+    # A tree-identical commit without a branch keeps every other check clean.
+    return sp.run(["git", "commit-tree", "HEAD^{tree}", "-p", parent, "-m", "private-marker"],
+                  env=env, cwd=cwd, check=True, capture_output=True, timeout=15).stdout.decode().strip()
+
+
+def operations():
+    """Unfinished work with an index and worktree that both match HEAD."""
+    side = side_commit(repo)
+    merge = ("merge", "--autostash", "--no-commit", "--no-ff", "-s", "ours", side)
+    assert check(0, operation="PASS")["operation"] == "none"
+    marker.write_text("draft\n")
+    git(*merge)
+    assert marker.read_text() == "base\n"
+    detail = check(1, operation="WARNING", modified="PASS", stash="PASS")["operation"]
+    assert detail == "unfinished merge, edits held in autostash"
+    git("merge", "--abort")
+    assert marker.read_text() == "draft\n"
+    git("restore", "private-marker")
+
+    stop("cherry-pick", side, side_commit(repo, side))
+    assert "unfinished cherry-pick," in check(1, operation="WARNING", staged="PASS")["operation"]
+    git("reset")
+    # The queued pick remains after CHERRY_PICK_HEAD is gone.
+    assert "cherry-pick or revert," in check(1, operation="WARNING")["operation"]
+    git("cherry-pick", "--quit")
+    git("revert", "--no-commit", side)
+    assert "unfinished revert," in check(1, operation="WARNING", staged="PASS")["operation"]
+    git("revert", "--quit")
+
+    patch = root / "patch"
+    patch.write_text("From: Fixture <test@example.invalid>\nSubject: patch\n\n---\n"
+                     "--- a/private-marker\n+++ b/private-marker\n"
+                     "@@ -1 +1 @@\n-absent\n+changed\n")
+    stop("am", patch)
+    assert "unfinished am," in check(1, operation="WARNING", modified="PASS")["operation"]
+    git("am", "--abort")
+
+    marker.write_text("draft\n")
+    stop("rebase", "--autostash", "--root", "--exec", "false")
+    detail = check(2, operation="WARNING", current_branch="UNKNOWN", stash="PASS")["operation"]
+    assert detail == "unfinished rebase, edits held in autostash"
+    git("rebase", "--abort")
+    assert marker.read_text() == "draft\n"
+    git("restore", "private-marker")
+
+    # Present but unreadable state is incomplete evidence, not a clean result.
+    damaged = repo / ".git/CHERRY_PICK_HEAD"
+    damaged.touch()
+    check(2, operation="UNKNOWN")
+    damaged.unlink()
+
+    # Each linked worktree owns its operation state.
+    linked = root / "linked"
+    git("worktree", "add", "--detach", linked)
+    (linked / "private-marker").write_text("draft\n")
+    git("-C", linked, *merge)
+    (linked / "nested").mkdir()
+    for cwd in (linked, linked / "nested"):
+        detail = check(2, cwd=cwd, operation="WARNING", modified="PASS")["operation"]
+        assert detail == "unfinished merge, edits held in autostash"
+    check(1, operation="PASS", worktrees="WARNING")
+    git("-C", linked, "merge", "--abort")
+    git(*merge)
+    check(2, cwd=linked, operation="PASS")
+    check(1, operation="WARNING")
+    git("merge", "--abort")
+    git("worktree", "remove", "--force", linked)
+
+    # Reftable keeps these refs out of the Git directory.
+    tables = root / "tables"
+    git("init", "--ref-format=reftable", "-b", "main", tables)
+    (tables / "private-marker").write_text("base\n")
+    git("-C", tables, "add", ".")
+    git("-C", tables, "commit", "-m", "base")
+    check(2, cwd=tables, operation="PASS", stash="PASS")
+    side = side_commit(tables)
+    stop("cherry-pick", side, cwd=tables)
+    assert not (tables / ".git/CHERRY_PICK_HEAD").exists()
+    assert "unfinished cherry-pick," in check(2, cwd=tables, operation="WARNING")["operation"]
+    check(0, operation="PASS", stash="PASS")
+
+
 with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     root = Path(home).resolve()
     repo = root / "repo"
@@ -183,6 +273,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     grafts.unlink()
     git("reset", "--hard", "origin/main")
 
+    operations()
     git("config", "filter.example.clean", "touch SHOULD_NOT_RUN")
     check(2, modified="UNKNOWN")
     git("config", "--unset", "filter.example.clean")
@@ -197,7 +288,16 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     check(1, staged="WARNING", modified="WARNING")
     git("stash", "push", "-m", "private-marker")
     check(1, stash="WARNING")
+    # A present but unreadable stash is recoverable work, not an empty list.
+    ref = repo / ".git/refs/stash"
+    valid = ref.read_bytes()
+    for damaged in (b"", b"malformed\n", b"1" * 40 + b"\n"):
+        ref.write_bytes(damaged)
+        check(2, stash="UNKNOWN", modified="PASS")
+    ref.write_bytes(valid)
+    check(1, stash="WARNING")
     git("stash", "drop")
+    check(0, stash="PASS")
     git("worktree", "add", "--detach", root / "linked")
     check(1, worktrees="WARNING")
     git("worktree", "remove", root / "linked")

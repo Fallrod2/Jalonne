@@ -25,10 +25,10 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     obs->changed = strcmp(s->branch, saved->branch) || strcmp(s->head, saved->head);
     obs->tracked = *s->head && *s->branch &&
         !cached_counts_at_fd(o, worktree.fd, &obs->ahead, &obs->behind);
-    if (s->staged < 0 || !obs->tracked)
+    if (pending_operation(&obs->operation, o, worktree.fd) || s->staged < 0 || !obs->tracked)
         goto done;
     if (obs->changed || obs->ahead || obs->behind || s->staged ||
-        s->modified || s->untracked) {
+        s->modified || s->untracked || operation_pending(&obs->operation)) {
         result = 1;
         goto done;
     }
@@ -77,6 +77,11 @@ static void row(const struct session *s, const struct observation *obs,
             printf("{\"ahead\":%u,\"behind\":%u}", obs->ahead, obs->behind);
         else
             fputs("null", stdout);
+        if (obs->operation.kind)
+            printf(",\"operation\":{\"kind\":\"%s\",\"autostash\":%s}",
+                   obs->operation.kind, obs->operation.autostash ? "true" : "false");
+        else
+            fputs(",\"operation\":null", stdout);
         putchar('}');
         return;
     }
@@ -97,6 +102,12 @@ static void row(const struct session *s, const struct observation *obs,
         printf("   %u ahead, %u behind", obs->ahead, obs->behind);
     else
         fputs("   upstream unknown", stdout);
+    if (!obs->operation.kind)
+        fputs("   operation unknown", stdout);
+    else if (strcmp(obs->operation.kind, "none"))
+        printf("   unfinished %s", obs->operation.kind);
+    if (obs->operation.autostash)
+        fputs("   autostash pending", stdout);
     putchar('\n');
 }
 
