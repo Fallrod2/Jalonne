@@ -50,7 +50,7 @@ Pause works in a Git hook when the inherited variables [match the current worktr
 
 Run resume and sweep from a regular shell outside Git hooks. Inherited [repository overrides](privacy.md#saved-sessions) make saved worktree inspections unavailable (exit 2), including path lookup. You can still list or forget sessions.
 
-Ordinary resume returns 1 for a missing selection or an absent or replaced saved worktree. Inspection, process and I/O failures return 2 without changing its text or JSON shape.
+Ordinary resume returns 1 for a missing selection or an absent or replaced saved worktree. Inspection, process and I/O failures return 2 without changing its text or JSON shape. So do unavailable current counts, after the report is printed; `--path` is not affected.
 
 Use [`j resume --changes`](workspace.md#compare-committed-paths) to inspect net path changes between the saved commit and local HEAD. The report excludes notes, working files and staged edits. A complete comparison returns 0 even if paths differ. Missing or ambiguous selection returns 1, an unavailable comparison returns 2, and invalid arguments including `--path` with `--changes` return 64.
 

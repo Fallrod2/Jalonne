@@ -201,7 +201,9 @@ int show_session(const struct session *s, bool json, bool path_only)
         }
         putchar('\n');
     }
-    return available ? 0 : unavailable ? 1 : 2;
+    if (available)
+        return !path_only && now.staged < 0 ? 2 : 0;
+    return unavailable ? 1 : 2;
 }
 
 static bool same_file(const char *a, const char *b)

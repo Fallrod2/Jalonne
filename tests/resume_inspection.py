@@ -117,4 +117,24 @@ with tempfile.TemporaryDirectory(prefix="jalonne-resume-inspection-") as directo
         parked.rename(target)
         swapped.unlink()
 
+    # A readable revision with unreadable changes is incomplete evidence. The
+    # report still carries the note and revision; path lookup needs neither count.
+    def unknown_counts():
+        plain = run(caller, binary, "resume", code=2)
+        assert b"changes unknown\nNote     synthetic note" in plain.stdout and not plain.stderr
+        proc = run(caller, binary, "resume", "--json", code=2)
+        report = json.loads(proc.stdout)
+        assert report["session"]["note"] == "synthetic note" and not proc.stderr
+        assert report["current"]["head"] == report["session"]["head"]
+        assert all(report["current"][k] == -1 for k in ("staged", "modified", "untracked"))
+        assert report["changed"] is False
+        assert run(caller, binary, "resume", "--path").stdout == os.fsencode(target) + b"\n"
+
+    git(target, "config", "filter.fixture.clean", "false")
+    unknown_counts()
+    git(target, "config", "--unset", "filter.fixture.clean")
+    run(caller, binary, "resume")
+    (target / ".git/index").write_bytes(b"corrupt")
+    unknown_counts()
+
     print("ok resume distinguishes Git failure from unavailable saved roots")
