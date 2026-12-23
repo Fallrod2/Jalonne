@@ -67,7 +67,8 @@ def paging():
         with sp.Popen([binary, "-i"], cwd=home, env=env, stdin=slave, stdout=slave,
                       stderr=slave) as proc:
             try:
-                read_frame(end=b"j/k move")
+                # Consume the entire two-line footer before requesting the sweep.
+                read_frame()
                 first = read_frame(b"s")
                 assert "1 of 32" in first and "32 UNKNOWN" in first
                 for n in range(2, 33):
@@ -130,7 +131,7 @@ def exercise(narrow):
                     (home / "alpha" / "draft").unlink()
                     refreshed = read_frame(b"r")
                     rows(refreshed, [("alpha", "CLEAN"), ("beta", "UNKNOWN"), expected[2]])
-                    assert "JALONNE" in read_frame(ESC, end=b"j/k move")
+                    assert "JALONNE" in read_frame(ESC)
                 read_frame(b"q", end=b"\x1b[?1049l")
                 assert proc.wait(timeout=5) == 0
                 assert_restored(slave, original)
