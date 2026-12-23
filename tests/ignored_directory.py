@@ -111,6 +111,30 @@ with tempfile.TemporaryDirectory(prefix="jalonne-ignored-") as home:
     git("commit", "-m", "shown")
     git("push")
 
+    # On a case-sensitive filesystem the check must agree with the worktree scan,
+    # which does not trust core.ignoreCase. Git would match both rules here.
+    if not (repo / ".GIT").exists():
+        with (repo / ".git/info/exclude").open("a") as exclude:
+            exclude.write("private-case\nmixed/*\n!mixed/kept/\n")
+        git("config", "core.ignoreCase", "true")
+        hidden, other = folder("mixed/Kept"), folder("Private-Case")
+        assert checks(other, 1, "departure")["untracked"]["detail"] == "1"
+        included(other, 1)
+        (other / "main.c").unlink()
+        ignored(hidden)
+        (hidden / "main.c").unlink()
+        git("config", "--unset", "core.ignoreCase")
+
+    # A rule file that Git cannot read leaves the answer open.
+    if os.geteuid():
+        rules.chmod(0)
+        for command in ("departure", "receipt"):
+            proc = sp.run([binary, command, "--json"], env=env, cwd=tracked,
+                          capture_output=True, text=True, timeout=30)
+            rows = {c["id"]: c["status"] for c in json.loads(proc.stdout)["checks"]}
+            assert proc.returncode == 2 and rows["directory"] == "UNKNOWN", rows
+        rules.chmod(0o600)
+
     # A named check starts from the saved root, wherever the caller stands.
     assert "directory" not in checks(project, 0, "departure", "--project", "repo")
 

@@ -411,9 +411,9 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
         puts("         Uses cached remote branches only. Cannot tell if a tag was pushed.");
 }
 
-static void directory(struct report *r, struct output *o)
+static void directory(struct report *r, struct output *o, const char *root)
 {
-    int ignored = directory_ignored(o);
+    int ignored = directory_ignored(o, root);
     if (ignored < 0)
         check(r, "directory", UNKNOWN, "cannot tell whether Git ignores this directory");
     else if (ignored) {
@@ -451,7 +451,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     }
     /* A saved project is always a worktree root, which Git cannot ignore. */
     if (dirfd < 0)
-        directory(r, o);
+        directory(r, o, s.root);
     const char *reason = damaged ? "not scanned, current commit unreadable" :
                          s.scan == 1 ? "Git filters block the scan, run j doctor" :
                          s.scan == 2 ? "index flags may hide edits, check git ls-files -v" :

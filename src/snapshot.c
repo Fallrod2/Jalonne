@@ -611,17 +611,35 @@ int snapshot(struct session *s, struct output *o)
     return snapshot_at(s, o, ".");
 }
 
-int directory_ignored(struct output *o)
+/* One listed path is enough, so stop Git there. */
+static int first_path(void *context, const char *data, size_t len)
 {
-    /* check-ignore rejects literal pathspecs. A lone dot has no magic. */
-    int rc = GIT(o, "--no-literal-pathspecs", "check-ignore", "--quiet", ".");
-    if (rc)
-        return rc == 1 ? 0 : -1;
-    /* A wildcard for everything inside a directory also matches the directory
-     * itself, even when a later negated pattern keeps some files visible. */
-    if (GIT(o, "ls-files", "--others", "--exclude-standard", "-z"))
+    (void)data;
+    *(bool *)context = len > 0;
+    return len > 0;
+}
+
+int directory_ignored(struct output *o, const char *root)
+{
+    /* Match case as the worktree scan does, or both could overlook a file. */
+    char *fold = case_setting(-1, root);
+    /* check-ignore rejects literal pathspecs. A lone dot has no magic. Reading
+     * the index would expand a sparse one and can write tree objects. */
+    int rc = GIT(o, "--no-literal-pathspecs", "-c", fold,
+                 "check-ignore", "--no-index", "--quiet", ".");
+    if ((rc && rc != 1) || o->warned)
         return -1;
-    return !o->len;
+    if (rc)
+        return 0;
+    /* A wildcard for everything inside a directory also matches the directory
+     * itself, even when it holds tracked files or a later negated pattern keeps
+     * some files visible. */
+    bool visible = false;
+    if (git_stream(o, -1, (char *const[]){"-c", fold, "ls-files", "--cached", "--others",
+                   "--exclude-standard", "--sparse", "-z", NULL}, first_path, &visible) &&
+        !visible)
+        return -1;
+    return visible ? 0 : o->warned ? -1 : 1;
 }
 
 static bool count_field(const char **cursor, const char *end, unsigned *value)

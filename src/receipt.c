@@ -303,7 +303,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     }
     const char *name = strrchr(root, '/');
     check(r, "repository", PASS, name && name[1] ? name + 1 : root);
-    int ignored = directory_ignored(o);
+    int ignored = directory_ignored(o, root);
     if (ignored)
         check(r, "directory", ignored < 0 ? UNKNOWN : WARNING, ignored < 0 ?
               "cannot tell whether Git ignores this directory" :
