@@ -29,10 +29,10 @@ static void changes(struct report *r, const char *id, int count, const char *rea
 /* Git output is capped at 1 MiB, so its list always holds fewer names. */
 enum { MAX_ENTRIES = 100000, MAX_DEPTH = 64 };
 
-struct branch_names {
+struct ref_names {
     char **items;
     size_t count, visited;
-    int heads;
+    int top;
     char name[4096];
 };
 
@@ -71,7 +71,7 @@ static size_t characters(const char *s)
 /* Git on macOS lists precomposed names while readdir returns the stored bytes.
  * Accept a shorter listed spelling that the filesystem resolves to this entry.
  * Requiring fewer characters keeps case variants from standing in for it. */
-static bool precomposed_listed(struct branch_names *b, const struct stat *entry)
+static bool precomposed_listed(struct ref_names *b, const struct stat *entry)
 {
     size_t length = characters(b->name);
     if (length == strlen(b->name))
@@ -83,7 +83,7 @@ static bool precomposed_listed(struct branch_names *b, const struct stat *entry)
         if (++b->visited > MAX_ENTRIES)
             return false;
         struct stat st;
-        if (!fstatat(b->heads, b->items[i], &st, AT_SYMLINK_NOFOLLOW) &&
+        if (!fstatat(b->top, b->items[i], &st, AT_SYMLINK_NOFOLLOW) &&
             st.st_dev == entry->st_dev && st.st_ino == entry->st_ino)
             return true;
     }
@@ -91,7 +91,7 @@ static bool precomposed_listed(struct branch_names *b, const struct stat *entry)
 }
 #endif
 
-static bool listed(struct branch_names *b, const struct stat *entry)
+static bool listed(struct ref_names *b, const struct stat *entry)
 {
     char *name = b->name;
     if (bsearch(&name, b->items, b->count, sizeof *b->items, compare_names))
@@ -106,9 +106,9 @@ static bool listed(struct branch_names *b, const struct stat *entry)
 
 /* Git exits 0 after omitting loose refs it cannot read, sometimes without a
  * warning. Require every loose entry in its list. Only file names are read.
- * Below refs/heads, never follow links: relative opens would bypass the kernel
+ * Below its root, never follow links: relative opens would bypass the kernel
  * link limit and let a few directories expand into an endless walk. */
-static bool loose_listed(struct branch_names *b, int parent, const char *entry,
+static bool loose_listed(struct ref_names *b, int parent, const char *entry,
                          size_t length, int depth)
 {
     struct stat st;
@@ -124,7 +124,7 @@ static bool loose_listed(struct branch_names *b, int parent, const char *entry,
     if (depth)
         b->name[length++] = '/';
     else
-        b->heads = dirfd(stream);
+        b->top = dirfd(stream);
     bool complete = true;
     while (complete) {
         errno = 0;
@@ -201,15 +201,15 @@ static int open_common(struct output *o, const char *path, int dirfd, bool *reft
     return openat(dirfd >= 0 ? dirfd : AT_FDCWD, common, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 }
 
-static bool branches_complete(struct branch_names *b, int common, bool reftable)
+static bool refs_complete(struct ref_names *b, const char *root, int common, bool reftable)
 {
     if (common < 0 || !b->items)
         return false;
-    /* Reftable has no per-branch files to compare. See docs/departure.md. */
+    /* Reftable has no per-ref files to compare. See docs/departure.md. */
     if (reftable)
         return true;
     qsort(b->items, b->count, sizeof *b->items, compare_names);
-    return loose_listed(b, common, "refs/heads", 0, 0);
+    return loose_listed(b, common, root, 0, 0);
 }
 
 static void branches(struct report *r, struct output *o, const struct session *s,
@@ -227,7 +227,7 @@ static void branches(struct report *r, struct output *o, const struct session *s
     size_t lines = 0;
     for (const char *p = o->data; (p = strchr(p, '\n')); p++)
         lines++;
-    struct branch_names names = {.items = malloc((lines + 1) * sizeof *names.items)};
+    struct ref_names names = {.items = malloc((lines + 1) * sizeof *names.items)};
     const char *current = NULL;
     enum state status = UNKNOWN;
     int missing = 0, ahead = 0, behind = 0, other = 0;
@@ -277,7 +277,7 @@ static void branches(struct report *r, struct output *o, const struct session *s
     /* Git can omit damaged refs from a successful list. Never pass on absence. */
     enum state clear = damaged ? UNKNOWN : PASS;
     check(r, "current_branch", status == PASS ? clear : status, current);
-    bool complete = !o->warned && branches_complete(&names, common, reftable);
+    bool complete = !o->warned && refs_complete(&names, "refs/heads", common, reftable);
     free(names.items);
     char summary[160];
     snprintf(summary, sizeof summary,
@@ -305,65 +305,108 @@ static void operation(struct report *r, struct output *o, int dirfd)
     check(r, "operation", operation_pending(&op) ? WARNING : PASS, detail);
 }
 
-static int compare_oids(const void *a, const void *b)
+struct tag {
+    const char *id;
+    bool outside;
+};
+
+/* Tagged commits sorted by ID, plus the rev-list line being read. */
+struct tag_scan {
+    struct tag *items;
+    size_t count, length;
+    char id[65];
+};
+
+static int compare_tags(const void *a, const void *b)
 {
-    return strcmp(a, b);
+    return strcmp(((const struct tag *)a)->id, ((const struct tag *)b)->id);
+}
+
+/* Mark every tag on a listed commit. Other commits need no memory. */
+static int scan_outside(void *context, const char *data, size_t len)
+{
+    struct tag_scan *scan = context;
+    for (size_t i = 0; i < len; i++) {
+        if (data[i] != '\n') {
+            if (scan->length == sizeof scan->id - 1)
+                return -1;
+            scan->id[scan->length++] = data[i];
+            continue;
+        }
+        scan->id[scan->length] = 0;
+        scan->length = 0;
+        if (!valid_oid(scan->id))
+            return -1;
+        size_t low = 0, high = scan->count;
+        while (low < high) {
+            size_t middle = low + (high - low) / 2;
+            if (strcmp(scan->items[middle].id, scan->id) < 0)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+        for (; low < scan->count && !strcmp(scan->items[low].id, scan->id); low++)
+            scan->items[low].outside = true;
+    }
+    return 0;
 }
 
 /* Offline evidence covers a tag's commit, never whether the tag was pushed. */
-static void tags(struct report *r, struct output *o, const char *path, int dirfd)
+static void tags(struct report *r, struct output *o, const char *path, int dirfd,
+                 bool damaged, int common, bool reftable)
 {
-    struct output *missing = malloc(sizeof *missing);
-    if (!missing) {
-        check(r, "tags", UNKNOWN, "out of memory");
-        return;
-    }
-    /* for-each-ref skips malformed refs. rev-list rejects them, so run both. */
     if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref",
                       "--format=%(if)%(*objectname)%(then)%(*objecttype) %(*objectname)"
-                      "%(else)%(objecttype) %(objectname)%(end)", "refs/tags") ||
-        DEPARTURE_GIT(missing, dirfd, path, "rev-list", "--tags", "--not",
-                      "--remotes", "--")) {
-        check(r, "tags", UNKNOWN, "cannot compare tags with cached remote branches");
-        free(missing);
+                      "%(else)%(objecttype) %(objectname)%(end) %(refname:lstrip=2)",
+                      "refs/tags")) {
+        check(r, "tags", UNKNOWN, "cannot list tags");
         return;
     }
-    /* Sort the fixed-width IDs in place to keep the lookup bounded. */
-    size_t width = strcspn(missing->data, "\n") + 1;
-    size_t count = missing->len / width;
-    bool valid = missing->len % width == 0;
-    for (size_t i = 0; valid && i < count; i++) {
-        char *id = missing->data + i * width;
-        valid = strcspn(id, "\n") == width - 1;
-        id[width - 1] = 0;
-    }
-    if (valid)
-        qsort(missing->data, count, width, compare_oids);
-    int total = 0, outside = 0, other = 0;
+    size_t lines = 1;
+    for (const char *p = o->data; (p = strchr(p, '\n')); p++)
+        lines++;
+    struct ref_names names = {.items = malloc(lines * sizeof *names.items)};
+    struct tag_scan scan = {.items = malloc(lines * sizeof *scan.items)};
+    struct output *reply = malloc(sizeof *reply);
+    bool valid = names.items && scan.items && reply;
     char *save = NULL;
     for (char *p = strtok_r(o->data, "\n", &save); p && valid;
          p = strtok_r(NULL, "\n", &save)) {
-        const char *id = strchr(p, ' ');
-        valid = id && id[1];
+        char *id = strchr(p, ' ');
+        char *name = id ? strchr(id + 1, ' ') : NULL;
+        valid = name != NULL;
         if (!valid)
             break;
-        total++;
-        if (strncmp(p, "commit ", 7))
-            other++;
-        else
-            outside += bsearch(id + 1, missing->data, count, width, compare_oids) != NULL;
+        *id++ = *name++ = 0;
+        names.items[names.count++] = name;
+        if (!strcmp(p, "commit"))
+            scan.items[scan.count++] = (struct tag){.id = id};
     }
-    free(missing);
+    if (valid && scan.count) {
+        qsort(scan.items, scan.count, sizeof *scan.items, compare_tags);
+        valid = !git_stream(reply, dirfd, (char *const[]){
+                    "-C", dirfd >= 0 ? "." : (char *)path, "rev-list", "--tags", "--not",
+                    "--remotes", "--", NULL}, scan_outside, &scan) &&
+                !reply->warned && !scan.length;
+    }
+    int total = (int)names.count, other = total - (int)scan.count, outside = 0;
+    for (size_t i = 0; i < scan.count; i++)
+        outside += scan.items[i].outside;
+    bool complete = !o->warned && refs_complete(&names, "refs/tags", common, reftable);
+    free(reply);
+    free(scan.items);
+    free(names.items);
     if (!valid) {
-        check(r, "tags", UNKNOWN, "unexpected Git reply");
+        check(r, "tags", UNKNOWN, "cannot compare tags with cached remote branches");
         return;
     }
     char summary[128];
     snprintf(summary, sizeof summary,
-             "%d total, %d outside cached remote branches, %d without a commit",
-             total, outside, other);
+             "%d total, %d outside cached remote branches, %d without a commit%s",
+             total, outside, other, complete ? "" : ", list incomplete");
     /* A file or tree has no history to compare, so ask for a review. */
-    check(r, "tags", other || outside ? WARNING : PASS, summary);
+    check(r, "tags", !complete ? UNKNOWN : other || outside ? WARNING :
+                     damaged ? UNKNOWN : PASS, summary);
     if (!r->json && total)
         puts("         Uses cached remote branches only. Cannot tell if a tag was pushed.");
 }
@@ -431,7 +474,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     else
         check(r, "stash", rc ? PASS : WARNING, rc ? "none" : "review git stash list");
     operation(r, o, dirfd);
-    tags(r, o, path, dirfd);
+    tags(r, o, path, dirfd, damaged, common, reftable);
 
     if (DEPARTURE_GIT(o, dirfd, path, "worktree", "list", "--porcelain", "-z") ||
         !o->len) {

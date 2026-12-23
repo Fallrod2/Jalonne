@@ -223,6 +223,25 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     # Neither can be compared with a branch, but nothing is wrong with them.
     check_tags(1, "WARNING", 4, 0, 2)
     git("tag", "-d", "private-marker-blob", "private-marker-tree")
+    # More commits behind one tag than fit in a bounded reply.
+    sp.run(["git", "fast-import", "--quiet"], env=env, cwd=repo, check=True, timeout=30,
+           input=b"".join(b"commit refs/tags/private-marker-long\ncommitter F <f@example.invalid> "
+                          b"%d +0000\ndata 1\nx\n" % (1700000000 + i) for i in range(26000)))
+    check_tags(1, "WARNING", 3, 1, 0)
+    git("tag", "-d", "private-marker-long")
+    # Git omits a tag it cannot read, with or without a warning.
+    git("tag", "private-marker/one")
+    folder = repo / ".git/refs/tags/private-marker"
+    if os.geteuid():
+        folder.chmod(0)
+        try:
+            check(2, tags="UNKNOWN", other_branches="PASS")
+        finally:
+            folder.chmod(0o700)
+    (folder / "one").rename(folder / "o..e")
+    check(2, tags="UNKNOWN", other_branches="PASS")
+    (folder / "o..e").unlink()
+    folder.rmdir()
     # A pruned default branch leaves a dangling symbolic ref. It holds no evidence.
     git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone")
     check_tags(0, "PASS", 2, 0, 0)
