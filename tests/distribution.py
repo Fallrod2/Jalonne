@@ -30,8 +30,11 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     tmp = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_GLOBAL=os.devnull,
                GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C")
-    if os.getenv("CC"):
-        env["CC"] = os.environ["CC"]
+    # Keep the caller's compiler and temporary directory. Without TMPDIR,
+    # dpkg-deb writes to /tmp even where only another directory is writable.
+    for name in ("CC", "TMPDIR"):
+        if os.getenv(name):
+            env[name] = os.environ[name]
 
     # Package one complete disposable clone while hostile repository context
     # points Git elsewhere. Replacements and local checkout state must not
