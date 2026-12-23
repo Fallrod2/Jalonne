@@ -39,10 +39,19 @@ static bool matches(const struct rule *rule, const char *name, size_t len)
  * nothing passes. Requirements fail in that case, so they keep such names. */
 static bool inline_comment(const struct rule *rule)
 {
-    /* Some layouts type U+00A0 or U+202F while AltGr is still held after #. */
-    return rule->kind == FORBID &&
-           (strstr(rule->path, " #") || strstr(rule->path, "\xc2\xa0#") ||
-            strstr(rule->path, "\xe2\x80\xaf#") || !strncmp(rule->path, "# ", 2));
+    /* Some layouts type U+00A0 or U+202F while AltGr is still held for #. */
+    static const char *const spaces[] = {" ", "\xc2\xa0", "\xe2\x80\xaf"};
+    const char *s = rule->path;
+    if (rule->kind != FORBID)
+        return false;
+    for (const char *p = strchr(s, '#'); p; p = strchr(p + 1, '#'))
+        for (size_t i = 0; i < sizeof spaces / sizeof *spaces; i++) {
+            size_t n = strlen(spaces[i]);
+            if (p == s ? !strncmp(p + 1, spaces[i], n)
+                       : (size_t)(p - s) >= n && !memcmp(p - n, spaces[i], n))
+                return true;
+        }
+    return false;
 }
 
 /* Every ancestor of a required file must be a permitted directory. */

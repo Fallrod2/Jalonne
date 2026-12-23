@@ -92,12 +92,14 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
     for operand in (b"*.o # objects", b"build # artifacts", b"build  #artifacts", b"build #",
                     b"*.o # see a/b", b"notes #1", b"# build",
                     # No-break spaces (U+00A0, U+202F) look like an ordinary space.
-                    b"*.o\xc2\xa0# objects", b"build\xe2\x80\xaf# artifacts"):
+                    b"*.o\xc2\xa0# objects", b"build\xe2\x80\xaf# artifacts",
+                    b"#\xc2\xa0build", b"#\xe2\x80\xafbuild", b"#\xc2\xa0"):
         for ending in (b"", b"\n", b"\r\n"):
             invalid(b"jarvis-spec 1\nrequire private\nforbid " + operand + ending,
                     "Invalid spec at line 3: inline comment in forbid rule")
     # Without that spacing # is a name byte. Other rules fail safely when nothing matches.
     for rule in (b"forbid a#b", b"forbid *.c#", b"forbid #main.c#", b"forbid a# b",
+                 b"forbid a#\xc2\xa0b", b"forbid #\xc3\xa9t\xc3\xa9",
                  b"require notes #1", b"executable run #1"):
         spec.write_bytes(b"jarvis-spec 1\n" + rule + b"\n")
         run(binary, "spec", "validate", spec)
