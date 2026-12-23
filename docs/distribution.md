@@ -21,7 +21,35 @@ Use a C17 compiler and Make. Tests require Python 3.9+. Verify the chosen commit
     make install
     "$HOME/.local/bin/j" --version
 
-Add `$HOME/.local/bin` to PATH if needed. Check `command -v j` for name conflicts. Use an absolute, trusted `PREFIX` for installation and removal. `DESTDIR` stages the installation for packaging. Installation refuses any existing j. Removal requires the identical local binary and rejects symlinks. To update, test the replacement first and keep a copy of the old executable. Use `make uninstall` from the installed checkout before reinstalling. To erase the path index run `j scan --clear` before uninstalling. Remove session state separately with `j forget --all` only if you intend to delete that history.
+Add `$HOME/.local/bin` to PATH if needed. Check `command -v j` for name conflicts. Use an absolute, trusted `PREFIX` for installation and removal. `DESTDIR` stages the installation for packaging. Installation refuses any existing j. Removal requires the identical local binary and rejects symlinks. To update an installed copy, follow the upgrade steps below. A rebuild changes `./j`, so `make uninstall` can refuse the older copy. To erase the path index run `j scan --clear` before uninstalling. Remove session state separately with `j forget --all` only if you intend to delete that history.
+
+### Upgrade a 0.5.0 source install to 0.6.0
+
+`make install` never replaces an existing `j`, and it keeps no record of what it installed. Check the old copy yourself and move it aside. In the verified 0.6.0 checkout, run `make` and `make test`. Then inspect the installed command, using the same prefix as before. Run it only if you recognize it as your Jalonne copy.
+
+```sh
+prefix="$HOME/.local"
+old="$prefix/bin/j"
+backup="$prefix/bin/j-0.5.0"
+ls -l "$old"
+"$old" --version
+```
+
+Continue in the same shell only if `$old` is the regular file you installed and it prints `Jalonne 0.5.0`. The next command stops without moving anything if the file is a link, reports another version or the backup name is taken.
+
+```sh
+test -f "$old" && test ! -L "$old" && test "$("$old" --version)" = "Jalonne 0.5.0" &&
+    test ! -e "$backup" && test ! -L "$backup" && mv "$old" "$backup" &&
+    make install PREFIX="$prefix" && "$old" --version
+```
+
+It should end with `Jalonne 0.6.0`. Saved sessions and the path index are not touched. If installation fails after the move, the old copy remains at `$backup`. To return to it after a successful upgrade, run this before rebuilding. It restores the backup only after `make uninstall` accepts the installed copy.
+
+```sh
+make uninstall PREFIX="$prefix" && mv "$backup" "$old"
+```
+
+Delete the backup yourself once you no longer need it.
 
 ## Verify and install a native build
 

@@ -157,6 +157,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     print("ok byte-identical builds, SHA-256 manifest and Homebrew source pin")
 
     checkout = tmp / prefix
+    shutil.copyfile(ROOT / "scripts/local-install.sh", checkout / "scripts/local-install.sh")
     staging = tmp / "package root"
     installed = staging / "usr/local/bin/j"
     make = ["make", "PREFIX=/usr/local", f"DESTDIR={staging}"]
@@ -180,6 +181,51 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     run(*make, "uninstall", fail=True, cwd=checkout)
     assert installed.is_symlink()
     print("ok source rebuild, staged install, removal and command collisions")
+
+    # Run the documented upgrade commands against an older, different binary.
+    section = (ROOT / "docs/distribution.md").read_text().split(
+        "### Upgrade a 0.5.0 source install to 0.6.0\n")[1].split("\n## ")[0]
+    inspect, replace, rollback = (part.split("```")[0] for part in section.split("```sh\n")[1:])
+    home = tmp / "upgrade home"
+    installed = home / ".local/bin/j"
+    backup = installed.with_name("j-0.5.0")
+    make = ["make", f"PREFIX={home / '.local'}"]
+
+    def documented(*blocks, fail=False):
+        return run("sh", "-c", "set -e\n" + "".join(blocks), fail=fail, cwd=checkout,
+                   extra_env={"HOME": str(home)})
+
+    run("make", "clean", cwd=checkout)
+    run(*make, "VERSION=0.5.0", "install", cwd=checkout)
+    old_binary = installed.read_bytes()
+    run("make", "clean", cwd=checkout)
+    run("make", cwd=checkout)
+    for action in ("install", "uninstall"):
+        refused = sp.run([*make, action], cwd=checkout, env=env, timeout=180, capture_output=True)
+        assert refused.returncode and b"docs/distribution.md" in refused.stderr
+        assert installed.read_bytes() == old_binary
+
+    backup.write_text("unrelated backup")
+    documented(inspect, replace, fail=True)
+    assert backup.read_text() == "unrelated backup" and installed.read_bytes() == old_binary
+    backup.unlink()
+    assert b"Jalonne 0.5.0" in documented(inspect)
+    documented(inspect, replace)
+    assert backup.read_bytes() == old_binary
+    assert run(installed, "--version").decode().strip() == f"Jalonne {version}"
+    documented(inspect, rollback)
+    assert installed.read_bytes() == old_binary and not backup.exists()
+
+    unrelated = b"#!/bin/sh\necho unrelated\n"
+    installed.write_bytes(unrelated)
+    installed.chmod(0o755)
+    documented(inspect, replace, fail=True)
+    assert installed.read_bytes() == unrelated and not backup.exists()
+    installed.unlink()
+    installed.symlink_to(checkout / "j")
+    documented(inspect, replace, fail=True)
+    assert installed.is_symlink() and not backup.exists()
+    print("ok documented 0.5.0 upgrade, rollback and refusal of unrelated commands")
 
     if deb:
         package, = first.glob("*.deb")
