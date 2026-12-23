@@ -38,6 +38,21 @@ int git_run(struct output *o, char *const args[])
     } else if (!strcmp(cmd,"config"))
         return SAME("filter")&&!strcmp(args[1],"--name-only") ? 0 : 1;
     else if (!strcmp(cmd,"status")) {
+        /* Each bad record follows a valid one, so partial counts would show. */
+        static const struct { const char *name, *data; size_t len; } bad[] = {
+#define BAD(name, data) {name, "?? ok\0" data, sizeof("?? ok\0" data) - 1}
+            BAD("status-unterminated", "?? a"),
+            BAD("status-short", "?? \0?? b\0"),
+            BAD("status-separator", "??xa\0"),
+#undef BAD
+        };
+        for (size_t i = 0; i < sizeof bad / sizeof *bad; i++)
+            if (SAME(bad[i].name)) {
+                memcpy(o->data, bad[i].data, bad[i].len);
+                o->data[bad[i].len] = 0;
+                o->len = bad[i].len;
+                return 0;
+            }
         if (SAME("dirty")) {
             const char records[] = "?? a\nb\0MM c\0";
             memcpy(o->data,records,sizeof records);

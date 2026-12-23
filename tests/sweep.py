@@ -91,6 +91,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         "    }\n"
         "    os.write(1, replies[os.environ['COUNT_VARIANT']])\n"
         "    raise SystemExit(0)\n"
+        "if 'status' in sys.argv and 'STATUS_VARIANT' in os.environ:\n"
+        "    replies = {\n"
+        "        'exact': b'?? ok\\0',\n"
+        "        'unterminated': b'?? ok\\0?? a',\n"
+        "        'short': b'?? ok\\0?? \\0?? b\\0',\n"
+        "        'separator': b'?? ok\\0??xa\\0',\n"
+        "    }\n"
+        "    os.write(1, replies[os.environ['STATUS_VARIANT']])\n"
+        "    raise SystemExit(0)\n"
         "real = os.environ['REAL_GIT']\n"
         "os.execv(real, [real, *sys.argv[1:]])\n"
     )
@@ -109,6 +118,18 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         env["COUNT_VARIANT"] = variant
         assert sweep(2)[0]["cached_upstream"] is None
         assert fixture_files() == before_malformed
+
+    # A malformed status record discards all counts, even after a valid record.
+    env["COUNT_VARIANT"] = "exact"
+    env["STATUS_VARIANT"] = "exact"
+    assert sweep(1)[0]["current"]["untracked"] == 1
+    for variant in ("unterminated", "short", "separator"):
+        env["STATUS_VARIANT"] = variant
+        row_bad = sweep(2)[0]
+        assert row_bad["status"] == "UNKNOWN" and row_bad["cached_upstream"] is not None
+        assert [row_bad["current"][key] for key in ("staged", "modified", "untracked")] == [-1] * 3
+        assert fixture_files() == before_malformed
+    env.pop("STATUS_VARIANT")
     env.pop("COUNT_VARIANT")
     env.pop("REAL_GIT")
     env["PATH"] = original_path

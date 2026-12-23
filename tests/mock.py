@@ -33,6 +33,8 @@ case('present', 0, 'required_file', 'PASS', 'Makefile', ('--require', 'Makefile'
 case('dirty', 1, 'untracked', 'WARNING')
 case('dirty', 1, 'staged', 'WARNING')
 case('dirty', 1, 'unstaged', 'WARNING')
+for scenario in ('status-unterminated', 'status-short', 'status-separator'):
+    case(scenario, 2, 'worktree', 'UNKNOWN', 'status unavailable')
 case('detach', 2, 'target', 'UNKNOWN')
 case('detach', 0, 'revision', 'PASS', opts=('--branch', 'main'))
 case('missing', 1, 'remote_commit', 'FAIL', opts=('--tag', 'v1'))
