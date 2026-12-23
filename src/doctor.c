@@ -2,6 +2,7 @@
 #include "doctor.h"
 #include "git.h"
 #include "report.h"
+#include "snapshot.h"
 #include "store.h"
 #include <dirent.h>
 #include <errno.h>
@@ -84,19 +85,51 @@ static bool complete_lines(const struct output *o, size_t *count)
     return start == o->len;
 }
 
+/* Call only after a failed probe. Unexpected errors stay UNKNOWN. */
+static void state_unwritable(struct report *r)
+{
+    if (errno == EACCES || errno == EPERM || errno == EROFS || errno == ENOTDIR ||
+        errno == EINVAL)
+        check(r, "state", FAIL, "cannot save here, check state path and parent write permission");
+    else
+        check(r, "state", UNKNOWN, "cannot inspect state location");
+}
+
+static bool absolute_variable(const char *name)
+{
+    const char *value = getenv(name);
+    return value && value[0] == '/';
+}
+
 static void state_checks(struct report *r)
 {
     int fd = state_directory(NULL);
     if (fd < 0) {
-        if (errno == ENOENT)
-            check(r, "state", SKIPPED, "not initialized, normal before first save");
+        if (errno == ENOENT) {
+            if (state_writable())
+                state_unwritable(r);
+            else
+                check(r, "state", SKIPPED, "not initialized, normal before first save");
+        } else if (!absolute_variable("XDG_STATE_HOME") && !absolute_variable("HOME"))
+            check(r, "state", FAIL, "set HOME or XDG_STATE_HOME to an absolute path");
         else
             check(r, "state", FAIL, "verify state directory owner, 0700 mode and no symlinks");
         check(r, "history", SKIPPED, "no readable state directory");
         return;
     }
+    bool writable = !state_writable();
+    int write_error = errno;
+    bool lock = !state_lock_usable(fd);
+    int lock_error = errno;
     if (close(fd))
         check(r, "state", UNKNOWN, "cannot close state directory");
+    else if (!writable) {
+        errno = write_error;
+        state_unwritable(r);
+    } else if (!lock && lock_error == EACCES)
+        check(r, "state", FAIL, "check .lock is a regular file you own, mode 0600, one link");
+    else if (!lock)
+        check(r, "state", UNKNOWN, "cannot inspect state lock");
     else
         check(r, "state", PASS, "private directory");
     struct history *h = malloc(sizeof *h);
@@ -283,6 +316,10 @@ int doctor(int argc, char **argv)
         }
     }
     free(o);
+    /* Omitted when clean. Never print the names' values. */
+    if (!saved_git_allowed())
+        check(&r, "environment", WARNING,
+              "unset GIT_DIR-style or GIT_CONFIG_* overrides, saved projects refuse them");
     state_checks(&r);
     if (r.json)
         printf("],\"exit_code\":%d}\n", r.code);

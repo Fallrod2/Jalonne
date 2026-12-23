@@ -23,6 +23,28 @@ static int error(int code)
     return -1;
 }
 
+/* Causes that errno alone cannot tell apart. */
+static enum { BY_ERRNO, IN_WORKTREE, NO_LOCATION, DAMAGED, UNCONFIRMED } failure;
+
+/* Name the Jalonne state directory without touching the filesystem. */
+static int state_path(char full[4096])
+{
+    const char *path = getenv("XDG_STATE_HOME");
+    int fallback = !path || path[0] != '/';
+    if (fallback)
+        path = getenv("HOME");
+    if (!path || path[0] != '/') {
+        failure = NO_LOCATION;
+        return error(EINVAL);
+    }
+    int n = snprintf(full, 4096, "%s%s/jarvis", path, fallback ? "/.local/state" : "");
+    if (n < 0 || n >= 4096) {
+        failure = NO_LOCATION;
+        return error(ENAMETOOLONG);
+    }
+    return 0;
+}
+
 static int finish(int fd, int result)
 {
     int saved = errno;
@@ -75,9 +97,6 @@ static int sync_ancestor(int fd)
     return finish(readable, sync_directory(readable));
 }
 
-/* Causes that errno alone cannot tell apart. */
-static enum { BY_ERRNO, IN_WORKTREE, NO_LOCATION, DAMAGED, UNCONFIRMED } failure;
-
 const char *state_failure(void)
 {
     if (failure == IN_WORKTREE)
@@ -117,20 +136,9 @@ const char *state_failure(void)
 static int open_state(const char *worktree, bool create)
 {
     failure = BY_ERRNO;
-    const char *path = getenv("XDG_STATE_HOME");
-    int fallback = !path || path[0] != '/';
-    if (fallback)
-        path = getenv("HOME");
-    if (!path || path[0] != '/') {
-        failure = NO_LOCATION;
-        return error(EINVAL);
-    }
     char full[4096];
-    int n = snprintf(full, sizeof full, "%s%s/jarvis", path, fallback ? "/.local/state" : "");
-    if (n < 0 || (size_t)n >= sizeof full) {
-        failure = NO_LOCATION;
-        return error(ENAMETOOLONG);
-    }
+    if (state_path(full))
+        return -1;
     /* Match opened ancestors by inode, including aliases on case-insensitive
      * filesystems. No state may be created in the worktree being saved. */
     struct stat protected;
@@ -203,9 +211,45 @@ int state_inside(const char *worktree)
     return failure == IN_WORKTREE;
 }
 
+int state_writable(void)
+{
+    char full[4096];
+    if (state_path(full))
+        return -1;
+    /* A save refuses parent traversal, even beyond a missing component. */
+    for (const char *p = full; (p = strstr(p, "/..")); p += 3)
+        if (!p[3] || p[3] == '/')
+            return error(EINVAL);
+    struct stat st;
+    while (lstat(full, &st)) {
+        if (errno != ENOENT)
+            return -1;
+        char *slash = strrchr(full, '/');
+        slash[slash == full] = 0; /* keep the root slash */
+    }
+    if (!S_ISDIR(st.st_mode))
+        return error(ENOTDIR);
+    return faccessat(AT_FDCWD, full, W_OK | X_OK, AT_EACCESS);
+}
+
 /* A reader can open the file just before another process replaces or removes
  * it. That complete old snapshot has no name left, so accept zero links when
  * only reading. Lock and temporary files must keep their single name. */
+static bool private_status(const struct stat *st, bool unlinked)
+{
+    return S_ISREG(st->st_mode) && st->st_uid == geteuid() &&
+           (st->st_nlink == 1 || (unlinked && st->st_nlink == 0)) &&
+           (st->st_mode & 0777) == 0600;
+}
+
+int state_lock_usable(int dir)
+{
+    struct stat st;
+    if (fstatat(dir, ".lock", &st, AT_SYMLINK_NOFOLLOW))
+        return errno == ENOENT ? 0 : -1;
+    return private_status(&st, false) ? 0 : error(EACCES);
+}
+
 static int private_file(int dir, const char *name, int flags)
 {
     int fd = openat(dir, name, flags | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
@@ -214,9 +258,7 @@ static int private_file(int dir, const char *name, int flags)
     struct stat st;
     if (fstat(fd, &st))
         return finish(fd, -1);
-    bool unlinked = flags == O_RDONLY && st.st_nlink == 0;
-    if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || (st.st_nlink != 1 && !unlinked) ||
-        (st.st_mode & 0777) != 0600)
+    if (!private_status(&st, flags == O_RDONLY))
         return finish(fd, error(EACCES));
     return fd;
 }

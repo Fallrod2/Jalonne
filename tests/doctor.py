@@ -35,6 +35,7 @@ def check(code=0, order=None, **expected):
     for key, value in expected.items():
         assert checks[key] == value, checks
     assert files() == before
+    return {c["id"]: c["detail"] for c in report["checks"]}
 
 
 with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
@@ -210,12 +211,73 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     check(remotes="PASS", upstream="PASS")
     run(binary, "pause", "private-marker-note")
     check(history="PASS", state="PASS")
+
+    # Deterministic pause failures, matched against what pause itself does.
+    state = root / "state" / "jarvis"
+    lock = state / ".lock"
+    for mode in (0o644, 0o400):
+        lock.chmod(mode)
+        check(1, state="FAIL", history="PASS")
+        run(binary, "pause", code=2)
+    lock.chmod(0o600)
+    alias = root / "lock-alias"
+    os.link(lock, alias)
+    check(1, state="FAIL", history="PASS")
+    lock.unlink()
+    lock.symlink_to(alias)
+    check(1, state="FAIL", history="PASS")
+    lock.unlink()
+    lock.mkdir(mode=0o600)
+    check(1, state="FAIL", history="PASS")
+    lock.rmdir()
+    alias.unlink()
+    check(state="PASS", history="PASS")
+
+    state_home = env["XDG_STATE_HOME"]
+    env["XDG_STATE_HOME"] = str(root / "absent" / "nested")
+    check(state="SKIPPED")
+    env["XDG_STATE_HOME"] = str(root / "absent" / "..")
+    check(1, state="FAIL", history="SKIPPED")
+    run(binary, "pause", code=2)
+    (root / "absent").rmdir()  # pause creates this component before refusing
+    if os.geteuid():  # root ignores directory modes
+        readonly = root / "readonly"
+        readonly.mkdir(mode=0o500)
+        for location in (readonly, readonly / "nested"):
+            env["XDG_STATE_HOME"] = str(location)
+            check(1, state="FAIL", history="SKIPPED")
+            run(binary, "pause", code=2)
+        readonly.rmdir()
+
+    for value in (None, "private-marker-relative"):
+        saved = env.copy()
+        for name in ("HOME", "XDG_STATE_HOME"):
+            if value is None:
+                env.pop(name)
+            else:
+                env[name] = value
+        details = check(1, state="FAIL", history="SKIPPED")
+        assert "absolute" in details["state"] and "HOME" in details["state"]
+        run(binary, "pause", code=2)
+        env = saved
+    env["XDG_STATE_HOME"] = state_home
+
+    # Overrides that make saved-project commands refuse, even when empty.
+    assert "environment" not in check()
+    for name, value in (("GIT_DIR", str(project / ".git")),
+                        ("GIT_CONFIG_COUNT", "0"), ("GIT_CONFIG", ""),
+                        ("GIT_CONFIG_KEY_0", "private-marker.key")):
+        env[name] = value
+        details = check(1, environment="WARNING")
+        assert "GIT_DIR" in details["environment"] and "GIT_CONFIG_*" in details["environment"]
+        run(binary, "sweep", code=2)
+        env.pop(name)
+
     run("git", "remote", "add", "private-marker-alternate", remote)
     run("git", "config", "filter.private-marker.clean", "touch SHOULD_NOT_RUN")
     check(1, filters="WARNING", remotes="WARNING")
     plain = run(binary, "doctor", code=1)
     assert b"private-marker" not in plain.stdout and not plain.stderr
-    state = root / "state" / "jarvis"
     db = state / "sessions.v1"
     db.chmod(0o644)
     check(1, history="FAIL")

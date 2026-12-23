@@ -37,6 +37,11 @@ int state_directory(const char *worktree);
 /* Return 1 if the state path lies at or below this directory, 0 if not, or -1 if
  * the directory cannot be inspected. Never creates anything. */
 int state_inside(const char *worktree);
+/* Read-only probes for conditions that make a save fail. Neither creates or
+ * opens anything. state_writable checks the deepest existing component of the
+ * state path. state_lock_usable accepts an absent writer lock. */
+int state_writable(void);
+int state_lock_usable(int dir);
 /* Create one private temporary without disturbing an existing collision.
  * name receives the relative name owned by the caller on success. */
 int state_temporary_file(int dir, const char *prefix, char name[STATE_TEMP_NAME]);
