@@ -52,6 +52,17 @@ with tempfile.TemporaryDirectory(prefix="jalonne-changes-") as directory:
         run(binary, *args, code=64)
     changes(code=1)
 
+    # The header names the folder only and keeps controls out of the terminal.
+    repo = home / "odd\x1b[2Jname"
+    repo.mkdir()
+    git("init", "-q", "-b", "main")
+    git("commit", "-q", "--allow-empty", "-m", "base")
+    run(binary, "pause", cwd=repo)
+    header = run(binary, "resume", "--changes").split(b"\n")[0]
+    assert b"/   odd\\u001b[2Jname   /" in header
+    assert b"\x1b" not in header and os.fsencode(home) not in header
+    db.unlink()
+
     for fmt in ("sha1", "sha256"):
         repo = home / fmt / "project"
         repo.mkdir(parents=True)
@@ -111,6 +122,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-changes-") as directory:
             "before": "D", "edit": "M", "kind": "T", "new name": "A", odd: "A", "raw-\xff": "A"}
         plain = run(binary, "resume", "--changes")
         assert b"6 changed paths" in plain and b"\x1b" not in plain
+        assert plain.startswith(b"COMMITTED PATHS   /   project   /   pause ")
         assert b"tab\\x09line\\x0a" in plain and b"\\x1b" in plain
         assert b"raw-\\xff" in plain
         assert b"untracked" not in plain and os.fsencode(home) not in plain

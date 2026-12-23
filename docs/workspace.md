@@ -74,7 +74,7 @@ Pause after committing in a trusted checkout. After further commits or a branch 
     j resume 2 --changes
     j resume --project api --changes --json
 
-The comparison runs from the saved commit to the current local HEAD. It lists added (A), deleted (D), modified (M) and type-changed (T) paths relative to the repository root. Renames appear as a deletion and an addition. A change followed by a revert can leave no difference. Submodule entries are compared by their recorded IDs only.
+The comparison runs from the saved commit to the current local HEAD. It lists added (A), deleted (D), modified (M) and type-changed (T) paths relative to the repository root. The plain header names the compared project by its folder name, without the full path, because a command without a selector compares the most recently paused project from any directory. Renames appear as a deletion and an addition. A change followed by a revert can leave no difference. Submodule entries are compared by their recorded IDs only.
 
 Zero changed paths means the two committed trees match. You might still have staged or working changes. Run plain `j resume` privately to see the current counts and your note. A new pause, including `j pause --keep-note`, replaces the baseline.
 
