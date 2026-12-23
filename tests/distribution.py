@@ -134,13 +134,24 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     # The release build must pin the macOS target over any inherited value.
     compiler = tmp / "recording-cc"
     compiler.write_text('#!/bin/sh\nprintf %s "$MACOSX_DEPLOYMENT_TARGET" > "$HOME/target"\n'
+                        'printf "%s " "$@" > "$HOME/arguments"\n'
                         'exec ${REAL_CC:-cc} "$@"\n')
     compiler.chmod(0o755)
-    run(sys.executable, "-B", "scripts/dist.py", "--output", tmp / "pinned",
-        extra_env={"CC": str(compiler), "REAL_CC": env.get("CC", "cc"),
-                   "MACOSX_DEPLOYMENT_TARGET": "99.0"})
+    reported = run(sys.executable, "-B", "scripts/dist.py", "--output", tmp / "pinned",
+                   extra_env={"CC": str(compiler), "REAL_CC": env.get("CC", "cc"),
+                              "MACOSX_DEPLOYMENT_TARGET": "99.0"}).decode()
     assert (tmp / "target").read_text() == "13.0"
     print("ok release build pins the macOS deployment target")
+
+    # The last compiler call is the packaged build. The printed flags must be its flags.
+    cflags, ldflags = re.search(r"^Native build: .*, CFLAGS=(.*), LDFLAGS=(.*)$",
+                                reported, re.M).groups()
+    arguments = (tmp / "arguments").read_text()
+    assert "-fstack-protector-strong" in cflags and f" {cflags} " in arguments
+    assert not sys.platform.startswith("linux") or "-Wl,-z,now" in ldflags
+    # macOS needs no linker option, so the list can be empty.
+    assert f" {' '.join([*ldflags.split(), '-o', 'j'])} " in arguments
+    print("ok the reported flags are the flags of the packaged build")
 
     release = [sys.executable, "-B", ROOT / "scripts/release.py"]
     tools = tmp / "tools"
@@ -361,6 +372,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     proc, output = wrapped_compiler("allowed-cc", reject, "--allow-missing-hardening")
     assert proc.returncode == 0, proc.stderr.decode(errors="replace")
     assert b"hardening omitted, unsupported: -fstack-protector-strong" in proc.stderr
+    assert b"Native build: " in proc.stdout and b"-fstack-protector-strong" not in proc.stdout
     assert (output / "SHA256SUMS").is_file()
     print("ok packaging fails on a missing hardening option unless explicitly allowed")
 

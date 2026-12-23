@@ -154,14 +154,13 @@ def hardening(system, allow_missing):
         compile_flags.append(["-fPIE"])
         link_flags = [["-pie"], ["-Wl,-z,relro"], ["-Wl,-z,now"]]
     compiler = shlex.split(os.environ.get("CC", "cc"))
-    user = [shlex.split(os.environ.get(name, "")) for name in ("CPPFLAGS", "LDFLAGS")]
     with tempfile.TemporaryDirectory(prefix="jalonne-probe-") as directory:
         probe = Path(directory) / "probe.c"
         probe.write_text("#include <stdio.h>\nint main(void) { return puts(\"\") < 0; }\n")
 
         def links(flags):
-            return sp.run([*compiler, *user[0], "-O2", "-Werror", *flags, str(probe),
-                           *user[1], "-o", str(probe.with_suffix(""))],
+            return sp.run([*compiler, "-O2", "-Werror", *flags, str(probe),
+                           "-o", str(probe.with_suffix(""))],
                           cwd=directory, capture_output=True, timeout=60)
 
         baseline = links([])
