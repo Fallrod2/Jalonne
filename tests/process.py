@@ -44,6 +44,72 @@ def interrupt(sig, close_pipe, command=("receipt", "--json")):
                 proc.kill()
 
 
+def cancel_view(key, stall, cancel):
+    # Stall one Git call of a dashboard action, then cancel from the keyboard.
+    # "status" lets earlier calls finish, so partial results already exist.
+    marker.unlink(missing_ok=True)
+    (tmp / "stall").unlink(missing_ok=True)
+    master, slave = pty.openpty()
+    before = termios.tcgetattr(slave)
+
+    def frame(end=b"q quit"):
+        data = b""
+        while end not in data:
+            assert select.select([master], [], [], 3)[0], (key, stall, cancel, data[-300:])
+            data += os.read(master, 8192)
+        return data.rsplit(b"\x1b[2J", 1)[-1]
+
+    try:
+        with sp.Popen([binary, "-i"], env=dict(env, WAIT="", TERM="xterm"),
+                      cwd=project, stdin=slave, stdout=slave, stderr=slave) as proc:
+            try:
+                first = frame()
+                assert b"RECENT" in first
+                (tmp / ("stall-" + stall)).touch()
+                os.write(master, key)
+                until = time.monotonic() + 5
+                while not marker.exists() and time.monotonic() < until:
+                    time.sleep(0.01)
+                assert marker.exists(), (key, stall)
+                pid = int(marker.read_text())
+                os.write(master, cancel)
+                if cancel == b"\x1b":
+                    again = frame()
+                    assert b"RECENT" in again and b"Enter back" not in again, again
+                    assert b"No active Git" not in again, again
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        pass
+                    else:
+                        raise AssertionError("Cancelled action left a Git child alive")
+                    # The same action still works after a cancellation.
+                    (tmp / ("stall-" + stall)).unlink()
+                    os.write(master, key)
+                    if key == b"r":
+                        assert b"RECENT" in frame()
+                    else:
+                        assert b"UNKNOWN  repository" not in frame(b"Enter back")
+                    os.write(master, b"q")
+                tail = frame(b"\x1b[?1049l")
+                assert b"Enter back" not in tail or cancel == b"\x1b", tail
+                assert proc.wait(timeout=3) == 0
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    pass
+                else:
+                    raise AssertionError("Git child outlived Jalonne")
+                assert_restored(slave, before)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    finally:
+        (tmp / ("stall-" + stall)).unlink(missing_ok=True)
+        os.close(master)
+        os.close(slave)
+
+
 def interrupt_dashboard(sweep=False):
     # Interrupt the refresh while a Git child owns a separate process group.
     # The dashboard's previous SIGTERM handler must run after cleanup.
@@ -114,6 +180,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-process-") as directory:
     helper = tmp / "git"
     helper.write_text("""#!/bin/sh
 for arg in "$@"; do
+    if [ -e "$HOME/stall-$arg" ]; then WAIT=open; fi
     if [ "$arg" = diff-tree ]; then
         case "$DIFF" in
             stall) WAIT=open ;;
@@ -177,4 +244,8 @@ exec "$REAL_GIT" "$@"
     env["WAIT"] = ""
     interrupt_dashboard(sweep=True)
     interrupt_dashboard()
+    # d (departure), Enter (saved detail) and r (reload).
+    for key in (b"d", b"\r", b"r"):
+        for cancel in (b"\x1b", b"q", b"\x03"):
+            cancel_view(key, "status", cancel)
     print("ok local protocol limits, closed descriptors, signals and child reaping")

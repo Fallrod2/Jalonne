@@ -484,12 +484,23 @@ static int browse(struct board *b, struct screen *v)
                 break;
             }
         } else if (key == 'r') {
-            if (refresh(b)) {
+            /* Replace the board only after a reload that was not cancelled. */
+            struct board *next = calloc(1, sizeof *next);
+            cancel_begin();
+            bool failed = !next || refresh(next);
+            int stop = cancel_end();
+            if (!failed && !stop) {
+                *b = *next;
+                v->selected = 0;
+            }
+            free(next);
+            if (failed) {
                 result = 2;
                 break;
             }
+            if (stop && stop != 27)
+                break;
             view = LIST;
-            v->selected = 0;
         } else if (key == 27 || key == '\n') {
             if (view != LIST)
                 view = LIST;
@@ -508,9 +519,17 @@ static int browse(struct board *b, struct screen *v)
         if (view != LIST) {
             free(page.text);
             page = (struct page){0};
-            puts("\033[H\033[2J  Checking locally");
-            if (view == DETAIL ? load_detail(&page, &b->history.items[v->selected])
-                               : load_departure(&page)) {
+            puts("\033[H\033[2J  Checking locally. Esc cancel");
+            cancel_begin();
+            bool failed = view == DETAIL ? load_detail(&page, &b->history.items[v->selected])
+                                         : load_departure(&page);
+            int stop = cancel_end();
+            if (stop && stop != 27)
+                break;
+            if (stop) {
+                /* A stopped inspection is partial, so never show its rows. */
+                view = LIST;
+            } else if (failed) {
                 result = 2;
                 break;
             }

@@ -127,7 +127,45 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                     proc.kill()
     os.close(master)
     os.close(slave)
-    print("ok terminal movement, private detail, snapshot time, resize, refresh and signal cleanup")
+
+    # Resizing while stdout is blocked is not a write error. A closed terminal is.
+    for closed in (False, True):
+        master, slave = pty.openpty()
+        original = termios.tcgetattr(slave)
+        resize(24, 80)
+        with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
+                      cwd=repo, env=env) as proc:
+            try:
+                data = until(b"q quit")
+                # Stop reading until the frames fill the PTY buffer.
+                os.write(master, b"jk" * 50)
+                time.sleep(0.5)
+                if closed:
+                    os.close(master)
+                    assert proc.wait(timeout=5) == 2
+                    os.close(slave)
+                    continue
+                for _ in range(3):
+                    proc.send_signal(signal.SIGWINCH)
+                    time.sleep(0.3)
+                assert proc.poll() is None
+                os.write(master, b"q")
+                deadline = time.monotonic() + 10
+                while b"\x1b[?1049l" not in data:
+                    assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0]
+                    data += os.read(master, 8192)
+                assert proc.wait(timeout=5) == 0
+                assert_restored(slave, original)
+                frames = data.split(b"\x1b[?1049l")[0].split(b"\x1b[H\x1b[2J")[1:]
+                frames[-1] = frames[-1].split(b"\x1b[?25h")[0]
+                assert len(frames) > 100
+                assert all(f.endswith(b"q quit\r\n") for f in frames), "partial frame"
+                os.close(master)
+                os.close(slave)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    print("ok terminal movement, private detail, snapshot time, resize, refresh and signal cleanup, blocked-output resize")
 
 
 def frame(size, key=b""):

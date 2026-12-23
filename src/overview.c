@@ -29,6 +29,18 @@ static int stop_requested(void)
     return stop_key != 0;
 }
 
+void cancel_begin(void)
+{
+    stop_key = 0;
+    git_set_cancel(stop_requested);
+}
+
+int cancel_end(void)
+{
+    git_set_cancel(NULL);
+    return stop_key;
+}
+
 static int scan(const struct history *h, struct screen *v, struct review *r)
 {
     struct output *out = malloc(sizeof *out);
