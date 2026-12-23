@@ -193,6 +193,46 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     check(0, current_branch="PASS", other_branches="PASS", stash="PASS", worktrees="PASS")
     plain = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True, timeout=15)
     assert plain.returncode == 0 and b"cached refs may be stale" in plain.stdout
+
+    def check_tags(code, state, total, outside, other):
+        check(code, current_branch="PASS", other_branches="PASS", tags=state)
+        text = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True, timeout=15)
+        assert text.returncode == code and b"private-marker" not in text.stdout
+        assert (f"{total} total, {outside} outside cached remote branches, "
+                f"{other} without a commit").encode() in text.stdout, text.stdout
+        assert (b"Cannot tell if a tag was pushed" in text.stdout) == bool(total)
+
+    check_tags(0, "PASS", 0, 0, 0)
+    git("tag", "private-marker-cached")
+    git("tag", "-a", "-m", "private-marker", "private-marker-cached-annotated")
+    check_tags(0, "PASS", 2, 0, 0)
+    git("commit", "--allow-empty", "-m", "tagged only")
+    git("tag", "private-marker-light")
+    git("reset", "--hard", "HEAD~")
+    check_tags(1, "WARNING", 3, 1, 0)
+    git("tag", "-a", "-m", "private-marker", "private-marker-annotated", "private-marker-light")
+    git("tag", "-a", "-m", "private-marker", "private-marker-nested", "private-marker-annotated")
+    check_tags(1, "WARNING", 5, 3, 0)
+    # Any cached remote branch counts, not only an upstream.
+    git("update-ref", "refs/remotes/origin/side", "private-marker-light")
+    check_tags(0, "PASS", 5, 0, 0)
+    git("update-ref", "-d", "refs/remotes/origin/side")
+    git("tag", "-d", "private-marker-light", "private-marker-annotated", "private-marker-nested")
+    git("tag", "private-marker-blob", "HEAD:private-marker")
+    git("tag", "-a", "-m", "private-marker", "private-marker-tree", "HEAD^{tree}")
+    # Neither can be compared with a branch, but nothing is wrong with them.
+    check_tags(1, "WARNING", 4, 0, 2)
+    git("tag", "-d", "private-marker-blob", "private-marker-tree")
+    # A pruned default branch leaves a dangling symbolic ref. It holds no evidence.
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone")
+    check_tags(0, "PASS", 2, 0, 0)
+    git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+    broken = repo / ".git" / "refs" / "tags" / "private-marker-broken"
+    for content in ("malformed\n", "1" * 40 + "\n"):
+        broken.write_text(content)
+        check(2, tags="UNKNOWN")
+    broken.unlink()
+    git("tag", "-d", "private-marker-cached", "private-marker-cached-annotated")
     usage = sp.run([binary, "departure", "--push"], env=env, cwd=repo,
                    capture_output=True, timeout=15)
     assert usage.returncode == 64 and not usage.stdout

@@ -305,6 +305,69 @@ static void operation(struct report *r, struct output *o, int dirfd)
     check(r, "operation", operation_pending(&op) ? WARNING : PASS, detail);
 }
 
+static int compare_oids(const void *a, const void *b)
+{
+    return strcmp(a, b);
+}
+
+/* Offline evidence covers a tag's commit, never whether the tag was pushed. */
+static void tags(struct report *r, struct output *o, const char *path, int dirfd)
+{
+    struct output *missing = malloc(sizeof *missing);
+    if (!missing) {
+        check(r, "tags", UNKNOWN, "out of memory");
+        return;
+    }
+    /* for-each-ref skips malformed refs. rev-list rejects them, so run both. */
+    if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref",
+                      "--format=%(if)%(*objectname)%(then)%(*objecttype) %(*objectname)"
+                      "%(else)%(objecttype) %(objectname)%(end)", "refs/tags") ||
+        DEPARTURE_GIT(missing, dirfd, path, "rev-list", "--tags", "--not",
+                      "--remotes", "--")) {
+        check(r, "tags", UNKNOWN, "cannot compare tags with cached remote branches");
+        free(missing);
+        return;
+    }
+    /* Sort the fixed-width IDs in place to keep the lookup bounded. */
+    size_t width = strcspn(missing->data, "\n") + 1;
+    size_t count = missing->len / width;
+    bool valid = missing->len % width == 0;
+    for (size_t i = 0; valid && i < count; i++) {
+        char *id = missing->data + i * width;
+        valid = strcspn(id, "\n") == width - 1;
+        id[width - 1] = 0;
+    }
+    if (valid)
+        qsort(missing->data, count, width, compare_oids);
+    int total = 0, outside = 0, other = 0;
+    char *save = NULL;
+    for (char *p = strtok_r(o->data, "\n", &save); p && valid;
+         p = strtok_r(NULL, "\n", &save)) {
+        const char *id = strchr(p, ' ');
+        valid = id && id[1];
+        if (!valid)
+            break;
+        total++;
+        if (strncmp(p, "commit ", 7))
+            other++;
+        else
+            outside += bsearch(id + 1, missing->data, count, width, compare_oids) != NULL;
+    }
+    free(missing);
+    if (!valid) {
+        check(r, "tags", UNKNOWN, "unexpected Git reply");
+        return;
+    }
+    char summary[128];
+    snprintf(summary, sizeof summary,
+             "%d total, %d outside cached remote branches, %d without a commit",
+             total, outside, other);
+    /* A file or tree has no history to compare, so ask for a review. */
+    check(r, "tags", other || outside ? WARNING : PASS, summary);
+    if (!r->json && total)
+        puts("         Uses cached remote branches only. Cannot tell if a tag was pushed.");
+}
+
 static bool same_snapshot(const struct session *before, const struct session *after)
 {
     return !strcmp(before->root, after->root) &&
@@ -368,6 +431,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     else
         check(r, "stash", rc ? PASS : WARNING, rc ? "none" : "review git stash list");
     operation(r, o, dirfd);
+    tags(r, o, path, dirfd);
 
     if (DEPARTURE_GIT(o, dirfd, path, "worktree", "list", "--porcelain", "-z") ||
         !o->len) {
