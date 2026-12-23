@@ -454,9 +454,12 @@ int workspace(int argc, char **argv)
             return error_result(false, 1, project ?
                 "No unique saved project. Check j recent or use a longer path." :
                 "No such saved project. Try j recent or j pause.");
-        if (rc)
+        if (rc && rc != HISTORY_LEFTOVERS)
             return error_result(false, 2, "Cannot remove entry. Check j recent and state permissions.");
         puts("Saved context removed. Worktrees are unchanged.");
+        if (rc == HISTORY_LEFTOVERS)
+            puts("Warning  Left unsafe entries with temporary names in the state directory. "
+                 "They may hold saved notes.");
         return 0;
     }
     struct history *h = malloc(sizeof *h);

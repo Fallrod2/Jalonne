@@ -10,6 +10,7 @@
 /* Writers give up on a held lock after this long and change nothing. */
 #define LOCK_WAIT_SECONDS 10
 #define HISTORY_BUSY 2
+#define HISTORY_LEFTOVERS 3
 
 struct session {
     char root[4096], branch[4096], head[65], note[NOTE_LIMIT + 1];
@@ -30,7 +31,9 @@ struct save_effect {
 /* Caller owns all arguments. Unless noted, return 0 on success or -1 with errno set.
  * Most recent first. Saving a root replaces its previous entry.
  * Forget uses one-based positions. Zero explicitly removes all entries, even
- * damaged ones. */
+ * damaged ones, and leftover session temporaries. It returns HISTORY_LEFTOVERS
+ * when everything else is gone but entries with temporary names stay because
+ * they are not private files of ours. */
 /* Return an owned handle for lookup below a directory, without following a
  * link at name. It may not support reading entries. */
 int directory_search(int parent, const char *name);

@@ -54,6 +54,8 @@ A successful removal returns 0. If the selected position is absent or the projec
 
 You can still use `j forget 2` to remove one entry by position or `j forget --all` to remove every session. Numbers can change when another process pauses a project.
 
+`j forget --all` also removes the temporary files that an interrupted pause or forget may have left in the state directory. They can hold notes. Only your own regular files with a single link and a session temporary name are removed. If another kind of entry uses such a name, the command adds a `Warning` line and leaves it for you to inspect. It still returns 0.
+
 ## Recover damaged history
 
 If the session file is truncated, modified or in an unknown format, pause, recent, resume and `forget` by number or name return 2 and leave it unchanged. `j doctor` reports a `history` failure.

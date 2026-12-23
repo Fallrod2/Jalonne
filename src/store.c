@@ -4,6 +4,7 @@
 #endif
 #include "store.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -17,6 +18,8 @@
 
 #define FILE_NAME "sessions.v1"
 #define MAGIC "JARVIS1"
+#define SESSION_TEMP ".sessions"
+enum { TEMP_ATTEMPTS = 64 };
 
 static int error(int code)
 {
@@ -266,8 +269,7 @@ static int private_file(int dir, const char *name, int flags)
 
 int state_temporary_file(int dir, const char *prefix, char name[STATE_TEMP_NAME])
 {
-    enum { ATTEMPTS = 64 };
-    for (unsigned attempt = 0; attempt < ATTEMPTS; attempt++) {
+    for (unsigned attempt = 0; attempt < TEMP_ATTEMPTS; attempt++) {
         int n = attempt ? snprintf(name, STATE_TEMP_NAME, "%s.%ld.%u", prefix,
                                    (long)getpid(), attempt) :
                           snprintf(name, STATE_TEMP_NAME, "%s.%ld", prefix,
@@ -455,7 +457,7 @@ static int replace(int dir, const struct history *h)
         return -1;
     size_t len = encode(buf, h), written = 0;
     char tmp[STATE_TEMP_NAME];
-    int fd = state_temporary_file(dir, ".sessions", tmp);
+    int fd = state_temporary_file(dir, SESSION_TEMP, tmp);
     if (fd < 0) {
         free(buf);
         return -1;
@@ -478,6 +480,69 @@ static int replace(int dir, const struct history *h)
         return error(saved);
     }
     return confirm(dir);
+}
+
+/* Exactly the names state_temporary_file() gives session writers: .sessions.PID
+ * or .sessions.PID.ATTEMPT. */
+static bool session_temporary(const char *name)
+{
+    static const char prefix[] = SESSION_TEMP ".";
+    if (strlen(name) >= STATE_TEMP_NAME || strncmp(name, prefix, sizeof prefix - 1))
+        return false;
+    const char *p = name + sizeof prefix - 1;
+    if (*p < '1' || *p > '9')
+        return false;
+    p += strspn(p, "0123456789");
+    if (!*p)
+        return true;
+    if (*p++ != '.' || *p < '1' || *p > '9')
+        return false;
+    size_t n = strspn(p, "0123456789");
+    return n <= 2 && !p[n] && strtol(p, NULL, 10) < TEMP_ATTEMPTS;
+}
+
+/* Call only under the writer lock. Session writers create temporaries while
+ * holding it, so any found here was left behind and may contain notes. Return 0,
+ * 1 if a matching entry is not our single-link regular file and stays, or -1. */
+static int remove_temporaries(int dir)
+{
+    int fd = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    DIR *entries = fdopendir(fd);
+    if (!entries)
+        return finish(fd, -1);
+    bool removed = false, kept = false;
+    int result = 0;
+    while (!result) {
+        errno = 0;
+        const struct dirent *entry = readdir(entries);
+        if (!entry) {
+            if (errno)
+                result = -1;
+            if (result || !removed)
+                break;
+            /* Removal during a pass can hide other entries. Scan again. */
+            removed = kept = false;
+            rewinddir(entries);
+            continue;
+        }
+        if (!session_temporary(entry->d_name))
+            continue;
+        struct stat st;
+        if (fstatat(dir, entry->d_name, &st, AT_SYMLINK_NOFOLLOW))
+            result = -1;
+        else if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1)
+            kept = true;
+        else if (unlinkat(dir, entry->d_name, 0))
+            result = -1;
+        else
+            removed = true;
+    }
+    int saved = errno;
+    closedir(entries);
+    errno = saved;
+    return result ? result : kept;
 }
 
 /* Match on component boundaries, never probing an unselected checkout. */
@@ -510,7 +575,7 @@ static int update(int dir, struct session *s, size_t number, bool keep_note, con
     /* Removing everything needs no decoding, so it also clears damaged history.
      * The file must still pass the private file checks. */
     bool all = !s && !project && !number;
-    int result;
+    int kept = 0, result;
     h->count = 0;
     if (all) {
         int fd = private_file(dir, FILE_NAME, O_RDONLY);
@@ -548,7 +613,8 @@ static int update(int dir, struct session *s, size_t number, bool keep_note, con
                     (h->count - number) * sizeof *h->items);
             h->count--;
         } else {
-            h->count = 0;
+            kept = remove_temporaries(dir);
+            result = kept < 0 ? -1 : 0;
         }
         if (!result)
             result = replace(dir, h);
@@ -556,7 +622,7 @@ static int update(int dir, struct session *s, size_t number, bool keep_note, con
     int saved = errno;
     free(h);
     errno = saved;
-    return result;
+    return !result && kept ? HISTORY_LEFTOVERS : result;
 }
 
 /* Wait at most LOCK_WAIT_SECONDS for another writer, whose lock stays in place.
