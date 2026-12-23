@@ -30,6 +30,7 @@
 - Require macOS 13.0 or glibc 2.34 for packaged binaries, and stage one verified manifest with an additional ARM64 Debian package (#114, #115).
 - Document a safe `make install` upgrade from 0.5.0 (#112).
 - Make sanitizer findings fatal and require Zsh and Fish in CI (#86, #110, #111).
+- Keep `j` completions in Fish 4, which bundles its own completion for a command named `j` (#230).
 - Build distribution snapshots from the repository containing the packager, ignoring replacement refs and inherited Git repository selectors while continuing to exclude staged and local changes. Disable lazy fetching and fail if a committed HEAD blob is missing locally.
 - Require complete, well-formed Git replies in `doctor`. Truncated or malformed output produces UNKNOWN and exit 2 without relaying private Git bytes; schema 1 is unchanged.
 - Accept cached upstream counts only from a complete `<ahead>\t<behind>\n` Git reply. Malformed output leaves the cache unknown without relaying private Git bytes; dashboard and sweep schemas are unchanged.
