@@ -195,9 +195,13 @@ static void draw(const struct board *b, const struct screen *v)
         }
     }
     rule(v);
-    if (v->interactive)
-        puts(v->width >= 71 ? "  j/k move  Enter open  c changes  s sweep  d depart  r reload  q quit" :
-                              "j/k move Enter c paths s sweep q quit");
+    if (v->interactive) {
+        if (v->width >= 71)
+            puts("  j/k move  Enter open  c changes  s sweep  d depart  r reload  q quit");
+        else
+            puts("  j/k move  Enter  c paths  s sweep\n"
+                 "  d depart  r reload  q quit");
+    }
     else {
         puts(v->width >= 60 ? "  j -i   browse     j recent   list     j --help   commands" :
                               "  j -i   browse    j --help   help");
@@ -283,7 +287,8 @@ int dashboard(int argc, char **argv)
         if (!strcmp(argv[0], "--help")) {
             puts("j dashboard [--plain | --json | --interactive]\n"
                  "Read local Git state and saved projects. Use j -i to browse.\n"
-                 "Press s to sweep trusted paused projects offline, f to filter alerts.");
+                 "Keys: j/k move, Enter open, c committed paths, s sweep (f filter alerts),\n"
+                 "d departure check, r reload, q quit.");
             return 0;
         }
     }

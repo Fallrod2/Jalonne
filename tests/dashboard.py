@@ -54,6 +54,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
         dashboard(home, *prefix, "--plain")
         data = dashboard(home, *prefix, "--json")
         assert data["sessions"] == [] and data["current"] is None
+    help_text = run(home, BIN, "dashboard", "--help").stdout.decode()
+    for token in ("j/k", "Enter", "c ", "s ", "f ", "d ", "r ", "q "):
+        assert token in help_text, (token, help_text)
     run(home, BIN, "-i", code=64)
     run(home, BIN, "dashboard", "--interactive", code=64)
     assert not list(home.iterdir()), "dashboard initialized an empty home"

@@ -56,7 +56,11 @@ def exercise(blocked=False):
         with sp.Popen([binary, "-i"], cwd=home, env=env, stdin=slave, stdout=slave,
                       stderr=slave) as proc:
             try:
-                assert "c paths" in frame()
+                initial = frame()
+                for hint in ("j/k move", "Enter", "c paths", "s sweep", "d depart", "r reload", "q quit"):
+                    assert hint in initial, (hint, initial)
+                assert ">  1" in initial, initial
+                assert len(initial.splitlines()) <= 14 and max(map(len, initial.splitlines())) < 38, initial
                 if blocked:
                     check_error()
                 else:
