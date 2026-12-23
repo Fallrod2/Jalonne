@@ -26,6 +26,11 @@
 - Return exit 1 when a saved worktree selected by ordinary resume is absent or replaced, while keeping inspection, process and I/O failures at exit 2. Text, JSON and schemas are unchanged.
 - Return exit 1 when `forget` selects no saved position or no unique project, without changing saved history or worktrees. Reserve exit 2 for storage and I/O failures.
 - Recheck staged, modified and untracked counts after receipt inspection. Persistent drift adds an UNKNOWN snapshot and returns exit 2 without exposing the second sample.
+- Harden packaged binaries. Release packaging fails when the compiler lacks a hardening option unless `--allow-missing-hardening` is given; source and Homebrew builds are unchanged (#113).
+- Require macOS 13.0 or glibc 2.34 for packaged binaries, and stage one verified manifest with an additional ARM64 Debian package (#114, #115).
+- Document a safe `make install` upgrade from 0.5.0 (#112).
+- Make sanitizer findings fatal and require Zsh and Fish in CI (#86, #110, #111).
+- Keep `j` completions in Fish 4, which bundles its own completion for a command named `j` (#230).
 - Build distribution snapshots from the repository containing the packager, ignoring replacement refs and inherited Git repository selectors while continuing to exclude staged and local changes. Disable lazy fetching and fail if a committed HEAD blob is missing locally.
 - Require complete, well-formed Git replies in `doctor`. Truncated or malformed output produces UNKNOWN and exit 2 without relaying private Git bytes; schema 1 is unchanged.
 - Accept cached upstream counts only from a complete `<ahead>\t<behind>\n` Git reply. Malformed output leaves the cache unknown without relaying private Git bytes; dashboard and sweep schemas are unchanged.
@@ -40,6 +45,11 @@
 - Use your own `ssh` command from the environment or global Git configuration in live receipts, without prompts. Repository settings, relative paths and options that start programs are refused and reported in `ssh_command`.
 - Explain in `receipt` when `--expect` was given the object ID of an annotated tag instead of its commit ID.
 - Report in `receipt` whether the advertised commit contains submodules (`submodule_links`) and that ignored files are not inspected (`ignored_files`).
+- Keep history and project reads working while another command saves or forgets, instead of reporting unsafe data (#81).
+- Sync the state directory after replacing or removing history (#94).
+- Save state and use `j go` below directories that grant search but not read permission (#95).
+- Name the storage failure in pause, recent, resume and scan when it is known (#96).
+- Warn when pause clears a note or drops the oldest saved project (#97).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

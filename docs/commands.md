@@ -60,7 +60,7 @@ Ordinary resume returns 1 for a missing selection or an absent or replaced saved
 
 Use [`j resume --changes`](workspace.md#compare-committed-paths) to inspect net path changes between the saved commit and local HEAD. The report excludes notes, working files and staged edits. A complete comparison returns 0 even if paths differ. Missing or ambiguous selection returns 1, an unavailable comparison returns 2, and invalid arguments including `--path` with `--changes` return 64.
 
-Use [`j forget --project NAME`](workspace.md#forget-one-saved-session) to delete the saved context for one uniquely matching worktree, even if its directory has moved. The selector is exclusive with a position or `--all`. A missing position or an absent or ambiguous project returns 1 without changing saved history. Exit 2 reports a storage or I/O failure; check `j recent` before retrying because a late close failure can occur after the update commits. Forget never changes worktrees.
+Use [`j forget --project NAME`](workspace.md#forget-one-saved-session) to delete the saved context for one uniquely matching worktree, even if its directory has moved. The selector is exclusive with a position or `--all`. A missing position or an absent or ambiguous project returns 1 without changing saved history. Exit 2 reports a storage or I/O failure; check `j recent` before retrying because a late close or directory sync failure can occur after the update commits. Forget never changes worktrees.
 
 ## [Departure](departure.md)
 

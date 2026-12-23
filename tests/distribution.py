@@ -3,6 +3,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess as sp
 import sys
@@ -26,12 +27,31 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def assert_hardened(binary):
+    def readelf(option):
+        return run("readelf", option, "-W", binary).decode()
+
+    assert re.search(r"Type:\s+DYN", readelf("-h")), "not position independent"
+    segments = readelf("-l")
+    assert "GNU_RELRO" in segments, "no RELRO"
+    assert re.search(r"GNU_STACK.*\sRW\s", segments), "executable stack"
+    dynamic = readelf("-d")
+    assert re.search(r"\(FLAGS_1\).*\bPIE\b", dynamic), "not a PIE executable"
+    assert re.search(r"\(BIND_NOW\)|\(FLAGS(_1)?\).*\b(BIND_)?NOW\b", dynamic), "lazy binding"
+    symbols = readelf("-s")
+    assert "__stack_chk_fail" in symbols, "no stack protector"
+    assert re.search(r"__\w+_chk@", symbols), "no FORTIFY"
+
+
 with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     tmp = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_GLOBAL=os.devnull,
                GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C")
-    if os.getenv("CC"):
-        env["CC"] = os.environ["CC"]
+    # Keep the caller's compiler and temporary directory. Without TMPDIR,
+    # dpkg-deb writes to /tmp even where only another directory is writable.
+    for name in ("CC", "TMPDIR"):
+        if os.getenv(name):
+            env[name] = os.environ[name]
 
     # Package one complete disposable clone while hostile repository context
     # points Git elsewhere. Replacements and local checkout state must not
@@ -111,6 +131,130 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     assert checkout_files() == real_files
     print("ok distribution ignores replacement refs and inherited repository overrides")
 
+    # The release build must pin the macOS target over any inherited value.
+    compiler = tmp / "recording-cc"
+    compiler.write_text('#!/bin/sh\nprintf %s "$MACOSX_DEPLOYMENT_TARGET" > "$HOME/target"\n'
+                        'exec ${REAL_CC:-cc} "$@"\n')
+    compiler.chmod(0o755)
+    run(sys.executable, "-B", "scripts/dist.py", "--output", tmp / "pinned",
+        extra_env={"CC": str(compiler), "REAL_CC": env.get("CC", "cc"),
+                   "MACOSX_DEPLOYMENT_TARGET": "99.0"})
+    assert (tmp / "target").read_text() == "13.0"
+    print("ok release build pins the macOS deployment target")
+
+    release = [sys.executable, "-B", ROOT / "scripts/release.py"]
+    tools = tmp / "tools"
+    tools.mkdir()
+    for tool in ("otool", "readelf"):
+        (tools / tool).write_text('#!/bin/sh\nprintf "%s\\n" "$TOOL_OUTPUT"\n')
+        (tools / tool).chmod(0o755)
+
+    def floor(system, output, fail=False):
+        run(*release, "floor", system, "j", fail=fail,
+            extra_env={"PATH": f"{tools}{os.pathsep}{env['PATH']}", "TOOL_OUTPUT": output})
+
+    floor("macos", " cmd LC_BUILD_VERSION\n minos 13.0\n sdk 15.0")
+    floor("macos", " cmd LC_VERSION_MIN_MACOSX\n version 13.0")
+    floor("macos", " cmd LC_BUILD_VERSION\n minos 15.0", fail=True)
+    floor("macos", " cmd LC_SOURCE_VERSION\n version 13.0", fail=True)
+    floor("linux", "  Name: GLIBC_2.2.5  Flags: none\n  Name: GLIBC_2.34  Flags: none")
+    floor("linux", "  Name: GLIBC_2.38  Flags: none", fail=True)
+    floor("linux", "  Name: GLIBC_2.34\n  Name: GLIBC_ABI_DT_RELR", fail=True)
+    floor("linux", "No version information found in this file.", fail=True)
+    print("ok platform floor checks fail on newer or unknown requirements")
+
+    version = (ROOT / "VERSION").read_text().strip()
+    source_name = f"jalonne-{version}-source.tar.gz"
+
+    platforms = ("linux-arm64", "linux-x86_64", "macos-arm64", "macos-x86_64")
+    debian = {"linux-arm64": "arm64", "linux-x86_64": "amd64"}
+
+    def checksums(folder):
+        (folder / "SHA256SUMS").write_text("".join(
+            f"{digest(path)}  {path.name}\n" for path in sorted(folder.iterdir())
+            if path.name != "SHA256SUMS"))
+
+    def pin(data):
+        url = f"https://github.com/Fallrod2/Jalonne/releases/download/v{version}/{source_name}"
+        return f'  url "{url}"\n  sha256 "{hashlib.sha256(data).hexdigest()}"\n'.encode()
+
+    def candidates(label, change=None):
+        root = tmp / label
+        for name in platforms:
+            folder = root / name
+            folder.mkdir(parents=True)
+            files = {source_name: b"source", "jalonne.rb": pin(b"source"),
+                     f"jalonne-{version}-{name}.tar.gz": name.encode()}
+            if name in debian:
+                files[f"jalonne-cli_{version}_{debian[name]}.deb"] = b"deb " + name.encode()
+            if change:
+                change(name, files)
+            for file, data in files.items():
+                (folder / file).write_bytes(data)
+            checksums(folder)
+        return root
+
+    def merge(root, fail=False):
+        output = tmp / f"{root.name} merged"
+        run(*release, "manifest", root, output, fail=fail)
+        assert output.exists() != fail
+        return output
+
+    def check_merged(output):
+        lines = (output / "SHA256SUMS").read_text().splitlines()
+        assert {line.split("  ")[1] for line in lines} == {
+            path.name for path in output.iterdir()} - {"SHA256SUMS"} == {
+            source_name, "jalonne.rb",
+            *(f"jalonne-{version}-{name}.tar.gz" for name in platforms),
+            *(f"jalonne-cli_{version}_{arch}.deb" for arch in debian.values())}
+        assert len(lines) == 8
+        assert all(digest(output / line.split("  ")[1]) == line.split("  ")[0] for line in lines)
+
+    check_merged(merge(candidates("matching")))
+
+    def on(platform, action):
+        return lambda name, files: action(files) if name == platform else None
+
+    def rename(files, old, new):
+        files[new] = files.pop(old)
+
+    mac = f"jalonne-{version}-macos-arm64.tar.gz"
+    deb_name = f"jalonne-cli_{version}_amd64.deb"
+    rejected = {
+        "differing sources": on("macos-arm64", lambda f: f.update({source_name: b"different"})),
+        "differing formula": on("macos-arm64", lambda f: f.update(
+            {"jalonne.rb": f["jalonne.rb"] + b"# changed\n"})),
+        "wrong version": on("macos-arm64", lambda f: rename(
+            f, mac, "jalonne-0.0.0-macos-arm64.tar.gz")),
+        "missing formula": on("macos-arm64", lambda f: f.pop("jalonne.rb")),
+        "missing package": on("linux-x86_64", lambda f: f.pop(deb_name)),
+        "wrong package": on("linux-x86_64", lambda f: rename(
+            f, deb_name, f"jalonne-cli_{version}_arm64.deb")),
+        "macos package": on("macos-arm64", lambda f: f.update({deb_name: b"deb"})),
+        "extra file": on("linux-arm64", lambda f: f.update({"extra": b"x"})),
+        "unpinned formula": lambda name, f: f.update({"jalonne.rb": pin(b"other source")}),
+    }
+    for label, change in rejected.items():
+        merge(candidates(label, change), fail=True)
+    missing = candidates("missing runner")
+    shutil.rmtree(missing / "macos-arm64")
+    merge(missing, fail=True)
+    duplicate = candidates("duplicate platform")
+    shutil.rmtree(duplicate / "macos-arm64")
+    shutil.copytree(duplicate / "macos-x86_64", duplicate / "macos-arm64")
+    merge(duplicate, fail=True)
+    for label, victim in (("corrupt archive", f"jalonne-{version}-linux-arm64.tar.gz"),
+                          ("corrupt package", f"jalonne-cli_{version}_arm64.deb")):
+        corrupt = candidates(label)
+        (corrupt / "linux-arm64" / victim).write_bytes(b"changed")
+        merge(corrupt, fail=True)
+    unlisted = candidates("unlisted file")
+    listing = unlisted / "linux-arm64/SHA256SUMS"
+    listing.write_text("".join(line for line in listing.read_text().splitlines(True)
+                               if not line.endswith(".deb\n")))
+    merge(unlisted, fail=True)
+    print("ok one manifest only for identical shared files and complete, matching candidates")
+
     dist = [sys.executable, "-B", "scripts/dist.py", "--formula"]
     deb = all(shutil.which(x) for x in ("dpkg", "dpkg-deb", "dpkg-shlibdeps"))
     if deb:
@@ -156,7 +300,59 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
             dest.write_bytes(tar.extractfile(member).read())
     print("ok byte-identical builds, SHA-256 manifest and Homebrew source pin")
 
+    host = native.name.removeprefix(f"{prefix}-").removesuffix(".tar.gz")
+
+    def stand_in(name, files):
+        shared = (first / source.name).read_bytes()
+        files[source.name] = shared
+        files["jalonne.rb"] = (first / "jalonne.rb").read_bytes()
+
+    real = candidates("real output", stand_in)
+    for path in first.iterdir():
+        shutil.copyfile(path, real / host / path.name)
+    if host in debian and not deb:
+        checksums(real / host)
+    check_merged(merge(real))
+    print("ok the manifest accepts the files the packager stages")
+
+    if sys.platform.startswith("linux"):
+        with tarfile.open(native) as tar:
+            packaged = tmp / "packaged j"
+            packaged.write_bytes(tar.extractfile(f"{prefix}/j").read())
+        assert_hardened(packaged)
+        print("ok packaged binary is PIE with full RELRO, stack protector and FORTIFY")
+
+    # A compiler lacking one option must not package unless the caller accepts that.
+    def wrapped_compiler(name, rejection, *options):
+        compiler = tmp / name
+        compiler.write_text(f"#!/bin/sh\n{rejection}\nexec {env.get('CC', 'cc')} \"$@\"\n")
+        compiler.chmod(0o755)
+        output = tmp / f"{name} output"
+        proc = sp.run([sys.executable, "-B", "scripts/dist.py", "--output", output, *options],
+                      cwd=ROOT, env={**env, "CC": str(compiler)}, timeout=180,
+                      capture_output=True)
+        return proc, output
+
+    reject = 'for arg; do [ "$arg" != -fstack-protector-strong ] || exit 1; done'
+    proc, output = wrapped_compiler("old-cc", reject)
+    assert proc.returncode and not output.exists()
+    assert b"does not support hardening: -fstack-protector-strong" in proc.stderr
+    assert b"--allow-missing-hardening" in proc.stderr
+    proc, output = wrapped_compiler("allowed-cc", reject, "--allow-missing-hardening")
+    assert proc.returncode == 0, proc.stderr.decode(errors="replace")
+    assert b"hardening omitted, unsupported: -fstack-protector-strong" in proc.stderr
+    assert (output / "SHA256SUMS").is_file()
+    print("ok packaging fails on a missing hardening option unless explicitly allowed")
+
+    # Where PIE is not the default, -pie only links together with -fPIE.
+    proc, output = wrapped_compiler("no-default-pie-cc",
+                                    'case " $* " in *" -pie "*) case " $* " in '
+                                    '*" -fPIE "*) ;; *) exit 1 ;; esac ;; esac')
+    assert proc.returncode == 0, proc.stderr.decode(errors="replace")
+    print("ok linker options are probed with the accepted compiler options")
+
     checkout = tmp / prefix
+    shutil.copyfile(ROOT / "scripts/local-install.sh", checkout / "scripts/local-install.sh")
     staging = tmp / "package root"
     installed = staging / "usr/local/bin/j"
     make = ["make", "PREFIX=/usr/local", f"DESTDIR={staging}"]
@@ -181,6 +377,51 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     assert installed.is_symlink()
     print("ok source rebuild, staged install, removal and command collisions")
 
+    # Run the documented upgrade commands against an older, different binary.
+    section = (ROOT / "docs/distribution.md").read_text().split(
+        "### Upgrade a 0.5.0 source install to 0.6.0\n")[1].split("\n## ")[0]
+    inspect, replace, rollback = (part.split("```")[0] for part in section.split("```sh\n")[1:])
+    home = tmp / "upgrade home"
+    installed = home / ".local/bin/j"
+    backup = installed.with_name("j-0.5.0")
+    make = ["make", f"PREFIX={home / '.local'}"]
+
+    def documented(*blocks, fail=False):
+        return run("sh", "-c", "set -e\n" + "".join(blocks), fail=fail, cwd=checkout,
+                   extra_env={"HOME": str(home)})
+
+    run("make", "clean", cwd=checkout)
+    run(*make, "VERSION=0.5.0", "install", cwd=checkout)
+    old_binary = installed.read_bytes()
+    run("make", "clean", cwd=checkout)
+    run("make", cwd=checkout)
+    for action in ("install", "uninstall"):
+        refused = sp.run([*make, action], cwd=checkout, env=env, timeout=180, capture_output=True)
+        assert refused.returncode and b"docs/distribution.md" in refused.stderr
+        assert installed.read_bytes() == old_binary
+
+    backup.write_text("unrelated backup")
+    documented(inspect, replace, fail=True)
+    assert backup.read_text() == "unrelated backup" and installed.read_bytes() == old_binary
+    backup.unlink()
+    assert b"Jalonne 0.5.0" in documented(inspect)
+    documented(inspect, replace)
+    assert backup.read_bytes() == old_binary
+    assert run(installed, "--version").decode().strip() == f"Jalonne {version}"
+    documented(inspect, rollback)
+    assert installed.read_bytes() == old_binary and not backup.exists()
+
+    unrelated = b"#!/bin/sh\necho unrelated\n"
+    installed.write_bytes(unrelated)
+    installed.chmod(0o755)
+    documented(inspect, replace, fail=True)
+    assert installed.read_bytes() == unrelated and not backup.exists()
+    installed.unlink()
+    installed.symlink_to(checkout / "j")
+    documented(inspect, replace, fail=True)
+    assert installed.is_symlink() and not backup.exists()
+    print("ok documented 0.5.0 upgrade, rollback and refusal of unrelated commands")
+
     if deb:
         package, = first.glob("*.deb")
         assert package.name.startswith(f"jalonne-cli_{version}_")
@@ -189,6 +430,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
         assert run("dpkg-deb", "-f", package, "Version").decode().strip() == version
         run("dpkg-deb", "--extract", package, tmp / "debian")
         assert version.encode() in run(tmp / "debian/usr/bin/j", "--version")
+        assert_hardened(tmp / "debian/usr/bin/j")
         print("ok Debian package metadata and extracted binary")
 
     dest = tmp / "user prefix"

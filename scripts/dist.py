@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import subprocess as sp
 import sys
@@ -17,6 +18,8 @@ TOP = {"Makefile", "VERSION", "LICENSE", "AGENTS.md", ".gitignore", ".editorconf
        ".clang-format", ".gitattributes"}
 TREES = {"src", "tests", "docs", "scripts", "packaging", "examples", "completions", "Formula", ".github"}
 PROJECT = "https://github.com/Fallrod2/Jalonne"
+# Oldest macOS that native archives declare support for.
+MACOS_MINIMUM = "13.0"
 GIT_CONTEXT = {
     "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_INDEX_FILE", "GIT_NAMESPACE",
@@ -132,6 +135,51 @@ Description: offline Git workspace and submission checks
         stage / f"jalonne-cli_{version}_{arch}.deb")
 
 
+def hardening(system, allow_missing):
+    """Return the CFLAGS and LDFLAGS for a packaged binary. Each option must link here."""
+    # Level 3 is what some distribution compilers already default to. Older
+    # glibc treats it as 2. Apple's SDK stops at 2.
+    level = 3 if system == "linux" else 2
+    compile_flags = [["-fstack-protector-strong"],
+                     ["-U_FORTIFY_SOURCE", f"-D_FORTIFY_SOURCE={level}"]]
+    link_flags = []
+    if system == "linux":
+        compile_flags.append(["-fPIE"])
+        link_flags = [["-pie"], ["-Wl,-z,relro"], ["-Wl,-z,now"]]
+    compiler = shlex.split(os.environ.get("CC", "cc"))
+    user = [shlex.split(os.environ.get(name, "")) for name in ("CPPFLAGS", "LDFLAGS")]
+    with tempfile.TemporaryDirectory(prefix="jalonne-probe-") as directory:
+        probe = Path(directory) / "probe.c"
+        probe.write_text("#include <stdio.h>\nint main(void) { return puts(\"\") < 0; }\n")
+
+        def links(flags):
+            return sp.run([*compiler, *user[0], "-O2", "-Werror", *flags, str(probe),
+                           *user[1], "-o", str(probe.with_suffix(""))],
+                          cwd=directory, capture_output=True, timeout=60)
+
+        baseline = links([])
+        if baseline.returncode:
+            raise ValueError("compiler cannot build a test program: " +
+                             baseline.stderr.decode(errors="replace").strip())
+        selected, together, missing = [], [], []
+        for groups in (compile_flags, link_flags):
+            accepted = []
+            for group in groups:
+                # Keep earlier options: -pie needs -fPIE where PIE is not the default.
+                if links([*together, *group]).returncode:
+                    missing.append(" ".join(group))
+                else:
+                    accepted.extend(group)
+                    together.extend(group)
+            selected.append(accepted)
+    if missing and not allow_missing:
+        raise ValueError(f"compiler does not support hardening: {', '.join(missing)}. "
+                         "Use --allow-missing-hardening to package without it")
+    for option in missing:
+        print(f"dist: warning: hardening omitted, unsupported: {option}", file=sys.stderr)
+    return selected
+
+
 def build(root, stage, args):
     version, epoch = snapshot(root)
     os.environ.update(SOURCE_DATE_EPOCH=str(epoch), LC_ALL="C", TZ="UTC")
@@ -147,7 +195,11 @@ def build(root, stage, args):
     arch = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "x86_64"}.get(platform.machine())
     if not system or not arch:
         raise ValueError("native binary packaging needs Linux or macOS on x86_64 or arm64")
-    run("make", "-j1", "CFLAGS=-O2", "j", cwd=root, timeout=180)
+    os.environ["MACOSX_DEPLOYMENT_TARGET"] = MACOS_MINIMUM
+    cflags, ldflags = hardening(system, args.allow_missing_hardening)
+    ldflags = " ".join([os.environ.get("LDFLAGS", ""), *ldflags]).strip()
+    run("make", "-j1", f"CFLAGS={' '.join(['-O2', *cflags])}", f"LDFLAGS={ldflags}", "j",
+        cwd=root, timeout=180)
     if version not in run("./j", "--version", cwd=root).split():
         raise ValueError("executable version mismatch")
     archive(stage / f"{prefix}-{system}-{arch}.tar.gz", root, prefix,
@@ -168,6 +220,8 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
     parser.add_argument("--formula", action="store_true", help="generate a Homebrew formula")
     parser.add_argument("--deb", action="store_true", help="build a native Debian package")
+    parser.add_argument("--allow-missing-hardening", action="store_true",
+                        help="for old compilers: warn and omit unsupported hardening options")
     args = parser.parse_args()
     output = args.output.absolute()
     if output.is_symlink() or (output.exists() and any(output.iterdir())):
