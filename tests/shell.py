@@ -28,6 +28,8 @@ def exercise(shell, flags):
     if not shutil.which(shell):
         if shell == "bash":
             raise RuntimeError("Bash is required for shell integration tests")
+        if os.environ.get("JALONNE_REQUIRE_SHELLS") == "1":
+            raise RuntimeError(f"{shell} is required when JALONNE_REQUIRE_SHELLS=1")
         print(f"skip shell runtime {shell} (not installed)")
         return
     init = home / "init"
@@ -55,8 +57,14 @@ def exercise(shell, flags):
         # Capture registration without touching the user's completion cache.
         code = 'compdef() { print -r -- "$@" }\nsource "$HOME/comp"'
         assert run(*cmd, code, extra=extra) == b"_jarvis_complete j\n"
+        # Capture the candidates handed to compadd. Zsh applies the prefix match.
+        code = ('compdef() { : }\ncompadd() { shift; print -rl -- "$@" }\nsource "$HOME/comp"\n'
+                'words=(j receipt --spe)\nCURRENT=3\n_jarvis_complete')
+        choices = run(*cmd, code, extra=extra).splitlines()
+        assert [word for word in choices if word.startswith(b"--spe")] == [b"--spec"], choices
     else:
         code = 'source "$HOME/comp"\ncomplete -C "j rece"'
+        # Recent Fish versions bundle another completion for j, loaded from PATH.
         assert b"receipt" in run(*cmd, code, extra=extra)
         assert b"--spec" in run(*cmd, code.replace("j rece", "j receipt --spe"), extra=extra)
     print("ok shell", shell)

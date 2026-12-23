@@ -15,7 +15,7 @@ case "$1" in
     install)
         mkdir -p "$dir"
         if [ -e "$target" ] || [ -L "$target" ]; then
-            fail "Refusing to overwrite $target. Check the existing command first."
+            fail "Refusing to overwrite $target. Check the existing command first. To upgrade, see docs/distribution.md."
         fi
         temporary=$(mktemp "$dir/.jarvis.XXXXXXXX")
         trap 'unlink "$temporary"' EXIT
@@ -27,7 +27,7 @@ case "$1" in
         ;;
     uninstall)
         if [ -L "$target" ] || [ ! -f "$target" ] || ! cmp -s ./j "$target"; then
-            fail "Refusing removal. Use the same build and check $target."
+            fail "Refusing removal. Use the same build and check $target. To upgrade, see docs/distribution.md."
         fi
         unlink "$target"
         printf 'Removed %s\n' "$target"
