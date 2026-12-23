@@ -327,7 +327,7 @@ int overview(const struct history *h, struct screen *v)
     return result;
 }
 
-static void draw_paths(const struct screen *v, const struct session *s,
+static void draw_paths(const struct screen *v, const struct history *h,
                        const struct changed_paths *paths, const char **rows,
                        size_t first, size_t capacity, const char *error)
 {
@@ -339,7 +339,7 @@ static void draw_paths(const struct screen *v, const struct session *s,
     paint(v, ACCENT);
     fputs("  COMMITTED PATHS / ", stdout);
     paint(v, NORMAL);
-    field(project_name(s), v->width - 21, false);
+    project_field(h, h->items[v->selected].root, v->width - 21, false);
     putchar('\n');
     if (error) {
         paint(v, UNKNOWN_STYLE);
@@ -382,7 +382,7 @@ static void draw_paths(const struct screen *v, const struct session *s,
     puts(error ? "  Esc then c to retry    q quit" : "  j/k page   Esc back   q quit");
 }
 
-int browse_changes(const struct session *s, struct screen *v)
+int browse_changes(const struct history *h, struct screen *v)
 {
     puts("\033[H\033[2J  Comparing locally. Esc cancel");
     if (fflush(stdout) == EOF)
@@ -390,7 +390,7 @@ int browse_changes(const struct session *s, struct screen *v)
     struct changed_paths paths;
     stop_key = 0;
     git_set_cancel(stop_requested);
-    const char *error = load_changes(s, &paths);
+    const char *error = load_changes(&h->items[v->selected], &paths);
     git_set_cancel(NULL);
     if (stop_key) {
         free(paths.data);
@@ -418,7 +418,7 @@ int browse_changes(const struct session *s, struct screen *v)
         size_t capacity = v->width >= 38 && v->rows >= 14 ? v->rows - 8 : 0;
         if (capacity)
             first -= first % capacity;
-        draw_paths(v, s, &paths, rows, first, capacity, error);
+        draw_paths(v, h, &paths, rows, first, capacity, error);
         key = terminal_key();
         if (key == 'q' || key < 0 || key == 27 || key == '\n')
             break;

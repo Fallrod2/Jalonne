@@ -489,7 +489,7 @@ static int browse(struct board *b, struct screen *v)
             break;
         bool changes = key == 'c' && b->history.count;
         if ((key == 's' || changes) && !small && !b->history_error && view == LIST) {
-            int action = changes ? browse_changes(&b->history.items[v->selected], v)
+            int action = changes ? browse_changes(&b->history, v)
                                  : overview(&b->history, v);
             if (action) {
                 result = action == 2 ? 2 : 0;

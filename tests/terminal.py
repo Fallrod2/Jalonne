@@ -405,6 +405,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
         frame(size, b"\r")
         follow("RESUME   two/tiger", ("Saved", "Now", "Warning  Branch or commit changed", "q quit"))
         frame(size, b"\x1b")
+        frame(size, b"c")
+        follow("  COMMITTED PATHS / two/tiger", ("pause ", "q quit"))
+        frame(size, b"\x1b")
 
     size = 14, WIDTHS[-1]
     browse(size, every_width)
