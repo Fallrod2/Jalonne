@@ -25,6 +25,9 @@ def exercise(shell, flags):
                   b"--project", b"--commit"):
         assert token in completions, token
     assert b"eval " not in wrapper + completions
+    if shell == "zsh":
+        # Checked even without Zsh; the runtime cases below need it.
+        assert b"_files" in completions
     if not shutil.which(shell):
         if shell == "bash":
             raise RuntimeError("Bash is required for shell integration tests")
@@ -55,11 +58,40 @@ def exercise(shell, flags):
         # Capture registration without touching the user's completion cache.
         code = 'compdef() { print -r -- "$@" }\nsource "$HOME/comp"'
         assert run(*cmd, code, extra=extra) == b"_jarvis_complete j\n"
+        # Stub the completion builtins to see which candidates each position requests.
+        code = ('compdef() { }\ncompadd() { print -r -- flags }\n'
+                '_files() { print -r -- files "$@" }\nsource "$HOME/comp"\n'
+                'words=(${=LINE} "")\nCURRENT=${#words}\n_jarvis_complete')
+        for line, expected in (("j", b"flags\n"), ("j go", b"flags\n"), ("j spec", b"flags\n"),
+                               ("j scan", b"flags\nfiles -/\n"),
+                               ("j spec validate", b"flags\nfiles\n"),
+                               ("j spec check", b"flags\nfiles\n"),
+                               ("j spec check rules --commit", b"flags\n"),
+                               ("j receipt", b"flags\n"),
+                               ("j receipt --spec", b"files\n"),
+                               ("j receipt --require", b"files\n")):
+            assert run(*cmd, code, extra={**extra, "LINE": line}) == expected, line
     else:
         code = 'source "$HOME/comp"\ncomplete -C "j rece"'
         assert b"receipt" in run(*cmd, code, extra=extra)
         assert b"--spec" in run(*cmd, code.replace("j rece", "j receipt --spe"), extra=extra)
     print("ok shell", shell)
+
+
+def documented_bash():
+    """Follow the Bash setup exactly as written, including macOS's system Bash 3.2."""
+    text = (Path(__file__).resolve().parents[1] / "docs/shell.md").read_text()
+    section = text.split("\n### Bash\n", 1)[1].split("\n### ", 1)[0]
+    commands = "\n".join(line[4:] for line in section.splitlines() if line.startswith("    "))
+    # Bash 3.2 can return success from sourcing <(...) without defining anything.
+    assert commands and "<(" not in commands, commands
+    shell = "/bin/bash" if sys.platform == "darwin" else "bash"
+    code = "set -e\n" + commands + "\ntype -t j\ncomplete -p j"
+    extra = {key: os.environ[key] for key in ("LD_LIBRARY_PATH",) if key in os.environ}
+    # Run twice: the documented commands must also refresh existing files.
+    for _ in range(2):
+        out = run(shell, "--noprofile", "--norc", "-c", code, extra=extra)
+        assert out.startswith(b"function\n") and b"_jarvis_complete" in out, out
 
 
 with tempfile.TemporaryDirectory(prefix="jarvis-shell-") as directory:
@@ -76,6 +108,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-shell-") as directory:
         run(binary, cmd, "--help")
         run(binary, cmd, "bad", expected=64)
         run(binary, cmd, "bash", "bad", expected=64)
+    documented_bash()
     exercise("bash", ["--noprofile", "--norc"])
     exercise("zsh", ["-f"])
     exercise("fish", ["--no-config"])

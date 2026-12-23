@@ -90,7 +90,24 @@ static void completion(const char *shell)
              "  done\n"
              "}\ncomplete -o default -F _jarvis_complete j");
     else
-        puts("  compadd -- \"${choices[@]}\"\n}\ncompdef _jarvis_complete j");
+        /* Option values take only files; path operands also keep the flags. */
+        puts("  local ret=1\n"
+             "  if [[ ${words[2]} == receipt &&\n"
+             "        (${words[CURRENT-1]} == --spec || ${words[CURRENT-1]} == --require) ]]; then\n"
+             "    _files && ret=0\n"
+             "  else\n"
+             "    compadd -- \"${choices[@]}\" && ret=0\n"
+             "    if [[ ${words[2]} == scan ]]; then\n"
+             "      _files -/ && ret=0\n"
+             "    elif [[ ${words[2]} == spec && ${words[3]} == validate && CURRENT -eq 4 ]]; then\n"
+             "      _files && ret=0\n"
+             "    elif [[ ${words[2]} == spec && ${words[3]} == check && CURRENT -ge 4 &&\n"
+             "            ${words[CURRENT-1]} != --commit ]]; then\n"
+             "      _files && ret=0\n"
+             "    fi\n"
+             "  fi\n"
+             "  return $ret\n"
+             "}\ncompdef _jarvis_complete j");
 }
 
 int shell_command(int argc, char **argv)
