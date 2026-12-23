@@ -29,6 +29,17 @@
 - Build distribution snapshots from the repository containing the packager, ignoring replacement refs and inherited Git repository selectors while continuing to exclude staged and local changes. Disable lazy fetching and fail if a committed HEAD blob is missing locally.
 - Require complete, well-formed Git replies in `doctor`. Truncated or malformed output produces UNKNOWN and exit 2 without relaying private Git bytes; schema 1 is unchanged.
 - Accept cached upstream counts only from a complete `<ahead>\t<behind>\n` Git reply. Malformed output leaves the cache unknown without relaying private Git bytes; dashboard and sweep schemas are unchanged.
+- Warn in `receipt --tag` (exit 1) when the tag in your clone is not the revision advertised by the remote, for example after a rejected tag push.
+- Exit 1 instead of 2 when the remote does not advertise the requested ref and `--require` or `--spec` is used. Path and checklist checks are then SKIPPED.
+- Report a receipt remote as UNKNOWN when it is the inspected repository, including linked worktrees and checkouts sharing refs.
+- Report a bundle remote as UNKNOWN because it cannot receive pushes.
+- Report `--require` paths as UNKNOWN when Git returns a malformed tree listing.
+- Ignore unrelated remote refs that only end with the receipt target, and say why no target could be chosen.
+- Follow Git precedence in `receipt` when a remote setting has several values, such as a global `remote.pushDefault` and a local override.
+- Leave an inferred receipt target UNKNOWN when push refspecs or `push.default` send the current branch to another ref. Name the target with `--branch` or `--tag`.
+- Use your own `ssh` command from the environment or global Git configuration in live receipts, without prompts. Repository settings, relative paths and options that start programs are refused and reported in `ssh_command`.
+- Explain in `receipt` when `--expect` was given the object ID of an annotated tag instead of its commit ID.
+- Report in `receipt` whether the advertised commit contains submodules (`submodule_links`) and that ignored files are not inspected (`ignored_files`).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
