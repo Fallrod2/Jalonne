@@ -105,7 +105,7 @@ Chaque scan remplace l’index précédent. Pour essayer cet exemple sans touche
 
 `j find api` liste les deux projets. `j go api` est ambigu et refuse de choisir à ta place (code 1). Précise le dossier parent avec `j go team/api`. Ici, `command j` appelle directement l’exécutable, qui affiche le chemin absolu sans changer ton dossier courant. L’[intégration au shell](../shell.md) permet à `j go` de changer de dossier. Les fichiers de l’exemple sont supprimés à la fin du bloc.
 
-## Reprendre le fil avant de changer de machine
+## Reprendre le fil sur la même machine
 
 Dans ton dépôt, note la prochaine action à effectuer.
 
@@ -115,7 +115,7 @@ j recent
 j resume 1
 ```
 
-Une nouvelle pause remplace la note du même projet. Les 32 projets les plus récents sont conservés. `j resume` compare la branche et le commit avec ceux de la pause. Tes fichiers restent sur la machine d’origine et ta branche ne change pas.
+Une nouvelle pause remplace la note du même projet. Les 32 projets les plus récents sont conservés. `j resume` compare la branche et le commit avec ceux de la pause. Ta branche et tes fichiers ne changent pas. La session et sa note restent sur cette machine et ne sont envoyées nulle part. Pour continuer sur un autre ordinateur, suis les étapes de [Changer de machine](#changer-de-machine).
 
 `j resume --changes` affiche les chemins qui diffèrent entre le commit de la pause et le commit local actuel. Pour choisir une session depuis un autre dossier, utilise `j resume --project api --changes`. Les fichiers ajoutés, supprimés, modifiés ou ayant changé de type apparaissent sans le contenu ni la note. Les changements en attente restent hors du calcul. Chaque nouvelle pause remplace le point de comparaison.
 
@@ -138,6 +138,41 @@ Le tableau de bord, `j sweep` et `j departure` s’appuient sur les informations
 | `UNKNOWN` | Le dossier ou les données Git nécessaires sont indisponibles, ou l’inspection ne peut pas se faire en sécurité. |
 
 Pour le détail, consulte le [guide de sweep](../sweep.md).
+
+### Changer de machine
+
+Ta pause ne te suit pas. Sur l’autre machine, `j resume 1` répond `No such saved project`. C’est Git qui transporte ton travail, avec un commit et un push.
+
+Avant de partir, cherche dans les consignes sur quelle branche tu peux envoyer un travail non terminé. Remplace `brouillon` par son nom et `main.c` par tes fichiers. Si la branche existe déjà, enlève `-c`.
+
+```sh
+j departure
+git switch -c brouillon
+git add main.c
+git commit -m "Travail en cours"
+git push -u origin brouillon
+j receipt --remote origin --branch brouillon
+```
+
+`j departure` montre ce qu’il te reste à enregistrer ou à envoyer. Dans le reçu, `revision` doit afficher `synchronized`. Si `staged`, `unstaged` ou `untracked` n’affiche pas `none`, des changements restent sur cette machine. Ce push n’envoie pas non plus ce que tu as mis de côté avec `git stash`.
+
+Sur l’autre machine, clone le dépôt avec son adresse, puis crée une nouvelle pause. Réécris toi-même la note utile.
+
+```sh
+git clone "$ADRESSE_DU_DEPOT" projet
+cd projet
+git switch brouillon
+j pause "Vérifier le cas du fichier vide"
+```
+
+Si le dépôt est déjà sur cette machine, entre dans son dossier et récupère la branche avant la pause.
+
+```sh
+git fetch origin
+git switch brouillon
+git pull --ff-only
+j pause "Vérifier le cas du fichier vide"
+```
 
 ## Vérifier un rendu
 
