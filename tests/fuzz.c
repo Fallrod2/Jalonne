@@ -209,7 +209,8 @@ int git_run(struct output *o, char *const args[])
         rc = 1; /* Nothing configured and nothing ignored. */
     else if (!strcmp(command, "rev-parse"))
         text = !strcmp(args[1], "--is-inside-work-tree") ?
-                   "true\n/example/demo\n/example/demo/.git\n" :
+                   access(".git", F_OK) ? "true\n/example/demo\n.\n" :
+                                          "true\n/example/demo\n.git\n" :
                !strcmp(args[1], "--is-shallow-repository") ? "false\n" : A "\n";
     else if (!strcmp(command, "symbolic-ref"))
         text = "refs/heads/main\n";

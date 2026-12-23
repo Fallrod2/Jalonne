@@ -547,30 +547,95 @@ static bool unborn(struct output *o, int dirfd, const char *path)
     return rc == 1;
 }
 
-/* selected_dir may point into o, so read it before the next Git call. */
-static bool holds_repository(struct output *o, const char *path, const char *root,
-                             const char *selected_dir)
+static bool same_file(const struct stat *a, const struct stat *b)
+{
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
+}
+
+/* Git skips an empty .git directory. One with any content can be a damaged
+ * clone. Every other kind of entry and any error count as a marker. */
+static bool marker_present(const char *path)
+{
+    struct stat st;
+    if (lstat(path, &st))
+        return errno != ENOENT;
+    if (!S_ISDIR(st.st_mode))
+        return true;
+    DIR *dir = opendir(path);
+    if (!dir)
+        return true;
+    struct dirent *entry;
+    do {
+        errno = 0;
+        entry = readdir(dir);
+    } while (entry && (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")));
+    bool present = entry || errno;
+    closedir(dir);
+    return present;
+}
+
+/* Git passes over a .git it cannot use and selects a repository above it. Follow
+ * its search from path upwards: the first marker must be the selected repository.
+ * Return 0 if it is, 1 if Git passed over it, -1 if unknown. Git stops with an
+ * error at an invalid .git file, so a regular file here is the one it selected. */
+static int passed_over(const char *path, const struct stat *selected)
+{
+    static const char marker[] = "/.git";
+    char entry[4096 + sizeof marker];
+    struct stat st;
+    char *dir = realpath(path, NULL);
+    size_t n = dir ? strlen(dir) : 4096;
+    if (n < 4096)
+        memcpy(entry, dir, n);
+    free(dir);
+    if (n >= 4096)
+        return -1;
+    if (n == 1)
+        n = 0;
+    for (;;) {
+        memcpy(entry + n, marker, sizeof marker);
+        if (marker_present(entry)) {
+            bool usable = !stat(entry, &st);
+            if (usable && (S_ISREG(st.st_mode) || same_file(&st, selected)))
+                return 0;
+            return usable || !lstat(entry, &st) ? 1 : -1;
+        }
+        /* Git also accepts the directory itself, as from inside .git. */
+        entry[n ? n : 1] = 0;
+        if (stat(entry, &st))
+            return -1;
+        if (same_file(&st, selected))
+            return 0;
+        if (!n)
+            return -1;
+        while (entry[--n] != '/') {}
+    }
+}
+
+static bool owned_root(struct output *o, const char *path, const char *root,
+                       const struct stat *selected)
 {
     char marker[sizeof ((struct session *)0)->root + 5], dir[4096];
-    struct stat own, selected;
+    struct stat own;
     int n = snprintf(marker, sizeof marker, "%s/.git", root);
     if (n < 0 || (size_t)n >= sizeof marker)
         return false;
+    if (!marker_present(marker))
+        return true;
     if (stat(marker, &own))
-        return errno == ENOENT;
-    if (stat(selected_dir, &selected))
         return false;
     /* Submodules and linked worktrees use a file that names the directory. */
     if (S_ISREG(own.st_mode) &&
         (GIT(o, "-C", (char *)path, "rev-parse", "--resolve-git-dir", marker) ||
          read_line(o, dir, sizeof dir) || stat(dir, &own)))
         return false;
-    return own.st_dev == selected.st_dev && own.st_ino == selected.st_ino;
+    return same_file(&own, selected);
 }
 
 /* core.worktree or GIT_WORK_TREE can name a directory that does not contain
  * path. Git then reports that directory as clean and never looks at path.
- * A parent holding another repository can hide path too, by ignoring it.
+ * A parent holding another repository can hide path too, by ignoring it. So can
+ * a repository Git selects above a damaged .git.
  * GIT_DIR is an explicit choice, so it may select a second repository there. */
 int worktree_root(struct output *o, const char *path, char *root, size_t size)
 {
@@ -588,7 +653,9 @@ int worktree_root(struct output *o, const char *path, char *root, size_t size)
         return -1;
     *dir++ = *end = 0;
     strcpy(root, top);
-    if (getenv("GIT_DIR") || holds_repository(o, path, root, dir))
+    struct stat selected;
+    if (getenv("GIT_DIR") || (!stat(dir, &selected) && !passed_over(path, &selected) &&
+                              owned_root(o, path, root, &selected)))
         return 0;
     /* Callers take a root left after a failure for a damaged repository here. */
     *root = 0;
@@ -624,12 +691,25 @@ int snapshot_at(struct session *s, struct output *o, const char *path)
     return s->saved < 0 ? -1 : 0;
 }
 
+bool saved_root_selected(struct output *o, int dirfd, const char *root)
+{
+    char dir[4096];
+    struct stat own, selected;
+    size_t n = strlen(root);
+    if (GIT_AT(o, dirfd, "rev-parse", "--show-toplevel", "--absolute-git-dir") ||
+        o->len <= n || memcmp(o->data, root, n) || o->data[n] != '\n')
+        return false;
+    o->len -= n + 1;
+    memmove(o->data, o->data + n + 1, o->len + 1);
+    return !read_line(o, dir, sizeof dir) && !stat(dir, &selected) &&
+           !fstatat(dirfd, ".git", &own, 0) &&
+           (S_ISREG(own.st_mode) || same_file(&own, &selected));
+}
+
 int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *root)
 {
     memset(s, 0, sizeof *s);
-    char observed[sizeof s->root];
-    if (GIT_AT(o, dirfd, "rev-parse", "--show-toplevel") ||
-        read_line(o, observed, sizeof observed) || strcmp(observed, root))
+    if (!saved_root_selected(o, dirfd, root))
         return -1;
     strcpy(s->root, root);
     int rc = GIT_AT(o, dirfd, "symbolic-ref", "--quiet", "HEAD");
@@ -683,28 +763,6 @@ static bool search_ceiling(const char *dir)
         p += n + (p[n] == ':');
     }
     return match;
-}
-
-/* Git skips an empty .git directory. One with any content can be a damaged
- * clone. Every other kind of entry and any error count as a marker. */
-static bool marker_present(const char *path)
-{
-    struct stat st;
-    if (lstat(path, &st))
-        return errno != ENOENT;
-    if (!S_ISDIR(st.st_mode))
-        return true;
-    DIR *dir = opendir(path);
-    if (!dir)
-        return true;
-    struct dirent *entry;
-    do {
-        errno = 0;
-        entry = readdir(dir);
-    } while (entry && (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")));
-    bool present = entry || errno;
-    closedir(dir);
-    return present;
 }
 
 /* Look for .git where Git does: from the current directory upwards, on one

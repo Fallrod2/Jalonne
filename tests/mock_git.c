@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 void git_set_cancel(int (*requested)(void))
 {
     (void)requested;
@@ -36,7 +37,8 @@ int git_run(struct output *o, char *const args[])
     if (!strcmp(cmd,"rev-parse")) {
         static int heads;
         if (SAME("local-moved") && heads++) v=B "\n";
-        else if (!strcmp(args[1],"--is-inside-work-tree")) v="true\n/example/demo\n/example/demo/.git\n";
+        else if (!strcmp(args[1],"--is-inside-work-tree")) /* The directory must exist. */
+            v=access(".git",F_OK) ? "true\n/example/demo\n.\n" : "true\n/example/demo\n.git\n";
         else if (!strcmp(args[1],"--is-shallow-repository")) v=SAME("shallow")?"true\n":"false\n";
         else if (SAME("unborn")) return 128;
         else v=A "\n";

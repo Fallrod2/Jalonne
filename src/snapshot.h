@@ -54,7 +54,8 @@ int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned 
 int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *behind);
 /* Absolute top level of the worktree containing path. -1 if unavailable or if
  * Git is configured to inspect a directory that does not contain path, or a
- * parent that is the checkout of another repository. root is then empty. */
+ * parent that is the checkout of another repository, or if it passed over an
+ * unusable .git. root is then empty. */
 int worktree_root(struct output *o, const char *path, char *root, size_t size);
 /* Whether the remote behind a branch's cached upstream is a path or file:// URL:
  * 1 if so, 0 for another address, -1 if unknown. A path can still be a network
@@ -65,6 +66,9 @@ int snapshot(struct session *s, struct output *o);
  * cannot inspect. False for incomplete evidence. */
 bool worktree_absent(struct output *o);
 int snapshot_at(struct session *s, struct output *o, const char *path);
+/* True if Git, run from the pinned saved root, reports that root and uses its own
+ * .git. A repository above a damaged one can name root as its core.worktree. */
+bool saved_root_selected(struct output *o, int dirfd, const char *root);
 /* Inspect the saved root through a directory descriptor pinned by the caller.
  * The first stops at the branch and commit: it leaves every count at -1. */
 int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *root);

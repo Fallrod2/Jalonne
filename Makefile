@@ -58,6 +58,7 @@ test: j j-state-faults j-link-owners unit demo-receipt
 	python3 -B tests/departure.py ./j
 	python3 -B tests/departure_unknown.py ./j
 	python3 -B tests/named_departure.py ./j
+	python3 -B tests/nested_damage.py ./j
 	python3 -B tests/departure_transition.py ./j
 	python3 -B tests/departure_drift.py ./j
 	python3 -B tests/ignored_directory.py ./j
