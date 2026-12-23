@@ -221,6 +221,16 @@ int rules_command(int argc, char **argv)
         puts("j spec template          Print an example to stdout\n"
              "j spec validate FILE     Check syntax without Git or network access\n"
              "j spec check FILE [--commit OID] [--json]\n"
+             "Use j help spec COMMAND for details.");
+        return 0;
+    }
+    if (argc == 3 && !strcmp(argv[1], "--help")) {
+        if (!strcmp(argv[0], "validate")) puts("j spec validate FILE\nValidate a spec file.");
+        else if (!strcmp(argv[0], "template")) puts("j spec template\nPrint a template spec file.");
+        else goto usage;
+        return 0;
+    }
+    if (argc < 2) goto usage;
              "                         Check HEAD or an exact local commit offline\n"
              "j receipt --spec FILE    Check the advertised revision\n"
              "Use one rule per line. Paths start at the repository root.\n"
