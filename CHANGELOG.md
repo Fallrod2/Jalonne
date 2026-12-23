@@ -29,6 +29,11 @@
 - Build distribution snapshots from the repository containing the packager, ignoring replacement refs and inherited Git repository selectors while continuing to exclude staged and local changes. Disable lazy fetching and fail if a committed HEAD blob is missing locally.
 - Require complete, well-formed Git replies in `doctor`. Truncated or malformed output produces UNKNOWN and exit 2 without relaying private Git bytes; schema 1 is unchanged.
 - Accept cached upstream counts only from a complete `<ahead>\t<behind>\n` Git reply. Malformed output leaves the cache unknown without relaying private Git bytes; dashboard and sweep schemas are unchanged.
+- Keep alert counts, revisions and warnings visible in the interactive departure and saved context views, and page the rest.
+- Show when the dashboard snapshot was taken, label saved statuses `at pause` and name the worktree checked by **d**.
+- Cancel departure, saved context and reload with Esc, q or Ctrl-C. Resizing while output is stalled no longer ends the session with exit 2.
+- Render combining accents, and distinguish projects that share a folder name in the dashboard and sweep.
+- Report a repository that Git cannot inspect, including one with a missing HEAD commit, instead of `No active Git worktree` or `unborn`. Plain and JSON dashboard output return 2, and JSON adds `repository_unreadable`.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
