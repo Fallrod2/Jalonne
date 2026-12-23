@@ -15,7 +15,7 @@ The standalone executable prints one absolute path for `j go`. It cannot change 
 
 `j find` lists all saved paths. With a query, results are ranked by exact absolute path or relative path containing a slash, exact directory name, then matches on directory names followed by relative paths. Matching allows gaps between letters and ignores ASCII case. Prefixes outrank matches with gaps. Non-ASCII names retain their filesystem byte spelling. Equal ranks sort by path.
 
-If both `team/api` and `labs/api` exist, `j go api` refuses to guess. Supply a longer path. A leading dash is reserved for switches, so use an absolute path for those names. Jump checks every directory component again and refuses symlinks, missing markers, malformed text and control characters. Rescan after moving or renaming projects. Directory replacement at the same path can change the project. A match does not establish trust.
+If both `team/api` and `labs/api` exist, `j go api` refuses to guess. Supply a longer path. A leading dash is reserved for switches, so use an absolute path for those names. Jump checks every directory component again and refuses symlinks, missing markers, malformed text and control characters. Directories above a project need only search permission, with the [platform limit noted for state](privacy.md). Rescan after moving or renaming projects. Directory replacement at the same path can change the project. A match does not establish trust.
 
 ## Discovery limits
 

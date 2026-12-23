@@ -61,6 +61,9 @@ static void top_level(void)
 static void completion(const char *shell)
 {
     if (!strcmp(shell, "fish")) {
+        /* Fish ships an autojump completion for j. Erasing first stops Fish
+           from loading that file later and dropping these completions. */
+        puts("complete -c j -e");
         fputs("complete -c j -f -n 'test (count (commandline -opc)) -eq 1' -a '", stdout);
         top_level();
         puts("'");
