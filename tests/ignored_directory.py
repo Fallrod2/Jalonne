@@ -49,9 +49,9 @@ def ignored(path):
     # The caller may stand below the project, so never suggest git init "here".
     assert "git init in its\n         top directory" in plain and "init here" not in plain
     assert "private-" not in plain, plain
-    # The verified revision is unchanged, so this only marks the receipt's scope.
-    row = checks(path, 0, "receipt")["directory"]
-    assert row["status"] == "SKIPPED" and "j departure" in row["detail"], row
+    # Like untracked files, this needs review even when the revision matches.
+    row = checks(path, 1, "receipt")["directory"]
+    assert row["status"] == "WARNING" and "j departure" in row["detail"], row
     assert "private-" not in row["detail"], row
     plain = j(path, 0, "pause")
     assert "Warning  Git ignores this directory" in plain and "j departure" in plain, plain

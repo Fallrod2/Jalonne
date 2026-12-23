@@ -305,7 +305,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     check(r, "repository", PASS, name && name[1] ? name + 1 : root);
     int ignored = directory_ignored(o);
     if (ignored)
-        check(r, "directory", SKIPPED, ignored < 0 ?
+        check(r, "directory", ignored < 0 ? UNKNOWN : WARNING, ignored < 0 ?
               "cannot tell whether Git ignores this directory" :
               "files here are ignored by Git, not in this receipt. Run j departure here");
     bool has_head = resolve_commit(o, NULL, local);

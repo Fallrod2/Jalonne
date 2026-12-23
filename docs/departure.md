@@ -47,7 +47,7 @@ Run `git check-ignore -v .` to see the rule, then choose one:
 - If the project needs its own repository, run `git init` in the project directory, commit, add its remote and push.
 - If the directory holds only build output, run the check again from the project root.
 
-A directory with a tracked file, or with a file Git would list as untracked, adds no line, even if rules ignore other files in it: `git status --ignored .` lists those. Neither does the repository root. If Git cannot answer, directory is UNKNOWN. A check with `--project` starts from the saved root and omits this line. `j receipt` marks the directory SKIPPED and `j pause` prints a warning, both without changing their exit code.
+A directory with a tracked file, or with a file Git would list as untracked, adds no line, even if rules ignore other files in it: `git status --ignored .` lists those. Neither does the repository root. If Git cannot answer, directory is UNKNOWN. A check with `--project` starts from the saved root and omits this line. `j receipt` adds the same WARNING or UNKNOWN and exit code. `j pause` prints a warning without changing its exit code.
 
 ## Automation
 
