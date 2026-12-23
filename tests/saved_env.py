@@ -156,6 +156,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-env-") as tmp:
                        capture_output=True, timeout=15)
         plain = sp.run([binary, "sweep", "--json"], cwd=cwd, env=env,
                        capture_output=True, timeout=15)
-        assert (swept.returncode, swept.stdout) == (plain.returncode, plain.stdout)
+        assert swept.returncode == plain.returncode
+        reports = [json.loads(proc.stdout) for proc in (swept, plain)]
+        for report in reports:
+            for project in report["projects"]:
+                # The time of each observation can differ between both runs.
+                assert project["current"].pop("saved") > 0
+        assert reports[0] == reports[1]
     print("ok saved projects run the PATH Git wrapper under its own name")
     print("ok saved session Git override isolation and current index compatibility")

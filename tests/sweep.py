@@ -65,8 +65,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     assert row["cached_upstream"] == {"ahead": 1, "behind": 0}
     # An invented parent must not hide the unpushed commit.
     grafts = peer / ".git/info/grafts"
-    grafts.write_bytes(b" ".join(run(peer, "git", "rev-parse", "origin/main", "HEAD").split()) + b"\n")
-    assert sweep(1)[0] == row
+    commits = run(peer, "git", "rev-parse", "origin/main", "HEAD").split()
+    grafts.write_bytes(b" ".join(commits) + b"\n" + commits[1] + b"\n")
+    again = sweep(1)[0]
+    # current.saved is the time of each observation.
+    again["current"]["saved"] = row["current"]["saved"]
+    assert again == row
     grafts.unlink()
     assert b"secret-note" not in run(tmp, binary, "sweep", code=1)
 

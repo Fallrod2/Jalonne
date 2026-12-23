@@ -149,6 +149,9 @@ done
 if read -r line; then exit 125; fi
 echo diagnostic-marker >&2
 for arg in "$@"; do
+    if [ "$arg" = ls-files ] && [ "$NOISE" = flags ]; then
+        echo 'warning: diagnostic-marker' >&2
+    fi
     if [ "$arg" = status ]; then
         case "$NOISE" in
             flood) dd if=/dev/zero bs=1024 count=300 2>/dev/null | tr '\\000' '\\n' >&2 ;;
@@ -175,7 +178,8 @@ exec "$REAL_GIT" "$@"
         assert not result.stderr and b"diagnostic-marker" not in result.stdout
         assert result.returncode == 0 and json.loads(result.stdout)["exit_code"] == 0
     # Local stderr is drained and classified without being relayed or blocking Git.
-    for noise, code in (("flood", 0), ("late", 2), ("split", 2), ("path", 2), ("long", 2)):
+    for noise, code in (("flood", 0), ("late", 2), ("split", 2), ("path", 2), ("long", 2),
+                        ("flags", 2)):
         result = sp.run([binary, "receipt", "--json"], env=dict(env, NOISE=noise), cwd=project,
                         capture_output=True, timeout=10)
         assert result.returncode == code, noise

@@ -162,7 +162,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(repo, "commit", "-m", "local")
     receipt(1, revision="ahead", unpushed="FAIL")
     grafts = repo/".git/info/grafts"
-    grafts.write_text(git(repo, "rev-parse", "origin/main") + " " + git(repo, "rev-parse", "HEAD") + "\n")
+    head = git(repo, "rev-parse", "HEAD")
+    grafts.write_text(git(repo, "rev-parse", "origin/main") + f" {head}\n{head}\n")
     receipt(1, revision="ahead", unpushed="FAIL")
     grafts.unlink()
     if os.geteuid():

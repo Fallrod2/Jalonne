@@ -47,6 +47,7 @@ def check(code, cwd=None, locked=None, mode=0, **expected):
     for key, state in expected.items():
         assert checks[key] == state, report
     print("departure", expected)
+    return {c["id"]: c["detail"] for c in report["checks"]}
 
 
 with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
@@ -168,14 +169,16 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
 
     # An invented parent must not make an unpushed commit look published.
     git("commit", "--allow-empty", "-m", "unpushed")
-    check(1, current_branch="WARNING")
+    ahead = check(1, current_branch="WARNING")["current_branch"]
+    assert ahead == "ahead of cached upstream"
     grafts = repo / ".git/info/grafts"
     commits = sp.run(["git", "rev-parse", "origin/main", "HEAD"], env=env, cwd=repo,
                      capture_output=True, check=True, timeout=15).stdout.split()
-    grafts.write_bytes(b" ".join(commits) + b"\n")
-    check(1, current_branch="WARNING")
+    # Swap both commits. A loop would leave the result to their dates.
+    grafts.write_bytes(b" ".join(commits) + b"\n" + commits[1] + b"\n")
+    assert check(1, current_branch="WARNING")["current_branch"] == ahead
     env["GIT_GRAFT_FILE"] = str(grafts)
-    check(1, current_branch="WARNING")
+    assert check(1, current_branch="WARNING")["current_branch"] == ahead
     del env["GIT_GRAFT_FILE"]
     grafts.unlink()
     git("reset", "--hard", "origin/main")
