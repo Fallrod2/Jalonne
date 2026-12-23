@@ -153,3 +153,41 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
         spec.write_bytes(b"jarvis-spec 1\n" + rules)
         run(binary, "spec", "validate", spec, code=0 if count == 64 else 64)
     print("ok reviewed specs and advertised tree")
+
+    # Only committed regular files satisfy rules, even when a link leads to one.
+    cwd = tmp / "entries"
+    cwd.mkdir()
+    run("git", "init", "-b", "main")
+    for repo in (cwd / "real", cwd / "vendor"):
+        repo.mkdir()
+        (repo / "run.sh").write_text("fixture\n")
+        (repo / "run.sh").chmod(0o755)
+    identity = ("-c", "user.name=Fixture", "-c", "user.email=a@example.invalid")
+    run("git", "-C", "vendor", "init", "-b", "main")
+    run("git", "-C", "vendor", "add", ".")
+    run("git", "-C", "vendor", *identity, "commit", "-m", "module")
+    (cwd / "link").symlink_to("real/run.sh")
+    (cwd / "dirlink").symlink_to("real")
+    run("git", "add", ".")
+    run("git", *identity, "commit", "-m", "entries")
+    modes = {line.split(b"\t")[1]: line[:6]
+             for line in run("git", "ls-tree", "-r", "HEAD").splitlines()}
+    assert modes == {b"dirlink": b"120000", b"link": b"120000",
+                     b"real/run.sh": b"100755", b"vendor": b"160000"}
+    run("git", "clone", "--bare", ".", tmp / "entries.git")
+    run("git", "remote", "add", "origin", tmp / "entries.git")
+    paths = ("link", "vendor", "dirlink/run.sh")
+    # A path below a link is not a committed entry, so forbid does not match it.
+    for kind, check_id, expected in (
+            ("require", "required_file", ("FAIL", "FAIL", "FAIL")),
+            ("executable", "executable_file", ("FAIL", "FAIL", "FAIL")),
+            ("forbid", "forbidden_path", ("FAIL", "FAIL", "PASS"))):
+        spec.write_text("jarvis-spec 1\n" + "".join(f"{kind} {p}\n" for p in paths))
+        wanted = {(check_id, p): status for p, status in zip(paths, expected)}
+        local = json.loads(run(binary, "spec", "check", spec, "--json", code=1))
+        # The local report also says that the gitlink contents were not read.
+        assert {(c["id"], c["detail"]): c["status"] for c in local["checks"][1:]} == {
+            **wanted, ("submodules", "not inspected"): "SKIPPED"}, (kind, local)
+        remote = receipt(code=1)
+        assert {key: remote.get(key) for key in wanted} == wanted, (kind, remote)
+    print("ok rules on symlinks, a gitlink and a path below a symlinked directory")
