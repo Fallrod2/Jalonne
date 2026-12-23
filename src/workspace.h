@@ -9,6 +9,8 @@
 int workspace(int argc, char **argv);
 void write_string(const char *text, bool json);
 void write_text(FILE *out, const char *text, bool json);
+/* Plain text with each saved line indented under a nine-column label. */
+void write_note(FILE *out, const char *note);
 void session_json(const struct session *s, bool note);
 void recent_json(const struct history *h);
 void local_date(long long saved, char date[32]);

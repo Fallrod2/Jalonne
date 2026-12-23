@@ -339,7 +339,7 @@ static int load_detail(struct page *p, const struct session *s)
     }
     if (*s->note) {
         fputs("Note     ", out);
-        write_text(out, s->note, false);
+        write_note(out, s->note);
         fputc('\n', out);
     }
     /* The header clips long branch names. */

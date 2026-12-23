@@ -191,6 +191,23 @@ static void line(const struct screen *v, const char *name, const char *text)
     putchar('\n');
 }
 
+/* The preview is one row. Mark each saved line break instead of hiding it. */
+static void note_preview(const struct screen *v, const char *note)
+{
+    const char *mark = v->utf8 ? " \xe2\x86\xb5 " : " | ";
+    size_t width = strlen(mark), used = 0;
+    char text[NOTE_LIMIT * 5 + 1];
+    for (const char *p = note; *p; p++) {
+        if (*p == '\n') {
+            memcpy(text + used, mark, width);
+            used += width;
+        } else
+            text[used++] = *p;
+    }
+    text[used] = 0;
+    line(v, "NOTE", text);
+}
+
 static void details(const struct history *h, const struct review *r, const struct screen *v)
 {
     size_t i = r->index[r->cursor];
@@ -205,7 +222,7 @@ static void details(const struct history *h, const struct review *r, const struc
         label(v, "PROJECT");
         tail_field(saved->root, v->width - 13);
         putchar('\n');
-        line(v, "NOTE", *saved->note ? saved->note : "No saved note");
+        note_preview(v, *saved->note ? saved->note : "No saved note");
         snprintf(text, sizeof text, "j resume %zu", i + 1);
         line(v, "FULL", text);
         return;

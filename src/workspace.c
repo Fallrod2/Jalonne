@@ -158,6 +158,22 @@ static void counts(const struct session *s)
         printf("%d staged  %d modified  %d untracked", s->staged, s->modified, s->untracked);
 }
 
+/* Indent later lines below the value column, so that saved text cannot pose
+ * as a report label. Every other control character stays escaped. */
+void write_note(FILE *out, const char *note)
+{
+    char text[NOTE_LIMIT + 1];
+    strcpy(text, note);
+    char *line = text, *end;
+    while ((end = strchr(line, '\n'))) {
+        *end = 0;
+        write_text(out, line, false);
+        fputs("\n         ", out);
+        line = end + 1;
+    }
+    write_text(out, line, false);
+}
+
 static void recent(const struct history *h, bool json)
 {
     if (json) {
@@ -265,7 +281,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
             fputs("\nWarning  Saved worktree unavailable.", stdout);
         if (*s->note) {
             fputs("\nNote     ", stdout);
-            write_string(s->note, false);
+            write_note(stdout, s->note);
         }
         putchar('\n');
     }

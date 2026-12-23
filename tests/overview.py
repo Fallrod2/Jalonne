@@ -191,6 +191,39 @@ def exercise(narrow):
         os.close(master)
 
 
+def multiline_note():
+    """Line breaks stay readable and contained in both interactive note views."""
+    global master
+    run(home / "alpha", binary, "pause", "private-one\033\nWarning  two")
+    master, slave = pty.openpty()
+    original = termios.tcgetattr(slave)
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 14, 38, 0, 0))
+    try:
+        with sp.Popen([binary, "-i"], cwd=home, env=env, stdin=slave, stdout=slave,
+                      stderr=slave) as proc:
+            try:
+                read_frame()
+                detail = read_frame(b"\r", secret=b"one").splitlines()
+                first = detail.index("Note     private-one\\u001b")
+                assert detail[first + 1] == "         Warning  two", detail
+                read_frame(b"\r")
+                read_frame(b"s")
+                preview = read_frame(b"\r", secret=b"one")
+                assert "private-one? \u21b5 Warning" in preview, preview
+                assert not any(line.startswith("Warning") for line in preview.splitlines())
+                assert len(preview.splitlines()) < 14
+                assert all(len(line) < 38 for line in preview.splitlines()), preview
+                read_frame(b"q", end=b"\x1b[?1049l")
+                assert proc.wait(timeout=5) == 0
+                assert_restored(slave, original)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
 with tempfile.TemporaryDirectory(prefix="jarvis-overview-") as directory:
     home = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(home), TERM="xterm-256color",
@@ -210,6 +243,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-overview-") as directory:
     exercise(narrow=True)
     exercise(narrow=False)
     assert run(home, binary, "recent", "--json") == before
+    multiline_note()
     for number in range(32):
         name = f"item-{number:02d}"
         run(home, "git", "init", "-q", "-b", "main", name)
