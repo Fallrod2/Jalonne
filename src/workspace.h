@@ -1,11 +1,14 @@
 #ifndef JARVIS_WORKSPACE_H
 #define JARVIS_WORKSPACE_H
 
+#include "snapshot.h"
 #include "store.h"
 #include <stdbool.h>
+#include <stdio.h>
 
 int workspace(int argc, char **argv);
 void write_string(const char *text, bool json);
+void write_text(FILE *out, const char *text, bool json);
 void session_json(const struct session *s, bool note);
 void recent_json(const struct history *h);
 void local_date(long long saved, char date[32]);
@@ -20,6 +23,9 @@ struct changed_paths {
 const char *load_changes(const struct session *s, struct changed_paths *paths);
 /* NULL after printing a complete comparison, otherwise a static diagnostic. */
 const char *show_changes(const struct session *s, bool json);
+/* Inspect the saved root now. The caller first checks saved_git_allowed(). */
+enum saved_worktree_state session_now(const struct session *s, struct session *now,
+                                     struct output *o);
 int show_session(const struct session *s, bool json, bool path_only);
 
 #endif

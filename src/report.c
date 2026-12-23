@@ -19,6 +19,12 @@ void report_bytes(const char *s, bool json)
         putchar('"');
 }
 
+const char *state_name(enum state state)
+{
+    static const char *const labels[] = {"PASS", "FAIL", "WARNING", "SKIPPED", "UNKNOWN"};
+    return labels[state];
+}
+
 void begin(struct report *r)
 {
     if (r->json)
@@ -34,20 +40,21 @@ void check(struct report *r, const char *id, enum state state, const char *detai
 
 void check_at(struct report *r, const char *id, enum state state, const char *detail, size_t line)
 {
-    static const char *const labels[] = {"PASS", "FAIL", "WARNING", "SKIPPED", "UNKNOWN"};
     if (state == UNKNOWN)
         r->code = 2;
     else if ((state == FAIL || state == WARNING) && !r->code)
         r->code = 1;
-    if (r->json) {
+    if (r->row) {
+        r->row(r, state, id, detail);
+    } else if (r->json) {
         printf("%s{\"id\":\"%s\",\"status\":\"%s\",\"detail\":",
-               r->count ? "," : "", id, labels[state]);
+               r->count ? "," : "", id, state_name(state));
         report_bytes(detail, true);
         if (line)
             printf(",\"line\":%zu", line);
         putchar('}');
     } else {
-        printf("%-8s %-16s ", labels[state], id);
+        printf("%-8s %-16s ", state_name(state), id);
         if (line)
             printf("line %-4zu ", line);
         report_bytes(detail, false);

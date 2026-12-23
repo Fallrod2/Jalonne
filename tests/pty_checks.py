@@ -1,8 +1,10 @@
 """Check the complete terminal state after the child has restored it."""
 import fcntl
+import re
 import struct
 import sys
 import termios
+import unicodedata
 
 
 def assert_restored(slave, original):
@@ -13,3 +15,33 @@ def assert_restored(slave, original):
     current = termios.tcgetattr(slave)
     assert current == original, [(i, old, new) for i, (old, new) in
                                  enumerate(zip(original, current)) if old != new]
+
+
+def visible(data, rows, columns):
+    """Return the lines a terminal still shows, after wrapping and scrolling."""
+    grid = [[" "] * columns for _ in range(rows)]
+    row = column = 0
+    for token in re.findall(r"\x1b\[[0-9;?]*[A-Za-z]|.", data.decode("utf-8", "replace"), re.S):
+        if token == "\x1b[H":
+            row = column = 0
+        elif token == "\x1b[2J":
+            grid = [[" "] * columns for _ in range(rows)]
+        elif token.startswith("\x1b"):
+            assert len(token) > 1 and token[-1] in "mhl", repr(token)
+        elif token == "\r":
+            column = 0
+        elif token == "\n":
+            row += 1
+        elif unicodedata.combining(token):
+            grid[row][max(0, column - 1)] += token
+        else:
+            size = 2 if unicodedata.east_asian_width(token) in "WF" else 1
+            if column + size > columns:
+                row, column = row + 1, 0
+            if row == rows:
+                grid, row = grid[1:] + [[" "] * columns], rows - 1
+            grid[row][column:column + size] = [token] + [""] * (size - 1)
+            column += size
+        if row == rows:
+            grid, row = grid[1:] + [[" "] * columns], rows - 1
+    return ["".join(line).rstrip() for line in grid]

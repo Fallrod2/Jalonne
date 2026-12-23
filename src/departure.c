@@ -76,9 +76,15 @@ static void branches(struct report *r, struct output *o, const struct session *s
     snprintf(summary, sizeof summary,
              "%d total, %d ahead or divergent, %d behind, %d without cached upstream",
              other, ahead, behind, missing);
-    check(r, "other_branches", missing ? UNKNOWN : ahead || behind ? WARNING : PASS, summary);
-    if (!r->json && (missing || ahead || behind))
-        puts("         Review individual branches with git branch -vv");
+    status = missing ? UNKNOWN : ahead || behind ? WARNING : PASS;
+    check(r, "other_branches", status, summary);
+    if (status != PASS) {
+        const char *hint = "Review individual branches with git branch -vv";
+        if (r->row)
+            r->row(r, status, NULL, hint);
+        else if (!r->json)
+            printf("         %s\n", hint);
+    }
 }
 
 static bool same_snapshot(const struct session *before, const struct session *after)
@@ -160,7 +166,7 @@ static void inspect_saved(struct report *r, struct output *o, const char *projec
         if (saved_worktree_open(&worktree, root) != SAVED_WORKTREE_AVAILABLE)
             check(r, "repository", UNKNOWN, "saved worktree unavailable");
         else {
-            if (!r->json)
+            if (!r->json && !r->row)
                 puts("Run follow-up commands in the selected worktree. Check its push destination.");
             inspect(r, o, root, worktree.fd);
             if (saved_worktree_unchanged(&worktree, root) != SAVED_WORKTREE_AVAILABLE)
@@ -169,6 +175,20 @@ static void inspect_saved(struct report *r, struct output *o, const char *projec
         }
     }
     free(h);
+}
+
+void departure_inspect(struct report *r, const char *project)
+{
+    check(r, "live_remote", SKIPPED, "offline, cached refs may be stale");
+    check(r, "scope", SKIPPED, "ignored files and submodules excluded");
+    struct output *o = malloc(sizeof *o);
+    if (!o)
+        check(r, "runtime", UNKNOWN, "out of memory");
+    else if (project)
+        inspect_saved(r, o, project);
+    else
+        inspect(r, o, ".", -1);
+    free(o);
 }
 
 int departure(int argc, char **argv)
@@ -202,16 +222,7 @@ int departure(int argc, char **argv)
         begin(&r);
     else
         puts("Jalonne | Departure check");
-    check(&r, "live_remote", SKIPPED, "offline, cached refs may be stale");
-    check(&r, "scope", SKIPPED, "ignored files and submodules excluded");
-    struct output *o = malloc(sizeof *o);
-    if (!o)
-        check(&r, "runtime", UNKNOWN, "out of memory");
-    else if (project)
-        inspect_saved(&r, o, project);
-    else
-        inspect(&r, o, ".", -1);
-    free(o);
+    departure_inspect(&r, project);
     if (r.json)
         return end(&r);
     if (!project)
