@@ -18,6 +18,14 @@ For both current and named checks, Jalonne takes another snapshot from the same 
 
 Detached or unborn HEAD, branches without usable remote-tracking refs, shallow history and failed queries leave evidence incomplete. Ignored files, submodule contents, tags, reflogs, bisect sessions and machine-specific dependencies are outside scope. A clean result cannot confirm that another machine has your work.
 
+## Embedded Git repositories
+
+If you create or clone a repository inside another one, `git add` records only a link to its current commit, without its files. The outer repository then looks clean and can be pushed while that work stays on this machine. When the index holds such a link and the recorded `.gitmodules` declares no submodule at that path, the report adds embedded_repos WARNING. It prints no path. Use `git ls-files --stage :/` and look for mode 160000.
+
+To put the files in the outer repository, run `git rm --cached DIR`, move the inner `.git` directory outside the project, then add the directory again. To keep two repositories, publish the inner one and declare it with `git submodule add`.
+
+This check reads the index and never runs Git in the inner repository. A submodule declared in `.gitmodules` adds no line, and its contents and unpushed commits stay outside scope. An unreadable, unmerged or malformed recorded `.gitmodules` gives embedded_repos UNKNOWN. So does an index listing over the 1 MiB reply limit, which takes about 150,000 tracked files, or fewer when declared submodules require listing paths.
+
 ## Automation
 
 `j departure --json` uses schema 1 with an ordered checks array and exit_code. The live_remote check is always SKIPPED. The operation check is PASS with `none`, WARNING with a fixed description of the unfinished operation, or UNKNOWN when its state cannot be read. Reports omit paths, ref names, messages, credentials and URLs. The plain report is also suitable for a pipe. An unsuccessful named selection adds a project check with FAIL for an absent or ambiguous name and UNKNOWN for inaccessible history or inherited overrides. An unavailable worktree, a branch whose commit cannot be read or a worktree whose saved identity changes during inspection yields repository UNKNOWN. When only the branch or commit is unreadable, the report still lists conflicts, branches, stashes and worktrees so you can find surviving work. The edit counts are UNKNOWN, and a branch or stash check that finds nothing to review is UNKNOWN instead of PASS because Git can skip damaged refs. A persistent change between the opening and closing snapshots adds snapshot UNKNOWN.
@@ -25,7 +33,7 @@ Detached or unborn HEAD, branches without usable remote-tracking refs, shallow h
 | Exit | Meaning |
 | --- | --- |
 | 0 | No local alerts in the inspected scope |
-| 1 | Review local changes, conflicts, branches, stashes, unfinished operations or other checkouts, or check the project name |
+| 1 | Review local changes, conflicts, embedded repositories, branches, stashes, unfinished operations or other checkouts, or check the project name |
 | 2 | Evidence incomplete, possibly alongside other alerts |
 | 64 | Invalid arguments |
 

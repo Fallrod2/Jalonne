@@ -132,6 +132,15 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     else
         check(r, "conflicts", o->len ? FAIL : PASS, o->len ? "unmerged entries" : "none");
 
+    int embedded = embedded_repositories(o, dirfd, s.root);
+    if (embedded < 0)
+        check(r, "embedded_repos", UNKNOWN, "index or .gitmodules unavailable");
+    else if (embedded) {
+        check(r, "embedded_repos", WARNING, "embedded Git repository recorded without its files");
+        if (!r->json)
+            puts("         Find mode 160000 with git ls-files --stage :/");
+    }
+
     branches(r, o, &s, path, dirfd, damaged);
     if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--is-shallow-repository") ||
         strcmp(o->data, "false\n"))

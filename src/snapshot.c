@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -542,4 +543,81 @@ int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *
                "HEAD...@{upstream}", "--"))
         return -1;
     return parse_counts(o, ahead, behind) ? 0 : -1;
+}
+
+#define INDEX_GIT(out, dirfd, root, ...) \
+    ((dirfd) >= 0 ? GIT_AT((out), (dirfd), __VA_ARGS__) : \
+                    GIT((out), "-C", (char *)(root), __VA_ARGS__))
+
+static int path_order(const void *left, const void *right)
+{
+    return strcmp(*(const char *const *)left, *(const char *const *)right);
+}
+
+/* Sort the submodule.NAME.path values of git config -z --list for lookup.
+ * The caller frees the single block holding the pointers and their text. */
+static const char **declared_paths(const struct output *o, size_t *count)
+{
+    size_t entries = 0;
+    for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1)
+        entries++;
+    const char **paths = malloc(entries * sizeof *paths + o->len + 1);
+    if (!paths)
+        return NULL;
+    const char *text = memcpy(paths + entries, o->data, o->len + 1);
+    *count = 0;
+    for (size_t i = 0; i < o->len; i += strlen(text + i) + 1) {
+        const char *key = text + i;
+        const char *value = strchr(key, '\n');
+        /* Git ignores an empty submodule name and a path without a value. */
+        if (value && value - key > (ptrdiff_t)sizeof "submodule..path" - 1 &&
+            !strncmp(key, "submodule.", 10) && !strncmp(value - 5, ".path", 5))
+            paths[(*count)++] = value + 1;
+    }
+    qsort(paths, *count, sizeof *paths, path_order);
+    return paths;
+}
+
+int embedded_repositories(struct output *o, int dirfd, const char *root)
+{
+    /* Modes alone let a large index without links fit in the bounded reply. */
+    if (INDEX_GIT(o, dirfd, root, "ls-files", "--format=%(objectmode)") || o->len % 7)
+        return -1;
+    bool linked = false;
+    for (size_t i = 0; i < o->len; i += 7) {
+        if (o->data[i + 6] != '\n')
+            return -1;
+        linked |= !strncmp(o->data + i, "160000", 6);
+    }
+    if (!linked)
+        return 0;
+    if (INDEX_GIT(o, dirfd, root, "ls-files", "-z", "--", ".gitmodules"))
+        return -1;
+    if (strcmp(o->data, ".gitmodules"))
+        return 1;
+    /* Read the recorded file, as an ignored or edited copy does not travel.
+     * --list fails on an unmerged or malformed file, unlike --get-regexp. */
+    if (INDEX_GIT(o, dirfd, root, "config", "--blob=:.gitmodules", "--no-includes",
+                  "-z", "--list"))
+        return -1;
+    size_t count;
+    const char **paths = declared_paths(o, &count);
+    if (!paths)
+        return -1;
+    int result = INDEX_GIT(o, dirfd, root, "ls-files", "-z",
+                           "--format=%(objectmode) %(path)") ? -1 : 0;
+    for (size_t i = 0; !result && i < o->len;) {
+        const char *entry = o->data + i;
+        size_t n = strlen(entry);
+        if (n < 8 || i + n >= o->len || entry[6] != ' ')
+            result = -1;
+        else if (!strncmp(entry, "160000", 6)) {
+            const char *path = entry + 7;
+            if (!bsearch(&path, paths, count, sizeof *paths, path_order))
+                result = 1;
+        }
+        i += n + 1;
+    }
+    free(paths);
+    return result;
 }

@@ -137,6 +137,15 @@ def exercise(narrow):
                     rows(pending, [("alpha", "REVIEW"), ("beta", "UNKNOWN"), expected[2]])
                     assert "Operation pending" in pending and "j departure" in pending
                     assert max(map(len, pending.splitlines())) < width, pending
+                    run(home / "alpha", "git", "update-ref", "-d", "MERGE_AUTOSTASH")
+                    # A link without .gitmodules must show its reason beside REVIEW.
+                    head = run(home / "alpha", "git", "rev-parse", "HEAD").decode().strip()
+                    (home / "alpha" / "inner").mkdir()
+                    run(home / "alpha", "git", "update-index", "--add", "--cacheinfo",
+                        f"160000,{head},inner")
+                    embedded = read_frame(b"r")
+                    rows(embedded, [("alpha", "REVIEW")])
+                    rows(embedded, [("alpha", "Embedded Git repo")])
                     assert "JALONNE" in read_frame(ESC)
                 read_frame(b"q", end=b"\x1b[?1049l")
                 assert proc.wait(timeout=5) == 0

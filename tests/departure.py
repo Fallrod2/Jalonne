@@ -45,7 +45,7 @@ def check(code, cwd=None, locked=None, mode=0, **expected):
     checks = {c["id"]: c["status"] for c in report["checks"]}
     assert checks["live_remote"] == "SKIPPED"
     for key, state in expected.items():
-        assert checks[key] == state, report
+        assert checks.get(key) == state, report
     print("departure", expected)
     return {c["id"]: c["detail"] for c in report["checks"]}
 
@@ -384,7 +384,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     repo = root / "parent"
     git("init", "module")
     git("-C", "module", "commit", "--allow-empty", "-m", "base")
-    git("add", "module")
+    (repo / ".gitmodules").write_text('[submodule "module"]\n\tpath = module\n\turl = ../module\n')
+    git("add", ".gitmodules", "module")
     check(1, staged="WARNING", modified="PASS")
     git("commit", "-m", "module")
     git("push")
@@ -394,3 +395,75 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     check(1, staged="PASS", modified="WARNING")
     git("add", "module")
     check(1, staged="WARNING", modified="PASS")
+    # After git add, an embedded repository is only a link in the outer index.
+    # Its quoted name checks that raw paths are compared and never printed.
+    repo = root / "outer"
+    repo.mkdir()
+    inner = 'private-marker "inner"'
+    git("init", "-b", "main", repo / inner)
+    git("-C", inner, "commit", "--allow-empty", "-m", "inner work")
+    git("init", "-b", "main")
+    (repo / "nested").mkdir()
+    (repo / "nested" / "file").touch()
+    git("add", "nested")
+    git("commit", "-m", "base")
+    git("init", "--bare", root / "outer.git")
+    git("remote", "add", "origin", root / "outer.git")
+    git("push", "-u", "origin", "main")
+    check(1, untracked="WARNING")
+    git("add", inner)
+    check(1, embedded_repos="WARNING")
+    check(1, cwd=repo / "nested", embedded_repos="WARNING")
+
+    def publish():
+        git("commit", "-m", "outer work")
+        git("push")
+
+    def declare(text):
+        (repo / ".gitmodules").write_text(text)
+        git("add", ".gitmodules")
+        publish()
+
+    publish()
+    check(1, embedded_repos="WARNING", current_branch="PASS")
+    trace = root / "trace"
+    plain = sp.run([binary, "departure"], env=dict(env, GIT_TRACE2_EVENT=str(trace)),
+                   cwd=repo, capture_output=True, timeout=15)
+    assert plain.returncode == 1 and b"private-marker" not in plain.stdout
+    assert b"embedded Git repository" in plain.stdout
+    events = trace.read_text()
+    assert '"event":"start"' in events and '"event":"child_start"' not in events
+
+    # Only a path recorded in .gitmodules itself declares the submodule.
+    path = "\tpath = " + json.dumps(inner) + "\n"
+    declared = '[submodule "lib"]\n' + path
+    (root / "included").write_text(declared)
+    declare('[submodule "other"]\n\tpath = other\n\tpath\n[submodule]\n' + path +
+            f'[include]\n\tpath = {root / "included"}\n')
+    check(1, embedded_repos="WARNING")
+    declare(declared)
+    check(0, embedded_repos=None)
+    declare(declared + "[broken\n")
+    check(2, embedded_repos="UNKNOWN")
+    # An ignored declaration stays on this machine.
+    git("rm", "--cached", ".gitmodules")
+    (repo / ".git" / "info" / "exclude").write_text(".gitmodules\n")
+    (repo / ".gitmodules").write_text(declared)
+    publish()
+    check(1, embedded_repos="WARNING", untracked="PASS")
+
+    # A path listing over the 1 MiB limit matters only when it is needed.
+    deep = repo / ("d" * 220) / ("e" * 220)
+    deep.mkdir(parents=True)
+    for i in range(1600):
+        (deep / f"{i:0220}").touch()
+    git("add", ".")
+    publish()
+    check(1, embedded_repos="WARNING")
+    git("add", "--force", ".gitmodules")
+    publish()
+    check(2, embedded_repos="UNKNOWN")
+    git("rm", "--cached", inner)
+    (repo / inner).rename(root / "moved")
+    publish()
+    check(0, embedded_repos=None)

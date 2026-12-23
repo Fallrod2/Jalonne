@@ -9,6 +9,7 @@ struct observation {
     struct operation operation;
     bool available, tracked, changed;
     unsigned ahead, behind;
+    int embedded; /* See embedded_repositories. */
 };
 
 const char *sweep_status(int code);

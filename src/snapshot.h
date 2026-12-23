@@ -58,5 +58,9 @@ bool operation_pending(const struct operation *op);
 /* 0 on success, 1 for configured filters, 2 for index flags that can hide
  * edits, -1 if unavailable. */
 int scan_changes(struct session *s, struct output *o, const char *path);
+/* Look for index entries that link to another repository without a path in the
+ * index's .gitmodules. Inspect root through dirfd unless it is negative.
+ * 0 if none, 1 if found, -1 if unavailable. Git never enters the linked repository. */
+int embedded_repositories(struct output *o, int dirfd, const char *root);
 
 #endif

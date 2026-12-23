@@ -6,6 +6,8 @@ Online inspection contacts the selected Git service. Git may use your normal cre
 
 Submodule contents and ignored files are outside worktree inspection. To compare a submodule pointer, Git reads the submodule's HEAD and configuration but starts no process there, so its filters and hooks do not run. Git reports no pointer change if that HEAD is unborn or unreadable. Configuration of clean or process filters, including global Git LFS filters, causes an UNKNOWN worktree result. This conservative choice can affect unrelated clones. A Git warning about something it could not read during the scan has the same effect. Index flags can hide edits from Git. Jalonne asks Git to compare skip-worktree files that exist, for that command only and without changing the index or configuration. It reports UNKNOWN for assume-unchanged files and for skip-worktree files that are absent when sparse checkout is off. In a sparse checkout, an absent file is assumed to be left out on purpose. Passing checks establish neither instructor intent nor academic acceptance.
 
+Departure and sweep read index modes, index paths and the recorded `.gitmodules` in memory to find embedded repositories without a declaration. They report only their presence. They never run Git in those repositories, follow `include` directives in `.gitmodules` or contact a submodule URL.
+
 ## Local receipt demo
 
 `make demo-receipt` trusts the source checkout, the build tools, Python and the executables on PATH. The fixture runs Git and the local binary with a temporary home, synthetic identity, empty Git templates and file transport only. It prints selected checks and removes the temporary repositories on normal exit.

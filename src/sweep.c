@@ -25,10 +25,12 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     obs->changed = strcmp(s->branch, saved->branch) || strcmp(s->head, saved->head);
     obs->tracked = *s->head && *s->branch &&
         !cached_counts_at_fd(o, worktree.fd, &obs->ahead, &obs->behind);
-    if (pending_operation(&obs->operation, o, worktree.fd) || s->staged < 0 || !obs->tracked)
+    obs->embedded = embedded_repositories(o, worktree.fd, saved->root);
+    if (pending_operation(&obs->operation, o, worktree.fd) || s->staged < 0 ||
+        !obs->tracked || obs->embedded < 0)
         goto done;
-    if (obs->changed || obs->ahead || obs->behind || s->staged ||
-        s->modified || s->untracked || operation_pending(&obs->operation)) {
+    if (obs->changed || obs->ahead || obs->behind || s->staged || s->modified ||
+        s->untracked || obs->embedded || operation_pending(&obs->operation)) {
         result = 1;
         goto done;
     }
@@ -82,7 +84,8 @@ static void row(const struct session *s, const struct observation *obs,
                    obs->operation.kind, obs->operation.autostash ? "true" : "false");
         else
             fputs(",\"operation\":null", stdout);
-        putchar('}');
+        printf(",\"embedded_repos\":%s}", !obs->available || obs->embedded < 0 ? "null" :
+               obs->embedded ? "true" : "false");
         return;
     }
     printf("%-8s  j resume %-2zu   ", status, number);
@@ -98,6 +101,9 @@ static void row(const struct session *s, const struct observation *obs,
     else if (obs->now.staged || obs->now.modified || obs->now.untracked)
         printf("   %d staged, %d modified, %d new", obs->now.staged,
                obs->now.modified, obs->now.untracked);
+    if (obs->embedded)
+        fputs(obs->embedded < 0 ? "   embedded repositories unknown" :
+                                  "   embedded repository without its files", stdout);
     if (obs->tracked)
         printf("   %u ahead, %u behind", obs->ahead, obs->behind);
     else

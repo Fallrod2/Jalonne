@@ -10,6 +10,8 @@ Departure also snapshots the same current or pinned worktree before and after it
 
 Count a changed submodule pointer because it belongs to the superproject, but never start Git inside the submodule. Compare skip-worktree files that exist and report their real state. Treat assume-unchanged as incomplete evidence: Git status has no read-only option to compare those files, and a warning would claim an edit that may not exist.
 
+An index link without a matching path in the recorded `.gitmodules` means files that no clone can retrieve, so departure warns and sweep asks for review. Read `.gitmodules` from the index, because an ignored or edited copy does not travel with the commit. Departure adds the check only when it has something to report, and sweep adds one JSON field, so schema 1 stays compatible. Do not enter the inner repository or judge declared submodules.
+
 Apply the same directory pinning to every row of standalone and interactive sweep. Snapshot, cached-upstream counts and final branch checks must use one descriptor. Revalidate the saved path and `.git` identity before accepting CLEAN; persistent drift yields UNKNOWN even when the pinned checkout itself looked clean. A second worktree scan must also find no changes before CLEAN, for the same reason as in departure. Keep the branch and commit check last so it covers that scan, and accept the extra Git processes only on otherwise clean rows.
 
 The `.git` identity covers the device, inode and type, and the bounded text of a gitfile. An in-place rewrite of a linked worktree's gitfile keeps its inode but redirects every later Git child. Hold the marker open during the inspection so its inode cannot be reused by a replacement.

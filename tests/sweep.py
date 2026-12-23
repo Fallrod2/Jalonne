@@ -216,6 +216,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         (flagged / name).write_text("base\n")
     run(flagged, "git", "init", "module")
     run(flagged / "module", "git", "commit", "--allow-empty", "-m", "base")
+    (flagged / ".gitmodules").write_text('[submodule "module"]\n\tpath = module\n\turl = ../module\n')
     run(flagged, "git", "add", ".")
     run(flagged, "git", "commit", "-m", "files")
     run(flagged, "git", "-c", "maintenance.auto=false", "push")
@@ -239,4 +240,39 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     counted(1, "REVIEW", 0, 1, 0)
     run(flagged, "git", "add", "module")
     counted(1, "REVIEW", 1, 0, 0)
-    print("ok sweep clean, offline edits, unknown upstream, replaced root and note privacy")
+
+    # An embedded repository leaves only a link in the outer index.
+    run(tmp, binary, "forget", "--all")
+    outer, published = tmp/"outer", tmp/"published"
+    run(tmp, "git", "init", "-b", "main", outer)
+    run(outer, "git", "commit", "--allow-empty", "-m", "baseline")
+    run(tmp, "git", "init", "--bare", published)
+    run(outer, "git", "remote", "add", "origin", published)
+    run(outer, "git", "push", "-u", "origin", "main")
+    run(outer, binary, "pause")
+    assert sweep(0)[0]["status"] == "CLEAN"
+    run(outer, "git", "init", "-b", "main", "inner-marker")
+    run(outer / "inner-marker", "git", "commit", "--allow-empty", "-m", "inner work")
+    run(outer, "git", "add", "inner-marker")
+    row = sweep(1)[0]
+    assert row["status"] == "REVIEW" and row["embedded_repos"] is True
+    run(outer, "git", "commit", "-m", "outer work")
+    run(outer, "git", "push")
+    run(outer, binary, "pause")
+    row = sweep(1)[0]
+    assert row["status"] == "REVIEW" and row["embedded_repos"] is True
+    assert not row["changed"] and row["cached_upstream"] == {"ahead": 0, "behind": 0}
+    plain = run(tmp, binary, "sweep", code=1)
+    assert b"embedded repository" in plain and b"inner-marker" not in plain
+    for text, code, status, embedded in (
+            ("[submodule \"lib\"]\n\tpath = inner-marker\n", 0, "CLEAN", False),
+            ("[broken\n", 2, "UNKNOWN", None)):
+        (outer / ".gitmodules").write_text(text)
+        run(outer, "git", "add", ".gitmodules")
+        run(outer, "git", "commit", "-m", "declaration")
+        run(outer, "git", "push")
+        run(outer, binary, "pause")
+        row = sweep(code)[0]
+        assert row["status"] == status and row["embedded_repos"] is embedded
+    print("ok sweep clean, offline edits, unknown upstream, replaced root, embedded repository "
+          "and note privacy")
