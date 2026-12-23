@@ -547,13 +547,19 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     (nested / "new").touch()
     check(1, cwd=nested, conflicts="FAIL", untracked="WARNING")
 
-    # The configured worktree contains this checkout and holds another repository.
+    # Dotfile setups keep the repository in a subdirectory of its worktree.
     # The conflict must come from the same index as the other checks.
     outer = root / "around"
-    git("init", "-b", "main", outer)
     shutil.copytree(repo, outer / "inner")
-    git("-C", outer / "inner", "config", "core.worktree", outer)
+    git("-C", outer / "inner", "config", "core.worktree", "../..")
     check(1, cwd=outer / "inner", conflicts="FAIL", untracked="WARNING")
+    # Once the parent has its own repository, only GIT_DIR selects the other one.
+    git("init", "-b", "main", outer)
+    checks = check(2, cwd=outer / "inner", repository="UNKNOWN")
+    assert set(checks) == {"live_remote", "scope", "repository"}, checks
+    env["GIT_DIR"] = str(outer / "inner" / ".git")
+    check(1, cwd=outer, conflicts="FAIL", untracked="WARNING")
+    del env["GIT_DIR"]
     git("merge", "--abort")
 
     # A copied checkout can keep an absolute core.worktree naming the original.
@@ -570,6 +576,19 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
         assert set(checks) == {"live_remote", "scope", "repository"}, checks
     git("-C", copy, "config", "core.worktree", copy)
     check(1, cwd=copy / "nested", modified="WARNING", untracked="WARNING")
+
+    # The original can contain the copy and ignore it, hiding both edits.
+    shutil.copytree(copy, repo / "backup")
+    git("-C", repo / "backup", "config", "core.worktree", repo)
+    exclude = repo / ".git" / "info" / "exclude"
+    rules = exclude.read_text()
+    exclude.write_text(rules + "/backup/\n")
+    shutil.copy(exclude, repo / "backup" / ".git" / "info" / "exclude")
+    check(1, current_branch="PASS", modified="PASS", untracked="PASS")
+    for cwd in (repo / "backup", repo / "backup" / "nested"):
+        check(2, cwd=cwd, repository="UNKNOWN")
+    git("-C", repo / "backup", "config", "--unset", "core.worktree")
+    check(1, cwd=repo / "backup", modified="WARNING", untracked="WARNING")
 
     # Explicit Git variables follow the same rule as core.worktree.
     env.update(GIT_DIR=str(repo / ".git"), GIT_WORK_TREE=str(repo))

@@ -239,6 +239,12 @@ static int pause_project(const char *note, bool json, bool keep_note)
     if (!o)
         return error_result(json, 2, "Out of memory.");
     int rc = snapshot(&s, o);
+    /* Later commands reopen the root without GIT_DIR. Never save a root where
+     * they would inspect another repository. */
+    if (!rc && getenv("GIT_DIR") && !owns_worktree(o, ".", s.root)) {
+        *s.root = 0;
+        rc = -1;
+    }
     free(o);
     if (rc)
         return error_result(json, 2, *s.root ?

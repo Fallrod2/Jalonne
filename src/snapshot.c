@@ -505,18 +505,46 @@ static bool unborn(struct output *o, int dirfd, const char *path)
     return rc == 1;
 }
 
+bool owns_worktree(struct output *o, const char *path, const char *root)
+{
+    char marker[sizeof ((struct session *)0)->root + 5], dir[4096];
+    struct stat own, selected;
+    int n = snprintf(marker, sizeof marker, "%s/.git", root);
+    if (n < 0 || (size_t)n >= sizeof marker)
+        return false;
+    if (stat(marker, &own))
+        return errno == ENOENT;
+    if (GIT(o, "-C", (char *)path, "rev-parse", "--absolute-git-dir") ||
+        read_line(o, dir, sizeof dir) || stat(dir, &selected))
+        return false;
+    /* Submodules and linked worktrees use a file that names the directory. */
+    if (S_ISREG(own.st_mode) &&
+        (GIT(o, "-C", (char *)path, "rev-parse", "--resolve-git-dir", marker) ||
+         read_line(o, dir, sizeof dir) || stat(dir, &own)))
+        return false;
+    return own.st_dev == selected.st_dev && own.st_ino == selected.st_ino;
+}
+
 /* core.worktree or GIT_WORK_TREE can name a directory that does not contain
- * path. Git then reports that directory as clean and never looks at path. */
+ * path. Git then reports that directory as clean and never looks at path.
+ * A parent holding another repository can hide path too, by ignoring it.
+ * GIT_DIR is an explicit choice, so it may select a second repository there. */
 int worktree_root(struct output *o, const char *path, char *root, size_t size)
 {
     static const char inside[] = "true\n";
     size_t skip = sizeof inside - 1;
+    *root = 0;
     if (GIT(o, "-C", (char *)path, "rev-parse", "--is-inside-work-tree", "--show-toplevel") ||
         o->len < skip || memcmp(o->data, inside, skip))
         return -1;
     o->len -= skip;
     memmove(o->data, o->data + skip, o->len + 1);
-    return read_line(o, root, size) || *root != '/' ? -1 : 0;
+    if (!read_line(o, root, size) && *root == '/' &&
+        (getenv("GIT_DIR") || owns_worktree(o, path, root)))
+        return 0;
+    /* Callers take a root left after a failure for a damaged repository here. */
+    *root = 0;
+    return -1;
 }
 
 int snapshot_at(struct session *s, struct output *o, const char *path)

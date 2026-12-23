@@ -222,6 +222,14 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
         assert refused.stderr == b"j: Run j pause in a trusted Git worktree.\n"
         assert db.read_bytes() == original
     assert json.loads(run(roots[2], BIN, "--json"))["current"] is None
+    assert b"git fsck" not in run(roots[2], BIN)
+    # GIT_DIR can select a second repository in a root that has its own .git.
+    # Resume and sweep would later inspect that .git instead.
+    shared = {**env, "GIT_DIR": str(roots[2] / ".git"), "GIT_WORK_TREE": str(roots[0])}
+    refused = sp.run([BIN, "pause"], cwd=roots[0], env=shared, capture_output=True, timeout=30)
+    assert refused.returncode == 2 and not refused.stdout
+    assert refused.stderr == b"j: Run j pause in a trusted Git worktree.\n"
+    assert db.read_bytes() == original
     db.chmod(0o644)
     run(home, BIN, "recent", code=2)
     run(roots[0], BIN, "pause", code=2)

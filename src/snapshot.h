@@ -48,8 +48,12 @@ bool resolve_commit(struct output *o, const char *id, char dest[65]);
 bool resolve_commit_at(struct output *o, const char *path, const char *id, char dest[65]);
 int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned *behind);
 int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *behind);
+/* False if root has a .git entry for a repository other than the one Git selects
+ * from path. A root without .git, common for dotfiles, belongs to the selection. */
+bool owns_worktree(struct output *o, const char *path, const char *root);
 /* Absolute top level of the worktree containing path. -1 if unavailable or if
- * Git is configured to inspect a directory that does not contain path. */
+ * Git is configured to inspect a directory that does not contain path, or a
+ * parent that is the checkout of another repository. root is then empty. */
 int worktree_root(struct output *o, const char *path, char *root, size_t size);
 int snapshot(struct session *s, struct output *o);
 int snapshot_at(struct session *s, struct output *o, const char *path);

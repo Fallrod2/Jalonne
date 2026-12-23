@@ -227,6 +227,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         checks = receipt(2, cwd=cwd, repository="UNKNOWN")
         assert set(checks) == {"repository"}
         assert checks["repository"]["detail"] == "Git worktree unavailable"
+    # The original can contain the copy and ignore it.
+    shutil.copytree(copy, literal / "backup")
+    for checkout in (literal, literal / "backup"):
+        (checkout / ".git" / "info" / "exclude").write_text("/backup/\n")
+    receipt(0, cwd=literal, repository="literal", unstaged="PASS", untracked="PASS")
+    receipt(2, cwd=literal / "backup", repository="UNKNOWN")
     git(copy, "config", "--unset", "core.worktree")
     receipt(1, cwd=copy / "sub", repository="copy", unstaged="WARNING", untracked="WARNING")
 
