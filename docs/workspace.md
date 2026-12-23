@@ -10,6 +10,10 @@ In the 0.6.0 development build, text output adds a `Warning` line when a pause c
 
 Pause stores one entry per absolute worktree root. Each entry contains the local time of observation as Unix seconds, branch, revision, counts of staged, unstaged and untracked paths, and an optional note up to 1024 bytes. Renames count as delete and add. Pass a note beginning with a dash after `--`. Never include secrets. Arguments may be visible to local processes or saved in shell history.
 
+## Waiting for another writer
+
+Pause and forget take turns through a lock on `.lock` in the state directory. If another process still holds it after 10 seconds, the command exits 2 with `Another process is still updating saved history. Nothing changed. Try again later.` Saved entries stay as they were, and `pause --json` reports the message in its error object. A stopped `j pause` or `j forget`, or slow storage, can cause this. Resume or end that process, then retry. Do not delete `.lock`: a second writer could then run alongside the first and lose its update. Jalonne never removes or takes over the lock. Recent and resume do not wait for it.
+
 ## Refresh or pipe a note
 
 Use `j pause --keep-note` from the saved checkout to record the latest branch, commit and edit counts while retaining its note. A first pause with this option saves an empty note. The update uses the same lock as other history changes.

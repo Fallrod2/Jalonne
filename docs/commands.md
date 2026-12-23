@@ -48,6 +48,8 @@ Use `j pause --stdin` with a pipe or redirected file, or `j pause --keep-note` t
 
 Pause works in a Git hook when the inherited variables [match the current worktree](workspace.md#pause-from-a-git-hook); otherwise it returns 2 and saves nothing.
 
+Pause and forget wait up to 10 seconds for another process that is updating history. After that they exit 2, leave saved entries and the lock untouched and report that another process is still updating saved history. Retry once that process has finished. See [waiting for another writer](workspace.md#waiting-for-another-writer).
+
 Run resume and sweep from a regular shell outside Git hooks. Inherited [repository overrides](privacy.md#saved-sessions) make saved worktree inspections unavailable (exit 2), including path lookup. You can still list or forget sessions.
 
 Ordinary resume returns 1 for a missing selection or an absent or replaced saved worktree. Inspection, process and I/O failures return 2 without changing its text or JSON shape. So do unavailable current counts, after the report is printed; `--path` is not affected.

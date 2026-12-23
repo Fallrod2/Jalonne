@@ -7,6 +7,9 @@
 #define SESSION_LIMIT 32
 #define NOTE_LIMIT 1024
 #define STATE_TEMP_NAME 64
+/* Writers give up on a held lock after this long and change nothing. */
+#define LOCK_WAIT_SECONDS 10
+#define HISTORY_BUSY 2
 
 struct session {
     char root[4096], branch[4096], head[65], note[NOTE_LIMIT + 1];
@@ -49,14 +52,15 @@ int state_temporary_file(int dir, const char *prefix, char name[STATE_TEMP_NAME]
  * without paths or saved content, or NULL when the cause is unknown. */
 const char *state_failure(void);
 int history_load(struct history *h);
-/* keep_note copies a prior note for this root into s under the writer lock.
+/* History writers also return HISTORY_BUSY when the lock wait expires.
+ * keep_note copies a prior note for this root into s under the writer lock.
  * effect is meaningful only on success. */
 int history_save(struct session *s, bool keep_note, struct save_effect *effect);
 int history_forget(size_t number);
 
 /* Return the unique one-based session number, or zero for no match or a tie. */
 size_t history_project(const struct history *h, const char *query);
-/* 0 removed, 1 no unique match, -1 storage error. Resolves under the lock. */
+/* 0 removed, 1 no unique match, -1 storage error, HISTORY_BUSY. Resolves under the lock. */
 int history_forget_project(const char *project);
 
 #endif

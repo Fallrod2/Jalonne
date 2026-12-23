@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define FILE_NAME "sessions.v1"
@@ -548,6 +549,30 @@ static int update(int dir, struct session *s, size_t number, bool keep_note, con
     return result;
 }
 
+/* Wait at most LOCK_WAIT_SECONDS for another writer, whose lock stays in place.
+ * Polling avoids a signal timer around a blocking request. */
+static int lock_writer(int fd)
+{
+    struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+    const struct timespec interval = {.tv_nsec = 10 * 1000 * 1000};
+    struct timespec start, now;
+    if (clock_gettime(CLOCK_MONOTONIC, &start))
+        return -1;
+    while (fcntl(fd, F_SETLK, &lock)) {
+        if (errno != EACCES && errno != EAGAIN && errno != EINTR)
+            return -1;
+        if (clock_gettime(CLOCK_MONOTONIC, &now))
+            return -1;
+        time_t elapsed = now.tv_sec - start.tv_sec;
+        if (elapsed > LOCK_WAIT_SECONDS ||
+            (elapsed == LOCK_WAIT_SECONDS && now.tv_nsec >= start.tv_nsec))
+            return HISTORY_BUSY;
+        /* An early wake only shortens one interval. */
+        nanosleep(&interval, NULL);
+    }
+    return 0;
+}
+
 /* Lock a stable inode across the entire read-modify-rename transaction. */
 static int change(struct session *s, size_t number, bool keep_note, const char *project,
                   struct save_effect *effect)
@@ -561,11 +586,7 @@ static int change(struct session *s, size_t number, bool keep_note, const char *
     int fd = private_file(dir, ".lock", O_RDWR | O_CREAT);
     if (fd < 0)
         return finish(dir, -1);
-    struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
-    int result;
-    do {
-        result = fcntl(fd, F_SETLKW, &lock);
-    } while (result < 0 && errno == EINTR);
+    int result = lock_writer(fd);
     if (!result)
         result = update(dir, s, number, keep_note, project, effect);
     return finish(dir, finish(fd, result));

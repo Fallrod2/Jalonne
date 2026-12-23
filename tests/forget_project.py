@@ -34,11 +34,20 @@ def worktrees():
             for p in projects.rglob("*")}
 
 
+def has_open(pid, target):
+    try:
+        for entry in os.scandir(f"/proc/{pid}/fd"):
+            if os.path.samestat(os.stat(entry.path), target):
+                return True
+    except FileNotFoundError:
+        pass  # A descriptor closed while listing.
+    return False
+
+
 def reorder_while_waiting(db, original, target):
-    # Wait for the kernel's lock queue, never a guessed subprocess startup time.
-    locks = Path("/proc/locks")
-    if not sys.platform.startswith("linux") or not os.access(locks, os.R_OK):
-        print("skip queued writer test (Linux lock queue unavailable)")
+    # Wait until the writer holds the lock file open, never a guessed startup time.
+    if not Path("/proc/self/fd").is_dir():
+        print("skip waiting writer test (no /proc descriptor list)")
         return
     run("pause", "--keep-note", cwd=target)
     reordered = recent()
@@ -48,20 +57,19 @@ def reorder_while_waiting(db, original, target):
     db.touch(mode=0o600)
     db.write_bytes(original)
     with db.with_name(".lock").open("r+b") as lock:
-        inode = os.fstat(lock.fileno()).st_ino
+        held = os.fstat(lock.fileno())
         fcntl.lockf(lock, fcntl.LOCK_EX)
         with sp.Popen([binary, "forget", "--project", "lab one/api"], cwd=home, env=env,
                       stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE) as child:
             try:
-                deadline = time.monotonic() + 10
-                while True:
+                deadline = time.monotonic() + 8
+                while not has_open(child.pid, held):
                     assert child.poll() is None, "forget exited before acquiring the writer lock"
-                    rows = (line.split() for line in locks.read_text().splitlines())
-                    if any(len(row) >= 7 and row[1] == "->" and row[5] == str(child.pid)
-                           and row[6].endswith(f":{inode}") for row in rows):
-                        break
-                    assert time.monotonic() < deadline, "forget did not queue on the session lock"
+                    assert time.monotonic() < deadline, "forget did not open the session lock"
                     time.sleep(0.01)
+                # Give a writer that wrongly reads before locking time to do so.
+                time.sleep(0.2)
+                assert child.poll() is None, "forget did not wait for the writer lock"
                 replacement.replace(db)
                 fcntl.lockf(lock, fcntl.LOCK_UN)
                 out, err = child.communicate(timeout=10)
@@ -71,6 +79,41 @@ def reorder_while_waiting(db, original, target):
                     child.kill()
     assert recent() == reordered[1:], "forget used the old position instead of the selected project"
     db.write_bytes(original)
+
+
+def give_up_on_held_lock(db, original, cwd):
+    # A stuck writer must neither hang other writers nor lose its lock.
+    message = b"Another process is still updating saved history. Nothing changed. Try again later."
+    commands = (("pause", "private-note-late"), ("pause", "--json"), ("forget", "1"),
+                ("forget", "--project", "lab one/api"), ("forget", "--all"))
+    with db.with_name(".lock").open("r+b") as lock:
+        fcntl.lockf(lock, fcntl.LOCK_EX)
+        start = time.monotonic()
+        children = [sp.Popen([binary, *args], cwd=cwd, env=env, stdin=sp.DEVNULL,
+                             stdout=sp.PIPE, stderr=sp.PIPE) for args in commands]
+        try:
+            for args, child in zip(commands, children):
+                out, err = child.communicate(timeout=max(0.1, start + 20 - time.monotonic()))
+                assert child.returncode == 2, (args, child.returncode, err)
+                assert time.monotonic() - start >= 9.9, (args, "gave up early")
+                if "--json" in args:
+                    data = json.loads(out)
+                    assert data["schema"] == 1 and data["error"] == message.decode() and not err
+                else:
+                    assert not out and err == b"j: " + message + b"\n", (args, out, err)
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    child.kill()
+                child.communicate()
+        # Another process still sees our lock, on the same file.
+        probe = ("import fcntl, sys\n"
+                 "try: fcntl.lockf(open(sys.argv[1], 'r+b'), fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+                 "except OSError: sys.exit(3)\n")
+        lock_path = db.with_name(".lock")
+        assert sp.run([sys.executable, "-I", "-c", probe, lock_path], timeout=15).returncode == 3
+        assert os.fstat(lock.fileno()).st_ino == lock_path.stat().st_ino
+        assert db.read_bytes() == original
 
 
 with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
@@ -125,6 +168,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
     db.write_bytes(original)
 
     reorder_while_waiting(db, original, one)
+    assert recent() == initial and worktrees() == before
+    give_up_on_held_lock(db, original, one)
     assert recent() == initial and worktrees() == before
 
     # A numeric name is not a position. Matching requires complete path components.

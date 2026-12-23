@@ -320,6 +320,9 @@ static int storage_error(bool json, const char *action)
     return error_result(json, 2, message);
 }
 
+static const char busy[] =
+    "Another process is still updating saved history. Nothing changed. Try again later.";
+
 static int pause_project(const char *note, bool json, bool keep_note)
 {
     struct session s;
@@ -341,7 +344,10 @@ static int pause_project(const char *note, bool json, bool keep_note)
         return error_result(json, 2, "Run j pause in a trusted Git worktree.");
     strcpy(s.note, note);
     struct save_effect effect;
-    if (history_save(&s, keep_note, &effect))
+    int saved = history_save(&s, keep_note, &effect);
+    if (saved == HISTORY_BUSY)
+        return error_result(json, 2, busy);
+    if (saved)
         return storage_error(json, "Cannot save private history.");
     if (json) {
         fputs("{\"schema\":1,\"session\":", stdout);
@@ -442,6 +448,8 @@ int workspace(int argc, char **argv)
     }
     if (forget) {
         int rc = project ? history_forget_project(project) : history_forget(number);
+        if (rc == HISTORY_BUSY)
+            return error_result(false, 2, busy);
         if (rc == 1)
             return error_result(false, 1, project ?
                 "No unique saved project. Check j recent or use a longer path." :
