@@ -97,6 +97,47 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
         for ending in (b"", b"\n", b"\r\n"):
             invalid(b"jarvis-spec 1\nrequire private\nforbid " + operand + ending,
                     "Invalid spec at line 3: inline comment in forbid rule")
+    # Other spaces and zero-width characters look the same and are as easy to paste.
+    # Raw bytes keep this independent of Python's own Unicode tables.
+    spaces = (b"\xc2\x85", b"\xc2\xa0", b"\xe1\x9a\x80",
+              *(b"\xe2\x80" + bytes([c]) for c in range(0x80, 0x8b)),
+              b"\xe2\x80\xa8", b"\xe2\x80\xa9", b"\xe2\x80\xaf", b"\xe2\x81\x9f",
+              b"\xe3\x80\x80")
+    zero_width = (b"\xc2\xad", b"\xd8\x9c", b"\xe1\xa0\x8e",
+                  *(b"\xe2\x80" + bytes([c]) for c in range(0x8b, 0x90)),
+                  *(b"\xe2\x80" + bytes([c]) for c in range(0xaa, 0xaf)),
+                  *(b"\xe2\x81" + bytes([c]) for c in range(0xa0, 0xb0)), b"\xef\xbb\xbf")
+    assert len(spaces) == 19 and len(zero_width) == 30
+    for blank in (*spaces, *zero_width, b" "):
+        for operand in (b"build" + blank, blank + b"build", b"*.o" + blank, blank + b"*.o",
+                        blank, blank * 2, b"build" + blank + b"\r"):
+            invalid(b"jarvis-spec 1\nforbid " + operand + b"\n",
+                    "Invalid spec at line 2: space or invisible character at edge of forbid rule")
+        for operand in (b"*.o" + blank + b"# objects", b"build" + blank + b"#",
+                        b"#" + blank + b"x"):
+            invalid(b"jarvis-spec 1\nforbid " + operand + b"\n",
+                    "Invalid spec at line 2: inline comment in forbid rule")
+        # The same characters inside a name are legitimate, for example in Persian.
+        spec.write_bytes(b"jarvis-spec 1\nforbid a" + blank + b"b\nforbid *.a" + blank + b"b\n")
+        run(binary, "spec", "validate", spec)
+        if blank != b" ":
+            # A mistyped requirement stays valid because it reports FAIL below.
+            spec.write_bytes(b"jarvis-spec 1\nrequire a" + blank +
+                             b"\nexecutable " + blank + b"b\n")
+            run(binary, "spec", "validate", spec)
+    # Neighbouring code points and names sharing their final bytes are ordinary.
+    for name in ("\xe0", "\u0160", "\u0420", "\u061b", "\u2010", "\u2027", "\u2030", "\u205e",
+                 "\u2070", "\u3001", "\u1681", "\u180b", "\ufefc", "\u5b9f", "\u2764\ufe0f", "\U0001f468",
+                 "\U0001f468\u200d\U0001f4bb",
+                 "\u0646\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"):
+        spec.write_text(f"jarvis-spec 1\nforbid {name}\nforbid *.{name}\nforbid #{name}\n"
+                        f"forbid x{name}#1\n", encoding="utf-8")
+        run(binary, "spec", "validate", spec)
+    # Bytes that are not UTF-8 are never decoded past the end or taken for a space.
+    for name in (b"\xa0", b"\xc2", b"\xe2", b"\xe2\x80", b"\xe2 \x80", b"\xe3\x80", b"\xef\xbb"):
+        spec.write_bytes(b"jarvis-spec 1\nforbid " + name + b"\nforbid x" + name + b"\n")
+        run(binary, "spec", "validate", spec)
+
     # Without that spacing # is a name byte. Other rules fail safely when nothing matches.
     for rule in (b"forbid a#b", b"forbid *.c#", b"forbid #main.c#", b"forbid a# b",
                  b"forbid a#\xc2\xa0b", b"forbid #\xc3\xa9t\xc3\xa9",
@@ -142,6 +183,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
     checks = receipt(code=1)
     assert checks["required_file", "Makefile # build"] == "FAIL"
     assert checks["executable_file", "tests/run.sh # tests"] == "FAIL"
+    spec.write_bytes(b"jarvis-spec 1\nrequire Makefile\xc2\xa0\n"
+                     b"executable \xe2\x80\x8btests/run.sh\n")
+    checks = receipt(code=1)
+    # Reports map each original byte to one code point.
+    assert checks["required_file", "Makefile\xc2\xa0"] == "FAIL"
+    assert checks["executable_file", "\xe2\x80\x8btests/run.sh"] == "FAIL"
     assert not list(tmp.rglob("UNEXPECTED"))
     # Exact checklist limits are inclusive; one past either limit is invalid.
     for size in (65536, 65537):

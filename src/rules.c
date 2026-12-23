@@ -35,23 +35,53 @@ static bool matches(const struct rule *rule, const char *name, size_t len)
     return rule->len == len && !memcmp(name, rule->path, len);
 }
 
+/* Length of the space or zero-width character starting at s, or 0. This is the
+ * Unicode White_Space set without ASCII controls, plus U+00AD, U+061C, U+180E,
+ * U+FEFF and the format characters of U+2000..U+206F, whatever the locale. */
+static size_t blank_at(const char *s)
+{
+    const unsigned char *u = (const unsigned char *)s;
+    if (*u == ' ')
+        return 1;
+    if (*u == 0xc2)
+        return u[1] == 0x85 || u[1] == 0xa0 || u[1] == 0xad ? 2 : 0;
+    if (*u == 0xd8)
+        return u[1] == 0x9c ? 2 : 0;
+    /* The terminating NUL is not a continuation byte, so this never overreads. */
+    if (*u < 0xe1 || *u > 0xef || (u[1] & 0xc0) != 0x80 || (u[2] & 0xc0) != 0x80)
+        return 0;
+    unsigned c = (*u & 0x0fu) << 12 | (u[1] & 0x3fu) << 6 | (u[2] & 0x3fu);
+    return (c >= 0x2000 && c <= 0x200f) || (c >= 0x2028 && c <= 0x202f) ||
+           (c >= 0x205f && c <= 0x206f) || c == 0x1680 || c == 0x180e ||
+           c == 0x3000 || c == 0xfeff ? 3 : 0;
+}
+
+static bool blank_before(const char *start, const char *end)
+{
+    for (size_t n = 1; n <= 3 && n <= (size_t)(end - start); n++)
+        if (blank_at(end - n) == n)
+            return true;
+    return false;
+}
+
 /* A trailing comment would silently join the name and an exclusion that matches
  * nothing passes. Requirements fail in that case, so they keep such names. */
 static bool inline_comment(const struct rule *rule)
 {
-    /* Some layouts type U+00A0 or U+202F while AltGr is still held for #. */
-    static const char *const spaces[] = {" ", "\xc2\xa0", "\xe2\x80\xaf"};
     const char *s = rule->path;
     if (rule->kind != FORBID)
         return false;
     for (const char *p = strchr(s, '#'); p; p = strchr(p + 1, '#'))
-        for (size_t i = 0; i < sizeof spaces / sizeof *spaces; i++) {
-            size_t n = strlen(spaces[i]);
-            if (p == s ? !strncmp(p + 1, spaces[i], n)
-                       : (size_t)(p - s) >= n && !memcmp(p - n, spaces[i], n))
-                return true;
-        }
+        if (p == s ? blank_at(p + 1) > 0 : blank_before(s, p))
+            return true;
     return false;
+}
+
+/* An unseen character at either end has the same effect as a trailing comment. */
+static bool blank_edge(const struct rule *rule)
+{
+    return rule->kind == FORBID &&
+           (blank_at(rule->path) || blank_before(rule->path, rule->path + rule->len));
 }
 
 /* Every ancestor of a required file must be a permitted directory. */
@@ -86,6 +116,8 @@ static const char *add_rule(struct rules *rules, char *line)
         return "unknown rule";
     if (inline_comment(item))
         return "inline comment in forbid rule";
+    if (blank_edge(item))
+        return "space or invisible character at edge of forbid rule";
     if (!valid_operand(item))
         return "invalid path or pattern";
     for (size_t i = 0; i < rules->count; i++) {
