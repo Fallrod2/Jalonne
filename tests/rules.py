@@ -87,6 +87,21 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
     invalid(b"jarvis-spec 1\n", "Invalid spec: missing rules")
     invalid(b"x" * 65537, "Invalid or unreadable spec")
 
+    # A trailing comment would become part of the name, so the exclusion could
+    # never match. Reject it for forbid, where that mistake would report PASS.
+    for operand in (b"*.o # objects", b"build # artifacts", b"build  #artifacts", b"build #",
+                    b"*.o # see a/b", b"notes #1", b"# build",
+                    # No-break spaces (U+00A0, U+202F) look like an ordinary space.
+                    b"*.o\xc2\xa0# objects", b"build\xe2\x80\xaf# artifacts"):
+        for ending in (b"", b"\n", b"\r\n"):
+            invalid(b"jarvis-spec 1\nrequire private\nforbid " + operand + ending,
+                    "Invalid spec at line 3: inline comment in forbid rule")
+    # Without that spacing # is a name byte. Other rules fail safely when nothing matches.
+    for rule in (b"forbid a#b", b"forbid *.c#", b"forbid #main.c#", b"forbid a# b",
+                 b"require notes #1", b"executable run #1"):
+        spec.write_bytes(b"jarvis-spec 1\n" + rule + b"\n")
+        run(binary, "spec", "validate", spec)
+
     cwd = tmp / "project"
     cwd.mkdir()
     run("git", "init", "-b", "main")
@@ -120,6 +135,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
                  ("forbidden_path", "tests/a b"), ("forbidden_path", "*.bin"),
                  ("required_file", "local")):
         assert checks[item] == "FAIL"
+    # A trailing comment on a requirement names a missing file and never passes.
+    spec.write_text("jarvis-spec 1\nrequire Makefile # build\nexecutable tests/run.sh # tests\n")
+    checks = receipt(code=1)
+    assert checks["required_file", "Makefile # build"] == "FAIL"
+    assert checks["executable_file", "tests/run.sh # tests"] == "FAIL"
     assert not list(tmp.rglob("UNEXPECTED"))
     # Exact checklist limits are inclusive; one past either limit is invalid.
     for size in (65536, 65537):

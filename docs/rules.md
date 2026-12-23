@@ -25,6 +25,8 @@ Use a regular file up to 65,536 bytes. The final path component cannot be a syml
 - `executable` also requires the tracked Git mode 100755. It never runs the file.
 - `forbid` rejects any matching entry including trees and symlinks. The only pattern syntax is a leading `*.` followed by a literal suffix without slashes. It applies at every depth, including hidden names.
 
+Trailing comments are not supported. Put each comment on its own line starting with #. A `forbid` operand that contains a space or a no-break space (U+00A0 or U+202F) followed by #, or starts with # and a space, is invalid because the comment would become part of the name and the rule would never match. This also excludes a real name such as `notes #1`. Forbid its parent directory or a `*.` suffix instead. A # without that spacing is part of the name, as in `a#b` or `#main.c#`. `require` and `executable` accept names such as `TP #1.pdf`, so a trailing comment there reports `FAIL` unless a file has that exact name.
+
 Invalid input, duplicate operands and a required path matching a forbidden operand return 64. Use executable alone for a required executable. Validate the rules against your instructions separately. The parser cannot infer which files or destinations your instructor intended.
 
 ## Finding a mistake
@@ -46,8 +48,12 @@ The first command reads the last commit (HEAD). The second requires a full lower
 
 For example, if line 3 requires `Makefile` and you have only staged the file, the result stays `FAIL` at line 3. Check what you intend to commit and run the command again after committing. Use `j receipt --spec "$HOME/handin.rules"` separately to verify the intended server target.
 
-Results follow checklist order and show physical line numbers. Missing objects, an incomplete listing or a change to HEAD during a default check produce exit 2. A commit can satisfy the rules even with uncommitted changes. The command never checks remote status. See [local schema 1](specifications/local-check.md).
+Results follow checklist order and show physical line numbers. Missing objects, an incomplete listing or a change to HEAD during a default check produce exit 2. An incomplete listing also adds a [`tree_listing` row](#evidence). A commit can satisfy the rules even with uncommitted changes. The command never checks remote status.
+
+Submodule contents are not inspected. When the commit contains a submodule, the report ends with `SKIPPED submodules not inspected` and the exit code is unchanged. Inside a submodule directory the command checks that submodule's repository, so run it from the project you intend to submit.
+
+If the commit cannot be resolved, its row says whether Git 2.45 or newer is required, no Git repository was found, or the commit is unavailable (for example before the first commit). See [local schema 1](specifications/local-check.md).
 
 ## Evidence
 
-Receipt checks the advertised commit tree using local objects. It never substitutes the working copy. A missing tree or a recursive Git listing over 1 MiB makes the spec checks UNKNOWN. No submodule contents are inspected. Separate `--require` checks remain independent. JSON check IDs are `required_file`, `executable_file` and `forbidden_path`. Each detail is the supplied operand. A passing result means the reviewed conditions held for this revision.
+Receipt checks the advertised commit tree using local objects. It never substitutes the working copy. A missing tree or a recursive Git listing over 1 MiB makes the spec checks UNKNOWN. A `tree_listing` UNKNOWN row then follows them, in both receipt and spec check. Its detail is `Git tree listing incomplete`, with `: over the 1 MiB limit` appended when size is the cause. Retrying the same commit cannot succeed in that case. The listing covers the whole commit, so large tracked vendor or generated folders count toward the limit. Use `receipt --require PATH` to check that individual files are present; it does not check executable or forbidden rules. No submodule contents are inspected. A `forbid` path inside a submodule is therefore UNKNOWN and the command exits 2. Forbid the submodule path itself to reject the whole submodule. A `*.` pattern covers only entries listed in this repository and can pass while a submodule contains a match. `require` and `executable` need a file tracked by this repository, so a path inside a submodule fails. Separate `--require` checks remain independent. The JSON IDs of rule checks are `required_file`, `executable_file` and `forbidden_path`. Each of their details is the supplied operand. A passing result means the reviewed conditions held for this revision.

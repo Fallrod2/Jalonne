@@ -23,21 +23,75 @@ def git(*args):
     return run("git", *args).strip().decode()
 
 
-def check(*args, code=0, cwd=None):
+def check(*args, code=0, cwd=None, gitlink=False):
     result = json.loads(run(binary, "spec", "check", spec, "--json", *args, code=code, cwd=cwd))
     assert result["schema"] == 1 and result["scope"] == "local_commit"
     assert result["source"] == ("explicit" if "--commit" in args else "HEAD")
     assert result["exit_code"] == code
     checks = result["checks"]
+    if gitlink:
+        assert checks.pop() == dict(id="submodules", status="SKIPPED", detail="not inspected")
     assert checks[0]["id"] == "commit"
-    assert [c["line"] for c in checks[1:]] == [4, 5, 6, 7]
-    assert [c["detail"] for c in checks[1:]] == ["Makefile", "test runner", "build", "*.o"]
+    rules = [c for c in checks[1:] if c["id"] != "tree_listing"]
+    assert [c["line"] for c in rules] == [4, 5, 6, 7]
+    assert [c["detail"] for c in rules] == ["Makefile", "test runner", "build", "*.o"]
     return checks
 
 
-def unknown(*args, cwd=None):
+def unknown(*args, cwd=None, detail="local commit unavailable"):
     rows = check(*args, code=2, cwd=cwd)
     assert all(c["status"] == "UNKNOWN" for c in rows)
+    assert rows[0]["detail"] == detail
+
+
+def submodule_rules(fmt):
+    """A gitlink hides its files, so rules below it cannot prove an absence."""
+    global repo
+    module = tmp / (fmt + "-module")
+    project = tmp / (fmt + "-project")
+    for repo in (module, project):
+        repo.mkdir()
+        git("init", "-q", "-b", "main", "--object-format=" + fmt)
+        git("config", "user.name", "Fixture")
+        git("config", "user.email", "fixture@example.invalid")
+        git("config", "maintenance.auto", "false")
+    (module / "main.o").touch()
+    repo = module
+    git("add", ".")
+    commit()
+    repo = project
+    (repo / "vendored").touch()
+    git("add", ".")
+    remote = dict(env, GIT_ALLOW_PROTOCOL="file")
+    sp.run(["git", "submodule", "--quiet", "add", str(module), "libs/vendor"],
+           cwd=repo, env=remote, check=True, capture_output=True, timeout=15)
+    commit()
+    git("init", "-q", "--bare", "--object-format=" + fmt, str(tmp / (fmt + "-origin.git")))
+    git("remote", "add", "origin", str(tmp / (fmt + "-origin.git")))
+    sp.run(["git", "push", "-q", "origin", "main"],
+           cwd=repo, env=remote, check=True, capture_output=True, timeout=15)
+    below = [("forbid libs/vendor/main.o", "UNKNOWN"), ("forbid libs/vendor/a/b", "UNKNOWN")]
+    # The gitlink and its parent are listed entries. Similar names are unrelated.
+    # Requirements keep describing files tracked by this commit.
+    others = [("forbid libs", "FAIL"), ("forbid libs/vendor", "FAIL"),
+              ("forbid libs/vendor2/main.o", "PASS"), ("forbid libs/vend", "PASS"),
+              ("forbid vendor/main.o", "PASS"), ("forbid vendored/main.o", "PASS"),
+              ("forbid *.o", "PASS"), ("require vendored", "PASS"),
+              ("require libs/vendor/main.o", "FAIL"), ("executable libs/vendor/main.o", "FAIL")]
+    for rule, status in below + others:
+        spec.write_text("jarvis-spec 1\n" + rule + "\n")
+        code = {"PASS": 0, "FAIL": 1, "UNKNOWN": 2}[status]
+        for args in (("spec", "check", spec, "--json"), ("receipt", "--json", "--spec", spec)):
+            proc = sp.run([binary, *args], cwd=repo, env=remote, capture_output=True, timeout=15)
+            report = json.loads(proc.stdout)
+            row, = [c for c in report["checks"] if c["detail"] == rule.split(" ", 1)[1]]
+            assert (row["status"], proc.returncode, report["exit_code"]) == (status, code, code), (
+                rule, args[0], row, proc.returncode)
+    # One unknown rule never hides the results of the others.
+    spec.write_text("jarvis-spec 1\nforbid libs/vendor/main.o\nforbid libs/vendor\n"
+                    "require vendored\n")
+    rows = json.loads(run(binary, "spec", "check", spec, "--json", code=2))["checks"]
+    assert [c["status"] for c in rows] == ["PASS", "UNKNOWN", "FAIL", "PASS", "SKIPPED"]
 
 
 def commit():
@@ -64,7 +118,16 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
         run(binary, "spec", "check", *args, code=64)
     for oid in ("", "main", "HEAD~1", "f" * 39, "A" * 40, "a" * 65, "--json"):
         run(binary, "spec", "check", spec, "--commit", oid, code=64)
-    unknown()
+    unknown(detail="Git worktree unavailable")
+    unknown("--commit", "a" * 40, detail="Git worktree unavailable")
+    stub = tmp / "stub"
+    stub.mkdir()
+    (stub / "git").write_text("#!/bin/sh\necho private >&2\nexit 129\n")
+    (stub / "git").chmod(0o755)
+    path = env["PATH"]
+    env["PATH"] = str(stub) + os.pathsep + path
+    unknown(detail="Git 2.45 or newer required")
+    env["PATH"] = path
     for fmt in ("sha1", "sha256"):
         repo = tmp / fmt
         repo.mkdir()
@@ -113,10 +176,60 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
         git("switch", "--detach", "-q")
         assert check() == tip
         assert not (repo / "UNEXPECTED").exists() and not (tmp / "state").exists()
+        # A gitlink needs no checked-out submodule. Its contents are never read.
+        git("update-index", "--add", "--cacheinfo", "160000," + second + ",deps/vendor")
+        linked = commit()
+        rows = check(gitlink=True)
+        assert rows[0]["detail"] == linked and all(c["status"] == "PASS" for c in rows)
+        assert check("--commit", second) == tip
+        plain = run(binary, "spec", "check", spec)
+        assert b"SKIPPED  submodules       not inspected\n" in plain
         # Remove a loose tree from the disposable repository. Never infer absence.
         tree = git("rev-parse", "HEAD^{tree}")
         (repo / ".git/objects" / tree[:2] / tree[2:]).unlink()
         missing = check(code=2)
         assert missing[0]["status"] == "PASS"
         assert all(c["status"] == "UNKNOWN" for c in missing[1:])
+        assert missing[-1] == {"id": "tree_listing", "status": "UNKNOWN",
+                               "detail": "Git tree listing incomplete"}
         print("ok offline local rules, pinned commit, missing tree and unchanged index", fmt)
+    for fmt in ("sha1", "sha256"):
+        submodule_rules(fmt)
+        print("ok rules below a submodule stay unknown", fmt)
+
+    # A recursive listing over 1 MiB must say why and never pass a rule.
+    repo = tmp / "oversized"
+    repo.mkdir()
+    git("init", "-q", "-b", "main")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    git("config", "maintenance.auto", "false")
+    (repo / "Makefile").touch()
+    git("add", "Makefile")
+    blob = git("rev-parse", ":Makefile")
+    entries = "".join(f"100644 {blob}\tvendor/generated-{i:05}.dat\n" for i in range(16000))
+    sp.run(["git", "update-index", "--index-info"], cwd=repo, env=env,
+           input=entries.encode(), check=True, timeout=15)
+    head = commit()
+    assert len(run("git", "ls-tree", "-r", "-t", "-z", head)) > 1024 * 1024
+    spec.write_text("jarvis-spec 1\nrequire Makefile\nforbid *.o\n")
+    reason = "Git tree listing incomplete: over the 1 MiB limit"
+    report = json.loads(run(binary, "spec", "check", spec, "--json", code=2))
+    assert [(c["id"], c["status"]) for c in report["checks"]] == [
+        ("commit", "PASS"), ("required_file", "UNKNOWN"), ("forbidden_path", "UNKNOWN"),
+        ("tree_listing", "UNKNOWN")]
+    assert report["checks"][-1]["detail"] == reason and report["exit_code"] == 2
+    assert reason.encode() in run(binary, "spec", "check", spec, code=2)
+
+    env["GIT_ALLOW_PROTOCOL"] = "file"  # Receipt needs a local bare remote.
+    git("clone", "-q", "--bare", ".", str(tmp / "oversized.git"))
+    git("remote", "add", "origin", str(tmp / "oversized.git"))
+    receipt = (binary, "receipt", "--spec", spec, "--require", "Makefile")
+    report = json.loads(run(*receipt, "--json", code=2))
+    rows = [(c["id"], c["status"], c["detail"]) for c in report["checks"]]
+    assert ("required_file", "PASS", "Makefile") in rows
+    assert ("required_file", "UNKNOWN", "Makefile") in rows
+    assert ("forbidden_path", "UNKNOWN", "*.o") in rows
+    assert ("tree_listing", "UNKNOWN", reason) in rows and report["exit_code"] == 2
+    assert reason.encode() in run(*receipt, code=2)
+    print("ok oversized tree listing stays unknown and names the limit")

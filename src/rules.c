@@ -35,6 +35,16 @@ static bool matches(const struct rule *rule, const char *name, size_t len)
     return rule->len == len && !memcmp(name, rule->path, len);
 }
 
+/* A trailing comment would silently join the name and an exclusion that matches
+ * nothing passes. Requirements fail in that case, so they keep such names. */
+static bool inline_comment(const struct rule *rule)
+{
+    /* Some layouts type U+00A0 or U+202F while AltGr is still held after #. */
+    return rule->kind == FORBID &&
+           (strstr(rule->path, " #") || strstr(rule->path, "\xc2\xa0#") ||
+            strstr(rule->path, "\xe2\x80\xaf#") || !strncmp(rule->path, "# ", 2));
+}
+
 /* Every ancestor of a required file must be a permitted directory. */
 static bool conflicts(const struct rule *required, const struct rule *other)
 {
@@ -65,6 +75,8 @@ static const char *add_rule(struct rules *rules, char *line)
         item->kind = FORBID;
     else
         return "unknown rule";
+    if (inline_comment(item))
+        return "inline comment in forbid rule";
     if (!valid_operand(item))
         return "invalid path or pattern";
     for (size_t i = 0; i < rules->count; i++) {
@@ -154,6 +166,12 @@ int rules_load(struct rules *rules, const char *path)
     return 0;
 }
 
+/* The listing stops at a gitlink, so it cannot show that a path below is absent. */
+static bool below(const struct rule *rule, const char *name, size_t len)
+{
+    return rule->len > len && rule->path[len] == '/' && !memcmp(rule->path, name, len);
+}
+
 /* Reject partial records before inferring that a forbidden path is absent. */
 static bool tree_header(const char *entry, const char *tab, size_t width)
 {
@@ -171,7 +189,7 @@ static bool tree_header(const char *entry, const char *tab, size_t width)
 
 /* Include trees so forbidden directory names cannot pass as missing. */
 static bool inspect_tree(const struct rules *rules, struct output *o, char *commit,
-                         enum state *results)
+                         enum state *results, bool *gitlink)
 {
     if (!commit || GIT(o, "ls-tree", "-r", "-t", "-z", "--full-tree", commit))
         return false;
@@ -188,8 +206,12 @@ static bool inspect_tree(const struct rules *rules, struct output *o, char *comm
         size_t len = n - (size_t)(name - record);
         bool executable = !strncmp(record, "100755 blob ", 12);
         bool regular = executable || !strncmp(record, "100644 blob ", 12);
+        bool link = !strncmp(record, "160000 commit ", 14);
+        *gitlink |= link;
         for (size_t i = 0; i < rules->count; i++) {
             const struct rule *rule = &rules->entries[i];
+            if (link && rule->kind == FORBID && below(rule, name, len))
+                results[i] = UNKNOWN;
             if (!matches(rule, name, len))
                 continue;
             if (rule->kind == FORBID)
@@ -202,17 +224,24 @@ static bool inspect_tree(const struct rules *rules, struct output *o, char *comm
     return true;
 }
 
-void rules_check(const struct rules *rules, struct report *r, struct output *o,
+bool rules_check(const struct rules *rules, struct report *r, struct output *o,
                  char *commit, bool show_lines)
 {
     static const char *const ids[] = {"required_file", "executable_file", "forbidden_path"};
     enum state results[RULE_LIMIT];
-    bool complete = inspect_tree(rules, o, commit, results);
+    bool gitlink = false;
+    bool complete = inspect_tree(rules, o, commit, results, &gitlink);
     for (size_t i = 0; i < rules->count; i++) {
         const struct rule *item = &rules->entries[i];
         check_at(r, ids[item->kind], complete ? results[i] : UNKNOWN, item->path,
                  show_lines ? item->line : 0);
     }
+    /* An unresolved commit is already explained by the caller's rows. */
+    if (commit && !complete)
+        check(r, "tree_listing", UNKNOWN,
+              o->over_limit ? "Git tree listing incomplete: over the 1 MiB limit"
+                            : "Git tree listing incomplete");
+    return complete && gitlink;
 }
 
 int rules_command(int argc, char **argv)
