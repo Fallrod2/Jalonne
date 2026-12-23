@@ -68,6 +68,13 @@ def operations():
     side = side_commit(repo)
     merge = ("merge", "--autostash", "--no-commit", "--no-ff", "-s", "ours", side)
     assert check(0, operation="PASS")["operation"] == "none"
+    trace = root / "events"
+    sp.run([binary, "departure"], env={**env, "GIT_TRACE2_EVENT": str(trace)}, cwd=repo,
+           check=True, capture_output=True, timeout=15)
+    # Only the stash lookup asks about a ref while no operation state exists.
+    names = [event["name"] for event in map(json.loads, trace.read_text().splitlines())
+             if event["event"] == "cmd_name"]
+    assert names.count("show-ref") == 1, names
     marker.write_text("draft\n")
     git(*merge)
     assert marker.read_text() == "base\n"
@@ -103,11 +110,29 @@ def operations():
     assert marker.read_text() == "draft\n"
     git("restore", "private-marker")
 
+    # The apply backend keeps the same state in another directory.
+    git("switch", "--detach")
+    marker.write_text("other\n")
+    git("commit", "-am", "other")
+    other = side_commit(repo)
+    git("switch", "--detach", "main")
+    marker.write_text("local\n")
+    git("commit", "-am", "local")
+    marker.write_text("draft\n")
+    stop("rebase", "--apply", "--autostash", other)
+    assert (repo / ".git/rebase-apply").is_dir()
+    detail = check(2, operation="WARNING", stash="PASS")["operation"]
+    assert detail == "unfinished rebase, edits held in autostash"
+    git("rebase", "--abort")
+    git("restore", "private-marker")
+    git("switch", "main")
+
     # Present but unreadable state is incomplete evidence, not a clean result.
-    damaged = repo / ".git/CHERRY_PICK_HEAD"
-    damaged.touch()
-    check(2, operation="UNKNOWN")
-    damaged.unlink()
+    for name in ("CHERRY_PICK_HEAD", "rebase-apply"):
+        damaged = repo / ".git" / name
+        damaged.touch()
+        check(2, operation="UNKNOWN")
+        damaged.unlink()
 
     # Each linked worktree owns its operation state.
     linked = root / "linked"

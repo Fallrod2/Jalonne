@@ -212,8 +212,7 @@ static int entry_at(int fd, const char *name)
 
 int pending_operation(struct operation *op, struct output *o, int dirfd)
 {
-    /* Ask Git for refs, which need not be files with the reftable backend.
-     * The other state lives in the Git directory of each linked worktree. */
+    /* Operation state lives in the Git directory of each linked worktree. */
     enum { MERGE, PICK, REVERT, MERGE_STASH, REFS };
     static char *const refs[REFS] = {
         "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "MERGE_AUTOSTASH"
@@ -227,21 +226,33 @@ int pending_operation(struct operation *op, struct output *o, int dirfd)
     char dir[sizeof ((struct session *)0)->root];
     op->kind = NULL;
     op->autostash = false;
-    for (size_t i = 0; i < REFS; i++) {
-        int rc = dirfd >= 0 ? GIT_AT(o, dirfd, "show-ref", "--exists", refs[i]) :
-                              GIT(o, "show-ref", "--exists", refs[i]);
-        /* 2 means absent. Any other failure leaves the ref unknown. */
-        if (rc != 0 && rc != 2)
-            return -1;
-        ref[i] = !rc;
-    }
-    if ((dirfd >= 0 ? GIT_AT(o, dirfd, "rev-parse", "--git-dir") :
-                      GIT(o, "rev-parse", "--git-dir")) || read_line(o, dir, sizeof dir))
+    if (dirfd >= 0 ? GIT_AT(o, dirfd, "rev-parse", "--show-ref-format", "--git-dir") :
+                     GIT(o, "rev-parse", "--show-ref-format", "--git-dir"))
+        return -1;
+    bool files = !strncmp(o->data, "files\n", 6);
+    char *path = memchr(o->data, '\n', o->len);
+    if (!path)
+        return -1;
+    o->len -= (size_t)(++path - o->data);
+    memmove(o->data, path, o->len);
+    if (read_line(o, dir, sizeof dir))
         return -1;
     int fd = openat(dirfd >= 0 ? dirfd : AT_FDCWD, dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0)
         return -1;
     bool readable = true;
+    for (size_t i = 0; i < REFS && readable; i++) {
+        /* The files backend never packs these refs, so no file means no ref.
+         * Let Git read an existing file, and every ref of another backend. */
+        ref[i] = false;
+        if (files && !entry_at(fd, refs[i]))
+            continue;
+        int rc = dirfd >= 0 ? GIT_AT(o, dirfd, "show-ref", "--exists", refs[i]) :
+                              GIT(o, "show-ref", "--exists", refs[i]);
+        /* 2 means absent. Any other failure leaves the ref unknown. */
+        readable = rc == 0 || rc == 2;
+        ref[i] = !rc;
+    }
     for (size_t i = 0; i < ENTRIES; i++) {
         int found = entry_at(fd, entries[i]);
         readable = readable && found >= 0;
