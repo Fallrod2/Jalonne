@@ -193,6 +193,8 @@ static void child(int fd[2], int dirfd, const char *executable,
         setenv("GIT_ASKPASS", "/bin/false", 1) ||
         setenv("GIT_SSH_COMMAND", remote && ssh_command ? ssh_command :
                "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no", 1) ||
+        /* Repository configuration must not choose the option syntax either. */
+        (remote && ssh_command && setenv("GIT_SSH_VARIANT", "ssh", 1)) ||
         (remote ? restrict_protocols() : setenv("GIT_ALLOW_PROTOCOL", "", 1)) ||
         setenv("LC_ALL", "C", 1))
         _exit(125);

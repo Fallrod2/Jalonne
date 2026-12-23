@@ -83,8 +83,8 @@ exec "$REAL_GIT" upload-pack "$HOME/origin.git"
                   "-o", "BatchMode=no"])
     # Quoting survives, and an absolute path with spaces is still ssh.
     configure(shlex.quote(str(tmp / "my keys/ssh")) +
-              """ -i "a b" -o 'ProxyCommand=ssh -W %h:%p "jump"'""")
-    receipt(args=["-i", "a b", "-o", 'ProxyCommand=ssh -W %h:%p "jump"'],
+              """ -i "/a b" -l '%h $(wrapper) "x"'""")
+    receipt(args=["-i", "/a b", "-l", '%h $(wrapper) "x"'],
             program=tmp / "my keys/ssh")
 
     # Anything a shell would interpret, and any other program, is refused.
@@ -95,28 +95,89 @@ exec "$REAL_GIT" upload-pack "$HOME/origin.git"
         configure(value)
         receipt(UNSUPPORTED)
 
+    # ssh starts in the worktree, so no argument may lead back to its files or
+    # name a program. ssh reads each of these forms.
+    for value in ("-F cfg", "-Fcfg", "-vFcfg", "-F ./cfg", "-F../local/cfg", "-F~/cfg",
+                  "-F '~/cfg'", "-F ''", "-F", "-i key", "-ikey", "-4i ./key", "-i none",
+                  "-i '%d/key'", "-o IdentityFile=key", "-o 'identityfile = key'",
+                  "-o 'UserKnownHostsFile=/a b'", "-o 'ControlPath socket'",
+                  "-o IdentityAgent=agent", "-o ProxyCommand=./wrapper",
+                  "-oproxycommand=./wrapper", "-o 'ProxyCommand ./wrapper'",
+                  "-o ' ProxyCommand=./wrapper'", "-o ProxyCommand=/bin/true",
+                  "-o LocalCommand=./wrapper", "-o KnownHostsCommand=./wrapper",
+                  "-o PKCS11Provider=./lib.so", "-o SecurityKeyProvider=./lib.so",
+                  "-I ./lib.so", "-o XAuthLocation=./wrapper", "-o 'Include cfg'",
+                  "-o 'Match exec ./wrapper'", "-S socket", "-E log", "-- -F cfg", "host",
+                  "host -F cfg", "-", "-o"):
+        configure("ssh " + value)
+        receipt(UNSUPPORTED)
+        receipt(UNSUPPORTED, environment={"GIT_SSH_COMMAND": "ssh " + value})
+    accepted = ["-4vF", "/etc/school", "-Fnone", "-i/key", "-i", "~/key", "-p", "2222",
+                "-J", "jump", "-o", "identityfile ~/key", "-o", "UserKnownHostsFile = /hosts",
+                "-oIdentityAgent=none", "-o", "ConnectTimeout=5"]
+    configure("ssh " + shlex.join(accepted))
+    receipt(args=accepted)
+
+    # The repository chooses the address. A user command only gets a plain one.
+    unusual = "unusual SSH address; default ssh used"
+    for url in ("ssh://%60wrapper%60@fixture.invalid/x", "ssh://$(wrapper)@fixture.invalid/x",
+                "a;b@fixture.invalid:x"):
+        run("-C", project, "remote", "set-url", "origin", url)
+        result = sp.run([binary, "receipt", "--json"], cwd=project, env=env,
+                        capture_output=True, timeout=10)
+        notes = [c["detail"] for c in json.loads(result.stdout)["checks"]
+                 if c["id"] == "ssh_command"]
+        assert notes == [unusual] and not (tmp / "forbidden").exists(), (url, notes)
+        assert log.read_text().splitlines()[1:7] == SAFE
+    for url in ("git@fixture.invalid:~me/$x.git", "ssh://git@fixture.invalid/$x"):
+        run("-C", project, "remote", "set-url", "origin", url)
+        result = sp.run([binary, "receipt", "--json"], cwd=project, env=env,
+                        capture_output=True, timeout=10)
+        assert b"ssh_command" not in result.stdout and b"synchronized" in result.stdout
+    run("-C", project, "remote", "set-url", "origin", "ssh://fixture.invalid/origin.git")
+
+    # Nor does the repository choose which option syntax Git speaks.
+    run("-C", project, "remote", "set-url", "origin", "ssh://fixture.invalid:22/origin.git")
+    run("-C", project, "config", "ssh.variant", "tortoiseplink")
+    receipt(args=[*accepted, "-o", "SendEnv=GIT_PROTOCOL", "-p", "22"])
+    run("-C", project, "config", "--unset", "ssh.variant")
+    run("-C", project, "remote", "set-url", "origin", "ssh://fixture.invalid/origin.git")
+
+    # A relative global file or home directory can be the repository itself.
+    (project / "planted").write_text("[core]\n\tsshCommand = ssh -i /planted\n")
+    with (project / ".git/info/exclude").open("a") as exclude:
+        exclude.write("planted\n")
+    receipt(IGNORED, environment={"GIT_CONFIG_GLOBAL": "planted"})
+    receipt(args=["-i", "/planted"], environment={"GIT_CONFIG_GLOBAL": str(project / "planted")})
+    # System configuration is reported rather than silently dropped.
+    system = {"GIT_CONFIG_NOSYSTEM": "0", "GIT_CONFIG_SYSTEM": str(project / "planted")}
+    receipt(args=accepted, environment=system)
+    unset()
+    receipt("system SSH command ignored", environment=system)
+    configure("ssh")
+
     # Repository configuration never applies, with or without a user setting.
     unset()
     configure("wrapper", "--local")
     receipt(IGNORED)
-    configure("ssh -i school")
-    receipt(IGNORED, args=["-i", "school"])
+    configure("ssh -i /school")
+    receipt(IGNORED, args=["-i", "/school"])
     unset("--local")
     run("-C", project, "config", "extensions.worktreeConfig", "true")
     configure("wrapper", "--worktree")
-    receipt(IGNORED, args=["-i", "school"])
+    receipt(IGNORED, args=["-i", "/school"])
     unset("--worktree")
 
     # A conditional include in the global file is still the user's setting.
     unset()
-    (tmp / "school.inc").write_text("[core]\n\tsshCommand = ssh -i included\n")
+    (tmp / "school.inc").write_text("[core]\n\tsshCommand = ssh -i /included\n")
     run("config", "--global", f"includeIf.gitdir:{project}/.path", tmp / "school.inc")
-    receipt(args=["-i", "included"])
+    receipt(args=["-i", "/included"])
 
     # Environment settings follow Git's precedence.
-    receipt(args=["-i", "env"], environment={"GIT_SSH_COMMAND": "ssh -i env",
+    receipt(args=["-i", "/env"], environment={"GIT_SSH_COMMAND": "ssh -i /env",
                                              "GIT_SSH": "wrapper"})
-    receipt(args=["-i", "included"], environment={"GIT_SSH": "wrapper"})
+    receipt(args=["-i", "/included"], environment={"GIT_SSH": "wrapper"})
     receipt(UNSUPPORTED, environment={"GIT_SSH_COMMAND": "wrapper"})
     (tmp / ".gitconfig").unlink()
     receipt(program=tmp / "my keys/ssh", environment={"GIT_SSH": str(tmp / "my keys/ssh")})
