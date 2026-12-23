@@ -133,6 +133,24 @@ with tempfile.TemporaryDirectory(prefix="jarvis-alternates-") as directory:
     borrow(*[str(store)] * 257)
     unavailable(clone)
 
+    # Git skips every pack when it cannot list their directory.
+    borrow(str(store))
+    git(moved, "repack", "-adq")
+    packs, elsewhere = store / "pack", root / "elsewhere"
+    available(clone)
+    packs.rename(elsewhere)
+    packs.symlink_to(elsewhere)
+    available(clone)
+    elsewhere.rename(root / "unmounted")
+    unavailable(clone)
+    packs.unlink()
+    (root / "unmounted").rename(packs)
+    if os.geteuid():
+        packs.chmod(0)
+        unavailable(clone)
+        packs.chmod(0o700)
+    available(clone)
+
     # The environment adds stores, relative to the top of the worktree.
     listing.unlink()
     folder = clone / "folder"

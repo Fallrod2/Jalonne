@@ -96,6 +96,19 @@ static bool read_list(int store, char **list)
     return complete;
 }
 
+/* Git reads no pack from a directory it cannot list. A store can lack one. */
+static bool packs_listed(int store)
+{
+    struct stat st;
+    if (fstatat(store, "pack", &st, AT_SYMLINK_NOFOLLOW))
+        return errno == ENOENT;
+    int packs = openat(store, "pack", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (packs < 0)
+        return false;
+    close(packs);
+    return true;
+}
+
 /* Relative entries start at base. Walk in Git's order to agree on nesting. */
 static bool follow(struct chain *c, int base, char *list, char separator, int level)
 {
@@ -115,7 +128,7 @@ static bool follow(struct chain *c, int base, char *list, char separator, int le
         char *nested = NULL;
         bool complete = !fstat(store, &st) &&
                         (!remember(c, &st) ||
-                         (read_list(store, &nested) &&
+                         (packs_listed(store) && read_list(store, &nested) &&
                           (!nested || follow(c, store, nested, '\n', level + 1))));
         free(nested);
         close(store);

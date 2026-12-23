@@ -6,7 +6,8 @@
 
 #define ALTERNATES_UNAVAILABLE "alternate store unavailable, check objects/info/alternates"
 
-/* Report whether every object store this repository borrows from can be opened.
+/* Report whether every object store this repository borrows from can be opened,
+ * along with its pack directory if there is one.
  * Inspect the worktree at dirfd, or the current directory when it is negative.
  * False also covers a chain Git ignores and any incomplete inspection. This does
  * not verify the content of a store: objects missing from it go unnoticed. */
