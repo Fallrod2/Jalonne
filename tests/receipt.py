@@ -341,6 +341,61 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     checks = receipt(1, "--tag", "forgotten", cwd=author, remote_commit="ref not advertised")
     assert "local_tag" not in checks
 
+    # While HEAD is elsewhere, the local target branch can still hold unpushed work.
+    server, away, mate = tmp / "branches.git", tmp / "away", tmp / "away-mate"
+    git(tmp, "init", "--bare", "-b", "main", server)
+    git(tmp, "clone", server, away)
+    git(away, "commit", "--allow-empty", "-m", "first")
+    git(away, "push", "-u", "origin", "main")
+    git(tmp, "clone", server, mate)
+    git(away, "commit", "--allow-empty", "-m", "work")
+
+    def beside(code, status, *args, cwd=away, **expected):
+        checks = receipt(code, *args, cwd=cwd, **expected)
+        assert checks.get("local_branch", {}).get("status") == status, checks
+        return checks.get("local_branch", {}).get("detail")
+
+    on_target = ("--branch", "main")
+    beside(1, None, revision="ahead")  # HEAD is on that branch, so unpushed covers it.
+    missing = "local branch has commits absent from the target"
+    git(away, "switch", "--detach", "origin/main")
+    assert beside(1, "WARNING", *on_target, revision="synchronized", unpushed="PASS") == missing
+    git(away, "switch", "-c", "review", "origin/main")
+    beside(1, "WARNING", target="refs/heads/main", revision="synchronized")
+    beside(2, None, "--offline")
+    beside(1, None, "--branch", "review", remote_commit="ref not advertised")
+    git(away, "switch", "main")
+    env["GIT_SEQUENCE_EDITOR"] = "f() { echo break | cat - \"$1\" >todo && cat todo >\"$1\" && rm todo; }; f"
+    git(away, "rebase", "-i", "origin/main")
+    del env["GIT_SEQUENCE_EDITOR"]
+    beside(1, "WARNING", *on_target, revision="synchronized", unpushed="PASS")
+    git(away, "rebase", "--abort")
+    # A teammate pushes. The branch diverges, but only a fetch can prove it.
+    git(mate, "commit", "--allow-empty", "-m", "theirs")
+    git(mate, "push", "origin", "main")
+    git(away, "switch", "review")
+    unclear = "insufficient history for the local branch"
+    assert beside(2, "UNKNOWN", object="UNKNOWN") == unclear
+    git(away, "fetch", "origin")
+    git(away, "switch", "--detach", "origin/main")
+    assert beside(1, "WARNING", *on_target, revision="synchronized") == missing
+    # An older, equal or absent branch hides no work.
+    for revision in ("origin/main~1", "origin/main"):
+        git(away, "branch", "-f", "main", revision)
+        beside(0, None, *on_target, revision="synchronized")
+    git(away, "branch", "-D", "main")
+    beside(0, None, *on_target, revision="synchronized")
+    git(away, "symbolic-ref", "refs/heads/main", "refs/heads/nowhere")
+    assert beside(2, "UNKNOWN", *on_target, revision="synchronized") == "local branch unreadable"
+    # Cut history cannot tell an older branch from unpushed work.
+    shallow = tmp / "away-shallow"
+    git(tmp, "clone", "--depth=1", server.as_uri(), shallow)
+    git(mate, "commit", "--allow-empty", "-m", "more")
+    git(mate, "push", "origin", "main")
+    git(shallow, "fetch", "--depth=1", "origin")
+    git(shallow, "switch", "--detach", "origin/main")
+    assert beside(2, "UNKNOWN", *on_target, cwd=shallow, revision="synchronized") == unclear
+
     literal = tmp / "literal"
     git(tmp, "init", "-b", "main", literal)
     (literal / "*.c").write_text("/* fixture */\n")

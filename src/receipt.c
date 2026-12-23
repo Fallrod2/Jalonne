@@ -528,29 +528,69 @@ static bool advertised(struct report *r, struct output *o, char *remote,
     return true;
 }
 
-/* Warn when this clone holds another revision under the requested tag, as after
- * a rejected push. The local tag never stands in for the advertised one. */
-static void local_tag(struct report *r, struct output *o, const char *ref, const char *live)
+/* Read the revision of a local ref by its full name. Return 2 when it is absent
+ * and another nonzero value when it cannot be read. */
+static int local_ref(struct output *o, const char *ref, char local[65])
 {
-    char name[WIDTH + 4], local[65];
+    char name[WIDTH + 4];
     strcpy(name, ref);
-    /* rev-parse alone would also try branches or remotes for an absent tag. */
+    /* rev-parse alone would also try branches or remotes for an absent ref. */
     int rc = GIT(o, "show-ref", "--exists", name);
-    /* Git can report an error, not absence, for a/b when a tag is named a. */
-    char *tag = name + sizeof "refs/tags/" - 1, *slash;
-    while (rc == 1 && (slash = strrchr(tag, '/'))) {
+    /* Git can report an error, not absence, for a/b when a ref is named a. */
+    char *leaf = strchr(name + sizeof "refs/" - 1, '/') + 1, *slash;
+    while (rc == 1 && (slash = strrchr(leaf, '/'))) {
         *slash = 0;
         if (!GIT(o, "show-ref", "--exists", name))
             rc = 2;
     }
+    if (rc)
+        return rc;
+    snprintf(name, sizeof name, "%s^{}", ref);
+    return GIT(o, "rev-parse", "--verify", name) || !line(o, local, 65) ||
+           !valid_oid(local) ? -1 : 0;
+}
+
+/* Warn when this clone holds another revision under the requested tag, as after
+ * a rejected push. The local tag never stands in for the advertised one. */
+static void local_tag(struct report *r, struct output *o, const char *ref, const char *live)
+{
+    char local[65];
+    int rc = local_ref(o, ref, local);
     if (rc == 2)
         return;
-    snprintf(name, sizeof name, "%s^{}", ref);
-    if (rc || GIT(o, "rev-parse", "--verify", name) || !line(o, local, sizeof local) ||
-        !valid_oid(local))
+    if (rc)
         check(r, "local_tag", UNKNOWN, "local tag unreadable");
     else if (strcmp(local, live))
         check(r, "local_tag", WARNING, "local tag is not the advertised revision");
+}
+
+enum relation { BEHIND, AHEAD, DIVERGENT, UNCLEAR };
+
+/* Relate two different revisions. Shallow history cannot prove divergence. */
+static enum relation relate(struct output *o, char *local, char *live)
+{
+    int ahead = GIT(o, "merge-base", "--is-ancestor", live, local);
+    int behind = GIT(o, "merge-base", "--is-ancestor", local, live);
+    if (!behind || !ahead)
+        return behind ? AHEAD : BEHIND;
+    return ahead == 1 && behind == 1 && !GIT(o, "rev-parse", "--is-shallow-repository") &&
+           !strcmp(o->data, "false\n") ? DIVERGENT : UNCLEAR;
+}
+
+/* While HEAD is elsewhere, as in a paused rebase, unpushed work can sit on the
+ * local branch named by the target. A branch that is only older is no problem. */
+static void local_branch(struct report *r, struct output *o, const char *ref, char *live)
+{
+    char local[65];
+    int rc = local_ref(o, ref, local);
+    if (rc == 2 || (!rc && !strcmp(local, live)))
+        return;
+    enum relation relation = rc ? UNCLEAR : relate(o, local, live);
+    if (relation == UNCLEAR)
+        check(r, "local_branch", UNKNOWN, rc ? "local branch unreadable" :
+                                               "insufficient history for the local branch");
+    else if (relation != BEHIND)
+        check(r, "local_branch", WARNING, "local branch has commits absent from the target");
 }
 
 static void compare(struct report *r, struct output *o, char *local, char *live)
@@ -560,15 +600,12 @@ static void compare(struct report *r, struct output *o, char *local, char *live)
         check(r, "unpushed", PASS, "none");
         return;
     }
-    int ahead = GIT(o, "merge-base", "--is-ancestor", live, local);
-    int behind = GIT(o, "merge-base", "--is-ancestor", local, live);
-    bool complete = !GIT(o, "rev-parse", "--is-shallow-repository") &&
-                    !strcmp(o->data, "false\n");
-    if (behind == 0) {
+    enum relation relation = relate(o, local, live);
+    if (relation == BEHIND) {
         check(r, "revision", FAIL, "behind");
         check(r, "unpushed", PASS, "none");
-    } else if (ahead == 0 || (ahead == 1 && behind == 1 && complete)) {
-        check(r, "revision", FAIL, ahead == 0 ? "ahead" : "divergent");
+    } else if (relation != UNCLEAR) {
+        check(r, "revision", FAIL, relation == AHEAD ? "ahead" : "divergent");
         check(r, "unpushed", FAIL, "HEAD absent from target history");
     } else {
         check(r, "revision", FAIL, "different");
@@ -687,6 +724,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     }
     if (known && opt->tag)
         local_tag(r, o, ref, live);
+    else if (known && strcmp(initial.branch, ref))
+        local_branch(r, o, ref, live);
     if (opt->expect) {
         if (!known)
             check(r, "expected_commit", SKIPPED, "no advertised revision");

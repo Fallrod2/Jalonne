@@ -38,6 +38,8 @@ If Git cannot inspect the current repository, the text view shows `Git worktree 
 
 With `--tag NAME`, a tag of the same name in your clone is compared with the advertised one. If they lead to different commits, `local_tag` is a WARNING (exit 1). This happens after a rejected tag push, or when someone moved the tag on the server and your copy is stale. Decide which commit you intend to submit before moving either tag. All other checks still describe the advertised tag.
 
+When the target is a branch and HEAD is elsewhere, the local branch of the same name is compared too. This covers a detached HEAD, a paused rebase and another branch with the same upstream. If the local branch has commits that the advertised commit lacks, `local_branch` is a WARNING (exit 1), even when `revision` says synchronized. Return to that branch and push it if you meant to submit that work. A local branch that is equal, only older or absent adds no line.
+
 If the remote answers but does not advertise the ref, for example after a forgotten tag push, `remote_commit` is FAIL, the path and checklist checks are SKIPPED and the exit code is 1. These checks stay UNKNOWN (exit 2) with `--offline`, an unreachable remote or an advertised commit missing from your clone.
 
 SKIPPED never means passed. Exit 1 covers this case as well as plain warnings, so a script must not continue on exit 1 as if the rules had been checked. Require exit 0, or PASS for each rule in the JSON.
