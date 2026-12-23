@@ -169,6 +169,17 @@ static bool tree_header(const char *entry, const char *tab, size_t width)
     return false;
 }
 
+size_t tree_record(const struct output *o, size_t pos, size_t width, const char **path)
+{
+    const char *record = o->data + pos;
+    size_t n = strlen(record);
+    const char *tab = strchr(record, '\t');
+    if (pos + n >= o->len || !tab || !tab[1] || !tree_header(record, tab, width))
+        return 0;
+    *path = tab + 1;
+    return n;
+}
+
 /* Include trees so forbidden directory names cannot pass as missing. */
 static bool inspect_tree(const struct rules *rules, struct output *o, char *commit,
                          enum state *results)
@@ -180,11 +191,10 @@ static bool inspect_tree(const struct rules *rules, struct output *o, char *comm
     size_t width = strlen(commit);
     for (size_t pos = 0; pos < o->len;) {
         const char *record = o->data + pos;
-        size_t n = strlen(record);
-        const char *tab = strchr(record, '\t');
-        if (pos + n >= o->len || !tab || !tab[1] || !tree_header(record, tab, width))
+        const char *name;
+        size_t n = tree_record(o, pos, width, &name);
+        if (!n)
             return false;
-        const char *name = tab + 1;
         size_t len = n - (size_t)(name - record);
         bool executable = !strncmp(record, "100755 blob ", 12);
         bool regular = executable || !strncmp(record, "100644 blob ", 12);

@@ -24,6 +24,9 @@ struct rules {
 int rules_load(struct rules *rules, const char *path);
 void rules_check(const struct rules *rules, struct report *r, struct output *o,
                  char *commit, bool show_lines);
+/* Validate the NUL-terminated ls-tree record at pos for an object ID width.
+ * Return its length and path, or 0 when it is malformed or incomplete. */
+size_t tree_record(const struct output *o, size_t pos, size_t width, const char **path);
 int local_check(int argc, char **argv);
 int rules_command(int argc, char **argv);
 

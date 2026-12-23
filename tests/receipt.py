@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -195,3 +196,151 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(literal, "remote", "add", "origin", tmp / "literal.git")
     checks = receipt(0, "--require", "*.c", cwd=literal, required_file="PASS")
     assert checks["required_file"]["detail"] == "*.c"
+
+    # A remote that shares the inspected refs says nothing about a submission.
+    bare, own, linked = tmp / "r.git", tmp / "own", tmp / "linked"
+    git(tmp, "init", "--bare", "-b", "main", bare)
+    git(tmp, "init", "-b", "main", own)
+    (own / "sub").mkdir()
+    (own / "sub/file").write_text("fixture\n")
+    git(own, "add", ".")
+    git(own, "commit", "-m", "baseline")
+    git(own, "remote", "add", "origin", "../r.git")
+    git(own, "push", "-u", "origin", "main")
+    git(own, "worktree", "add", "-b", "side", linked)
+    git(linked, "push", "origin", "side")
+    git(own, "bundle", "create", tmp / "own.bundle", "main")
+    (tmp / "alias").symlink_to("own")
+    (tmp / "bare-alias").symlink_to("r.git")
+    (tmp / "gitfile").write_text(f"gitdir: {own}/.git\n")
+    (tmp / "relative-gitfile").write_text("gitdir: own/.git\n")
+    # Git prefers the exact bare path over the .git suffix of the inspected clone.
+    git(tmp, "clone", "--bare", own, tmp / "pair")
+    (tmp / "pair.git").symlink_to("own")
+
+    def origin(url):
+        git(own, "config", "remote.origin.url", url)
+
+    for url in ("../r.git", "../r", "../r.git/", bare, f"file://{bare}", f"file://{tmp}/%72.git",
+                "../bare-alias", "~/r.git", "../own.bundle", "../pair"):
+        origin(url)
+        receipt(0, cwd=own, remote="PASS", revision="synchronized")
+    origin("../r.git")
+    receipt(0, cwd=own / "sub", remote="PASS", revision="synchronized")
+    receipt(0, cwd=tmp / "alias", remote="PASS", revision="synchronized")
+    receipt(0, cwd=linked, remote="PASS", revision="synchronized")
+
+    git(own, "commit", "--allow-empty", "-m", "unpushed")
+    receipt(1, cwd=own, revision="ahead", unpushed="FAIL")
+    same = "remote is the inspected repository"
+    for url in (".", "./", ".git", own, f"{own}/", "../own", "../alias", "~/own", linked,
+                f"{linked}/.git", own / ".git/worktrees/linked", "../gitfile",
+                "../relative-gitfile", f"file://{own}", f"file://{own}/.git",
+                f"file://localhost{own}", f"file://{tmp}/%6fwn", f"file://{tmp}/alias"):
+        origin(url)
+        # Relative URLs start at the top level. Both worktrees are siblings.
+        for cwd in (own, own / "sub", linked) if url in (".", "../own", own) else (own,):
+            checks = receipt(2, cwd=cwd, remote="UNKNOWN", revision="SKIPPED")
+            assert checks["remote"]["detail"] == same
+            assert "remote_commit" not in checks and checks["unpushed"]["status"] == "SKIPPED"
+            plain = run(cwd, BIN, "receipt")
+            assert plain.returncode == 2 and str(tmp).encode() not in plain.stdout + plain.stderr
+    receipt(2, "--offline", cwd=own, remote=same)
+
+    # insteadOf can hide either kind of destination behind a hosted URL.
+    origin(f"https://example.invalid/{MARKER}")
+    for target, code in ((own, 2), (bare, 1)):
+        key = f"url.{target}.insteadOf"
+        git(own, "config", key, f"https://example.invalid/{MARKER}")
+        receipt(code, cwd=own, remote="UNKNOWN" if code == 2 else "PASS")
+        git(own, "config", "--unset", key)
+
+    # Git resolves a relative URL from the caller's directory outside the worktree.
+    (tmp / "elsewhere/deep").mkdir(parents=True)
+    env.update(GIT_DIR=str(own / ".git"), GIT_WORK_TREE=str(own))
+    for url, code in (("../../own", 2), ("../../r.git", 1)):
+        origin(url)
+        receipt(code, cwd=tmp / "elsewhere/deep", remote="UNKNOWN" if code == 2 else "PASS")
+    del env["GIT_DIR"], env["GIT_WORK_TREE"]
+
+    # upload-pack ignores a missing work tree, so identity must ignore it too.
+    origin(own)
+    git(own, "config", "core.worktree", "../../absent")
+    receipt(2, cwd=linked, remote=same)
+    git(linked, "config", "--unset", "core.worktree")
+    git(tmp, "clone", own, tmp / "moved")
+    git(tmp / "moved", "config", "core.worktree", "../../absent")
+    origin("../moved")
+    receipt(0, cwd=own, remote="PASS", revision="synchronized")
+
+    # A relative inherited work tree does not resolve from the remote directory.
+    origin(bare)
+    env.update(GIT_DIR="../../elsewhere/../own/.git", GIT_WORK_TREE="../../elsewhere/../own")
+    receipt(1, cwd=tmp / "elsewhere/deep", remote="PASS", revision="ahead")
+    del env["GIT_DIR"], env["GIT_WORK_TREE"]
+
+    # upload-pack also drops an inherited common directory.
+    env["GIT_COMMON_DIR"] = str(own / ".git")
+    receipt(1, cwd=own, remote="PASS", revision="ahead")
+    origin(own)
+    receipt(2, cwd=own, remote=same)
+    del env["GIT_COMMON_DIR"]
+
+    # A new-workdir checkout has its own .git but shares refs and objects.
+    workdir = tmp / "workdir"
+    (workdir / ".git").mkdir(parents=True)
+    for name in ("config", "objects", "refs", "packed-refs"):
+        (workdir / ".git" / name).symlink_to(own / ".git" / name)
+    shutil.copy(own / ".git/HEAD", workdir / ".git/HEAD")
+    git(workdir, "reset", "--hard")
+    for url, cwd in ((workdir, own), (own, workdir)):
+        origin(url)
+        receipt(2, cwd=cwd, remote=same)
+
+    # A gitfile without a target cannot be identified.
+    (tmp / "dangling").write_text(f"gitdir: {tmp}/absent\n")
+    origin(tmp / "dangling")
+    receipt(2, cwd=own, remote="local remote unverified")
+
+    # Damaged tree replies never decide whether a path exists.
+    spec = tmp / "tree.rules"
+    spec.write_text("jarvis-spec 1\nrequire Makefile\nrequire missing\n")
+    wrapper = tmp / "wrapper"
+    wrapper.mkdir()
+    (wrapper / "git").write_text(
+        "#!/bin/sh\n"
+        "for arg do\n"
+        "    if [ \"$arg\" = ls-tree ]; then exec cat \"$TREE_REPLY\"; fi\n"
+        "done\n"
+        f"exec '{shutil.which('git')}' \"$@\"\n")
+    (wrapper / "git").chmod(0o700)
+    reply = tmp / "reply"
+    env["TREE_REPLY"] = str(reply)
+    path = env["PATH"]
+    (sha256 / "Makefile").write_text("all:\n")
+    git(sha256, "add", ".")
+    git(sha256, "commit", "-m", "tree")
+    git(sha256, "push", "origin", "main")
+    for cwd, width in ((peer, 40), (sha256, 64)):
+        oid = "a" * width
+        good = f"100644 blob {oid}\tMakefile\0"
+        damaged = [f"100644 blob {bad}\tMakefile\0" for bad in
+                   ("bad", "", "a" * (width - 1), "a" * (width + 1), "a" * (104 - width),
+                    "A" * width, "g" * width)]
+        damaged += [f"{kind} {oid}\tMakefile\0" for kind in
+                    ("100600 blob", "100644 tree", "040000 blob", "100644  blob")]
+        damaged += ["garbage-garbage\tMakefile\0", good[:-1], good + "\0",
+                    f"100644 blob {oid}\t\0", f"100644 blob {oid}\0",
+                    good + f"100644 blob {oid}\tmiss"]
+        # The first two rows come from --require and the last two from --spec.
+        for data in (None, good, *damaged):
+            env["PATH"] = path if data is None else f"{wrapper}{os.pathsep}{path}"
+            reply.write_text(data or "")
+            proc = run(cwd, BIN, "receipt", "--json", "--require", "Makefile",
+                       "--require", "missing", "--spec", spec)
+            rows = [c["status"] for c in json.loads(proc.stdout)["checks"]
+                    if c["id"] == "required_file"]
+            expected = (2, ["UNKNOWN"] * 4) if data in damaged else (1, ["PASS", "FAIL"] * 2)
+            assert (proc.returncode, rows) == expected, (data, proc.returncode, rows)
+    env["PATH"] = path
+    print("ok malformed tree records")

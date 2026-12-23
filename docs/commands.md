@@ -24,7 +24,7 @@ Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream 
     j receipt [--json] [--offline] [--remote NAME]
               [--branch NAME | --tag NAME] [--require PATH]... [--spec FILE] [--expect OID]
 
-- --remote chooses a configured remote with a simple name. Different fetch and push URLs or multiple URLs leave the target unresolved. A live receipt rechecks both URLs locally after the query. A detected change makes the snapshot UNKNOWN (exit 2).
+- --remote chooses a configured remote with a simple name. Different fetch and push URLs or multiple URLs leave the target unresolved. A remote that is the inspected repository itself, or a local remote whose identity cannot be verified, leaves remote UNKNOWN (exit 2). A live receipt rechecks both URLs locally after the query. A detected change makes the snapshot UNKNOWN (exit 2).
 - --branch and --tag select an exact ref. Use one on a detached HEAD. Without either, the current branch supplies the target, subject to upstream rules in [configuration](configuration.md).
 - --require checks a literal repository-relative regular file in the advertised revision. Repeat up to 64 times. Symlinks and directories fail. Absolute paths, empty components and dot segments are invalid.
 - --spec reads one explicitly selected [assignment checklist](rules.md). Its checks follow any --require paths.
