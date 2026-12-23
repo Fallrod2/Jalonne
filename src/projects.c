@@ -58,6 +58,22 @@ static int compare(const void *left, const void *right)
     return a->score == b->score ? strcmp(a->path, b->path) : b->score - a->score;
 }
 
+static bool entry_type(int fd, const char *name, mode_t type)
+{
+    struct stat st;
+    return !fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) && (st.st_mode & S_IFMT) == type;
+}
+
+/* A .git file beside a .bare repository marks a container with no checkout of
+ * its own. .gitmodules means files are checked out here: keep submodules hidden. */
+static bool bare_container(int fd)
+{
+    struct stat st;
+    return entry_type(fd, ".bare", S_IFDIR) && entry_type(fd, ".bare/HEAD", S_IFREG) &&
+           entry_type(fd, ".bare/objects", S_IFDIR) &&
+           fstatat(fd, ".gitmodules", &st, AT_SYMLINK_NOFOLLOW) && errno == ENOENT;
+}
+
 /* A .git file can belong to a worktree or a submodule. Do not follow its
  * contents or parse repository configuration while discovering projects. */
 static int marker(int fd)
@@ -65,7 +81,7 @@ static int marker(int fd)
     struct stat st;
     if (fstatat(fd, ".git", &st, AT_SYMLINK_NOFOLLOW))
         return errno == ENOENT ? 0 : -1;
-    return S_ISDIR(st.st_mode) || S_ISREG(st.st_mode);
+    return S_ISDIR(st.st_mode) || (S_ISREG(st.st_mode) && !bare_container(fd));
 }
 
 static bool pruned(const char *name)

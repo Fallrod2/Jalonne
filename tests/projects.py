@@ -57,6 +57,57 @@ def snapshot(root):
             if not p.is_symlink() and p.is_file()}
 
 
+# A container whose .git file stands beside a .bare repository is not a checkout.
+with tempfile.TemporaryDirectory(prefix="jarvis-bare-") as directory:
+    home = Path(directory).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+               GIT_ALLOW_PROTOCOL="file", XDG_STATE_HOME=str(home / "state"))
+    identity = ("-c", "user.name=Sample", "-c", "user.email=a@example.invalid")
+    seed, library = home / "seed", home / "library"
+    for repo in (seed, library):
+        git("init", "-b", "main", repo)
+        git("-C", repo, *identity, "commit", "--allow-empty", "-m", "fixture")
+    git("-C", seed, "-c", "protocol.file.allow=always", "submodule", "add", library, "sub")
+    git("-C", seed, *identity, "commit", "-m", "submodule")
+    root = home / "dev"
+    lab = root / "lab"
+    git("clone", "--bare", seed, lab / ".bare")
+    (lab / ".git").write_text("gitdir: ./.bare\n")
+    assert report("scan", root)["projects"] == []
+    checkouts = [lab / "feature" / "topic", lab / "main"]
+    git("-C", lab, "worktree", "add", checkouts[1], "main")
+    git("-C", lab, "worktree", "add", "-b", "feature/topic", checkouts[0])
+    git("-C", checkouts[1], "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+    assert (checkouts[1] / "sub" / ".git").is_file()
+    env["PATH"] = str(home / "no-tools")
+    for start in (root, lab):
+        assert report("scan", start)["projects"] == list(map(str, checkouts))
+    assert run("go", "main") == os.fsencode(checkouts[1]) + b"\n"
+    assert run("go", "lab", code=1) == b""
+    # Files checked out beside .bare keep the root, so submodules stay hidden.
+    (lab / ".gitmodules").write_bytes(b"")
+    assert report("scan", root)["projects"] == [str(lab)]
+    # A saved container is no longer a jump target once it looks bare.
+    (lab / ".gitmodules").unlink()
+    assert run("go", "lab", code=1) == b""
+    # Without a recognizable repository in .bare, the .git file marks a checkout.
+    (lab / ".bare").rename(lab / ".store")
+    assert report("scan", root)["projects"] == [str(lab)]
+    (lab / ".bare").mkdir()
+    assert report("scan", root)["projects"] == [str(lab)]
+    (lab / ".bare").rmdir()
+    (lab / ".bare").symlink_to(lab / ".store")
+    assert report("scan", root)["projects"] == [str(lab)]
+    # A .git directory is an ordinary repository, whatever stands beside it.
+    (lab / ".bare").unlink()
+    (lab / ".store").rename(lab / ".bare")
+    (lab / ".git").unlink()
+    (lab / ".git").mkdir()
+    assert report("scan", root)["projects"] == [str(lab)]
+    print("ok bare repository layout")
+
+
 with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
     home = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C",
