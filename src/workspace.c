@@ -467,7 +467,7 @@ int workspace(int argc, char **argv)
                 "No unique saved project. Check j recent or use a longer path." :
                 "No such saved project. Try j recent or j pause.");
         if (rc && rc != HISTORY_LEFTOVERS)
-            return error_result(false, 2, "Cannot remove entry. Check j recent and state permissions.");
+            return storage_error(false, "Cannot remove entry.");
         if (number || project) {
             fputs("Saved context removed for ", stdout);
             write_string(folder_name(removed.root), false);

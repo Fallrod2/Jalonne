@@ -82,7 +82,7 @@ Both commits must be available locally. Run the command from a normal shell. To 
 
 ## When storage fails
 
-Pause, recent and resume exit 2 and name the cause when Jalonne can identify it. `j scan` names the cause on stderr when it refuses the state directory. See [scan messages](projects.md#when-a-scan-or-lookup-fails). Messages contain no paths or notes.
+Pause, recent, resume and forget exit 2 and name the cause when Jalonne can identify it. `j scan` names the cause on stderr when it refuses the state directory. See [scan messages](projects.md#when-a-scan-or-lookup-fails). Messages contain no paths or notes.
 
 | Cause | What to do |
 | --- | --- |
@@ -91,7 +91,7 @@ Pause, recent and resume exit 2 and name the cause when Jalonne can identify it.
 | Symbolic link in the state path | Jalonne follows no links, including a linked home directory. Point `XDG_STATE_HOME`, or `HOME` if you use the default location, to the physical path. |
 | Unsafe or unwritable state | Check ownership, directory mode 0700, file mode 0600, file types, hard links and that the filesystem is writable. |
 | No usable state location | Set `HOME` or `XDG_STATE_HOME` to an absolute path without `..`. |
-| Damaged or incompatible history | Back up `sessions.v1` before troubleshooting. |
+| Damaged or incompatible history | Back up `sessions.v1`, then follow [recover damaged history](#recover-damaged-history). |
 | Change visible but not confirmed on disk | The entry was updated. Check `j recent` before retrying. |
 
 Other failures keep the general advice to check state permissions and format. See [privacy](privacy.md#saved-sessions) for the storage rules.

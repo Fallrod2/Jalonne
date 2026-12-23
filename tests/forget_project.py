@@ -29,6 +29,14 @@ def removed_line(name):
     return f"Saved context removed for {name}. Worktrees are unchanged.\n".encode()
 
 
+def refused(*args, cause):
+    proc = sp.run([binary, "forget", *args], cwd=home, env=env, stdin=sp.DEVNULL,
+                  capture_output=True, timeout=15)
+    assert proc.returncode == 2 and not proc.stdout, (args, proc)
+    assert proc.stderr.startswith(b"j: Cannot remove entry. ") and cause in proc.stderr, proc
+    assert proc.stderr.count(b"\n") == 1 and os.fsencode(home) not in proc.stderr, proc
+
+
 def recent():
     return json.loads(run("recent", "--json"))["sessions"]
 
@@ -228,7 +236,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
     for data in damaged:
         db.write_bytes(data)
         for args in (("1",), ("--project", str(dashed))):
-            run("forget", *args, code=2)
+            refused(*args, cause=b"damaged or incompatible. Back up the session file")
             assert db.read_bytes() == data
         run("pause", "private-note-new", cwd=dashed, code=2)
         assert db.read_bytes() == data
@@ -243,7 +251,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
     db.write_bytes(b"junk")
     for mode in (0o644, 0o400, 0o660):
         db.chmod(mode)
-        run("forget", "--all", code=2)
+        refused("--all", cause=b"file mode 0600")
         assert db.stat().st_mode & 0o777 == mode
     db.chmod(0o600)
     other = home / "other-link"
@@ -252,7 +260,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
     assert db.read_bytes() == b"junk" and db.stat().st_nlink == 2
     db.unlink()
     db.symlink_to(other)
-    run("forget", "--all", code=2)
+    refused("--all", cause=b"symbolic link")
     assert db.is_symlink() and other.read_bytes() == b"junk"
     db.unlink()
     db.mkdir(mode=0o600)
