@@ -60,7 +60,7 @@ Both commits must be available locally. Run the command from a normal shell. To 
 
 ## When storage fails
 
-Pause, recent and resume exit 2 and name the cause when Jalonne can identify it. `j scan` prints the same cause on stderr when it refuses the state directory. Messages contain no paths or notes.
+Pause, recent and resume exit 2 and name the cause when Jalonne can identify it. `j scan` names the cause on stderr when it refuses the state directory. See [scan messages](projects.md#when-a-scan-or-lookup-fails). Messages contain no paths or notes.
 
 | Cause | What to do |
 | --- | --- |

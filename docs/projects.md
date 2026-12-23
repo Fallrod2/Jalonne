@@ -21,7 +21,29 @@ If both `team/api` and `labs/api` exist, `j go api` refuses to guess. Supply a l
 
 Scanning checks for a directory or regular file named `.git`, including linked worktrees. It reads no file contents and runs no Git commands. The marker is a hint, not an integrity check. Scanning stops at each detected root. Bare repositories and subprojects under a detected root are outside the search. Choose a narrower root to inspect these subprojects.
 
-Use a dedicated local directory, not the filesystem root or a folder containing Jalonne state. Scan resolves the specified root to an absolute path. It skips symbolic links during traversal, dot-prefixed entries, node_modules, vendor, target, build, dist and __pycache__. A scan can visit up to 200,000 directory entries, descend 32 levels and store up to 8,192 projects in 4 MiB. Paths must fit in 4,095 bytes. An unreadable directory, traversal limit or storage failure before replacement preserves the previous index.
+Use a dedicated local directory, not the filesystem root or a folder containing Jalonne state. Scan resolves the specified root to an absolute path. It skips symbolic links during traversal, dot-prefixed entries, node_modules, vendor, target, build, dist and __pycache__. A scan can visit up to 200,000 directory entries, descend 32 levels and store up to 8,192 projects in 4 MiB. Paths must fit in 4,095 bytes. An unreadable directory, traversal limit or storage failure before replacement preserves the previous index. An entry removed while the scan is running is skipped. An entry renamed or moved during a scan can be missed, so rescan once the tree is quiet.
+
+## When a scan or lookup fails
+
+The message on standard error names the check that stopped the command. It does not print private paths. The exit code is 2.
+
+| Message | Recovery |
+|---|---|
+| Invalid root | Pass an existing directory that is not a symbolic link and not `/`. |
+| Jalonne state is inside the root | Scan a narrower directory, such as `~/dev` instead of `~`. |
+| Directory unreadable | Restore your read and search permission on the root and its subdirectories, or choose a root that excludes the unreadable one. |
+| An entry changed during the scan | Run the scan again. |
+| Directory read failed | Check the disk, then retry. |
+| Limit reached | The message names the limit. Choose a narrower root. For open files, raise the limit or close other programs. |
+| No usable state location | Set `HOME` or `XDG_STATE_HOME` to an absolute path without `..`. |
+| A symbolic link is in the state path | Point `XDG_STATE_HOME`, or `HOME` if you use the default location, to the physical path. |
+| Unsafe or unwritable state | Make the `jarvis` state directory your own and run `chmod 700` on it. |
+| Cannot open the private state directory | Check the state path and the disk. |
+| Unsafe index permissions or type | For `projects.v1` in the state directory, run `chmod 600`, or remove the file (or link) yourself and scan again. `j scan --clear` refuses to touch it. |
+| Invalid projects.v1 | Run `j scan --clear`, then scan again. |
+| Cannot read, remove or write projects.v1 | Check the disk, free space, file size limits and the state directory, then retry. |
+
+The state directory is `$XDG_STATE_HOME/jarvis` when `XDG_STATE_HOME` is absolute, otherwise `~/.local/state/jarvis`.
 
 ## Local data and scripting
 

@@ -1,4 +1,5 @@
 """Offline repository index and jump tests with an isolated home."""
+import errno
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,28 @@ def report(*args, code=0):
     result = json.loads(run(*args, "--json", code=code))
     assert result["schema"] == 1
     return result
+
+
+def fails(*args, message, program=None, **extra):
+    """Exit 2, one fixed diagnostic without private paths and the usual JSON."""
+    proc = sp.run([program or binary, *args, "--json"], env={**env, **extra}, cwd=home,
+                  capture_output=True, timeout=10)
+    assert proc.returncode == 2, (args, proc)
+    assert json.loads(proc.stdout) == {"schema": 1, "error": "index unavailable"}
+    assert message.encode() in proc.stderr and proc.stderr.count(b"\n") == 1, (args, proc)
+    assert os.fsencode(home) not in proc.stderr, proc
+
+
+def fault_binary():
+    source = Path(__file__).resolve().parents[1]
+    output = home / "j-fault"
+    others = [p for p in sorted((source / "src").glob("*.c")) if p.name != "projects.c"]
+    flags = ["-std=c17", '-DJARVIS_VERSION="test"']
+    if sys.platform == "darwin":
+        flags.append("-D_DARWIN_C_SOURCE")
+    sp.run([os.environ.get("CC", "cc"), *flags, source / "tests" / "fault_projects.c",
+            *others, "-o", output], timeout=120, check=True)
+    return output
 
 
 def git(*args):
@@ -83,28 +106,79 @@ with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
     assert run("go", "odd", code=1) == b""
     assert snapshot(root) == before
 
-    for path in (root / "alias", root / "absent", home, Path("/")):
-        run("scan", path, code=2)
+    for path in (root / "alias", root / "absent", Path("/")):
+        fails("scan", path, message="Invalid root")
+    fails("scan", home, message="state is inside the root")
+    fails("scan", root, message="No usable state location", HOME="", XDG_STATE_HOME="")
+    fails("find", message="No usable state location", HOME="", XDG_STATE_HOME="")
+    db.parent.chmod(0o755)
+    fails("scan", root, message="Unsafe or unwritable state")
+    fails("find", message="Unsafe or unwritable state")
+    db.parent.chmod(0o700)
     assert report("find") == listed
+
+    # Only an entry that vanished after readdir is skipped. Other errors abort.
+    path = env["PATH"]
+    env["PATH"] = os.environ["PATH"]
+    faulty = fault_binary()
+    env["PATH"] = path
+    churn = home / "churn"
+    for repo in (churn / "gone", churn / "kept"):
+        (repo / ".git").mkdir(parents=True)
+    (churn / "swap").write_bytes(b"")
+    saved = db.read_bytes()
+    for call, name in (("fstatat", "gone"), ("openat", "gone"), ("fstatat", "swap")):
+        proc = sp.run([faulty, "scan", churn, "--json"], cwd=home, capture_output=True,
+                      env=dict(env, FAULT_CALL=call, FAULT_NAME=name,
+                               FAULT_ERRNO=str(errno.ENOENT)), timeout=10)
+        assert proc.returncode == 0 and not proc.stderr, (call, name, proc)
+        expected = [churn / "kept"] if name == "gone" else [churn / "gone", churn / "kept"]
+        assert json.loads(proc.stdout)["projects"] == list(map(str, expected))
+        db.write_bytes(saved)
+    for call in ("fstatat", "openat"):
+        for code, message in ((errno.EACCES, "Directory unreadable"),
+                              (errno.EIO, "system or I/O error"),
+                              (errno.EMFILE, "Limit reached: open files"),
+                              (errno.ENOTDIR if call == "openat" else errno.ELOOP,
+                               "changed during the scan")):
+            fails("scan", churn, message=message, program=faulty, FAULT_CALL=call,
+                  FAULT_NAME="gone", FAULT_ERRNO=str(code))
+            assert db.read_bytes() == saved
+    if os.geteuid():
+        locked = churn / "locked"
+        locked.mkdir()
+        for target in (locked, churn):
+            for mode in (0, 0o600):
+                target.chmod(mode)
+                fails("scan", churn, message="Directory unreadable")
+                target.chmod(0o700)
+        assert db.read_bytes() == saved
     too_deep = root.joinpath(*(["x"] * 33))
     too_deep.mkdir(parents=True)
-    run("scan", root, code=2)
+    fails("scan", root, message="Limit reached: 32 directory levels")
     assert report("find") == listed
     primary.rename(root / "moved")
     primary.symlink_to(root / "moved")
     assert run("go", "team/api", code=1) == b""
     assert report("scan", duplicate)["projects"] == [str(duplicate)]
     db.chmod(0o644)
-    run("find", code=2)
-    run("scan", duplicate, code=2)
+    for args in (("find",), ("scan", duplicate)):
+        fails(*args, message="Unsafe index permissions or type: projects.v1")
+    assert b"projects.v1" in sp.run([binary, "scan", "--clear"], env=env, cwd=home,
+                                   capture_output=True, timeout=10).stderr
+    run("scan", "--clear", code=2)
     db.chmod(0o600)
-    db.write_bytes(b"invalid")
-    run("find", code=2)
+    for damaged in (b"invalid", b""):
+        db.write_bytes(damaged)
+        fails("find", message="Invalid projects.v1")
     run("scan", "--clear")
     assert not db.exists()
     db.symlink_to(home / "test")
-    run("scan", duplicate, code=2)
-    run("find", code=2)
+    for args in (("scan", duplicate), ("find",)):
+        fails(*args, message="Unsafe index permissions or type: projects.v1")
+    assert b"projects.v1" in sp.run([binary, "scan", "--clear"], env=env, cwd=home,
+                                   capture_output=True, timeout=10).stderr
+    run("scan", "--clear", code=2)
     assert db.is_symlink() and not (home / "test").exists()
     # A whole-component suffix outranks prefix and gapped matches. Markers
     # are enough here because scanning never reads them.

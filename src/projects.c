@@ -19,6 +19,19 @@
 enum { MAX_PROJECTS = 8192, MAX_BYTES = 4 * 1024 * 1024, PATH_CAP = 4096,
        MAX_DEPTH = 32, MAX_ENTRIES = 200000 };
 
+/* Fixed diagnostics. They name the failed check, never a private path. */
+#define KEPT " Previous index kept."
+#define BAD_ROOT "Invalid root. Choose an existing directory other than '/', not a symbolic link." KEPT
+#define UNREADABLE "Directory unreadable. Restore read and search permission or choose another root." KEPT
+#define CHANGED "An entry changed during the scan. Run the scan again." KEPT
+#define SYSTEM_ERROR "Directory read failed with a system or I/O error. Check the disk and retry." KEPT
+#define INSIDE_ROOT "Jalonne state is inside the root. Choose a narrower root, such as your projects folder." KEPT
+#define BAD_INDEX "Unsafe index permissions or type: projects.v1 must be your own regular file, " \
+    "mode 0600, not linked. Fix or remove it in the Jalonne state directory."
+#define DAMAGED "Invalid projects.v1. Run j scan --clear, then scan again."
+#define INDEX_IO "Cannot read or remove projects.v1. Check the disk and state directory, then retry."
+#define WRITE_FAILED "Cannot write projects.v1. Check free space, file size limits and the state directory."
+
 struct match {
     const char *path;
     int score;
@@ -27,7 +40,7 @@ struct match {
 struct catalog {
     char *bytes;
     size_t used, count, visited;
-    const char *root, *cause;
+    const char *root, *why;
     struct match entries[MAX_PROJECTS];
 };
 
@@ -78,22 +91,53 @@ static const char *append(struct catalog *c, const char *path)
     return dest;
 }
 
+static int stop(struct catalog *c, const char *why)
+{
+    c->why = why;
+    return -1;
+}
+
+static const char *traversal_error(int error)
+{
+    if (error == EACCES || error == EPERM)
+        return UNREADABLE;
+    if (error == ELOOP || error == ENOTDIR)
+        return CHANGED;
+    if (error == EMFILE || error == ENFILE)
+        return "Limit reached: open files. Raise the limit or close other programs." KEPT;
+    return SYSTEM_ERROR;
+}
+
+/* Call right after state_directory fails. */
+static const char *state_error(void)
+{
+    const char *cause = state_failure();
+    return cause ? cause : "Cannot open the private state directory. Check its path and the disk.";
+}
+
 /* Own fd through each recursive call. Abort on incomplete traversal so
  * refreshing never replaces a complete index with partial results. */
 static int walk(struct catalog *c, int fd, char *path, unsigned depth)
 {
     int repo = marker(fd);
     if (repo != 0) {
-        if (close(fd) || repo < 0 || c->count == MAX_PROJECTS)
-            return -1;
+        int error = errno;
+        int closed = close(fd);
+        if (repo < 0)
+            return stop(c, traversal_error(error));
+        if (closed)
+            return stop(c, SYSTEM_ERROR);
+        if (c->count == MAX_PROJECTS)
+            return stop(c, "Limit reached: 8,192 projects. Choose a narrower root." KEPT);
         const char *saved = append(c, path);
         if (!saved)
-            return -1;
+            return stop(c, "Limit reached: 4 MiB index. Choose a narrower root." KEPT);
         c->entries[c->count++].path = saved;
         return 0;
     }
     DIR *stream = fdopendir(fd);
     if (!stream) {
+        c->why = traversal_error(errno);
         close(fd);
         return -1;
     }
@@ -103,31 +147,50 @@ static int walk(struct catalog *c, int fd, char *path, unsigned depth)
         errno = 0;
         struct dirent *entry = readdir(stream);
         if (!entry) {
-            rc = errno ? -1 : 0;
+            rc = errno ? stop(c, traversal_error(errno)) : 0;
             break;
         }
-        if (++c->visited > MAX_ENTRIES)
+        if (++c->visited > MAX_ENTRIES) {
+            c->why = "Limit reached: 200,000 directory entries. Choose a narrower root." KEPT;
             break;
+        }
         const char *name = entry->d_name;
         if (pruned(name))
             continue;
         struct stat st;
-        if (fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW))
+        /* An entry removed after readdir has nothing left to index. */
+        if (fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW)) {
+            if (errno == ENOENT)
+                continue;
+            c->why = traversal_error(errno);
             break;
+        }
         if (!S_ISDIR(st.st_mode))
             continue;
-        if (depth == MAX_DEPTH || len + 1 + strlen(name) >= PATH_CAP)
+        if (depth == MAX_DEPTH) {
+            c->why = "Limit reached: 32 directory levels. Choose another root." KEPT;
             break;
+        }
+        if (len + 1 + strlen(name) >= PATH_CAP) {
+            c->why = "Limit reached: 4,095-byte path. Choose another root." KEPT;
+            break;
+        }
         int child = openat(fd, name, DIRECTORY_FLAGS);
-        if (child < 0)
+        if (child < 0) {
+            if (errno == ENOENT)
+                continue;
+            c->why = traversal_error(errno);
             break;
+        }
         path[len] = '/';
         strcpy(path + len + 1, name);
         if (walk(c, child, path, depth + 1))
             break;
         path[len] = 0;
     }
-    return closedir(stream) ? -1 : rc;
+    if (closedir(stream) && !rc)
+        return stop(c, SYSTEM_ERROR);
+    return rc;
 }
 
 /* Zero links means that another scan replaced or cleared the index after this
@@ -138,18 +201,18 @@ static bool owned(const struct stat *st)
            (st->st_mode & 0777) == 0600 && st->st_nlink <= 1;
 }
 
-static int save(int dir, const struct catalog *c)
+static int save(int dir, struct catalog *c)
 {
     struct stat st;
     if (fstatat(dir, INDEX, &st, AT_SYMLINK_NOFOLLOW) == 0) {
         if (!owned(&st))
-            return -1;
+            return stop(c, BAD_INDEX);
     } else if (errno != ENOENT)
-        return -1;
+        return stop(c, INDEX_IO);
     char name[STATE_TEMP_NAME];
     int fd = state_temporary_file(dir, ".projects", name);
     if (fd < 0)
-        return -1;
+        return stop(c, WRITE_FAILED);
     size_t written = 0;
     while (written < c->used) {
         ssize_t n = write(fd, c->bytes + written, c->used - written);
@@ -162,7 +225,7 @@ static int save(int dir, const struct catalog *c)
     bool ok = written == c->used && !fsync(fd);
     if (close(fd) || !ok || renameat(dir, name, dir, INDEX)) {
         unlinkat(dir, name, 0);
-        return -1;
+        return stop(c, WRITE_FAILED);
     }
     return 0;
 }
@@ -173,38 +236,42 @@ static int scan(struct catalog *c, const char *root)
     struct stat st;
     size_t n = strlen(root);
     if (!n || n >= sizeof path)
-        return -1;
+        return stop(c, BAD_ROOT);
     memcpy(path, root, n + 1);
     while (n > 1 && path[n - 1] == '/')
         path[--n] = 0;
-    if (lstat(path, &st) || !S_ISDIR(st.st_mode))
-        return -1;
+    if (lstat(path, &st))
+        return stop(c, errno == EACCES ? UNREADABLE : BAD_ROOT);
+    if (!S_ISDIR(st.st_mode))
+        return stop(c, BAD_ROOT);
     char *resolved = realpath(path, NULL);
     if (!resolved)
-        return -1;
+        return stop(c, errno == EACCES ? UNREADABLE : BAD_ROOT);
     if (strlen(resolved) >= sizeof path || !strcmp(resolved, "/")) {
         free(resolved);
-        return -1;
+        return stop(c, BAD_ROOT);
     }
     strcpy(path, resolved);
     free(resolved);
     append(c, MAGIC);
     c->root = append(c, path);
     if (!c->root)
-        return -1;
+        return stop(c, BAD_ROOT);
     int dir = state_directory(c->root);
     if (dir < 0) {
-        c->cause = state_failure();
-        return -1;
+        const char *cause = state_error();
+        return stop(c, state_inside(c->root) == 1 ? INSIDE_ROOT : cause);
     }
     int fd = open(path, DIRECTORY_FLAGS);
+    if (fd < 0)
+        c->why = traversal_error(errno);
     if (fd < 0 || walk(c, fd, path, 0)) {
         close(dir);
         return -1;
     }
     c->bytes[c->used++] = 0;
     int rc = save(dir, c);
-    return close(dir) ? -1 : rc;
+    return close(dir) ? stop(c, WRITE_FAILED) : rc;
 }
 
 static bool canonical(const char *p)
@@ -237,15 +304,23 @@ static int load(struct catalog *c, bool clear)
 {
     int dir = state_directory(NULL);
     if (dir < 0)
-        return errno == ENOENT ? 0 : -1;
+        return errno == ENOENT ? 0 : stop(c, state_error());
     int fd = openat(dir, INDEX, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) {
-        int rc = errno == ENOENT ? 0 : -1;
-        return close(dir) ? -1 : rc;
+        int rc = 0;
+        if (errno != ENOENT)
+            rc = stop(c, errno == ELOOP || errno == EACCES || errno == EPERM ?
+                             BAD_INDEX : INDEX_IO);
+        return close(dir) ? stop(c, INDEX_IO) : rc;
     }
     int result = -1;
     struct stat st;
-    if (!fstat(fd, &st) && owned(&st)) {
+    c->why = INDEX_IO;
+    if (fstat(fd, &st))
+        result = -1;
+    else if (!owned(&st))
+        c->why = BAD_INDEX;
+    else {
         if (clear)
             result = unlinkat(dir, INDEX, 0);
         else if (st.st_size > 0 && st.st_size <= MAX_BYTES) {
@@ -257,13 +332,14 @@ static int load(struct catalog *c, bool clear)
                     break;
                 c->used += (size_t)n;
             }
-            if (c->used == (size_t)st.st_size)
-                result = decode(c);
-        }
+            if (c->used == (size_t)st.st_size && (result = decode(c)))
+                c->why = DAMAGED;
+        } else
+            c->why = DAMAGED;
     }
     if (close(fd))
-        result = -1;
-    return close(dir) ? -1 : result;
+        result = stop(c, INDEX_IO);
+    return close(dir) ? stop(c, INDEX_IO) : result;
 }
 
 static int fold(unsigned char c)
@@ -410,11 +486,7 @@ int projects(int argc, char **argv)
     c->bytes = malloc(MAX_BYTES);
     int result = 2;
     if (!c->bytes || (scanning && !clear ? scan(c, arg) : load(c, clear))) {
-        if (c->cause)
-            fprintf(stderr, "Cannot access project index. %s\n", c->cause);
-        else
-            fputs("Cannot access project index. Check root, limits and private state permissions.\n",
-                  stderr);
+        fprintf(stderr, "%s\n", c->why ? c->why : "Cannot allocate memory for the project index.");
         if (json)
             puts("{\"schema\":1,\"error\":\"index unavailable\"}");
     } else if (clear) {

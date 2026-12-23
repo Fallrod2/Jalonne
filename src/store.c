@@ -113,8 +113,8 @@ const char *state_failure(void)
 }
 
 /* Walk an absolute state path using directory handles. Never follow links
- * or create a missing component while reading. */
-int state_directory(const char *worktree)
+ * or create a missing component unless asked. */
+static int open_state(const char *worktree, bool create)
 {
     failure = BY_ERRNO;
     const char *path = getenv("XDG_STATE_HOME");
@@ -155,7 +155,7 @@ int state_directory(const char *worktree)
             return finish(fd, error(EINVAL));
         }
         int next = directory_search(fd, part);
-        if (next < 0 && errno == ENOENT && worktree) {
+        if (next < 0 && errno == ENOENT && create) {
             if ((mkdirat(fd, part, 0700) && errno != EEXIST) || sync_ancestor(fd))
                 return finish(fd, -1);
             next = directory_search(fd, part);
@@ -185,6 +185,22 @@ int state_directory(const char *worktree)
     int readable = directory_read(fd);
     finish(fd, -1);
     return readable;
+}
+
+int state_directory(const char *worktree)
+{
+    return open_state(worktree, worktree != NULL);
+}
+
+int state_inside(const char *worktree)
+{
+    struct stat st;
+    if (stat(worktree, &st))
+        return -1;
+    int fd = open_state(worktree, false);
+    if (fd >= 0)
+        close(fd);
+    return failure == IN_WORKTREE;
 }
 
 /* A reader can open the file just before another process replaces or removes
