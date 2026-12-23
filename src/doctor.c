@@ -204,6 +204,31 @@ static void metadata_check(struct report *r, struct output *o)
         check(r, "metadata", UNKNOWN, "index and HEAD tree inspection incomplete");
 }
 
+/* Count the remotes with a fetch URL in the output of git remote -v. Git also
+ * lists a remote known only by another key, such as a global prune setting. */
+static bool usable_remotes(const struct output *o, size_t *usable)
+{
+    static const char push[] = " (push)";
+    size_t lines;
+    *usable = 0;
+    if (!complete_lines(o, &lines))
+        return false;
+    for (const char *line = o->data; lines; lines--) {
+        const char *end = strchr(line, '\n');
+        const char *url = memchr(line, '\t', (size_t)(end - line));
+        if (!url++)
+            return false;
+        size_t length = (size_t)(end - url);
+        bool fetch = length < sizeof push - 1 ||
+                     memcmp(end - (sizeof push - 1), push, sizeof push - 1);
+        /* An empty URL leaves nothing or only Git's " (fetch)" suffix. */
+        if (fetch && length && *url != ' ')
+            (*usable)++;
+        line = end + 1;
+    }
+    return true;
+}
+
 /* Length of the closest GIT_CEILING_DIRECTORIES entry above cwd, plus one, or
  * zero without one. As in Git, entries are resolved until an empty one, cwd
  * itself is no ceiling, and relative or unresolvable entries are ignored. */
@@ -313,14 +338,14 @@ static bool worktree_checks(struct report *r, struct output *o)
     else
         check(r, "filters", UNKNOWN, "cannot inspect filter configuration");
 
-    rc = GIT(o, "remote");
+    rc = GIT(o, "remote", "-v");
     size_t remotes;
     if (rc)
         check(r, "remotes", UNKNOWN, "cannot list remotes");
-    else if (!complete_lines(o, &remotes))
+    else if (!usable_remotes(o, &remotes))
         check(r, "remotes", UNKNOWN, "cannot list remotes");
     else if (!remotes)
-        check(r, "remotes", WARNING, "no remote configured for receipt");
+        check(r, "remotes", WARNING, "no remote with a URL configured for receipt");
     else if (remotes > 1)
         check(r, "remotes", WARNING, "multiple remotes, select one with j receipt --remote NAME");
     else

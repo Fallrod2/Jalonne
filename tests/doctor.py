@@ -133,9 +133,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "    raise SystemExit(0)\n"
         "elif 'config' in args:\n"
         "    raise SystemExit(1)\n"
-        "elif args[-1:] == ['remote']:\n"
+        "elif args[-2:] == ['remote', '-v']:\n"
         "    command = 'remote'\n"
-        "    reply = b'origin\\n'\n"
+        "    reply = b'origin\\tprivate-marker (fetch)\\norigin\\tprivate-marker (push)\\n'\n"
         "elif '@{upstream}' in args:\n"
         "    command = 'upstream'\n"
         "    reply = b'refs/remotes/origin/main\\n'\n"
@@ -159,7 +159,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "    elif variant == 'false':\n"
         "        reply = b'false\\n'\n"
         "    elif variant == 'multiple':\n"
-        "        reply = b'origin\\nsecond\\n'\n"
+        "        reply += reply.replace(b'origin', b'second')\n"
+        "    elif variant == 'filtered':\n"
+        "        reply = reply.replace(b'(fetch)', b'(fetch) [blob:none]')\n"
+        "    elif variant == 'no_url':\n"
+        "        reply = b'origin\\t\\n'\n"
+        "    elif variant == 'empty_url':\n"
+        "        reply = b'origin\\t (fetch)\\norigin\\t (push)\\n'\n"
+        "    elif variant == 'push_only':\n"
+        "        reply = b'origin\\t\\norigin\\tprivate-marker (push)\\n'\n"
         "    elif variant == 'local':\n"
         "        reply = b'refs/heads/main\\n'\n"
         "    elif variant == 'empty_remote_ref':\n"
@@ -181,7 +189,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
             env["DOCTOR_VARIANT"] = variant
             check(2, order=order, **{target if target != "version" else "git": "UNKNOWN"})
     env["DOCTOR_TARGET"] = "remote"
-    for variant in ("no_lf", "nul", "blank_line"):
+    for variant in ("no_lf", "multiline", "nul", "blank_line"):
         env["DOCTOR_VARIANT"] = variant
         check(2, order=full, remotes="UNKNOWN")
 
@@ -200,8 +208,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     env["DOCTOR_VARIANT"] = "false"
     check(order=worktree_short, git="PASS", worktree="SKIPPED")
     env["DOCTOR_TARGET"] = "remote"
-    env["DOCTOR_VARIANT"] = "empty"
-    check(1, order=full, remotes="WARNING")
+    for variant in ("empty", "no_url", "empty_url", "push_only"):
+        env["DOCTOR_VARIANT"] = variant
+        check(1, order=full, remotes="WARNING")
+    env["DOCTOR_VARIANT"] = "filtered"
+    check(order=full, remotes="PASS")
     env["DOCTOR_VARIANT"] = "multiple"
     check(1, order=full, remotes="WARNING")
     env["DOCTOR_TARGET"] = "upstream"
@@ -249,6 +260,18 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     run("git", "branch", "--set-upstream-to=origin/private-marker-branch")
     remote.rename(root / "disconnected")
     check(metadata="PASS", remotes="PASS", upstream="PASS")
+
+    # Git lists a remote for any key. Only a URL makes it a destination.
+    config = root / "private-marker-config"
+    config.write_text("[remote \"origin\"]\n\tprune = true\n")
+    env["GIT_CONFIG_GLOBAL"] = str(config)
+    check(remotes="PASS", upstream="PASS")
+    run("git", "config", "--unset", "remote.origin.url")
+    check(1, remotes="WARNING", upstream="PASS")
+    plain = run(binary, "doctor", code=1)
+    assert b"private-marker" not in plain.stdout and not plain.stderr
+    run("git", "config", "remote.origin.url", remote)
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
 
     # Damage that makes departure and sweep incomplete cannot look healthy.
     original = index.read_bytes()
