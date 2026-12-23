@@ -213,4 +213,48 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
     assert not db.exists()
     run("forget", "1", code=1)
     assert not db.exists() and worktrees() == before
+
+    # Only an explicit --all may discard history that no longer decodes.
+    run("pause", "private-note-damaged", cwd=dashed)
+    good = db.read_bytes()
+    damaged = (b"", b"junk", good[:3], good[:-1], good + b"x",
+               good[:12] + bytes([good[12] ^ 1]) + good[13:],
+               b"JARVIS9" + good[7:], bytes(1 << 20))
+    for data in damaged:
+        db.write_bytes(data)
+        for args in (("1",), ("--project", str(dashed))):
+            run("forget", *args, code=2)
+            assert db.read_bytes() == data
+        run("pause", "private-note-new", cwd=dashed, code=2)
+        assert db.read_bytes() == data
+        run("forget", "--all")
+        assert not db.exists()
+        run("pause", "private-note-damaged", cwd=dashed)
+        assert len(recent()) == 1
+
+    # Damage never relaxes the file checks, so unsafe objects stay in place.
+    db.write_bytes(b"junk")
+    for mode in (0o644, 0o400, 0o660):
+        db.chmod(mode)
+        run("forget", "--all", code=2)
+        assert db.stat().st_mode & 0o777 == mode
+    db.chmod(0o600)
+    other = home / "other-link"
+    os.link(db, other)
+    run("forget", "--all", code=2)
+    assert db.read_bytes() == b"junk" and db.stat().st_nlink == 2
+    db.unlink()
+    db.symlink_to(other)
+    run("forget", "--all", code=2)
+    assert db.is_symlink() and other.read_bytes() == b"junk"
+    db.unlink()
+    db.mkdir(mode=0o600)
+    run("forget", "--all", code=2)
+    assert db.is_dir()
+    db.rmdir()
+    os.mkfifo(db, 0o600)
+    run("forget", "--all", code=2)
+    assert db.is_fifo()
+    db.unlink()
+    assert worktrees() == before
     print("ok forget by exact project, ambiguity, invalid combinations, private state and stale roots")

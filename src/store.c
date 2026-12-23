@@ -507,7 +507,17 @@ static int update(int dir, struct session *s, size_t number, bool keep_note, con
     struct history *h = malloc(sizeof *h);
     if (!h)
         return -1;
-    int result = load(dir, h);
+    /* Removing everything needs no decoding, so it also clears damaged history.
+     * The file must still pass the private file checks. */
+    bool all = !s && !project && !number;
+    int result;
+    h->count = 0;
+    if (all) {
+        int fd = private_file(dir, FILE_NAME, O_RDONLY);
+        result = fd >= 0 ? finish(fd, 0) : errno == ENOENT ? 0 : -1;
+    } else {
+        result = load(dir, h);
+    }
     /* Resolve only after locking and loading. A failed lookup must never
      * reach the explicit zero that represents --all. */
     if (!result && project) {

@@ -54,6 +54,16 @@ A successful removal returns 0. If the selected position is absent or the projec
 
 You can still use `j forget 2` to remove one entry by position or `j forget --all` to remove every session. Numbers can change when another process pauses a project.
 
+## Recover damaged history
+
+If the session file is truncated, modified or in an unknown format, pause, recent, resume and `forget` by number or name return 2 and leave it unchanged. `j doctor` reports a `history` failure.
+
+1. To keep the data, copy `$XDG_STATE_HOME/jarvis/sessions.v1`, or `$HOME/.local/state/jarvis/sessions.v1` when `XDG_STATE_HOME` is unset, to a private place outside any repository. A newer Jalonne may be able to read a file this version cannot.
+2. Run `j forget --all`. This erases all saved sessions and notes and cannot be undone.
+3. Run `j pause` again in each project.
+
+`forget --all` still returns 2 if the file is a link, is not a regular file, has several hard links, belongs to another user or has a mode other than 0600. Inspect it yourself before changing or removing it. A state directory that fails its own [storage rules](privacy.md#saved-sessions) must be fixed first.
+
 ## Compare committed paths
 
 Pause after committing in a trusted checkout. After further commits or a branch switch, use one of these commands from any directory.

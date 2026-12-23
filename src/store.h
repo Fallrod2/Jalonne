@@ -29,7 +29,8 @@ struct save_effect {
 
 /* Caller owns all arguments. Unless noted, return 0 on success or -1 with errno set.
  * Most recent first. Saving a root replaces its previous entry.
- * Forget uses one-based positions. Zero explicitly removes all entries. */
+ * Forget uses one-based positions. Zero explicitly removes all entries, even
+ * damaged ones. */
 /* Return an owned handle for lookup below a directory, without following a
  * link at name. It may not support reading entries. */
 int directory_search(int parent, const char *name);

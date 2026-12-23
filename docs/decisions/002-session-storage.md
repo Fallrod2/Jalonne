@@ -30,6 +30,10 @@ Resolve `--keep-note` inside the writer lock so a concurrent save cannot be over
 
 A session number from a previous read can identify a different project by the time the writer acquires its lock. Resolve names against the freshly loaded history under that lock. An ambiguous or absent name returns before any rewrite. Reserve removal of all entries for an explicit `--all`. Share component matching with resume and keep stale paths eligible without probing the filesystem.
 
+## Removing everything
+
+`forget --all` does not decode the history it removes. This is the only way the CLI discards a damaged or incompatible file, including one written by a newer format. The file must still pass the ownership, type, mode and link checks. Every other command refuses it and leaves its bytes unchanged.
+
 ## Inherited Git settings
 
 Changing directories with Git's `-C` cannot isolate a saved worktree from a hook's index, repository or object store. Refuse ambiguous inspections before calling Git for a saved session. Preserve alternate indexes for commands explicitly targeting the current directory. Drop `GIT_CONFIG` in the Git child so filter detection reads configuration consistently with status.
