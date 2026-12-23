@@ -76,7 +76,21 @@ with tempfile.TemporaryDirectory(prefix="jalonne-advertisement-") as directory:
         "    branch = 'refs/heads/main'\n"
         "    light = 'refs/tags/light'\n"
         "    annotated = 'refs/tags/annotated'\n"
+        "    stray, nested = 'refs/heads/' + branch, 'refs/heads/' + annotated\n"
         "    records = {\n"
+        "        'suffix': (f'{alternate}\\t{stray}\\n{head}\\t{branch}\\n'\n"
+        "                   f'{alternate}\\trefs/tags/{branch}\\n{alternate}\\trefs/tags/{branch}^{{}}\\n'),\n"
+        "        'suffix-tag': (f'{alternate}\\t{nested}\\n{alternate}\\t{nested}^{{}}\\n'\n"
+        "                       f'{tag}\\t{annotated}\\n{head}\\t{annotated}^{{}}\\n'),\n"
+        "        'suffix-only': f'{head}\\t{stray}\\n',\n"
+        "        'suffix-only-tag': f'{head}\\t{nested}\\n{head}\\t{nested}^{{}}\\n',\n"
+        "        'suffix-bad-oid': f'{head}\\t{branch}\\n{marker}\\t{stray}\\n',\n"
+        "        'suffix-extra-tab': f'{head}\\t{branch}\\n{head}\\t{stray}\\t{branch}\\n',\n"
+        "        'suffix-space': f'{head}\\t{branch}\\n{head}\\trefs/{marker} x/{branch}\\n',\n"
+        "        'suffix-truncated': f'{head}\\t{branch}\\n{head}\\t{stray}',\n"
+        "        'suffix-duplicate': f'{head}\\t{stray}\\n{head}\\t{branch}\\n{head}\\t{branch}\\n',\n"
+        "        'not-refs': f'{head}\\t{branch}\\n{head}\\t{marker}/{branch}\\n',\n"
+        "        'no-slash': f'{head}\\t{branch}\\n{head}\\trefs/{marker}-{branch}\\n',\n"
         "        'branch': f'{head}\\t{branch}\\n',\n"
         "        'branch-peeled': f'{alternate}\\t{branch}\\n{head}\\t{branch}^{{}}\\n',\n"
         "        'duplicate-base': f'{alternate}\\t{branch}\\n{head}\\t{branch}\\n',\n"
@@ -116,4 +130,37 @@ with tempfile.TemporaryDirectory(prefix="jalonne-advertisement-") as directory:
     assert checks["remote_commit"]["status"] == "PASS"
     assert checks["remote_commit"]["detail"] == head
     assert checks["expected_commit"]["status"] == "PASS"
+    for case, args in (("suffix", ("--branch", "main")),
+                       ("suffix-tag", ("--tag", "annotated"))):
+        checks = receipt(case, *args, "--expect", head)
+        assert checks["remote_commit"] == {"id": "remote_commit", "status": "PASS",
+                                           "detail": head}, (case, checks)
+    for case, args in (("suffix-only", ("--branch", "main")),
+                       ("suffix-only-tag", ("--tag", "annotated")),
+                       ("suffix-bad-oid", ("--branch", "main")),
+                       ("suffix-extra-tab", ("--branch", "main")),
+                       ("suffix-space", ("--branch", "main")),
+                       ("suffix-truncated", ("--branch", "main")),
+                       ("suffix-duplicate", ("--branch", "main")),
+                       ("not-refs", ("--branch", "main")),
+                       ("no-slash", ("--branch", "main"))):
+        checks = receipt(case, *args, "--expect", head, code=2)
+        assert checks["remote_commit"]["status"] == "UNKNOWN", (case, checks)
+        assert checks["expected_commit"]["status"] == "SKIPPED", (case, checks)
     print("ok receipt validates every advertised record and rejects duplicate refs")
+
+    # Real Git: stray refs sharing a suffix do not hide or replace the exact ref.
+    env["PATH"] = env["PATH"].split(os.pathsep, 1)[1]
+    git(repo, "push", "origin", "main", "light", "annotated",
+        f"{alternate}:refs/heads/refs/heads/main", "annotated:refs/tags/refs/tags/annotated",
+        "light:refs/tags/refs/tags/light")
+    for args in (("--branch", "main"), ("--tag", "light"), ("--tag", "annotated")):
+        checks = receipt("", *args)
+        assert checks["remote_commit"]["detail"] == head, (args, checks)
+        assert checks["revision"]["status"] == "PASS", (args, checks)
+    for name in ("refs/heads/main", "refs/tags/light", "refs/tags/annotated"):
+        git(remote, "update-ref", "-d", name)
+    for args in (("--branch", "main"), ("--tag", "light"), ("--tag", "annotated")):
+        checks = receipt("", *args, code=2)
+        assert checks["remote_commit"]["status"] == "UNKNOWN", (args, checks)
+    print("ok receipt ignores real refs that only share a suffix")

@@ -94,6 +94,7 @@ static bool setting(struct output *o, char *branch, const char *suffix, char *de
 
 struct destination {
     char branch[WIDTH], remote[WIDTH], ref[WIDTH];
+    const char *problem; /* Fixed text. Set only when target() fails. */
 };
 
 static bool target(struct output *o, struct options *opt, struct destination *dst)
@@ -101,10 +102,12 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
     char *branch = dst->branch, *remote = dst->remote, *ref = dst->ref;
     char merge[WIDTH] = "";
     int rc = GIT(o, "symbolic-ref", "--quiet", "HEAD");
+    dst->problem = "HEAD unavailable or not a local branch";
     if ((rc == 0 && (!line(o, branch, WIDTH) || strncmp(branch, "refs/heads/", 11))) ||
         (rc != 0 && rc != 1))
         return false;
     if (*branch && !opt->remote) {
+        dst->problem = "ambiguous or unreadable Git configuration";
         if (!setting(o, branch + 11, "remote", remote) ||
             (!opt->tag && !opt->branch && !setting(o, branch + 11, "merge", merge)))
             return false;
@@ -113,27 +116,41 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
         strcpy(remote, opt->remote);
     else if (!*remote)
         strcpy(remote, "origin");
+    dst->problem = "unsupported configured remote name";
     if (!name_ok(remote))
         return false;
     if (!opt->remote) {
         char push_remote[WIDTH] = "";
+        dst->problem = "ambiguous or unreadable Git configuration";
         if ((*branch && !setting(o, branch + 11, "pushRemote", push_remote)) ||
-            (!*push_remote && !setting(o, NULL, "remote.pushDefault", push_remote)) ||
-            (*push_remote && strcmp(push_remote, remote)))
+            (!*push_remote && !setting(o, NULL, "remote.pushDefault", push_remote)))
+            return false;
+        dst->problem = "push remote differs; choose with --remote";
+        if (*push_remote && strcmp(push_remote, remote))
             return false;
     }
+    dst->problem = "invalid branch or tag name";
     if (opt->tag || opt->branch) {
         int n = snprintf(ref, WIDTH, "%s%s", opt->tag ? "refs/tags/" : "refs/heads/",
                          opt->tag ? opt->tag : opt->branch);
         if (n < 0 || n >= WIDTH)
             return false;
     } else {
-        if (!*branch || (*merge && strncmp(merge, "refs/heads/", 11)))
+        dst->problem = "detached HEAD; use --branch or --tag";
+        if (!*branch)
             return false;
+        dst->problem = "upstream is not a branch; use --branch or --tag";
+        if (*merge && strncmp(merge, "refs/heads/", 11))
+            return false;
+        dst->problem = "invalid branch or tag name";
         strcpy(ref, *merge ? merge : branch);
     }
-    if (GIT(o, "check-ref-format", ref))
+    rc = GIT(o, "check-ref-format", ref);
+    if (rc) {
+        if (rc != 1)
+            dst->problem = "ref name check unavailable";
         return false;
+    }
     return true;
 }
 
@@ -331,6 +348,43 @@ static bool destination_url(struct report *r, struct output *o, const char *root
     return true;
 }
 
+/* Git reads a bundle named by a local path like a repository, but nothing can
+ * be pushed to it. Resolve the path as Git does, from the worktree root. A
+ * gitfile is also a regular file, but it leads to a repository. */
+static bool receivable(struct report *r, const char *root, const char *url)
+{
+    const char *colon = strchr(url, ':'), *slash = strchr(url, '/');
+    if (colon && (!slash || colon < slash))
+        return true; /* A URL or host:path, not a local path to Git. */
+    char path[2 * WIDTH], head[8];
+    bool absolute = *url == '/';
+    snprintf(path, sizeof path, "%s%s%s", absolute ? "" : root, absolute ? "" : "/", url);
+    struct stat st;
+    if (stat(path, &st) || !S_ISREG(st.st_mode))
+        return true;
+    FILE *file = fopen(path, "rb");
+    bool gitfile = file && fread(head, 1, sizeof head, file) == sizeof head &&
+                   !memcmp(head, "gitdir: ", sizeof head);
+    if (file)
+        fclose(file);
+    if (!gitfile)
+        check(r, "remote", UNKNOWN, "bundle cannot receive pushes");
+    return gitfile;
+}
+
+/* ls-remote patterns also match the trailing components of longer ref names. */
+static bool suffixed(const char *name, size_t length, const char *ref, size_t ref_len)
+{
+    if (length <= ref_len + 5 || memcmp(name, "refs/", 5) ||
+        name[length - ref_len - 1] != '/' ||
+        memcmp(name + length - ref_len, ref, ref_len))
+        return false;
+    for (size_t i = 0; i < length; i++)
+        if ((unsigned char)name[i] <= ' ' || name[i] == 127)
+            return false;
+    return true;
+}
+
 static bool advertised(struct report *r, struct output *o, char *remote,
                        char *ref, char *dest)
 {
@@ -379,7 +433,8 @@ static bool advertised(struct report *r, struct output *o, char *remote,
             if (valid)
                 strcpy(tag, oid);
         } else
-            valid = false;
+            valid = suffixed(name, name_len, ref, ref_len) ||
+                    suffixed(name, name_len, peeled, peeled_len);
         pos = (size_t)(end - o->data) + 1;
     }
     if (!valid || bases != 1 || tags > 1 ||
@@ -472,10 +527,10 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     bool known = false, typed = false, commit = false, queried = false;
     bool resolved = target(o, opt, &initial);
     if (!resolved) {
-        check(r, "target", UNKNOWN, "specify a valid remote and branch or tag");
+        check(r, "target", UNKNOWN, initial.problem);
     } else {
         check(r, "target", PASS, ref);
-        if (destination_url(r, o, root, remote, fetch)) {
+        if (destination_url(r, o, root, remote, fetch) && receivable(r, root, fetch)) {
             check(r, "remote", PASS, remote);
             if (offline)
                 check(r, "remote_commit", UNKNOWN, "offline by request");

@@ -67,5 +67,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-destination-") as directory:
         departure = checks("departure")
         assert departure["current_branch"] == "PASS" and departure["live_remote"] == "SKIPPED"
         assert checks("receipt", code=2)[uncertain] == "UNKNOWN"
+        if uncertain == "target":
+            entry, = (c for c in report("receipt", code=2)["checks"] if c["id"] == "target")
+            assert entry["detail"] == "push remote differs; choose with --remote"
         run(repo, "git", "config", "--unset", key)
     print("ok cached upstream and push destination")

@@ -101,9 +101,34 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(repo, "branch", "--set-upstream-to=origin/main", "main")
     for key in ("remote.pushDefault", "branch.main.pushRemote"):
         git(repo, "config", key, "school")
-        receipt(2, target="UNKNOWN")
+        receipt(2, target="push remote differs; choose with --remote")
         receipt(0, "--remote", "origin", revision="synchronized")
         git(repo, "config", "--unset", key)
+    # Every unchosen target names its cause without echoing configured values.
+    ambiguous = "ambiguous or unreadable Git configuration"
+    for key in ("branch.main.remote", "branch.main.merge", "branch.main.pushRemote",
+                "remote.pushDefault"):
+        saved = run(repo, "git", "config", "--get-all", key).stdout.decode().split()
+        git(repo, "config", "--add", key, MARKER)
+        if not saved:
+            git(repo, "config", "--add", key, MARKER)
+        receipt(2, target=ambiguous)
+        git(repo, "config", "--unset-all", key)
+        for value in saved:
+            git(repo, "config", "--add", key, value)
+    for value in (".", "team/" + MARKER):
+        git(repo, "config", "branch.main.remote", value)
+        receipt(2, target="unsupported configured remote name")
+    git(repo, "config", "branch.main.remote", "origin")
+    git(repo, "config", "branch.main.merge", "refs/tags/" + MARKER)
+    receipt(2, target="upstream is not a branch; use --branch or --tag")
+    git(repo, "config", "branch.main.merge", "refs/heads/main")
+    for option in ("--branch", "--tag"):
+        receipt(2, option, "bad name", target="invalid branch or tag name")
+    receipt(2, "--branch", "x" * 4096, target="invalid branch or tag name")
+    git(repo, "symbolic-ref", "HEAD", "refs/remotes/origin/main")
+    receipt(2, target="HEAD unavailable or not a local branch")
+    git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
     git(repo, "tag", "simple")
     git(repo, "push", "origin", "refs/tags/simple")
     receipt(0, "--tag", "simple", target="refs/tags/simple", revision="synchronized")
@@ -133,7 +158,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     receipt(2, remote="UNKNOWN")
     git(repo, "config", "--unset", "remote.origin.pushurl")
     git(repo, "switch", "--detach")
-    receipt(2, target="UNKNOWN")
+    receipt(2, target="detached HEAD; use --branch or --tag")
     receipt(0, "--branch", "main", revision="synchronized")
     git(repo, "switch", "main")
     git(repo, "config", "filter.fixture.clean", "touch MUST_NOT_RUN")
@@ -222,9 +247,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         git(own, "config", "remote.origin.url", url)
 
     for url in ("../r.git", "../r", "../r.git/", bare, f"file://{bare}", f"file://{tmp}/%72.git",
-                "../bare-alias", "~/r.git", "../own.bundle", "../pair"):
+                "../bare-alias", "~/r.git", "../pair"):
         origin(url)
         receipt(0, cwd=own, remote="PASS", revision="synchronized")
+    origin("../own.bundle")
+    receipt(2, cwd=own, remote="bundle cannot receive pushes", revision="SKIPPED")
     origin("../r.git")
     receipt(0, cwd=own / "sub", remote="PASS", revision="synchronized")
     receipt(0, cwd=tmp / "alias", remote="PASS", revision="synchronized")
@@ -344,3 +371,27 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
             assert (proc.returncode, rows) == expected, (data, proc.returncode, rows)
     env["PATH"] = path
     print("ok malformed tree records")
+
+    # A bundle is readable like a repository but can never receive a push.
+    bundled, bundle = tmp / "bundled", tmp / (MARKER + ".bundle")
+    git(literal, "bundle", "create", bundle, "HEAD", "main")
+    git(tmp, "clone", bundle, bundled)
+    (bundled / "sub").mkdir()
+    refused = "bundle cannot receive pushes"
+    for url in (str(bundle), "../" + bundle.name):
+        git(bundled, "remote", "set-url", "origin", url)
+        for cwd in (bundled, bundled / "sub"):
+            checks = receipt(2, cwd=cwd, remote=refused, revision="SKIPPED")
+            assert checks["remote"]["status"] == "UNKNOWN" and "remote_commit" not in checks
+        receipt(2, "--offline", cwd=bundled, remote=refused)
+    plain = run(bundled, BIN, "receipt")
+    assert plain.returncode == 2 and MARKER.encode() not in plain.stdout + plain.stderr
+    # Git itself cannot read a bundle through file://.
+    git(bundled, "remote", "set-url", "origin", bundle.as_uri())
+    receipt(2, cwd=bundled, remote_commit="remote unavailable")
+    # A gitfile is a regular file that still accepts pushes to its repository.
+    pointer = tmp / "pointer"
+    pointer.write_text(f"gitdir: {tmp / 'literal.git'}\n")
+    git(bundled, "remote", "set-url", "origin", pointer)
+    git(bundled, "push", "origin", "main")
+    receipt(0, cwd=bundled, remote="origin", revision="synchronized")
