@@ -169,6 +169,16 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
         spec.write_bytes(b"jarvis-spec 1\n" + rule + b"\n")
         run(binary, "spec", "validate", spec)
 
+    # Quotes are matched literally, so a quoted exclusion could pass on a committed file.
+    for name in (b'"build"', b"'main.o'", b'""', b"''", b'"*.o"'):
+        invalid(b"jarvis-spec 1\nforbid " + name,
+                "Invalid spec at line 2: quoted name in forbid rule")
+    # Unpaired or inner quotes stay part of a name. Requirements are unchanged.
+    spec.write_bytes(b"jarvis-spec 1\nforbid \"build\nforbid build'\nforbid \"x'\n"
+                     b"forbid a\"b\"c\nforbid '\nforbid *.o\"\n"
+                     b"require \"quoted\"\nexecutable 'run'\n")
+    run(binary, "spec", "validate", spec)
+
     cwd = tmp / "project"
     cwd.mkdir()
     run("git", "init", "-b", "main")

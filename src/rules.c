@@ -183,6 +183,14 @@ static bool hidden_inside(struct rule *rule)
     return false;
 }
 
+/* Names are literal, so a quoted exclusion would pass while its file is committed. */
+static bool quoted(const struct rule *rule)
+{
+    char first = *rule->path;
+    return rule->kind == FORBID && rule->len > 1 && (first == '"' || first == '\'') &&
+           rule->path[rule->len - 1] == first;
+}
+
 /* Every ancestor of a required file must be a permitted directory. */
 static bool conflicts(const struct rule *required, const struct rule *other)
 {
@@ -213,6 +221,8 @@ static const char *add_rule(struct rules *rules, char *line)
         item->kind = FORBID;
     else
         return "unknown rule";
+    if (quoted(item))
+        return "quoted name in forbid rule";
     if (inline_comment(item))
         return "inline comment in forbid rule";
     if (blank_edge(item))
