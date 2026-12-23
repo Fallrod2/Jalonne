@@ -32,6 +32,14 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         result = 1;
         goto done;
     }
+    /* Count again so an edit saved after the first scan cannot look clean. The
+     * branch and commit check stays last to cover this scan as well. */
+    struct session again;
+    if (snapshot_at_fd(&again, o, worktree.fd, saved->root) ||
+        again.staged || again.modified || again.untracked) {
+        obs->now.staged = obs->now.modified = obs->now.untracked = -1;
+        goto done;
+    }
     /* Never report a clean result across a branch or commit transition. */
     if (GIT_AT(o, worktree.fd, "symbolic-ref", "--quiet", "HEAD") ||
         o->len != strlen(s->branch) + 12 || strncmp(o->data, "refs/heads/", 11) ||

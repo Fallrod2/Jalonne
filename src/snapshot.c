@@ -76,18 +76,72 @@ static enum saved_worktree_state worktree_identity(const char *root,
     return SAVED_WORKTREE_AVAILABLE;
 }
 
+/* Read a gitfile from the start of its open descriptor. Reject an oversized one
+ * instead of comparing a prefix. */
+static enum saved_worktree_state read_gitfile(int fd, char text[GITFILE_LIMIT + 1],
+                                              size_t *length)
+{
+    size_t used = 0;
+    while (used <= GITFILE_LIMIT) {
+        ssize_t n = pread(fd, text + used, GITFILE_LIMIT + 1 - used, (off_t)used);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+            return SAVED_WORKTREE_ERROR;
+        if (!n) {
+            *length = used;
+            return SAVED_WORKTREE_AVAILABLE;
+        }
+        used += (size_t)n;
+    }
+    return SAVED_WORKTREE_UNAVAILABLE;
+}
+
+static enum saved_worktree_state open_marker(struct saved_worktree *worktree, int root_fd)
+{
+    /* A marker swapped for a FIFO since lstat must not block the inspection. */
+    int flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+    int fd = openat(root_fd, ".git", flags);
+    if (fd < 0)
+        return unavailable_error(errno) ? SAVED_WORKTREE_UNAVAILABLE : SAVED_WORKTREE_ERROR;
+    struct stat opened;
+    if (fstat(fd, &opened))
+        return close_after(fd, SAVED_WORKTREE_ERROR);
+    if (opened.st_dev != worktree->marker_device || opened.st_ino != worktree->marker_inode)
+        return close_after(fd, SAVED_WORKTREE_UNAVAILABLE);
+    if (!worktree->marker_directory) {
+        char text[GITFILE_LIMIT + 1];
+        enum saved_worktree_state state = read_gitfile(fd, text, &worktree->marker_length);
+        if (state != SAVED_WORKTREE_AVAILABLE)
+            return close_after(fd, state);
+        memcpy(worktree->marker_text, text, worktree->marker_length);
+    }
+    worktree->marker_fd = fd;
+    return SAVED_WORKTREE_AVAILABLE;
+}
+
 enum saved_worktree_state saved_worktree_unchanged(const struct saved_worktree *worktree,
                                                     const char *root)
 {
-    struct saved_worktree after = {.fd = -1};
+    struct saved_worktree after = {.fd = -1, .marker_fd = -1};
     enum saved_worktree_state state = worktree_identity(root, &after);
     if (state != SAVED_WORKTREE_AVAILABLE)
         return state;
-    return after.root_device == worktree->root_device &&
-                   after.root_inode == worktree->root_inode &&
-                   after.marker_device == worktree->marker_device &&
-                   after.marker_inode == worktree->marker_inode &&
-                   after.marker_directory == worktree->marker_directory ?
+    if (after.root_device != worktree->root_device ||
+        after.root_inode != worktree->root_inode ||
+        after.marker_device != worktree->marker_device ||
+        after.marker_inode != worktree->marker_inode ||
+        after.marker_directory != worktree->marker_directory)
+        return SAVED_WORKTREE_UNAVAILABLE;
+    if (worktree->marker_directory)
+        return SAVED_WORKTREE_AVAILABLE;
+    /* The open descriptor still is the marker, so read its current bytes there. */
+    char text[GITFILE_LIMIT + 1];
+    size_t length;
+    state = read_gitfile(worktree->marker_fd, text, &length);
+    if (state != SAVED_WORKTREE_AVAILABLE)
+        return state;
+    return length == worktree->marker_length && !memcmp(text, worktree->marker_text, length) ?
                SAVED_WORKTREE_AVAILABLE : SAVED_WORKTREE_UNAVAILABLE;
 }
 
@@ -95,7 +149,7 @@ enum saved_worktree_state saved_worktree_open(struct saved_worktree *worktree,
                                               const char *root)
 {
     memset(worktree, 0, sizeof *worktree);
-    worktree->fd = -1;
+    worktree->fd = worktree->marker_fd = -1;
     char *actual = realpath(root, NULL);
     if (!actual)
         return unavailable_error(errno) ? SAVED_WORKTREE_UNAVAILABLE : SAVED_WORKTREE_ERROR;
@@ -115,9 +169,15 @@ enum saved_worktree_state saved_worktree_open(struct saved_worktree *worktree,
     if (!S_ISDIR(opened.st_mode) || opened.st_dev != worktree->root_device ||
         opened.st_ino != worktree->root_inode)
         return close_after(fd, SAVED_WORKTREE_UNAVAILABLE);
-    state = saved_worktree_unchanged(worktree, root);
-    if (state != SAVED_WORKTREE_AVAILABLE)
+    state = open_marker(worktree, fd);
+    if (state == SAVED_WORKTREE_AVAILABLE)
+        state = saved_worktree_unchanged(worktree, root);
+    if (state != SAVED_WORKTREE_AVAILABLE) {
+        int saved = errno;
+        saved_worktree_close(worktree);
+        errno = saved;
         return close_after(fd, state);
+    }
     worktree->fd = fd;
     return SAVED_WORKTREE_AVAILABLE;
 }
@@ -126,7 +186,9 @@ void saved_worktree_close(struct saved_worktree *worktree)
 {
     if (worktree->fd >= 0)
         close(worktree->fd);
-    worktree->fd = -1;
+    if (worktree->marker_fd >= 0)
+        close(worktree->marker_fd);
+    worktree->fd = worktree->marker_fd = -1;
 }
 
 static int read_line(const struct output *o, char *dest, size_t size)

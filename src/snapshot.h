@@ -5,13 +5,20 @@
 #include "store.h"
 #include <sys/types.h>
 
+/* Room for "gitdir: ", a path as long as a saved root and line endings. */
+enum { GITFILE_LIMIT = 4096 + 16 };
+
+/* The marker is .git. Keeping it open prevents reuse of its inode. A regular
+ * file names the real Git directory, so its bytes belong to its identity. */
 struct saved_worktree {
-    int fd;
+    int fd, marker_fd;
     dev_t root_device;
     ino_t root_inode;
     dev_t marker_device;
     ino_t marker_inode;
     bool marker_directory;
+    size_t marker_length;
+    char marker_text[GITFILE_LIMIT];
 };
 
 enum saved_worktree_state {
