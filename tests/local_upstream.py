@@ -126,7 +126,28 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-upstream-") as directory:
     # Its cached branch still counts as published for departure, not for sweep.
     git("branch", "--unset-upstream")
     report = json.loads(run(repo, binary, "departure", "--json"))
-    assert "upstream_remote" not in {c["id"] for c in report["checks"]}
+    rows = {c["id"]: (c["status"], c["detail"]) for c in report["checks"]}
+    assert rows["current_branch"] == ("PASS", "commits on a cached remote branch")
+    # The remote that holds the commits is still only a folder on this machine.
+    assert rows["upstream_remote"][0] == "SKIPPED" and "local path" in rows["upstream_remote"][1]
     row, = json.loads(run(root, binary, "sweep", "--json", code=2))["projects"]
     assert row["cached_upstream"] is None and row["upstream_local_path"] is None
+    git("remote", "set-url", "origin", "https://example.invalid/private-marker.git")
+    report = json.loads(run(repo, binary, "departure", "--json"))
+    assert "upstream_remote" not in {c["id"] for c in report["checks"]}
+    # A hosted upstream does not hide that only a local backup has the commit.
+    git("branch", "--set-upstream-to=origin/main")
+    git("commit", "--allow-empty", "-m", "ahead")
+    report = json.loads(run(repo, binary, "departure", "--json", code=1))
+    assert "upstream_remote" not in {c["id"] for c in report["checks"]}
+    git("remote", "add", "backup", remote)
+    git("push", "backup", "main")
+    report = json.loads(run(repo, binary, "departure", "--json"))
+    rows = {c["id"]: c["status"] for c in report["checks"]}
+    assert rows["current_branch"] == "PASS" and rows["upstream_remote"] == "SKIPPED", rows
+    # Without any remote branch there is nothing to describe.
+    git("remote", "remove", "backup")
+    git("branch", "--unset-upstream")
+    report = json.loads(run(repo, binary, "departure", "--json", code=2))
+    assert "upstream_remote" not in {c["id"] for c in report["checks"]}
     print("ok local upstream paths, hosted remotes, rewrites and unknown addresses")
