@@ -167,6 +167,43 @@ static void state_checks(struct report *r, int inside)
     free(h);
 }
 
+/* Return 1 when HEAD names a branch without a ref, 0 when it does not and -1
+ * when that is unknown. A damaged ref or a missing commit is not unborn. */
+static int unborn(struct output *o)
+{
+    char ref[4096];
+    size_t length;
+    int rc = GIT(o, "symbolic-ref", "--quiet", "HEAD");
+    if (rc)
+        return rc == 1 || rc == 128 ? 0 : -1;
+    if (!complete_line(o, &length) || length >= sizeof ref)
+        return -1;
+    memcpy(ref, o->data, length);
+    ref[length] = '\0';
+    rc = GIT(o, "show-ref", "--exists", ref);
+    return rc == 2 ? 1 : rc == 0 || rc == 1 ? 0 : -1;
+}
+
+/* Compare the index with the HEAD tree, as Git status does, without reading
+ * any worktree file. Differences are normal: only the ability to read counts. */
+static void metadata_check(struct report *r, struct output *o)
+{
+    int rc = GIT(o, "diff-index", "--cached", "--quiet", "HEAD", "--");
+    if (rc == 128) {
+        int state = unborn(o);
+        if (state < 0)
+            rc = -1;
+        else if (state) /* No tree yet. Read the index, listing no entry. */
+            rc = GIT(o, "ls-files", "--", ".git");
+    }
+    if (rc == 0 || rc == 1)
+        check(r, "metadata", PASS, "Git can open the index and HEAD, contents not verified");
+    else if (rc == 128)
+        check(r, "metadata", FAIL, "Git cannot read the index or HEAD tree, see git status");
+    else
+        check(r, "metadata", UNKNOWN, "index and HEAD tree inspection incomplete");
+}
+
 /* Length of the closest GIT_CEILING_DIRECTORIES entry above cwd, plus one, or
  * zero without one. As in Git, entries are resolved until an empty one, cwd
  * itself is no ceiling, and relative or unresolvable entries are ignored. */
@@ -267,6 +304,7 @@ static bool worktree_checks(struct report *r, struct output *o)
         return false;
     }
     check(r, "worktree", PASS, "inside a Git worktree");
+    metadata_check(r, o);
     rc = GIT(o, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$");
     if (rc == 0)
         check(r, "filters", WARNING, "clean/process filters prevent passive status checks");

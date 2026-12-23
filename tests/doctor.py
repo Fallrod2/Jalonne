@@ -122,6 +122,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "elif '--show-toplevel' in args:\n"
         "    command = 'toplevel'\n"
         "    reply = os.fsencode(os.path.dirname(os.path.abspath(__file__))) + b'\\n'\n"
+        "elif 'diff-index' in args:\n"
+        "    raise SystemExit(int(os.environ.get('DOCTOR_METADATA', '0')))\n"
+        "elif 'symbolic-ref' in args:\n"
+        "    command = 'head'\n"
+        "    reply = b'refs/heads/private-marker\\n'\n"
+        "elif 'show-ref' in args:\n"
+        "    raise SystemExit(int(os.environ.get('DOCTOR_REF', '125')))\n"
+        "elif 'ls-files' in args:\n"
+        "    raise SystemExit(0)\n"
         "elif 'config' in args:\n"
         "    raise SystemExit(1)\n"
         "elif args[-1:] == ['remote']:\n"
@@ -164,7 +173,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     env["PATH"] = str(shim_dir) + os.pathsep + original_path
     short = ["git", "state", "history"]
     worktree_short = ["git", "worktree", "state", "history"]
-    full = ["git", "worktree", "filters", "remotes", "upstream", "state", "history"]
+    full = ["git", "worktree", "metadata", "filters", "remotes", "upstream", "state", "history"]
     for target, order in (("version", short), ("worktree", worktree_short),
                           ("upstream", full)):
         env["DOCTOR_TARGET"] = target
@@ -203,12 +212,34 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     check(2, order=full, upstream="UNKNOWN")
     env.pop("DOCTOR_TARGET")
     env.pop("DOCTOR_VARIANT")
+
+    # Differences are fine, a Git error fails and a failed probe is unknown.
+    for metadata, ref, code, status in (
+            ("1", "125", 0, "PASS"), ("125", "125", 2, "UNKNOWN"),
+            ("128", "0", 1, "FAIL"), ("128", "1", 1, "FAIL"),
+            ("128", "2", 0, "PASS"), ("128", "125", 2, "UNKNOWN")):
+        env.update(DOCTOR_METADATA=metadata, DOCTOR_REF=ref)
+        check(code, order=full, metadata=status)
+    env.update(DOCTOR_METADATA="128", DOCTOR_REF="2", DOCTOR_TARGET="head")
+    for variant in ("no_lf", "multiline", "nul", "empty"):
+        env["DOCTOR_VARIANT"] = variant
+        check(2, order=full, metadata="UNKNOWN")
+    for name in ("DOCTOR_METADATA", "DOCTOR_REF", "DOCTOR_TARGET", "DOCTOR_VARIANT"):
+        env.pop(name)
     env["PATH"] = original_path
 
     project = root / "private-marker-repo"
     run("git", "init", "-b", "private-marker-branch", project)
     cwd = project
-    check(1, worktree="PASS", filters="PASS", remotes="WARNING", upstream="WARNING")
+    index = project / ".git" / "index"
+    check(1, worktree="PASS", metadata="PASS", filters="PASS", remotes="WARNING",
+          upstream="WARNING")
+    index.write_bytes(b"private-marker-garbage")
+    check(1, metadata="FAIL")
+    index.unlink()
+    (project / "private-marker-file").write_text("private-marker\n")
+    run("git", "add", "private-marker-file")
+    check(1, metadata="PASS")
     run("git", "-c", "user.name=Sample", "-c", "user.email=a@example.invalid",
         "commit", "--allow-empty", "-m", "private-marker")
     remote = root / "private-marker-remote"
@@ -217,7 +248,38 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     run("git", "fetch", "origin")
     run("git", "branch", "--set-upstream-to=origin/private-marker-branch")
     remote.rename(root / "disconnected")
-    check(remotes="PASS", upstream="PASS")
+    check(metadata="PASS", remotes="PASS", upstream="PASS")
+
+    # Damage that makes departure and sweep incomplete cannot look healthy.
+    original = index.read_bytes()
+    index.write_bytes(b"private-marker-garbage")
+    check(1, metadata="FAIL", upstream="PASS")
+    plain = run(binary, "doctor", code=1)
+    assert b"FAIL     metadata" in plain.stdout
+    assert b"private-marker" not in plain.stdout and not plain.stderr
+    index.write_bytes(original)
+    if os.geteuid():  # root ignores file modes
+        index.chmod(0)
+        run(binary, "departure", code=2)
+        assert run(binary, "doctor", code=1).stdout.count(b"FAIL ") == 1
+        index.chmod(0o600)
+    for name in ("HEAD^{tree}", "HEAD"):
+        oid = run("git", "rev-parse", name).stdout.decode().strip()
+        lost = project / ".git" / "objects" / oid[:2] / oid[2:]
+        lost.rename(root / "lost")
+        check(1, metadata="FAIL")
+        run(binary, "departure", code=2)
+        (root / "lost").rename(lost)
+    run("git", "checkout", "--detach")
+    check(1, metadata="PASS", upstream="WARNING")
+    run("git", "checkout", "private-marker-branch")
+    ref = project / ".git" / "refs" / "heads" / "private-marker-branch"
+    original = ref.read_bytes()
+    ref.write_bytes(b"private-marker\n")
+    check(1, metadata="FAIL")
+    ref.write_bytes(original)
+    check(metadata="PASS")
+
     run(binary, "pause", "private-marker-note")
     check(history="PASS", state="PASS")
 
