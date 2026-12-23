@@ -517,6 +517,29 @@ static void required(struct report *r, struct output *o, char *live, struct opti
     }
 }
 
+/* Report gitlinks in the advertised tree without entering them. Listing only the
+ * modes keeps large trees within the reply limit: six octal digits and a NUL. */
+static void submodule_links(struct report *r, struct output *o, char *live)
+{
+    enum { RECORD = 7 };
+    static const char unknown[] = "target tree not listed";
+    const char *detail = unknown;
+    if (live && !GIT(o, "ls-tree", "-r", "-z", "--full-tree", "--format=%(objectmode)", live) &&
+        o->len % RECORD == 0) {
+        detail = "none in target commit";
+        for (size_t pos = 0; pos < o->len; pos += RECORD) {
+            const char *mode = o->data + pos;
+            if (strspn(mode, "01234567") != RECORD - 1 || mode[RECORD - 1]) {
+                detail = unknown;
+                break;
+            }
+            if (!strcmp(mode, "160000"))
+                detail = "present in target commit; contents not verified";
+        }
+    }
+    check(r, "submodule_links", SKIPPED, detail);
+}
+
 static void inspect(struct report *r, struct output *o, struct options *opt, bool offline)
 {
     char root[WIDTH], local[65], live[65], tag_object[65], type[16], after[65];
@@ -583,6 +606,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
               known && has_head && strcmp(local, live) ? "different" : "no comparison");
         check(r, "unpushed", known && has_head ? UNKNOWN : SKIPPED, "no comparison");
     }
+    submodule_links(r, o, commit ? live : NULL);
     required(r, o, commit ? live : NULL, opt);
     if (opt->rules)
         rules_check(opt->rules, r, o, commit ? live : NULL, false);

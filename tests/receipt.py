@@ -409,3 +409,38 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(bundled, "remote", "set-url", "origin", pointer)
     git(bundled, "push", "origin", "main")
     receipt(0, cwd=bundled, remote="origin", revision="synchronized")
+
+    # Gitlinks in the advertised tree are reported, never entered or fetched.
+    links = tmp / "links"
+    git(tmp, "init", "-b", "main", links)
+    (links / "file").write_text("fixture\n")
+    git(links, "add", ".")
+    git(links, "commit", "-m", "plain")
+    git(tmp, "init", "--bare", "-b", "main", tmp / "links.git")
+    git(links, "remote", "add", "origin", tmp / "links.git")
+    git(links, "push", "-u", "origin", "main")
+    plain_commit = git(links, "rev-parse", "HEAD")
+    checks = receipt(0, cwd=links, submodule_links="SKIPPED")
+    assert checks["submodule_links"]["detail"] == "none in target commit"
+    # A nested gitlink with no .gitmodules and no remote of its own.
+    git(links, "update-index", "--add", "--cacheinfo", f"160000,{plain_commit},dir/module")
+    git(links, "commit", "-m", "gitlink")
+    # The unpushed local gitlink does not describe the advertised commit.
+    checks = receipt(1, cwd=links, revision="ahead")
+    assert checks["submodule_links"]["detail"] == "none in target commit"
+    git(links, "push", "origin", "main")
+    (links / "dir/module").mkdir(parents=True)
+    present = "present in target commit; contents not verified"
+    checks = receipt(0, cwd=links, submodule_links="SKIPPED")
+    assert checks["submodule_links"]["detail"] == present
+    assert checks["submodules"]["detail"] == "not inspected"
+    assert present.encode() in run(links, BIN, "receipt").stdout
+    for code, args in ((2, ("--offline",)), (1, ("--branch", "absent"))):
+        checks = receipt(code, *args, cwd=links, submodule_links="SKIPPED")
+        assert checks["submodule_links"]["detail"] == "target tree not listed"
+    # A missing subtree leaves the answer unknown without changing other checks.
+    subtree = git(links, "rev-parse", "HEAD:dir")
+    (links / ".git/objects" / subtree[:2] / subtree[2:]).unlink()
+    checks = json.loads(run(links, BIN, "receipt", "--json").stdout)["checks"]
+    detail = [c["detail"] for c in checks if c["id"] == "submodule_links"]
+    assert detail == ["target tree not listed"]
