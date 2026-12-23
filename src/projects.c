@@ -27,7 +27,7 @@ struct match {
 struct catalog {
     char *bytes;
     size_t used, count, visited;
-    const char *root;
+    const char *root, *cause;
     struct match entries[MAX_PROJECTS];
 };
 
@@ -193,8 +193,10 @@ static int scan(struct catalog *c, const char *root)
     if (!c->root)
         return -1;
     int dir = state_directory(c->root);
-    if (dir < 0)
+    if (dir < 0) {
+        c->cause = state_failure();
         return -1;
+    }
     int fd = open(path, DIRECTORY_FLAGS);
     if (fd < 0 || walk(c, fd, path, 0)) {
         close(dir);
@@ -401,7 +403,11 @@ int projects(int argc, char **argv)
     c->bytes = malloc(MAX_BYTES);
     int result = 2;
     if (!c->bytes || (scanning && !clear ? scan(c, arg) : load(c, clear))) {
-        fputs("Cannot access project index. Check root, limits and private state permissions.\n", stderr);
+        if (c->cause)
+            fprintf(stderr, "Cannot access project index. %s\n", c->cause);
+        else
+            fputs("Cannot access project index. Check root, limits and private state permissions.\n",
+                  stderr);
         if (json)
             puts("{\"schema\":1,\"error\":\"index unavailable\"}");
     } else if (clear) {

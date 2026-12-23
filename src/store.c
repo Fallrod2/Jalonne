@@ -75,20 +75,59 @@ static int sync_ancestor(int fd)
     return finish(readable, sync_directory(readable));
 }
 
+/* Causes that errno alone cannot tell apart. */
+static enum { BY_ERRNO, IN_WORKTREE, NO_LOCATION, DAMAGED } failure;
+
+const char *state_failure(void)
+{
+    if (failure == IN_WORKTREE)
+        return "The state directory is inside the worktree or scan root being saved. "
+               "Set XDG_STATE_HOME to a directory outside it.";
+    if (failure == NO_LOCATION)
+        return "No usable state location. Set HOME or XDG_STATE_HOME to a shorter "
+               "absolute path without '..'.";
+    if (failure == DAMAGED)
+        return "Saved history is damaged or incompatible. Back up the session file "
+               "before troubleshooting.";
+    switch (errno) {
+    case ENOSPC:
+    case EDQUOT:
+    case EFBIG:
+        return "No space left, or a disk quota or file size limit was reached.";
+    case ELOOP:
+        return "A symbolic link is in the state path. Use a physical directory and "
+               "regular files.";
+    case EACCES:
+    case EPERM:
+    case EROFS:
+    case ENOTDIR:
+    case EISDIR:
+        return "Unsafe or unwritable state. Check ownership, file types, directory "
+               "mode 0700 and file mode 0600.";
+    default:
+        return NULL;
+    }
+}
+
 /* Walk an absolute state path using directory handles. Never follow links
  * or create a missing component while reading. */
 int state_directory(const char *worktree)
 {
+    failure = BY_ERRNO;
     const char *path = getenv("XDG_STATE_HOME");
     int fallback = !path || path[0] != '/';
     if (fallback)
         path = getenv("HOME");
-    if (!path || path[0] != '/')
+    if (!path || path[0] != '/') {
+        failure = NO_LOCATION;
         return error(EINVAL);
+    }
     char full[4096];
     int n = snprintf(full, sizeof full, "%s%s/jarvis", path, fallback ? "/.local/state" : "");
-    if (n < 0 || (size_t)n >= sizeof full)
+    if (n < 0 || (size_t)n >= sizeof full) {
+        failure = NO_LOCATION;
         return error(ENAMETOOLONG);
+    }
     /* Match opened ancestors by inode, including aliases on case-insensitive
      * filesystems. No state may be created in the worktree being saved. */
     struct stat protected;
@@ -103,16 +142,28 @@ int state_directory(const char *worktree)
             struct stat ancestor;
             if (fstat(fd, &ancestor))
                 return finish(fd, -1);
-            if (ancestor.st_dev == protected.st_dev && ancestor.st_ino == protected.st_ino)
+            if (ancestor.st_dev == protected.st_dev && ancestor.st_ino == protected.st_ino) {
+                failure = IN_WORKTREE;
                 return finish(fd, error(EACCES));
+            }
         }
-        if (!strcmp(part, ".."))
+        if (!strcmp(part, "..")) {
+            failure = NO_LOCATION;
             return finish(fd, error(EINVAL));
+        }
         int next = directory_search(fd, part);
         if (next < 0 && errno == ENOENT && worktree) {
             if ((mkdirat(fd, part, 0700) && errno != EEXIST) || sync_ancestor(fd))
                 return finish(fd, -1);
             next = directory_search(fd, part);
+        }
+        if (next < 0) {
+            /* A link opened as a directory can report ENOTDIR. */
+            int saved = errno;
+            struct stat link;
+            if (!fstatat(fd, part, &link, AT_SYMLINK_NOFOLLOW) && S_ISLNK(link.st_mode))
+                saved = ELOOP;
+            errno = saved;
         }
         finish(fd, -1);
         fd = next;
@@ -122,8 +173,10 @@ int state_directory(const char *worktree)
     struct stat st;
     if (fstat(fd, &st))
         return finish(fd, -1);
-    if (worktree && st.st_dev == protected.st_dev && st.st_ino == protected.st_ino)
+    if (worktree && st.st_dev == protected.st_dev && st.st_ino == protected.st_ino) {
+        failure = IN_WORKTREE;
         return finish(fd, error(EACCES));
+    }
     if (st.st_uid != geteuid() || (st.st_mode & 0777) != 0700)
         return finish(fd, error(EACCES));
     int readable = directory_read(fd);
@@ -296,10 +349,13 @@ static int load(int dir, struct history *h)
             break;
         if (!n) {
             result = decode(h, buf, used);
+            if (result)
+                failure = DAMAGED;
             break;
         }
         used += (size_t)n;
         if (used == BUFFER_SIZE) {
+            failure = DAMAGED;
             result = error(EINVAL);
             break;
         }
@@ -374,7 +430,8 @@ size_t history_project(const struct history *h, const char *query)
     return number;
 }
 
-static int update(int dir, struct session *s, size_t number, bool keep_note, const char *project)
+static int update(int dir, struct session *s, size_t number, bool keep_note, const char *project,
+                  struct save_effect *effect)
 {
     struct history *h = malloc(sizeof *h);
     if (!h)
@@ -395,7 +452,9 @@ static int update(int dir, struct session *s, size_t number, bool keep_note, con
             /* The matching entry may move or be evicted during insertion. */
             if (keep_note && i < h->count)
                 strcpy(s->note, h->items[i].note);
-            if (i == SESSION_LIMIT)
+            effect->note_cleared = i < h->count && *h->items[i].note && !*s->note;
+            effect->evicted = i == SESSION_LIMIT;
+            if (effect->evicted)
                 i--;
             else if (i == h->count)
                 h->count++;
@@ -420,7 +479,8 @@ static int update(int dir, struct session *s, size_t number, bool keep_note, con
 }
 
 /* Lock a stable inode across the entire read-modify-rename transaction. */
-static int change(struct session *s, size_t number, bool keep_note, const char *project)
+static int change(struct session *s, size_t number, bool keep_note, const char *project,
+                  struct save_effect *effect)
 {
     int dir = state_directory(s ? s->root : NULL);
     if (dir < 0) {
@@ -437,23 +497,28 @@ static int change(struct session *s, size_t number, bool keep_note, const char *
         result = fcntl(fd, F_SETLKW, &lock);
     } while (result < 0 && errno == EINTR);
     if (!result)
-        result = update(dir, s, number, keep_note, project);
+        result = update(dir, s, number, keep_note, project, effect);
     return finish(dir, finish(fd, result));
 }
 
-int history_save(struct session *s, bool keep_note)
+int history_save(struct session *s, bool keep_note, struct save_effect *effect)
 {
-    return valid(s) ? change(s, 0, keep_note, NULL) : error(EINVAL);
+    *effect = (struct save_effect){0};
+    if (!valid(s)) {
+        failure = BY_ERRNO;
+        return error(EINVAL);
+    }
+    return change(s, 0, keep_note, NULL, effect);
 }
 
 int history_forget(size_t number)
 {
-    return change(NULL, number, false, NULL);
+    return change(NULL, number, false, NULL, NULL);
 }
 
 int history_forget_project(const char *project)
 {
     if (!project || !*project)
         return error(EINVAL);
-    return change(NULL, 0, false, project);
+    return change(NULL, 0, false, project, NULL);
 }

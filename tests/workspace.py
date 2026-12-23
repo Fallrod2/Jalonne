@@ -148,6 +148,73 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
     report("pause", "fallback", cwd=roots[0])
     assert (home / ".local/state/jarvis/sessions.v1").is_file()
     assert report("resume")["session"]["note"] == "fallback"
+    # Each storage cause has its own fixed message, without paths or notes.
+    def refusal(command, cwd, expected, *args):
+        verb = "save" if command == "pause" else "read"
+        obj = report(command, *args, cwd=cwd, code=2)
+        assert set(obj) == {"schema", "error"}
+        message = obj["error"]
+        assert message.startswith(f"Cannot {verb} private history. "), message
+        assert expected in message, message
+        assert str(home) not in message and "PRIVATE_NOTE" not in message
+        proc = sp.run([BIN, command, *args], cwd=cwd, env=env, capture_output=True, timeout=30)
+        assert proc.returncode == 2 and not proc.stdout
+        assert proc.stderr.decode() == f"j: {message}\n"
+
+    def scan_refusal(cwd, root, expected):
+        proc = sp.run([BIN, "scan", root, "--json"], cwd=cwd, env=env,
+                      capture_output=True, timeout=30)
+        assert proc.returncode == 2
+        assert json.loads(proc.stdout) == {"schema": 1, "error": "index unavailable"}
+        message = proc.stderr.decode()
+        assert expected in message and str(home) not in message, message
+
+    real_home = home / "real-home"
+    real_home.mkdir()
+    linked_home = home / "linked-home"
+    linked_home.symlink_to(real_home, target_is_directory=True)
+    env["HOME"] = str(linked_home)
+    refusal("pause", roots[0], "symbolic link", "PRIVATE_NOTE")
+    scan_refusal(home, roots[0], "symbolic link")
+    assert not list(real_home.iterdir())
+    (real_home / ".local/state").mkdir(parents=True)
+    (real_home / ".local/state/jarvis").mkdir(mode=0o700)
+    refusal("recent", home, "symbolic link")
+
+    # A home directory tracked by Git contains the default state directory.
+    dotfiles = home / "dotfiles"
+    git(home, "init", "-b", "main", dotfiles)
+    env["HOME"] = str(dotfiles)
+    refusal("pause", dotfiles, "inside the worktree", "PRIVATE_NOTE")
+    scan_refusal(home, dotfiles, "inside the worktree")
+    report("pause", cwd=roots[0])
+    refusal("pause", dotfiles, "inside the worktree", "PRIVATE_NOTE")
+
+    env["HOME"] = str(home)
+    fallback_state = home / ".local/state/jarvis"
+    fallback_db = fallback_state / "sessions.v1"
+    fallback_state.chmod(0o755)
+    refusal("pause", roots[0], "directory mode 0700", "PRIVATE_NOTE")
+    refusal("recent", home, "directory mode 0700")
+    scan_refusal(home, roots[0], "directory mode 0700")
+    fallback_state.chmod(0o700)
+    fallback_db.chmod(0o644)
+    refusal("pause", roots[0], "file mode 0600", "PRIVATE_NOTE")
+    fallback_db.chmod(0o600)
+    valid = fallback_db.read_bytes()
+    fallback_db.write_bytes(valid[:-1])
+    refusal("pause", roots[0], "damaged or incompatible", "PRIVATE_NOTE")
+    refusal("resume", home, "damaged or incompatible")
+    assert fallback_db.read_bytes() == valid[:-1]
+    fallback_db.write_bytes(valid)
+
+    env["XDG_STATE_HOME"] = f"{home}/absent/../state"
+    refusal("pause", roots[0], "No usable state location", "PRIVATE_NOTE")
+    del env["XDG_STATE_HOME"]
+    del env["HOME"]
+    refusal("recent", home, "No usable state location")
+    env["HOME"] = str(home)
+
     unsafe = home / "tab\tname"
     git(home, "init", "-b", "main", unsafe)
     report("pause", "Réviser l'entrée", cwd=unsafe)

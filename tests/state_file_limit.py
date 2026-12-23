@@ -72,6 +72,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-file-limit-") as directory:
     failed_pause = run(saved, binary, "pause", marker, "--json", code=2, limited=True)
     pause_error = json.loads(failed_pause.stdout)
     assert set(pause_error) == {"schema", "error"} and pause_error["schema"] == 1
+    assert pause_error["error"] == ("Cannot save private history. No space left, or a disk "
+                                    "quota or file size limit was reached.")
     assert not failed_pause.stderr and marker.encode() not in failed_pause.stdout
     assert sessions.read_bytes() == sessions_before
     resumed = run(home, binary, "resume", "--json")

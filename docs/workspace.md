@@ -6,6 +6,8 @@ Run these commands from a trusted clone. A plain pause replaces the previous not
     j recent
     j resume 1
 
+In the 0.6.0 development build, text output adds a `Warning` line when a pause clears a non-empty note or drops the oldest entry to stay within the [32-project limit](#resume-by-project). The line repeats neither the lost note nor the dropped path. `--json` output carries no such notice.
+
 Pause stores one entry per absolute worktree root. Each entry contains the local time of observation as Unix seconds, branch, revision, counts of staged, unstaged and untracked paths, and an optional note up to 1024 bytes. Renames count as delete and add. Pass a note beginning with a dash after `--`. Never include secrets. Arguments may be visible to local processes or saved in shell history.
 
 ## Refresh or pipe a note
@@ -55,6 +57,21 @@ The comparison runs from the saved commit to the current local HEAD. It lists ad
 Zero changed paths means the two committed trees match. You might still have staged or working changes. Run plain `j resume` privately to see the current counts and your note. A new pause, including `j pause --keep-note`, replaces the baseline.
 
 Both commits must be available locally. Run the command from a normal shell. To avoid comparing the wrong repository, all saved worktree inspections refuse [inherited Git overrides](privacy.md#saved-sessions), including those from hooks. The comparison runs from one opened saved-worktree directory and rechecks the saved path and `.git` identity before publishing results. A missing or persistently replaced worktree, a pause before the first commit, a missing object, a detected change of HEAD or a Git reply over 1 MiB makes the comparison unavailable. No partial list is shown. See [exit codes](commands.md#workspace) and [the comparison JSON contract](specifications/changes.md).
+
+## When storage fails
+
+Pause, recent and resume exit 2 and name the cause when Jalonne can identify it. `j scan` prints the same cause on stderr when it refuses the state directory. Messages contain no paths or notes.
+
+| Cause | What to do |
+| --- | --- |
+| No space, quota or file size limit | Free space or raise the limit, then retry. |
+| State directory inside the worktree or scan root | Common when your home directory is itself a Git repository. Set `XDG_STATE_HOME` to an absolute directory outside it, and keep the same value for later commands. |
+| Symbolic link in the state path | Jalonne follows no links, including a linked home directory. Point `XDG_STATE_HOME`, or `HOME` if you use the default location, to the physical path. |
+| Unsafe or unwritable state | Check ownership, directory mode 0700, file mode 0600, file types, hard links and that the filesystem is writable. |
+| No usable state location | Set `HOME` or `XDG_STATE_HOME` to an absolute path without `..`. |
+| Damaged or incompatible history | Back up `sessions.v1` before troubleshooting. |
+
+Other failures keep the general advice to check state permissions and format. See [privacy](privacy.md#saved-sessions) for the storage rules.
 
 ## Automation
 
