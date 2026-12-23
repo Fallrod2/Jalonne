@@ -10,6 +10,21 @@ Help requests such as `j receipt -h` and `j pause --help` print static text with
 
 Submodules and ignored files are outside worktree inspection. Configuration of clean or process filters, including global Git LFS filters, causes an UNKNOWN worktree result. This conservative choice can affect unrelated clones. Git index flags such as assume-unchanged can hide edits. Passing checks establish neither instructor intent nor academic acceptance.
 
+## Credentials for a live receipt
+
+A live receipt never asks a question. It turns off Git's password prompts and askpass programs, tells credential helpers not to interact and refuses an unknown SSH host key. If the server needs an answer, `remote_commit` is UNKNOWN with `remote unavailable` and the receipt exits 2, even though the server is up and `git push` works when you type a password. An unreachable server gives the same message.
+
+Credentials must therefore be available without a question:
+
+- For HTTPS, a [credential helper](https://git-scm.com/docs/gitcredentials) that already holds your password or token. Prefer one backed by your system's keychain, or `cache`, which keeps it in memory for a limited time. Avoid `store`, which writes it to disk in clear text.
+- For SSH, a key that needs no passphrase prompt, usually because it is loaded in your SSH agent, and a host key you have already accepted.
+
+To prepare, confirm the remote's address, then run this in the same checkout, with the remote your receipt uses:
+
+    git ls-remote origin
+
+Answer its questions. Before accepting a new SSH host key, compare its fingerprint with one published or confirmed by the server's owner. Do not disable host key checking. Run the command again: once it lists refs without asking anything, run `j receipt` again. If it still asks for a password, no helper saved your answer. If it asks for a key passphrase, load the key with `ssh-add`. If it fails without a question, check the network, the address and your access.
+
 ## Local receipt demo
 
 `make demo-receipt` trusts the source checkout, the build tools, Python and the executables on PATH. The fixture runs Git and the local binary with a temporary home, synthetic identity, empty Git templates and file transport only. It prints selected checks and removes the temporary repositories on normal exit.

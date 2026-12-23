@@ -44,6 +44,8 @@ SKIPPED never means passed. Exit 1 covers this case as well as plain warnings, s
 
 Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure or warning. Exit 2 takes precedence for incomplete evidence or output failure. Usage errors return 64 and print to stderr. Option values starting with two hyphens are rejected to prevent a missing argument from consuming --offline. Inspect all checks even when the exit code is 2.
 
+A live receipt never prompts for a password, passphrase or new SSH host key. If `remote_commit` says `remote unavailable` while Git works after a question, [make your credentials available first](privacy.md#credentials-for-a-live-receipt).
+
 ## [Workspace](workspace.md)
 
     j pause [NOTE | --stdin | --keep-note] [--json]
