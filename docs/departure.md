@@ -20,7 +20,7 @@ Git can leave a branch or checkout out of its lists without reporting an error. 
 
 The comparison stops after 100000 directory entries in either location, or 64 directory levels below `refs/heads`, and reports UNKNOWN. On macOS, Git can list an accented branch name in composed form while the disk holds the decomposed form. Jalonne accepts the two spellings when they lead to the same file. Those lookups count toward the entry limit, so several hundred such branch files can also give UNKNOWN; `git pack-refs --all` removes the need for them.
 
-This comparison only covers individual branch files. A line missing from `packed-refs` leaves no trace to compare. In a repository using reftable, Git can also omit branches from a damaged table without an error, so Jalonne may not notice. The linked worktree comparison works with both formats.
+This comparison only covers individual branch files. A line missing from `packed-refs` leaves no trace to compare. If Git itself warns that it skipped a branch, for example a packed one with an invalid name, the list is incomplete as well. In a repository using reftable, Git can also omit branches from a damaged table without an error, so Jalonne may not notice. The linked worktree comparison works with both formats.
 
 Detached or unborn HEAD, branches without usable remote-tracking refs, shallow history and failed queries leave evidence incomplete. Ignored files, submodule contents, tags, reflogs, bisect sessions and machine-specific dependencies are outside scope. A clean result cannot confirm that another machine has your work.
 

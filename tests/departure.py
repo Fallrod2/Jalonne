@@ -371,6 +371,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     loose.touch()
     check(2, other_branches="UNKNOWN")
     loose.unlink()
+    # A packed branch has no file, but Git warns when it skips its broken name.
+    packed = repo / ".git/packed-refs"
+    healthy = packed.read_bytes()
+    packed.write_bytes(healthy.replace(b"private-marker/one", b"private-marker/o..e"))
+    check(2, other_branches="UNKNOWN")
+    packed.write_bytes(healthy)
     git("branch", "-D", "private-marker/one")
     nested = repo / "nested"
     nested.mkdir()

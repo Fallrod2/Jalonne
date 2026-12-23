@@ -277,7 +277,7 @@ static void branches(struct report *r, struct output *o, const struct session *s
     /* Git can omit damaged refs from a successful list. Never pass on absence. */
     enum state clear = damaged ? UNKNOWN : PASS;
     check(r, "current_branch", status == PASS ? clear : status, current);
-    bool complete = branches_complete(&names, common, reftable);
+    bool complete = !o->warned && branches_complete(&names, common, reftable);
     free(names.items);
     char summary[160];
     snprintf(summary, sizeof summary,
