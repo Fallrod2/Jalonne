@@ -29,6 +29,7 @@ Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream 
 - --require checks a literal repository-relative regular file in the advertised revision. Repeat up to 64 times. Symlinks and directories fail. Absolute paths, empty components and dot segments are invalid.
 - --spec reads one explicitly selected [assignment checklist](rules.md). Its checks follow any --require paths.
 - --expect compares the advertised revision to a full lowercase commit ID (40 or 64 hex digits). Use the commit from a previous verified receipt to detect a changed tag or branch even after updating your local copy. For an annotated tag, `git rev-parse NAME` and `git ls-remote` print the ID of the tag object first. Supply the commit ID shown in remote_commit, or `git rev-parse 'NAME^{commit}'`. The tag object ID fails with a detail that says so. Always recheck the remote and target independently.
+- Files matched by an ignore rule are not inspected, as the ignored_files line says. A broad pattern such as `core` can leave a source directory out of a submission while untracked reports none. Assert each needed file with --require.
 - --offline skips the live query. It reports incomplete evidence.
 - The submodule_links line says whether the advertised commit contains submodules. Their contents and remotes are never checked, so verify them separately. It does not affect the exit code.
 - --json selects a single schema 1 object. Plain text never uses terminal color or interactive prompts.

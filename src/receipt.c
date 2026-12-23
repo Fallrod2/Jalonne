@@ -560,6 +560,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     struct session initial_worktree;
     bool worktree_known = worktree(r, o, &initial_worktree);
     check(r, "submodules", SKIPPED, "not inspected");
+    check(r, "ignored_files", SKIPPED, "not inspected");
     bool known = false, typed = false, commit = false, queried = false;
     bool resolved = target(o, opt, &initial);
     if (!resolved) {

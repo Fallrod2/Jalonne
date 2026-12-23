@@ -444,3 +444,19 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     checks = json.loads(run(links, BIN, "receipt", "--json").stdout)["checks"]
     detail = [c["detail"] for c in checks if c["id"] == "submodule_links"]
     assert detail == ["target tree not listed"]
+
+    # An ignore rule hides a needed file from untracked. Say so without naming it.
+    ignored = tmp / "ignored"
+    git(tmp, "clone", tmp / "literal.git", ignored)
+    (ignored / ".gitignore").write_text("core\n")
+    git(ignored, "add", ".gitignore")
+    git(ignored, "commit", "-m", "ignore")
+    git(ignored, "push", "origin", "main")
+    (ignored / "src/core").mkdir(parents=True)
+    (ignored / "src/core/hidden_source.c").write_text("x\n")
+    checks = receipt(0, cwd=ignored, untracked="PASS", ignored_files="SKIPPED")
+    assert checks["ignored_files"]["detail"] == "not inspected"
+    for args in ((), ("--json",)):
+        out = run(ignored, BIN, "receipt", *args)
+        assert out.returncode == 0 and b"ignored_files" in out.stdout
+        assert b"hidden_source" not in out.stdout + out.stderr
