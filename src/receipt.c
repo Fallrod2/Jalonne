@@ -3,6 +3,7 @@
 #include "receipt.h"
 #include "report.h"
 #include "rules.h"
+#include "ssh.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <pwd.h>
@@ -573,7 +574,13 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
                 check(r, "remote_commit", UNKNOWN, "offline by request");
             else {
                 queried = true;
+                char ssh[SSH_WIDTH];
+                const char *note = ssh_select(o, fetch, ssh, sizeof ssh);
+                if (note)
+                    check(r, "ssh_command", SKIPPED, note);
+                git_set_ssh_command(*ssh ? ssh : NULL);
                 known = advertised(r, o, remote, ref, live, tag_object);
+                git_set_ssh_command(NULL);
             }
         }
     }

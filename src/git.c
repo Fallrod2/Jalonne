@@ -17,6 +17,12 @@
  * the original disposition only after closing the pipe and reaping Git. */
 static volatile sig_atomic_t interrupted;
 static int (*cancel_requested)(void);
+static const char *ssh_command;
+
+void git_set_ssh_command(const char *command)
+{
+    ssh_command = command;
+}
 
 void git_set_cancel(int (*requested)(void))
 {
@@ -185,7 +191,8 @@ static void child(int fd[2], int dirfd, const char *executable,
     if (unsetenv("GIT_CONFIG") ||
         setenv("GIT_TERMINAL_PROMPT", "0", 1) ||
         setenv("GIT_ASKPASS", "/bin/false", 1) ||
-        setenv("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no", 1) ||
+        setenv("GIT_SSH_COMMAND", remote && ssh_command ? ssh_command :
+               "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no", 1) ||
         (remote ? restrict_protocols() : setenv("GIT_ALLOW_PROTOCOL", "", 1)) ||
         setenv("LC_ALL", "C", 1))
         _exit(125);

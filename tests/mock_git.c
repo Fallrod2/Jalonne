@@ -8,6 +8,11 @@ void git_set_cancel(int (*requested)(void))
     (void)requested;
 }
 
+void git_set_ssh_command(const char *command)
+{
+    (void)command;
+}
+
 #define A "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #define B "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #define SAME(x) (!strcmp(scenario,x))
