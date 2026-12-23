@@ -19,7 +19,7 @@
 #define FILE_NAME "sessions.v1"
 #define MAGIC "JARVIS1"
 #define SESSION_TEMP ".sessions"
-enum { TEMP_ATTEMPTS = 64 };
+enum { TEMP_ATTEMPTS = 64, STATE_PATH_CAP = 4096, LINK_LIMIT = 8 };
 
 static int error(int code)
 {
@@ -31,7 +31,7 @@ static int error(int code)
 static enum { BY_ERRNO, IN_WORKTREE, NO_LOCATION, DAMAGED, UNCONFIRMED } failure;
 
 /* Name the Jalonne state directory without touching the filesystem. */
-static int state_path(char full[4096])
+static int state_path(char full[STATE_PATH_CAP])
 {
     const char *path = getenv("XDG_STATE_HOME");
     int fallback = !path || path[0] != '/';
@@ -41,8 +41,8 @@ static int state_path(char full[4096])
         failure = NO_LOCATION;
         return error(EINVAL);
     }
-    int n = snprintf(full, 4096, "%s%s/jarvis", path, fallback ? "/.local/state" : "");
-    if (n < 0 || n >= 4096) {
+    int n = snprintf(full, STATE_PATH_CAP, "%s%s/jarvis", path, fallback ? "/.local/state" : "");
+    if (n < 0 || n >= STATE_PATH_CAP) {
         failure = NO_LOCATION;
         return error(ENAMETOOLONG);
     }
@@ -145,12 +145,35 @@ const char *state_failure(void)
     }
 }
 
-/* Walk an absolute state path using directory handles. Never follow links
- * or create a missing component unless asked. */
+/* A link above the state directory is followed only if root or this user owns
+ * it and only root can change the directory holding it. Put its target before
+ * the unresolved rest of path. Fail for anything else. */
+static int splice_link(int parent, const char *name, const char *rest, char path[STATE_PATH_CAP])
+{
+    struct stat holder, link;
+    if (fstat(parent, &holder) || fstatat(parent, name, &link, AT_SYMLINK_NOFOLLOW))
+        return -1;
+    if (!S_ISLNK(link.st_mode) || (link.st_uid != 0 && link.st_uid != geteuid()) ||
+        holder.st_uid != 0 || (holder.st_mode & (S_IWGRP | S_IWOTH)))
+        return -1;
+    char joined[STATE_PATH_CAP];
+    ssize_t n = readlinkat(parent, name, joined, sizeof joined);
+    size_t tail = strlen(rest);
+    if (n <= 0 || (size_t)n + 1 + tail >= sizeof joined)
+        return -1;
+    joined[n] = '/';
+    memcpy(joined + n + 1, rest, tail + 1);
+    memcpy(path, joined, (size_t)n + tail + 2);
+    return 0;
+}
+
+/* Walk an absolute state path using directory handles. Follow only trusted
+ * links above the Jalonne directory. Create a missing component only if asked,
+ * and never inside a link target. */
 static int open_state(const char *worktree, bool create)
 {
     failure = BY_ERRNO;
-    char full[4096];
+    char full[STATE_PATH_CAP];
     if (state_path(full))
         return -1;
     /* Match opened ancestors by inode, including aliases on case-insensitive
@@ -160,9 +183,19 @@ static int open_state(const char *worktree, bool create)
         return -1;
 
     int fd = directory_search(AT_FDCWD, "/");
-    char *cursor = NULL;
-    for (char *part = strtok_r(full, "/", &cursor); fd >= 0 && part;
-         part = strtok_r(NULL, "/", &cursor)) {
+    char *rest = full;
+    /* Length of the configured path still unresolved at the last followed
+     * link. While more than that remains, a part comes from a link target. */
+    size_t configured = SIZE_MAX;
+    unsigned links = 0;
+    while (fd >= 0) {
+        char *part = rest + strspn(rest, "/");
+        if (!*part)
+            break;
+        rest = part + strcspn(part, "/");
+        if (*rest)
+            *rest++ = '\0';
+        bool target = strlen(rest) >= configured;
         if (worktree) {
             struct stat ancestor;
             if (fstat(fd, &ancestor))
@@ -173,22 +206,43 @@ static int open_state(const char *worktree, bool create)
             }
         }
         if (!strcmp(part, "..")) {
+            if (target)
+                return finish(fd, error(ELOOP));
             failure = NO_LOCATION;
             return finish(fd, error(EINVAL));
         }
         int next = directory_search(fd, part);
-        if (next < 0 && errno == ENOENT && create) {
-            if ((make_directory(fd, part) && errno != EEXIST) || sync_ancestor(fd))
-                return finish(fd, -1);
-            next = directory_search(fd, part);
+        if (next < 0 && errno == ENOENT) {
+            if (target) {
+                /* A dangling link is not the same as no saved state. */
+                errno = ELOOP;
+            } else if (create) {
+                if ((make_directory(fd, part) && errno != EEXIST) || sync_ancestor(fd))
+                    return finish(fd, -1);
+                next = directory_search(fd, part);
+            }
         }
-        if (next < 0) {
+        if (next < 0 && errno != ENOENT) {
+            int refused = errno;
+            size_t unresolved = strlen(rest); /* before path is rewritten */
+            /* Something remains, so this is not the Jalonne directory. */
+            if (rest[strspn(rest, "/")] && links < LINK_LIMIT &&
+                !splice_link(fd, part, rest, full)) {
+                links++;
+                if (!target)
+                    configured = unresolved;
+                rest = full;
+                if (*full == '/') {
+                    finish(fd, -1);
+                    fd = directory_search(AT_FDCWD, "/");
+                }
+                continue;
+            }
             /* A link opened as a directory can report ENOTDIR. */
-            int saved = errno;
             struct stat link;
             if (!fstatat(fd, part, &link, AT_SYMLINK_NOFOLLOW) && S_ISLNK(link.st_mode))
-                saved = ELOOP;
-            errno = saved;
+                refused = ELOOP;
+            errno = refused;
         }
         finish(fd, -1);
         fd = next;

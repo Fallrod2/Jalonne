@@ -30,10 +30,13 @@ j-mock: tests/mock_git.c $(COMMON) $(HEADERS) VERSION
 j-state-faults: tests/state_faults.h $(SRC) $(HEADERS) VERSION
 	$(CC) $(CPPFLAGS) $(DEFINES) $(CFLAGS) $(WARN) -include tests/state_faults.h $(SRC) $(LDFLAGS) -o $@
 
+j-link-owners: tests/link_owners.h $(SRC) $(HEADERS) VERSION
+	$(CC) $(CPPFLAGS) $(DEFINES) $(CFLAGS) $(WARN) -include tests/link_owners.h $(SRC) $(LDFLAGS) -o $@
+
 unit: j-mock
 	python3 -B tests/mock.py ./j-mock
 
-test: j j-state-faults unit demo-receipt
+test: j j-state-faults j-link-owners unit demo-receipt
 	python3 -B tests/receipt.py ./j
 	python3 -B tests/advertisement_validation.py ./j
 	python3 -B tests/target_drift.py ./j
@@ -63,6 +66,7 @@ test: j j-state-faults unit demo-receipt
 	python3 -B tests/state_file_limit.py ./j
 	python3 -B tests/state_faults.py ./j-state-faults
 	python3 -B tests/state_umask.py ./j
+	python3 -B tests/state_links.py ./j ./j-link-owners
 	python3 -B tests/doctor.py ./j
 	python3 -B tests/shell.py ./j
 	python3 -B tests/sweep.py ./j
@@ -72,7 +76,7 @@ test: j j-state-faults unit demo-receipt
 	python3 -B tests/saved_env.py ./j
 
 clean:
-	rm -f j j-mock j-state-faults
+	rm -f j j-mock j-state-faults j-link-owners
 
 PREFIX ?= $(HOME)/.local
 DESTDIR ?=

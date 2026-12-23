@@ -133,7 +133,7 @@ static void state_checks(struct report *r, int inside)
         } else if (!absolute_variable("XDG_STATE_HOME") && !absolute_variable("HOME"))
             check(r, "state", FAIL, "set HOME or XDG_STATE_HOME to an absolute path");
         else
-            check(r, "state", FAIL, "verify state directory owner, 0700 mode and no symlinks");
+            check(r, "state", FAIL, "verify state directory owner, 0700 mode and symlinks in its path");
         check(r, "history", SKIPPED, "no readable state directory");
         return;
     }

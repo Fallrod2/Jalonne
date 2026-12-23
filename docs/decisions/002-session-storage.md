@@ -12,6 +12,18 @@ Writers poll for the lock every 10 ms and give up after 10 seconds of monotonic 
 
 A pause within the same root intentionally replaces the previous snapshot. Refuse to overwrite corrupt or unsafe state. The file is local to one user and device. An absolute path alone cannot authenticate a replacement repository.
 
+## Symlinks above the state directory
+
+Some systems and network homes reach `HOME` through a link, such as `/home` to `/var/home`. Refusing every link made saving impossible there. Jalonne follows a link in the `XDG_STATE_HOME` or `HOME` path only when all of these hold:
+
+- Root or the effective user owns the link.
+- The directory holding it is owned by root and not writable by group or others, even with the sticky bit. No unprivileged account can then swap the link.
+- The link is not the final `jarvis` component. That directory, the session file, the lock, the index and temporaries still refuse links.
+
+The walk opens the target one component at a time, applies the same rule to further links and stops after 8 of them. The worktree containment check therefore compares the directories actually traversed. A target containing `..` is refused. A missing target is an error instead of an empty history, and nothing is created through it.
+
+A link you placed in your own directory stays refused; set `XDG_STATE_HOME` to the physical path instead. Where root ownership is not visible, as in some user namespaces, links stay refused. Access control lists that do not appear in the mode bits, as on macOS, are not inspected.
+
 ## Reading context at startup
 
 The dashboard scans the current worktree only. It displays the latest saved counts for other projects, without contacting remotes or reopening each project. Showing an individual note requires an explicit action. Browsing uses POSIX terminal handling and a separate screen, so there is no UI runtime dependency.
