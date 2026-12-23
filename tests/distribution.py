@@ -183,17 +183,34 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
         assert_hardened(packaged)
         print("ok packaged binary is PIE with full RELRO, stack protector and FORTIFY")
 
-    # A compiler lacking one option must still package, and must say so.
-    old_cc = tmp / "old-cc"
-    old_cc.write_text("#!/bin/sh\nfor arg; do\n"
-                      '    [ "$arg" != -fstack-protector-strong ] || exit 1\n'
-                      f'done\nexec {env.get("CC", "cc")} "$@"\n')
-    old_cc.chmod(0o755)
-    proc = sp.run([sys.executable, "-B", "scripts/dist.py", "--output", tmp / "old compiler"],
-                  cwd=ROOT, env={**env, "CC": str(old_cc)}, timeout=180, capture_output=True)
+    # A compiler lacking one option must not package unless the caller accepts that.
+    def wrapped_compiler(name, rejection, *options):
+        compiler = tmp / name
+        compiler.write_text(f"#!/bin/sh\n{rejection}\nexec {env.get('CC', 'cc')} \"$@\"\n")
+        compiler.chmod(0o755)
+        output = tmp / f"{name} output"
+        proc = sp.run([sys.executable, "-B", "scripts/dist.py", "--output", output, *options],
+                      cwd=ROOT, env={**env, "CC": str(compiler)}, timeout=180,
+                      capture_output=True)
+        return proc, output
+
+    reject = 'for arg; do [ "$arg" != -fstack-protector-strong ] || exit 1; done'
+    proc, output = wrapped_compiler("old-cc", reject)
+    assert proc.returncode and not output.exists()
+    assert b"does not support hardening: -fstack-protector-strong" in proc.stderr
+    assert b"--allow-missing-hardening" in proc.stderr
+    proc, output = wrapped_compiler("allowed-cc", reject, "--allow-missing-hardening")
     assert proc.returncode == 0, proc.stderr.decode(errors="replace")
     assert b"hardening omitted, unsupported: -fstack-protector-strong" in proc.stderr
-    print("ok packaging skips and reports an unsupported hardening option")
+    assert (output / "SHA256SUMS").is_file()
+    print("ok packaging fails on a missing hardening option unless explicitly allowed")
+
+    # Where PIE is not the default, -pie only links together with -fPIE.
+    proc, output = wrapped_compiler("no-default-pie-cc",
+                                    'case " $* " in *" -pie "*) case " $* " in '
+                                    '*" -fPIE "*) ;; *) exit 1 ;; esac ;; esac')
+    assert proc.returncode == 0, proc.stderr.decode(errors="replace")
+    print("ok linker options are probed with the accepted compiler options")
 
     checkout = tmp / prefix
     shutil.copyfile(ROOT / "scripts/local-install.sh", checkout / "scripts/local-install.sh")

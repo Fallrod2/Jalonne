@@ -133,8 +133,8 @@ Description: offline Git workspace and submission checks
         stage / f"jalonne-cli_{version}_{arch}.deb")
 
 
-def hardening(system):
-    """Return the CFLAGS and LDFLAGS for a packaged binary. Keep only what links here."""
+def hardening(system, allow_missing):
+    """Return the CFLAGS and LDFLAGS for a packaged binary. Each option must link here."""
     # Level 3 is what some distribution compilers already default to. Older
     # glibc treats it as 2. Apple's SDK stops at 2.
     level = 3 if system == "linux" else 2
@@ -159,16 +159,22 @@ def hardening(system):
         if baseline.returncode:
             raise ValueError("compiler cannot build a test program: " +
                              baseline.stderr.decode(errors="replace").strip())
-        selected = []
+        selected, together, missing = [], [], []
         for groups in (compile_flags, link_flags):
             accepted = []
             for group in groups:
-                if links(group).returncode:
-                    print(f"dist: warning: hardening omitted, unsupported: {' '.join(group)}",
-                          file=sys.stderr)
+                # Keep earlier options: -pie needs -fPIE where PIE is not the default.
+                if links([*together, *group]).returncode:
+                    missing.append(" ".join(group))
                 else:
                     accepted.extend(group)
+                    together.extend(group)
             selected.append(accepted)
+    if missing and not allow_missing:
+        raise ValueError(f"compiler does not support hardening: {', '.join(missing)}. "
+                         "Use --allow-missing-hardening to package without it")
+    for option in missing:
+        print(f"dist: warning: hardening omitted, unsupported: {option}", file=sys.stderr)
     return selected
 
 
@@ -187,7 +193,7 @@ def build(root, stage, args):
     arch = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "x86_64"}.get(platform.machine())
     if not system or not arch:
         raise ValueError("native binary packaging needs Linux or macOS on x86_64 or arm64")
-    cflags, ldflags = hardening(system)
+    cflags, ldflags = hardening(system, args.allow_missing_hardening)
     ldflags = " ".join([os.environ.get("LDFLAGS", ""), *ldflags]).strip()
     run("make", "-j1", f"CFLAGS={' '.join(['-O2', *cflags])}", f"LDFLAGS={ldflags}", "j",
         cwd=root, timeout=180)
@@ -211,6 +217,8 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
     parser.add_argument("--formula", action="store_true", help="generate a Homebrew formula")
     parser.add_argument("--deb", action="store_true", help="build a native Debian package")
+    parser.add_argument("--allow-missing-hardening", action="store_true",
+                        help="for old compilers: warn and omit unsupported hardening options")
     args = parser.parse_args()
     output = args.output.absolute()
     if output.is_symlink() or (output.exists() and any(output.iterdir())):
