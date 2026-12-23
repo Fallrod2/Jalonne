@@ -11,9 +11,11 @@
 | macos-15 | Apple Silicon | Apple Clang | Native macOS tests and packaging |
 | macos-15-intel | Intel | Apple Clang | Native macOS tests and packaging |
 
+The x86-64 GCC job and the Apple Silicon job install Zsh and Fish and set `JALONNE_REQUIRE_SHELLS=1`, so a missing shell fails them. Other jobs and local runs skip a shell that is not installed. The installed shell versions follow the runner's package manager.
+
 The matrix is a test plan. Verify the actual results for the proposed commit before advertising compatibility. [Runner availability and resource limits](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) can change. Mac and Arm capacity may affect queue times. Check Actions quotas before enabling private runs.
 
-The quality job runs on Ubuntu x86-64. It checks text formatting, parses Clang static analyzer reports for production sources and runs the test suite with address, leak and undefined-behavior checks. The extra slow test deliberately stalls a fake Git process. Analyzer diagnostics require investigation and an explicit fix or documented resolution.
+The quality job runs on Ubuntu x86-64. It checks text formatting, parses Clang static analyzer reports for production sources and runs the test suite with address, leak and undefined-behavior checks. Any sanitizer finding is fatal. `-fno-sanitize-recover=all` stops at the first undefined operation, and [tests/sanitizer_options.c](../tests/sanitizer_options.c) compiles exit status 86 into the build because most suites start j with a fresh environment. [tests/sanitizer.py](../tests/sanitizer.py) checks both with deliberately faulty programs before the suite. The extra slow test deliberately stalls a fake Git process. Analyzer diagnostics require investigation and an explicit fix or documented resolution.
 
 For a local approximation, run these commands in a disposable, trusted checkout with the build and test dependencies installed.
 
@@ -21,9 +23,12 @@ For a local approximation, run these commands in a disposable, trusted checkout 
     make -B CC=gcc CFLAGS="-O2 -g -Werror" test
     make -B CC=clang CFLAGS="-O2 -g -Werror" test
     python3 -B tests/distribution.py
-    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
-      make -B CC=clang CFLAGS="-O1 -g -Werror -fsanitize=address,undefined -fno-omit-frame-pointer" test
+    export CC=clang LDFLAGS=tests/sanitizer_options.c
+    export CFLAGS="-O1 -g -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+    python3 -B tests/sanitizer.py
+    make -B CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" test
     python3 -B tests/safety.py ./j --slow
+    unset CC CFLAGS LDFLAGS
 
 Run the analyzer step from the workflow in Bash for the exact diagnostic gate. With actionlint installed, run `actionlint .github/workflows/ci.yml` to validate workflow edits. The Python formatting check never rewrites sources. It requires UTF-8, Unix line endings, a final newline, no trailing whitespace, no tabs in C, Python or YAML, valid Python syntax and no leading space before Makefile recipe tabs. It also checks inline relative Markdown links and images against the available files, without visiting external URLs. It checks tracked and non-ignored new source files, with a directory-based fallback in source archives.
 
@@ -37,7 +42,20 @@ The package test checks formatting and the example rules from the rebuilt source
 
 ## Manual staging only
 
-When an approved revision is on main, a maintainer can select **Actions → Verify Jalonne → Run workflow → main**. The workflow must already be on the default branch. The candidate jobs require all checks to pass. Each native runner builds two independent sets of archives, compares their bytes, verifies SHA-256 checksums and stores candidates for seven days as workflow artifacts. A failed comparison blocks that platform. This tests repeatability on one runner, without establishing reproducibility across compilers, images or hosts.
+When an approved revision is on main, a maintainer can select **Actions → Verify Jalonne → Run workflow → main**. The workflow must already be on the default branch. The candidate jobs require all checks to pass. Each native runner builds two independent sets of candidates, compares their bytes, verifies SHA-256 checksums and stores them for seven days as workflow artifacts. A failed comparison blocks that platform. This tests repeatability on one runner, without establishing reproducibility across compilers, images or hosts.
+
+| Download | Staging job |
+| --- | --- |
+| jalonne-VERSION-linux-x86_64.tar.gz | ubuntu-24.04 |
+| jalonne-VERSION-linux-arm64.tar.gz | ubuntu-24.04-arm |
+| jalonne-VERSION-macos-arm64.tar.gz | macos-15 |
+| jalonne-VERSION-macos-x86_64.tar.gz | macos-15-intel |
+| jalonne-cli_VERSION_amd64.deb | ubuntu-24.04 |
+| jalonne-cli_VERSION_arm64.deb | ubuntu-24.04-arm |
+| jalonne-VERSION-source.tar.gz | All four. Select one canonical copy. |
+| jalonne.rb | All four. Take it from the same job as the source archive. |
+
+The formula pins the digest of the source archive built beside it. Each job's SHA256SUMS covers only its own files, so compute the final manifest over the selected downloads. The staging job does not install the candidate formula with Homebrew.
 
 Confirm the source revision, review the candidate contents and compare source archives across platforms. Independently validate the installation and document the runtime requirements for each platform. Publish checksums through a trusted channel only after a separate release decision. Artifacts are accessible to eligible repository readers. The workflow has no tag, release, signing or external upload step beyond GitHub's short-lived workflow artifact storage. See [distribution](distribution.md).
 
