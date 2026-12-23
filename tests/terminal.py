@@ -46,6 +46,19 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                capture_output=True, check=True)
     master, slave = pty.openpty()
     original = termios.tcgetattr(slave)
+    # An inspection failure fits a narrow list. Quitting the view stays normal.
+    resize(14, 38)
+    with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave, cwd=repo,
+                  env={**env, "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}) as proc:
+        try:
+            first = until(b"q quit")
+            assert b"Git inspection failed." in first and b"j doctor" in first, first
+            os.write(master, b"q")
+            assert proc.wait(timeout=5) == 0
+            until(b"\x1b[?1049l")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
     for leave in ("quit", "interrupt", "signal"):
         resize(24, 80)
         with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,

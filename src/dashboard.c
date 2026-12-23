@@ -15,7 +15,7 @@ struct board {
     struct history history;
     struct session here;
     long long taken;
-    bool repo, history_error, tracking;
+    bool repo, failed, history_error, tracking;
     unsigned ahead, behind;
 };
 
@@ -27,6 +27,7 @@ static int refresh(struct board *b)
     b->taken = (long long)time(NULL);
     b->history_error = history_load(&b->history) != 0;
     b->repo = !snapshot(&b->here, o);
+    b->failed = !b->repo && (*b->here.root || !worktree_absent(o));
     b->tracking = b->repo && *b->here.head && *b->here.branch &&
         !cached_counts(o, ".", &b->ahead, &b->behind);
     free(o);
@@ -50,7 +51,8 @@ static void json_board(const struct board *b)
         fputs("null", stdout);
     else
         recent_json(&b->history);
-    printf(",\"history_available\":%s}\n", b->history_error ? "false" : "true");
+    printf(",\"history_available\":%s,\"repository_unreadable\":%s}\n",
+           b->history_error ? "false" : "true", b->failed ? "true" : "false");
 }
 
 static const char *status(const struct session *s)
@@ -63,6 +65,13 @@ static void current(const struct board *b, const struct screen *v)
 {
     const struct session *s = &b->here;
     label(v, "NOW");
+    if (b->failed) {
+        puts("Git worktree unavailable");
+        puts(v->width < 64 ? "            Git inspection failed." :
+             *s->root ? "            Inspection failed. Cannot read branch or commit." :
+                        "            Inspection failed. Check Git and repository access.");
+        return;
+    }
     if (!b->repo) {
         puts("No active Git worktree");
         puts(v->width >= 52 ? "            Open a clone to inspect local changes." :
@@ -183,7 +192,9 @@ static void draw(const struct board *b, const struct screen *v)
     projects(b, v);
     putchar('\n');
     label(v, "NEXT");
-    if (!b->repo)
+    if (b->failed)
+        puts(*b->here.root ? "j doctor   /   git fsck" : "j doctor");
+    else if (!b->repo)
         puts(b->history.count ? "j resume 1" : "cd to your project");
     else if (b->here.staged < 0)
         puts(v->width >= 43 ? "Review Git filters and status" : "j doctor");
@@ -575,7 +586,7 @@ int dashboard(int argc, char **argv)
         result = browse(b, &v);
     else
         draw(b, &v);
-    if (b->history_error)
+    if (b->history_error || (b->failed && !interactive))
         result = 2;
     free(b);
     return result;

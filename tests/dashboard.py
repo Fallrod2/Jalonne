@@ -113,6 +113,46 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
     assert outside["current"] is None and outside["sessions"] == [saved]
     assert snapshot() == before, "dashboard changed repository or saved history"
 
+    # A repository that Git cannot inspect is not the same as no repository.
+    nested = repo / "nested"
+    nested.mkdir()
+    ref, config = repo / ".git/refs/heads/main", repo / ".git/config"
+    marker = repo / ".git/HEAD"
+    cases = [(None, {"PATH": str(tmp / "missing")}),
+             (None, {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}),
+             (ref, {}), (config, {}), (marker, {})]
+    for path, extra in cases:
+        intact = path and path.read_bytes()
+        if path:
+            path.write_text("[garbage\n")
+        for cwd in (repo, nested):
+            for args in ((), ("--plain",), ("dashboard", "--plain")):
+                text = dashboard(cwd, *args, code=2, **extra)
+                assert b"Git worktree unavailable" in text and b"nspection failed" in text
+                assert b"j doctor" in text and b"No active Git worktree" not in text, text
+            data = dashboard(cwd, "--json", code=2, **extra)
+            assert data["repository_unreadable"] is True and data["history_available"] is True
+            assert data["current"] is None and data["cached_upstream"] is None
+            assert data["sessions"] == [saved]
+        if path:
+            path.write_bytes(intact)
+    assert dashboard(repo, "--json")["repository_unreadable"] is False
+    dashboard(home, "--json", code=2, GIT_DIR=str(tmp / "missing"))
+
+    # Without a worktree, the output and exit code stay normal, even without Git.
+    bare, stray = home / "bare.git", home / "stray"
+    run(home, "git", "init", "--bare", bare)
+    (stray / ".git").mkdir(parents=True)
+    ref.write_text("garbage\n")
+    for cwd, extra in ((home, {}), (home, {"PATH": str(tmp / "missing")}), (bare, {}),
+                       (repo / ".git", {}), (stray, {}),
+                       (nested, {"GIT_CEILING_DIRECTORIES": str(repo)})):
+        text = dashboard(cwd, "--plain", **extra)
+        assert b"No active Git worktree" in text and b"unavailable" not in text, (cwd, text)
+        data = dashboard(cwd, "--json", **extra)
+        assert data["current"] is None and data["repository_unreadable"] is False, (cwd, data)
+    ref.write_text(head + "\n")
+
     # A saved status is history: head its column, without opening the saved project.
     gone = home / "gone"
     run(home, "git", "init", "-b", "main", gone)

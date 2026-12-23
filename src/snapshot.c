@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "snapshot.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -279,6 +280,91 @@ int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *r
 int snapshot(struct session *s, struct output *o)
 {
     return snapshot_at(s, o, ".");
+}
+
+/* Git never searches a ceiling directory or its parents. */
+static bool search_ceiling(const char *dir)
+{
+    const char *p = getenv("GIT_CEILING_DIRECTORIES");
+    bool match = false;
+    while (p && *p && !match) {
+        size_t n = strcspn(p, ":");
+        char *entry = *p == '/' ? strndup(p, n) : NULL;
+        char *actual = entry ? realpath(entry, NULL) : NULL;
+        match = actual && !strcmp(actual, dir);
+        free(actual);
+        free(entry);
+        p += n + (p[n] == ':');
+    }
+    return match;
+}
+
+/* Git skips an empty .git directory. One with any content can be a damaged
+ * clone. Every other kind of entry and any error count as a marker. */
+static bool marker_present(const char *path)
+{
+    struct stat st;
+    if (lstat(path, &st))
+        return errno != ENOENT;
+    if (!S_ISDIR(st.st_mode))
+        return true;
+    DIR *dir = opendir(path);
+    if (!dir)
+        return true;
+    struct dirent *entry;
+    do {
+        errno = 0;
+        entry = readdir(dir);
+    } while (entry && (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")));
+    bool present = entry || errno;
+    closedir(dir);
+    return present;
+}
+
+/* Look for .git where Git does: from the current directory upwards, on one
+ * filesystem by default. Any lookup error counts as a possible repository.
+ * path has room for a "/.git" suffix. */
+static bool search_marker(char *path)
+{
+    struct stat start, parent;
+    if (stat(path, &start))
+        return true;
+    for (size_t n = strlen(path);;) {
+        strcpy(path + (n > 1 ? n : 0), "/.git");
+        if (marker_present(path))
+            return true;
+        if (n == 1)
+            return false;
+        while (path[n - 1] != '/')
+            n--;
+        n -= n > 1;
+        path[n] = 0;
+        if (search_ceiling(path))
+            return false;
+        if (stat(path, &parent))
+            return true;
+        if (parent.st_dev != start.st_dev && !getenv("GIT_DISCOVERY_ACROSS_FILESYSTEM"))
+            return false;
+    }
+}
+
+static bool repository_possible(void)
+{
+    if (getenv("GIT_DIR"))
+        return true;
+    char *dir = realpath(".", NULL);
+    char *path = dir ? malloc(strlen(dir) + sizeof "/.git") : NULL;
+    bool possible = !path || search_marker(strcpy(path, dir));
+    free(path);
+    free(dir);
+    return possible;
+}
+
+bool worktree_absent(struct output *o)
+{
+    /* Bare repositories and Git directories are readable without a worktree. */
+    return !repository_possible() ||
+           (!GIT(o, "rev-parse", "--is-inside-work-tree") && !strcmp(o->data, "false\n"));
 }
 
 static bool count_field(const char **cursor, const char *end, unsigned *value)
