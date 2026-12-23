@@ -15,6 +15,7 @@ int git_run(struct output *o, char *const args[])
 {
     const char *scenario = getenv("SCENARIO");
     if (!scenario) abort();
+    o->warned = false;
     while (*args[0] == '-')
         args += !strncmp(args[0], "--", 2) ? 1 : 2;
     const char *cmd = args[0];

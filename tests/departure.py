@@ -23,10 +23,16 @@ def files():
             if p.is_file() and not p.is_symlink()}
 
 
-def check(code, cwd=None, **expected):
+def check(code, cwd=None, locked=None, mode=0, **expected):
     before = files()
-    proc = sp.run([binary, "departure", "--json"], env=env, cwd=cwd or repo,
-                  capture_output=True, timeout=15)
+    if locked:
+        locked.chmod(mode)
+    try:
+        proc = sp.run([binary, "departure", "--json"], env=env, cwd=cwd or repo,
+                      capture_output=True, timeout=15)
+    finally:
+        if locked:
+            locked.chmod(0o700)
     after = files()
     if after != before:
         # Distinguish metadata churn from worktree writes without logging paths or bytes.
@@ -56,6 +62,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     check(2, current_branch="UNKNOWN")
     marker = repo / "private-marker"
     marker.write_text("base\n")
+    tracked = repo / "private-marker-tracked"
+    tracked.mkdir()
+    (tracked / "file").write_text("base\n")
     git("add", ".")
     git("commit", "-m", "base")
     check(2, current_branch="UNKNOWN")
@@ -70,6 +79,107 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     usage = sp.run([binary, "departure", "--push"], env=env, cwd=repo,
                    capture_output=True, timeout=15)
     assert usage.returncode == 64 and not usage.stdout
+
+    # Git exits 0 after skipping a directory it cannot read. Root reads them all.
+    if os.geteuid():
+        hidden = repo / "private-marker-hidden"
+        hidden.mkdir()
+        (hidden / "work").touch()
+        check(1, untracked="WARNING")
+        check(2, locked=hidden, untracked="UNKNOWN", conflicts="PASS")
+        (hidden / "work").unlink()
+        hidden.rmdir()
+        (tracked / "file").write_text("draft\n")
+        check(1, modified="WARNING", untracked="PASS")
+        # Listing without search permission leaves only a "path: error" line.
+        for mode in (0, 0o400):
+            check(2, locked=tracked, mode=mode, modified="UNKNOWN")
+        git("checkout", "--", ".")
+
+    # These diagnostics do not mean that Git missed anything.
+    (repo / ".gitattributes").write_text("!private-marker text\n* eol=crlf bad=%\n%x y\n")
+    (repo / ".gitignore").symlink_to("private-marker")
+    git("config", "core.safecrlf", "warn")
+    env["GIT_TRACE"] = "1"
+    noisy = sp.run(["git", "status", "--porcelain"], env=env, cwd=repo,
+                   capture_output=True, check=True, timeout=15).stderr
+    assert b"Negative patterns" in noisy and b"symbolic links" in noisy and b"trace:" in noisy
+    marker.write_text("BASE\n")
+    check(1, modified="WARNING", untracked="WARNING")
+    del env["GIT_TRACE"]
+    git("config", "--unset", "core.safecrlf")
+    (repo / ".gitattributes").unlink()
+    (repo / ".gitignore").unlink()
+    git("checkout", "--", ".")
+
+    # Neither do these warnings about settings, ambiguous names and tracing.
+    def warned(text, undo=(), **extra):
+        previous = dict(env)
+        env.update(extra)
+        err = sp.run(["git", "status", "--porcelain"], env=dict(env, LC_ALL="C"), cwd=repo,
+                     capture_output=True, check=True, timeout=15).stderr
+        assert text in err, text
+        check(1, staged="PASS", modified="WARNING", untracked="PASS")
+        env.clear()
+        env.update(previous)
+        if undo:
+            git(*undo)
+
+    marker.write_text("draft\n")
+    for key, value, text in (
+            ("core.fsyncObjectFiles", "true", b"is deprecated"),
+            ("core.fsync", "future", b"core.fsync component"),
+            ("core.fsyncMethod", "future", b"core.fsyncMethod value"),
+            ("diff.submodule", "future", b"diff.submodule"),
+            ("diff.dirstat", "future", b"diff.dirstat")):
+        git("config", key, value)
+        warned(text, ("config", "--unset", key))
+    git("tag", "HEAD")
+    warned(b"is ambiguous", ("tag", "-d", "HEAD"))
+    warned(b"for tracing", GIT_TRACE=str(repo / "missing/trace"))
+    warned(b"unknown trace value", GIT_TRACE="future")
+    # Git 2.45 can ignore a relative entry silently.
+    trusted = root / "trusted"
+    trusted.write_text("[safe]\n\tdirectory = relative\n\tdirectory = *\n")
+    warned(b"", GIT_CONFIG_GLOBAL=str(trusted), GIT_TEST_ASSUME_DIFFERENT_OWNER="1")
+    git("config", "core.sparseCheckout", "true")
+    git("config", "core.sparseCheckoutCone", "true")
+    sparse = repo / ".git/info/sparse-checkout"
+    for patterns, text in (("!private-marker-tracked/file\n", b"unrecognized pattern"),
+                           ("!/private-marker-tracked/\n", b"unrecognized negative pattern"),
+                           ("!/*/\n/a/\n!/a/*/\n/a/\n", b"is repeated")):
+        git("checkout", "--", "private-marker")
+        sparse.write_text("/*\n" + patterns)
+        git("read-tree", "-mu", "HEAD")
+        # Git reads the patterns only to compare contents, so keep the size.
+        marker.write_text("BASE\n")
+        warned(text)
+    sparse.write_text("/*\n")
+    git("read-tree", "-mu", "HEAD")
+    git("config", "--unset", "core.sparseCheckout")
+    git("config", "--unset", "core.sparseCheckoutCone")
+    git("checkout", "--", ".")
+
+    # Git follows links in .git/info, so a loop there hides attributes.
+    attributes = repo / ".git/info/attributes"
+    attributes.symlink_to("attributes")
+    check(2, modified="UNKNOWN")
+    attributes.unlink()
+
+    # An invented parent must not make an unpushed commit look published.
+    git("commit", "--allow-empty", "-m", "unpushed")
+    check(1, current_branch="WARNING")
+    grafts = repo / ".git/info/grafts"
+    commits = sp.run(["git", "rev-parse", "origin/main", "HEAD"], env=env, cwd=repo,
+                     capture_output=True, check=True, timeout=15).stdout.split()
+    grafts.write_bytes(b" ".join(commits) + b"\n")
+    check(1, current_branch="WARNING")
+    env["GIT_GRAFT_FILE"] = str(grafts)
+    check(1, current_branch="WARNING")
+    del env["GIT_GRAFT_FILE"]
+    grafts.unlink()
+    git("reset", "--hard", "origin/main")
+
     git("config", "filter.example.clean", "touch SHOULD_NOT_RUN")
     check(2, modified="UNKNOWN")
     git("config", "--unset", "filter.example.clean")

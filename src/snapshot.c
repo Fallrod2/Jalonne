@@ -251,7 +251,7 @@ static int read_status(struct session *s, struct output *o, const char *path, in
     if (git_stream(o, dirfd, (char *const[]){
             "-C", dir, "--no-literal-pathspecs", CHECK_PRESENT_FILES,
             "ls-files", "-v", "-z", "--sparse", "--full-name", "--", ":/", NULL},
-            scan_flags, &flags) || flags.position)
+            scan_flags, &flags) || o->warned || flags.position)
         return -1;
     /* Sparse checkout explains absent files. Otherwise one may be a deletion. */
     if (flags.assumed ||
@@ -262,7 +262,7 @@ static int read_status(struct session *s, struct output *o, const char *path, in
     if (git_stream(o, dirfd, (char *const[]){
             "-C", dir, CHECK_PRESENT_FILES, "status", "--porcelain=v1", "-z", "--no-renames",
             "--untracked-files=all", "--ignore-submodules=dirty", NULL},
-            scan_status, &scan) || scan.position)
+            scan_status, &scan) || o->warned || scan.position)
         return -1;
     s->staged = scan.staged;
     s->modified = scan.modified;

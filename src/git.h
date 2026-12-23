@@ -1,11 +1,16 @@
 #ifndef JARVIS_GIT_H
 #define JARVIS_GIT_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 enum { CAP = 1024 * 1024 };
 struct output {
     size_t len;
+    /* A local command warned that it could not read something, or gave a warning
+     * the adapter does not know, even if it exited 0. The text is discarded.
+     * Never set for ls-remote. */
+    bool warned;
     char data[CAP + 1];
 };
 

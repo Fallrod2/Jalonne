@@ -161,6 +161,24 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(repo, "add", ".")
     git(repo, "commit", "-m", "local")
     receipt(1, revision="ahead", unpushed="FAIL")
+    grafts = repo/".git/info/grafts"
+    grafts.write_text(git(repo, "rev-parse", "origin/main") + " " + git(repo, "rev-parse", "HEAD") + "\n")
+    receipt(1, revision="ahead", unpushed="FAIL")
+    grafts.unlink()
+    if os.geteuid():
+        # Git skips an unreadable directory and exits 0. Root can read it.
+        (repo/MARKER).mkdir()
+        (repo/MARKER/"work").touch()
+        before = run(repo, BIN, "receipt", "--json")
+        (repo/MARKER).chmod(0)
+        after = run(repo, BIN, "receipt", "--json")
+        (repo/MARKER).chmod(0o700)
+        assert before.returncode == 1 and after.returncode == 2
+        assert MARKER.encode() not in after.stdout and not after.stderr
+        states = {c["id"]: c["status"] for c in json.loads(after.stdout)["checks"]}
+        assert states["worktree"] == "UNKNOWN" and "untracked" not in states
+        (repo/MARKER/"work").unlink()
+        (repo/MARKER).rmdir()
     git(tmp, "clone", remote, peer)
     (peer/"peer").write_text("remote change")
     git(peer, "add", "peer")

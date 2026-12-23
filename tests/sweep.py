@@ -43,11 +43,31 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     run(peer, binary, "pause", "secret-note")
     remote.rename(tmp/"disconnected")
     assert sweep(0)[0]["status"] == "CLEAN"
+    if os.geteuid():
+        # Git warns about this directory but still exits 0. Root can read it.
+        hidden = peer / "secret-note-directory"
+        hidden.mkdir()
+        (hidden / "work").touch()
+        hidden.chmod(0)
+        try:
+            row = sweep(2)[0]
+            assert row["status"] == "UNKNOWN"
+            assert [row["current"][k] for k in ("staged", "modified", "untracked")] == [-1] * 3
+            assert b"changes unknown" in run(tmp, binary, "sweep", code=2)
+        finally:
+            hidden.chmod(0o700)
+        shutil.rmtree(hidden)
+        assert sweep(0)[0]["status"] == "CLEAN"
     run(peer, "git", "commit", "--allow-empty", "-m", "local")
     (peer / "local file").touch()
     row = sweep(1)[0]
     assert row["changed"] and row["current"]["untracked"] == 1
     assert row["cached_upstream"] == {"ahead": 1, "behind": 0}
+    # An invented parent must not hide the unpushed commit.
+    grafts = peer / ".git/info/grafts"
+    grafts.write_bytes(b" ".join(run(peer, "git", "rev-parse", "origin/main", "HEAD").split()) + b"\n")
+    assert sweep(1)[0] == row
+    grafts.unlink()
     assert b"secret-note" not in run(tmp, binary, "sweep", code=1)
 
     # Cached counts require the complete bounded Git record: <uint>\t<uint>\n.
