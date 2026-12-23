@@ -443,8 +443,12 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     changes(r, "staged", s.staged, reason);
     changes(r, "modified", s.modified, reason);
     changes(r, "untracked", s.untracked, reason);
-    if (DEPARTURE_GIT(o, dirfd, s.root, KEEP_SPARSE_INDEX, "ls-files", "--sparse",
-                      "--unmerged", "-z"))
+    /* From the root, Git could discover another repository. Stay in path and
+     * name the root, as ls-files is otherwise limited to a subdirectory. */
+    if (dirfd >= 0 ? GIT_AT(o, dirfd, KEEP_SPARSE_INDEX, "ls-files", "--sparse",
+                            "--unmerged", "-z") :
+                     GIT(o, "-C", (char *)path, KEEP_SPARSE_INDEX, "ls-files", "--sparse",
+                         "--unmerged", "-z", "--", s.root))
         check(r, "conflicts", UNKNOWN, "index unavailable");
     else
         check(r, "conflicts", o->len ? FAIL : PASS, o->len ? "unmerged entries" : "none");

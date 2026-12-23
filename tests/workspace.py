@@ -212,6 +212,16 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
 
     report("pause", "preserve", cwd=roots[0])
     original = db.read_bytes()
+    # A copied checkout can keep an absolute core.worktree naming the original.
+    git(roots[2], "config", "core.worktree", roots[0])
+    (roots[2] / "new").touch()
+    for options in ((), ("--keep-note",)):
+        refused = sp.run([BIN, "pause", *options], cwd=roots[2], env=env,
+                         capture_output=True, timeout=30)
+        assert refused.returncode == 2 and not refused.stdout
+        assert refused.stderr == b"j: Run j pause in a trusted Git worktree.\n"
+        assert db.read_bytes() == original
+    assert json.loads(run(roots[2], BIN, "--json"))["current"] is None
     db.chmod(0o644)
     run(home, BIN, "recent", code=2)
     run(roots[0], BIN, "pause", code=2)

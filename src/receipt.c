@@ -297,7 +297,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "git", UNKNOWN, why("Git 2.45 or newer required"));
         return;
     }
-    if (GIT(o, "rev-parse", "--show-toplevel") || !line(o, root, sizeof root)) {
+    if (worktree_root(o, ".", root, sizeof root)) {
         check(r, "repository", UNKNOWN, why("Git worktree unavailable"));
         return;
     }

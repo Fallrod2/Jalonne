@@ -505,12 +505,25 @@ static bool unborn(struct output *o, int dirfd, const char *path)
     return rc == 1;
 }
 
+/* core.worktree or GIT_WORK_TREE can name a directory that does not contain
+ * path. Git then reports that directory as clean and never looks at path. */
+int worktree_root(struct output *o, const char *path, char *root, size_t size)
+{
+    static const char inside[] = "true\n";
+    size_t skip = sizeof inside - 1;
+    if (GIT(o, "-C", (char *)path, "rev-parse", "--is-inside-work-tree", "--show-toplevel") ||
+        o->len < skip || memcmp(o->data, inside, skip))
+        return -1;
+    o->len -= skip;
+    memmove(o->data, o->data + skip, o->len + 1);
+    return read_line(o, root, size) || *root != '/' ? -1 : 0;
+}
+
 int snapshot_at(struct session *s, struct output *o, const char *path)
 {
     memset(s, 0, sizeof *s);
     char *dir = (char *)path;
-    if (GIT(o, "-C", dir, "rev-parse", "--show-toplevel") ||
-        read_line(o, s->root, sizeof s->root) || *s->root != '/')
+    if (worktree_root(o, path, s->root, sizeof s->root))
         return -1;
     if (*path == '/' && strcmp(path, s->root))
         return -1;

@@ -31,7 +31,7 @@ int git_run(struct output *o, char *const args[])
     if (!strcmp(cmd,"rev-parse")) {
         static int heads;
         if (SAME("local-moved") && heads++) v=B "\n";
-        else if (!strcmp(args[1],"--show-toplevel")) v="/example/demo\n";
+        else if (!strcmp(args[1],"--is-inside-work-tree")) v="true\n/example/demo\n";
         else if (!strcmp(args[1],"--is-shallow-repository")) v=SAME("shallow")?"true\n":"false\n";
         else if (SAME("unborn")) return 128;
         else v=A "\n";

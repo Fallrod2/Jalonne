@@ -48,6 +48,9 @@ bool resolve_commit(struct output *o, const char *id, char dest[65]);
 bool resolve_commit_at(struct output *o, const char *path, const char *id, char dest[65]);
 int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned *behind);
 int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *behind);
+/* Absolute top level of the worktree containing path. -1 if unavailable or if
+ * Git is configured to inspect a directory that does not contain path. */
+int worktree_root(struct output *o, const char *path, char *root, size_t size);
 int snapshot(struct session *s, struct output *o);
 int snapshot_at(struct session *s, struct output *o, const char *path);
 /* Inspect the saved root through a directory descriptor pinned by the caller. */

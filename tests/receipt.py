@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -214,6 +215,20 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(literal, "remote", "add", "origin", tmp / "literal.git")
     checks = receipt(0, "--require", "*.c", cwd=literal, required_file="PASS")
     assert checks["required_file"]["detail"] == "*.c"
+
+    # A copied checkout can keep an absolute core.worktree naming the original.
+    copy = tmp / "copy"
+    shutil.copytree(literal, copy)
+    git(copy, "config", "core.worktree", literal)
+    (copy / "*.c").write_text("/* edited */\n")
+    (copy / "sub").mkdir()
+    (copy / "sub" / "new").touch()
+    for cwd in (copy, copy / "sub"):
+        checks = receipt(2, cwd=cwd, repository="UNKNOWN")
+        assert set(checks) == {"repository"}
+        assert checks["repository"]["detail"] == "Git worktree unavailable"
+    git(copy, "config", "--unset", "core.worktree")
+    receipt(1, cwd=copy / "sub", repository="copy", unstaged="WARNING", untracked="WARNING")
 
     # Index flags. The receipt helper also proves that the index stays identical.
     flags = tmp / "flags"

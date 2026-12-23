@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -15,8 +16,8 @@ if not __debug__:
 def git(*args):
     # Fixture writers must finish before the byte-for-byte comparison starts.
     # Limit this setting to setup commands so the binary sees normal Git defaults.
-    sp.run(["git", "-c", "maintenance.auto=false", *args], env=env, cwd=repo,
-           check=True, capture_output=True, timeout=15)
+    return sp.run(["git", "-c", "maintenance.auto=false", *args], env=env, cwd=repo,
+                  check=True, capture_output=True, timeout=15).stdout
 
 
 def files():
@@ -545,6 +546,49 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     nested.mkdir()
     (nested / "new").touch()
     check(1, cwd=nested, conflicts="FAIL", untracked="WARNING")
+
+    # The configured worktree contains this checkout and holds another repository.
+    # The conflict must come from the same index as the other checks.
+    outer = root / "outer"
+    git("init", "-b", "main", outer)
+    shutil.copytree(repo, outer / "inner")
+    git("-C", outer / "inner", "config", "core.worktree", outer)
+    check(1, cwd=outer / "inner", conflicts="FAIL", untracked="WARNING")
+    git("merge", "--abort")
+
+    # A copied checkout can keep an absolute core.worktree naming the original.
+    git("switch", "private-marker")
+    (nested / "new").unlink()
+    check(1, current_branch="PASS", modified="PASS", untracked="PASS")
+    copy = root / "copy"
+    shutil.copytree(repo, copy)
+    git("-C", copy, "config", "core.worktree", repo)
+    (copy / "private-marker").write_text("unsaved\n")
+    (copy / "nested" / "new").touch()
+    for cwd in (copy, copy / "nested"):
+        checks = check(2, cwd=cwd, repository="UNKNOWN")
+        assert set(checks) == {"live_remote", "scope", "repository"}, checks
+    git("-C", copy, "config", "core.worktree", copy)
+    check(1, cwd=copy / "nested", modified="WARNING", untracked="WARNING")
+
+    # Explicit Git variables follow the same rule as core.worktree.
+    env.update(GIT_DIR=str(repo / ".git"), GIT_WORK_TREE=str(repo))
+    check(2, cwd=copy, repository="UNKNOWN")
+    check(1, cwd=nested, current_branch="PASS", modified="PASS")
+    del env["GIT_DIR"], env["GIT_WORK_TREE"]
+
+    # A submodule sets core.worktree itself. Linked worktrees use a .git file.
+    git("-c", "protocol.file.allow=always", "submodule", "add", root / "disconnected.git", "module")
+    module = repo / "module"
+    assert git("-C", module, "config", "core.worktree")
+    (module / "sub").mkdir()
+    check(0, cwd=module, current_branch="PASS", untracked="PASS")
+    check(0, cwd=module / "sub", current_branch="PASS", untracked="PASS")
+    linked = root / "linked"
+    git("worktree", "add", linked, "main")
+    (linked / "sub").mkdir()
+    (linked / "sub" / "new").touch()
+    check(1, cwd=linked / "sub", untracked="WARNING", worktrees="WARNING", modified="PASS")
 
     # Index flags hide edits from a plain git status.
     git("clone", root / "disconnected.git", root / "flags")
