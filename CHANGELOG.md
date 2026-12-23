@@ -29,6 +29,13 @@
 - Build distribution snapshots from the repository containing the packager, ignoring replacement refs and inherited Git repository selectors while continuing to exclude staged and local changes. Disable lazy fetching and fail if a committed HEAD blob is missing locally.
 - Require complete, well-formed Git replies in `doctor`. Truncated or malformed output produces UNKNOWN and exit 2 without relaying private Git bytes; schema 1 is unchanged.
 - Accept cached upstream counts only from a complete `<ahead>\t<behind>\n` Git reply. Malformed output leaves the cache unknown without relaying private Git bytes; dashboard and sweep schemas are unchanged.
+- Reject trailing comments and names wrapped in quotes in `forbid` rules. Both used to pass without matching anything.
+- Reject `forbid` rules that contain an invisible character, or that start or end with a Unicode space or a joiner. Compare a `forbid` operand holding an inner Unicode space, joiner or variation selector by appearance, so it cannot pass while a name that looks the same is committed.
+- Report `forbid` paths inside a submodule as UNKNOWN with exit 2, and add a SKIPPED `submodules` row to `spec check` when submodule contents were not inspected.
+- Add an UNKNOWN `tree_listing` row when the Git tree listing is incomplete, and name the 1 MiB limit when it is the cause.
+- Explain why `spec check` cannot resolve a commit: Git older than 2.45 or unusable, no repository, or an unavailable commit.
+- Add `j spec check --show-paths` to list what made each rule fail. Default text and JSON do not print these names.
+- Test rules on symlinks and submodules, and receipt when HEAD or the branch moves during the remote query.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
