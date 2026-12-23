@@ -8,6 +8,8 @@ Named departure checks share the unique paused-session selector, environment gua
 
 Departure also snapshots the same current or pinned worktree before and after its local evidence queries. Compare the root, branch, commit and staged, modified and untracked counts. A persistent difference makes the report incomplete rather than accepting results assembled across a transition. This is a bounded final sample, not an atomic repository snapshot; a change restored before the second sample remains outside the evidence.
 
+Count a changed submodule pointer because it belongs to the superproject, but never start Git inside the submodule. Compare skip-worktree files that exist and report their real state. Treat assume-unchanged as incomplete evidence: Git status has no read-only option to compare those files, and a warning would claim an edit that may not exist.
+
 Apply the same directory pinning to every row of standalone and interactive sweep. Snapshot, cached-upstream counts and final branch checks must use one descriptor. Revalidate the saved path and `.git` identity before accepting CLEAN; persistent drift yields UNKNOWN even when the pinned checkout itself looked clean.
 
 Resume, path lookup and committed-path comparison also use one opened saved-worktree directory. Revalidate the saved path and `.git` marker before publishing current state, a navigation path or committed filenames. Persistent drift makes ordinary resume unavailable and makes the comparison fail without a partial list. This prevents a later Git command from following a replacement checkout, but cannot detect a temporary marker replacement restored before the final sample.

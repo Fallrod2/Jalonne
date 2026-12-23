@@ -195,3 +195,86 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(literal, "remote", "add", "origin", tmp / "literal.git")
     checks = receipt(0, "--require", "*.c", cwd=literal, required_file="PASS")
     assert checks["required_file"]["detail"] == "*.c"
+
+    # Index flags. The receipt helper also proves that the index stays identical.
+    flags = tmp / "flags"
+    git(tmp, "clone", tmp / "literal.git", flags)
+    (flags / "nested").mkdir()
+    edited = flags / "*.c"
+    git(flags, "update-index", "--assume-unchanged", "*.c")
+    receipt(2, cwd=flags, worktree="index flags may hide edits")
+    edited.write_text("/* changed */\n")
+    for cwd in (flags, flags / "nested"):
+        checks = receipt(2, cwd=cwd, worktree="UNKNOWN")
+        assert "unstaged" not in checks
+    git(flags, "update-index", "--no-assume-unchanged", "*.c")
+    receipt(1, cwd=flags, unstaged="WARNING")
+    git(flags, "restore", "*.c")
+    git(flags, "update-index", "--skip-worktree", "*.c")
+    receipt(0, cwd=flags, unstaged="PASS")
+    edited.write_text("/* changed */\n")
+    for cwd in (flags, flags / "nested"):
+        receipt(1, cwd=cwd, staged="PASS", unstaged="WARNING")
+    edited.unlink()
+    receipt(2, cwd=flags, worktree="index flags may hide edits")
+    git(flags, "update-index", "--no-skip-worktree", "*.c")
+    git(flags, "restore", "*.c")
+    (flags / "outside").mkdir()
+    (flags / "outside/file").write_text("base\n")
+    git(flags, "add", "outside")
+    git(flags, "commit", "-m", "outside")
+    git(flags, "push", "origin", "main")
+    git(flags, "sparse-checkout", "set", "--cone", "nested")
+    assert not (flags / "outside/file").exists()
+    receipt(0, cwd=flags, unstaged="PASS")
+    (flags / "outside").mkdir()
+    (flags / "outside/file").write_text("draft\n")
+    receipt(1, cwd=flags, unstaged="WARNING")
+    # Expanding a sparse index would write a tree object for the staged file.
+    # The receipt helper also compares .git/objects.
+    (flags / "outside/file").unlink()
+    (flags / "outside").rmdir()
+    git(flags, "sparse-checkout", "set", "--cone", "--sparse-index", "nested")
+    assert "outside/" in git(flags, "ls-files", "--sparse").splitlines()
+    receipt(0, cwd=flags, unstaged="PASS")
+    (flags / "nested/new").write_text("new\n")
+    git(flags, "add", "nested/new")
+    receipt(1, cwd=flags, staged="WARNING", unstaged="PASS", untracked="PASS")
+
+    # A submodule pointer belongs to the superproject, even with ignore = all.
+    # Its files do not, and none of its filters or hooks can run.
+    parent, module, ran = tmp / "parent", tmp / "parent/module", tmp / "SUBMODULE_RAN"
+    git(tmp, "init", "-b", "main", parent)
+    (parent / ".gitmodules").write_text(
+        '[submodule "module"]\n\tpath = module\n\turl = ./module\n\tignore = all\n')
+    git(parent, "add", ".gitmodules")
+    git(parent, "commit", "-m", "base")
+    git(tmp, "clone", "--bare", parent, tmp / "parent.git")
+    git(parent, "remote", "add", "origin", tmp / "parent.git")
+    git(tmp, "init", "-b", "main", module)
+    (module / "file").write_text("one\n")
+    (module / ".gitattributes").write_text("* filter=trap\n")
+    git(module, "add", ".")
+    git(module, "commit", "-m", "base")
+    git(parent, "add", "--force", "module")
+    receipt(1, cwd=parent, staged="WARNING", unstaged="PASS")
+    git(parent, "commit", "-m", "module")
+    git(parent, "push", "origin", "main")
+    trap = tmp / "trap"
+    trap.write_text(f"#!/bin/sh\ntouch '{ran}'\ncat\n")
+    trap.chmod(0o700)
+    (module / ".git/hooks").mkdir(exist_ok=True)
+    (module / ".git/hooks/post-index-change").symlink_to(trap)
+    git(module, "config", "filter.trap.clean", trap)
+    (module / "file").write_text("two\n")
+    git(module, "status")
+    assert ran.exists(), "the submodule trap must work for this check to mean anything"
+    ran.unlink()
+    git(module, "config", "core.fsmonitor", trap)
+    receipt(0, cwd=parent, staged="PASS", unstaged="PASS", untracked="PASS")
+    git(module, "-c", "core.fsmonitor=false", "commit", "--allow-empty", "-m", "advance")
+    receipt(1, cwd=parent, staged="PASS", unstaged="WARNING")
+    git(parent, "add", "--force", "module")
+    receipt(1, cwd=parent, staged="WARNING", unstaged="PASS")
+    git(parent, "rm", "--cached", "--force", "module")
+    receipt(1, cwd=parent, staged="WARNING", unstaged="PASS")

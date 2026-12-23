@@ -64,6 +64,7 @@ static bool worktree(struct report *r, struct output *o, struct session *s)
     int rc = scan_changes(s, o, ".");
     if (rc) {
         check(r, "worktree", UNKNOWN, rc == 1 ? "external filters configured" :
+                                      rc == 2 ? "index flags may hide edits" :
                                               "status unavailable");
         return false;
     }

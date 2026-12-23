@@ -37,7 +37,8 @@ int snapshot(struct session *s, struct output *o);
 int snapshot_at(struct session *s, struct output *o, const char *path);
 /* Inspect the saved root through a directory descriptor pinned by the caller. */
 int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
-/* 0 on success, 1 for configured filters, -1 if unavailable. */
+/* 0 on success, 1 for configured filters, 2 for index flags that can hide
+ * edits, -1 if unavailable. */
 int scan_changes(struct session *s, struct output *o, const char *path);
 
 #endif

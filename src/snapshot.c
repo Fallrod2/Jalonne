@@ -161,6 +161,115 @@ bool resolve_commit_at(struct output *o, const char *path, const char *id, char 
            !read_line(o, dest, 65) && valid_oid(dest) && (!id || !strcmp(dest, id));
 }
 
+/* Totals of a porcelain v1 -z stream, plus the position in the current record.
+ * Paths are skipped, not stored, so memory stays fixed for any reply size. */
+struct status_scan {
+    int staged, modified, untracked;
+    unsigned position;
+    char code[2];
+};
+
+/* Each record is two status bytes, a space, a nonempty path and NUL. */
+static int scan_status(void *context, const char *data, size_t len)
+{
+    struct status_scan *scan = context;
+    for (size_t i = 0; i < len; i++) {
+        char c = data[i];
+        if (scan->position == 4) {
+            const char *end = memchr(data + i, 0, len - i);
+            if (!end)
+                return 0;
+            i = (size_t)(end - data);
+            if (scan->staged == INT_MAX || scan->modified == INT_MAX ||
+                scan->untracked == INT_MAX)
+                return -1;
+            if (scan->code[0] == '?' && scan->code[1] == '?')
+                scan->untracked++;
+            else {
+                scan->staged += scan->code[0] != ' ';
+                scan->modified += scan->code[1] != ' ';
+            }
+            scan->position = 0;
+            continue;
+        }
+        if (!c || (scan->position == 2 && c != ' '))
+            return -1;
+        if (scan->position < 2)
+            scan->code[scan->position] = c;
+        scan->position++;
+    }
+    return 0;
+}
+
+#define SCAN_GIT(out, dirfd, path, ...) \
+    ((dirfd) >= 0 ? GIT_AT((out), (dirfd), __VA_ARGS__) : \
+                    GIT((out), "-C", (char *)(path), __VA_ARGS__))
+/* For one command only, Git then ignores skip-worktree on files that exist. */
+#define CHECK_PRESENT_FILES "-c", "core.sparseCheckout=true", \
+                            "-c", "sparse.expectFilesOutsideOfPatterns=false"
+
+/* Tags of an ls-files -v -z stream: one byte, a space, a nonempty path and NUL. */
+struct flag_scan {
+    bool absent, assumed;
+    unsigned position;
+};
+
+static int scan_flags(void *context, const char *data, size_t len)
+{
+    struct flag_scan *scan = context;
+    for (size_t i = 0; i < len; i++) {
+        char c = data[i];
+        if (scan->position == 3) {
+            const char *end = memchr(data + i, 0, len - i);
+            if (!end)
+                return 0;
+            i = (size_t)(end - data);
+            scan->position = 0;
+            continue;
+        }
+        if (!c || (scan->position == 1 && c != ' '))
+            return -1;
+        if (!scan->position) {
+            scan->absent |= c == 'S';
+            scan->assumed |= c != 'S' && c != 'H' && c != 'M';
+        }
+        scan->position++;
+    }
+    return 0;
+}
+
+/* Publish counts only when both streams succeeded and ended on a record. Return
+ * 2 if an index flag can still hide an edit, -1 if unavailable. Submodule
+ * pointers belong to this repository. "dirty" compares them without starting
+ * Git in a submodule. */
+static int read_status(struct session *s, struct output *o, const char *path, int dirfd)
+{
+    char *dir = dirfd >= 0 ? "." : (char *)path;
+    struct flag_scan flags = {0};
+    /* List the whole worktree, as status does, even from a nested directory.
+     * Without --sparse, Git expands a sparse index and can write tree objects. */
+    if (git_stream(o, dirfd, (char *const[]){
+            "-C", dir, "--no-literal-pathspecs", CHECK_PRESENT_FILES,
+            "ls-files", "-v", "-z", "--sparse", "--full-name", "--", ":/", NULL},
+            scan_flags, &flags) || flags.position)
+        return -1;
+    /* Sparse checkout explains absent files. Otherwise one may be a deletion. */
+    if (flags.assumed ||
+        (flags.absent && (SCAN_GIT(o, dirfd, path, "config", "--type=bool", "--get",
+                                   "core.sparseCheckout") || strcmp(o->data, "true\n"))))
+        return 2;
+    struct status_scan scan = {0};
+    if (git_stream(o, dirfd, (char *const[]){
+            "-C", dir, CHECK_PRESENT_FILES, "status", "--porcelain=v1", "-z", "--no-renames",
+            "--untracked-files=all", "--ignore-submodules=dirty", NULL},
+            scan_status, &scan) || scan.position)
+        return -1;
+    s->staged = scan.staged;
+    s->modified = scan.modified;
+    s->untracked = scan.untracked;
+    return 0;
+}
+
 int scan_changes(struct session *s, struct output *o, const char *path)
 {
     s->staged = s->modified = s->untracked = -1;
@@ -168,27 +277,7 @@ int scan_changes(struct session *s, struct output *o, const char *path)
                       "^filter\\..*\\.(clean|process)$");
     if (filters != 1)
         return filters == 0 ? 1 : -1;
-    if (GIT(o, "-C", (char *)path, "status", "--porcelain=v1", "-z", "--no-renames",
-            "--untracked-files=all", "--ignore-submodules=all"))
-        return -1;
-    int staged = 0, modified = 0, untracked = 0;
-    for (size_t i = 0; i < o->len;) {
-        const char *p = o->data + i;
-        size_t n = strlen(p);
-        if (n < 4 || i + n >= o->len || p[2] != ' ')
-            return -1;
-        if (!strncmp(p, "??", 2))
-            untracked++;
-        else {
-            staged += p[0] != ' ';
-            modified += p[1] != ' ';
-        }
-        i += n + 1;
-    }
-    s->staged = staged;
-    s->modified = modified;
-    s->untracked = untracked;
-    return 0;
+    return read_status(s, o, path, -1);
 }
 
 int snapshot_at(struct session *s, struct output *o, const char *path)
@@ -246,32 +335,8 @@ int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *r
     s->staged = s->modified = s->untracked = -1;
     int filters = GIT_AT(o, dirfd, "config", "--name-only", "--get-regexp",
                          "^filter\\..*\\.(clean|process)$");
-    if (filters == 1 && !GIT_AT(o, dirfd, "status", "--porcelain=v1", "-z",
-                                "--no-renames", "--untracked-files=all",
-                                "--ignore-submodules=all")) {
-        int staged = 0, modified = 0, untracked = 0;
-        bool valid = true;
-        for (size_t i = 0; i < o->len;) {
-            const char *p = o->data + i;
-            size_t n = strlen(p);
-            if (n < 4 || i + n >= o->len || p[2] != ' ') {
-                valid = false;
-                break;
-            }
-            if (!strncmp(p, "??", 2))
-                untracked++;
-            else {
-                staged += p[0] != ' ';
-                modified += p[1] != ' ';
-            }
-            i += n + 1;
-        }
-        if (valid) {
-            s->staged = staged;
-            s->modified = modified;
-            s->untracked = untracked;
-        }
-    }
+    if (filters == 1)
+        read_status(s, o, NULL, dirfd);
     s->saved = (long long)time(NULL);
     return s->saved < 0 ? -1 : 0;
 }

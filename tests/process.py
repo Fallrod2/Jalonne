@@ -114,6 +114,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-process-") as directory:
     helper = tmp / "git"
     helper.write_text("""#!/bin/sh
 for arg in "$@"; do
+    if [ "$arg" = status ] && [ "$DIFF" = flood ]; then
+        echo "$$" > "$HOME/starting"
+        mv "$HOME/starting" "$HOME/ready"
+        exec yes '?? x'
+    fi
     if [ "$arg" = diff-tree ]; then
         case "$DIFF" in
             stall) WAIT=open ;;
@@ -173,6 +178,8 @@ exec "$REAL_GIT" "$@"
     (tmp / "moved").unlink()
     env["DIFF"] = "stall"
     interrupt(signal.SIGINT, False, compare)
+    env["DIFF"] = "flood"
+    interrupt(signal.SIGTERM, False)
     del env["DIFF"]
     env["WAIT"] = ""
     interrupt_dashboard(sweep=True)

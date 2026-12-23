@@ -196,8 +196,11 @@ static void child(int fd[2], int dirfd, const char *executable,
     _exit(127);
 }
 
-/* Limit both the reply and the time spent waiting for a transport. */
-static int collect(pid_t pid, int fd, struct output *out)
+/* Limit both the reply and the time spent waiting for a transport. A consumer
+ * receives each read and may refuse it. Only the deadline then limits the
+ * total, since out is reused for every read. */
+static int collect(pid_t pid, int fd, struct output *out,
+                   git_consumer consume, void *context)
 {
     int64_t start = millis();
     out->len = 0;
@@ -228,12 +231,16 @@ static int collect(pid_t pid, int fd, struct output *out)
             continue;
         if (ready <= 0)
             break;
-        ssize_t n = read(fd, out->data + out->len, CAP + 1 - out->len);
+        size_t room = consume ? CAP : CAP + 1 - out->len;
+        ssize_t n = read(fd, out->data + out->len, room);
         if (n < 0 && errno == EINTR)
             continue;
         if (n < 0 || out->len + (size_t)n > CAP)
             break;
-        out->len += (size_t)n;
+        if (!consume)
+            out->len += (size_t)n;
+        else if (n && consume(context, out->data, (size_t)n))
+            break;
         eof = n == 0;
     }
     kill(-pid, SIGKILL);
@@ -243,7 +250,7 @@ static int collect(pid_t pid, int fd, struct output *out)
 }
 
 static int run(struct output *out, int dirfd, const char *executable,
-               char *const argv[], int remote)
+               char *const argv[], int remote, git_consumer consume, void *context)
 {
     int fd[2];
     if (pipe(fd) < 0)
@@ -264,12 +271,13 @@ static int run(struct output *out, int dirfd, const char *executable,
     if (pid == 0)
         child(fd, dirfd, executable, argv, remote);
     close(fd[1]);
-    int result = pid < 0 ? -1 : collect(pid, fd[0], out);
+    int result = pid < 0 ? -1 : collect(pid, fd[0], out, consume, context);
     close(fd[0]);
     return result;
 }
 
-static int git_run_from(struct output *out, int dirfd, char *const args[])
+static int git_run_from(struct output *out, int dirfd, char *const args[],
+                        git_consumer consume, void *context)
 {
     char *executable = dirfd >= 0 ? git_executable() : NULL;
     if (dirfd >= 0 && !executable) {
@@ -302,7 +310,8 @@ static int git_run_from(struct output *out, int dirfd, char *const args[])
     size_t count = 0;
     int result = -1;
     if (!watch(saved, &count) && !interrupted)
-        result = run(out, dirfd, executable, argv, !strcmp(args[0], "ls-remote"));
+        result = run(out, dirfd, executable, argv, !strcmp(args[0], "ls-remote"),
+                     consume, context);
     while (count) {
         count--;
         if (sigaction(signals[count], &saved[count], NULL))
@@ -319,10 +328,16 @@ static int git_run_from(struct output *out, int dirfd, char *const args[])
 
 int git_run(struct output *out, char *const args[])
 {
-    return git_run_from(out, -1, args);
+    return git_run_from(out, -1, args, NULL, NULL);
 }
 
 int git_run_at(struct output *out, int dirfd, char *const args[])
 {
-    return dirfd < 0 ? -1 : git_run_from(out, dirfd, args);
+    return dirfd < 0 ? -1 : git_run_from(out, dirfd, args, NULL, NULL);
+}
+
+int git_stream(struct output *out, int dirfd, char *const args[],
+               git_consumer consume, void *context)
+{
+    return git_run_from(out, dirfd, args, consume, context);
 }

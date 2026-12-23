@@ -103,4 +103,44 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     repo.rename(tmp / "moved")
     repo.symlink_to(peer)
     assert sweep(2)[0]["current"] is None
+
+    def counted(code, status, staged, modified, untracked):
+        before = fixture_files()
+        row = sweep(code)[0]
+        assert row["status"] == status and [row["current"][key] for key in (
+            "staged", "modified", "untracked")] == [staged, modified, untracked], row
+        assert fixture_files() == before
+
+    # Index flags and submodule pointers through the pinned worktree directory.
+    run(tmp, binary, "forget", "--all")
+    flagged = tmp / "flagged"
+    run(tmp, "git", "clone", tmp / "disconnected", flagged)
+    for name in ("top", "outside/file"):
+        (flagged / name).parent.mkdir(exist_ok=True)
+        (flagged / name).write_text("base\n")
+    run(flagged, "git", "init", "module")
+    run(flagged / "module", "git", "commit", "--allow-empty", "-m", "base")
+    run(flagged, "git", "add", ".")
+    run(flagged, "git", "commit", "-m", "files")
+    run(flagged, "git", "-c", "maintenance.auto=false", "push")
+    run(flagged, binary, "pause")
+    (flagged / "module/draft").touch()
+    counted(0, "CLEAN", 0, 0, 0)
+    run(flagged, "git", "update-index", "--assume-unchanged", "top")
+    (flagged / "top").write_text("draft\n")
+    counted(2, "UNKNOWN", -1, -1, -1)
+    run(flagged, "git", "update-index", "--no-assume-unchanged", "top")
+    run(flagged, "git", "update-index", "--skip-worktree", "top")
+    counted(1, "REVIEW", 0, 1, 0)
+    (flagged / "top").unlink()
+    counted(2, "UNKNOWN", -1, -1, -1)
+    run(flagged, "git", "update-index", "--no-skip-worktree", "top")
+    run(flagged, "git", "restore", "top")
+    run(flagged, "git", "sparse-checkout", "set", "--cone")
+    assert not (flagged / "outside/file").exists()
+    counted(0, "CLEAN", 0, 0, 0)
+    run(flagged / "module", "git", "commit", "--allow-empty", "-m", "advance")
+    counted(1, "REVIEW", 0, 1, 0)
+    run(flagged, "git", "add", "module")
+    counted(1, "REVIEW", 1, 0, 0)
     print("ok sweep clean, offline edits, unknown upstream, replaced root and note privacy")

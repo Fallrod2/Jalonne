@@ -2,7 +2,7 @@
 
 ## Scope and trust
 
-Jalonne invokes Git synchronously with an argument vector in a single-threaded CLI. The caller owns a buffer for up to 1 MiB of standard output plus its terminating byte. An over-limit or interrupted reply is discarded. Each invocation has a ten-second monotonic deadline. A command involving multiple invocations can take longer. A child stuck in uninterruptible kernel I/O can delay reaping.
+Jalonne invokes Git synchronously with an argument vector in a single-threaded CLI. The caller owns a buffer for up to 1 MiB of standard output plus its terminating byte. An over-limit or interrupted reply is discarded. Index flags and worktree status are the exceptions: their records are evaluated as they arrive, reusing that buffer for each read, so a large set of tracked or untracked files is not limited by size. Paths are not kept. The counts are used only if both Git commands exit successfully and their last records are complete. Otherwise they are unknown. Each invocation, including these two, has a ten-second monotonic deadline. A command involving multiple invocations can take longer. A child stuck in uninterruptible kernel I/O can delay reaping.
 
 Only `ls-remote` receives a nonempty transport allowlist, limited to file, SSH and HTTPS and narrowed by the caller's `GIT_ALLOW_PROTOCOL`. Local commands receive an empty allowlist, including `remote get-url`. Git's [transport environment variable](https://git-scm.com/docs/git#Documentation/git.txt-GITALLOWPROTOCOL) overrides protocol-specific Git configuration. Set the environment variable explicitly when a narrower policy is required. `--no-lazy-fetch` also prevents implicit partial-clone object downloads.
 

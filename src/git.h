@@ -18,6 +18,14 @@ int git_run(struct output *out, char *const args[]);
 /* Run Git with the child process rooted at an already opened directory.
  * The parent process never changes its working directory. */
 int git_run_at(struct output *out, int dirfd, char *const args[]);
+/* Pass stdout to consume piece by piece instead of keeping it. Pieces can split
+ * a record anywhere. A nonzero return stops Git and fails the call. The total
+ * may exceed CAP, but the deadline and cancellation still apply. The consumer
+ * sees data before Git's exit status is known: discard its result on failure.
+ * out is only scratch space. A negative dirfd means the current directory. */
+typedef int (*git_consumer)(void *context, const char *data, size_t len);
+int git_stream(struct output *out, int dirfd, char *const args[],
+               git_consumer consume, void *context);
 #define GIT(out, ...) git_run((out), (char *const[]){__VA_ARGS__, NULL})
 #define GIT_AT(out, dirfd, ...) \
     git_run_at((out), (dirfd), (char *const[]){__VA_ARGS__, NULL})
