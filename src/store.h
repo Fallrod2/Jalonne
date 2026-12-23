@@ -22,8 +22,12 @@ struct history {
 /* Caller owns all arguments. Unless noted, return 0 on success or -1 with errno set.
  * Most recent first. Saving a root replaces its previous entry.
  * Forget uses one-based positions. Zero explicitly removes all entries. */
+/* Return an owned handle for lookup below a directory, without following a
+ * link at name. It may not support reading entries. */
+int directory_search(int parent, const char *name);
 /* Return an owned directory fd. NULL opens existing state for reading.
- * A worktree path requests creation outside that root. */
+ * A worktree path requests creation outside that root. The fd is
+ * readable, so writers can sync it. */
 int state_directory(const char *worktree);
 /* Create one private temporary without disturbing an existing collision.
  * name receives the relative name owned by the caller on success. */

@@ -1,0 +1,179 @@
+"""Overlap state reads with a commit and check directory synchronization."""
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+
+binary = Path(sys.argv[1]).resolve()
+if not __debug__:
+    raise RuntimeError("Run with assertions enabled")
+
+
+def run(cwd, *args, code=0, **faults):
+    proc = sp.run(args, cwd=cwd, env=dict(env, **faults), stdin=sp.DEVNULL,
+                  capture_output=True, timeout=15)
+    assert proc.returncode == code, (args, faults, code, proc)
+    return proc.stdout
+
+
+def report(cwd, *args, code=0, **faults):
+    result = json.loads(run(cwd, binary, *args, "--json", code=code, **faults))
+    assert result["schema"] == 1
+    return result
+
+
+def stable(value):
+    """Drop observation times, which can differ between two live inspections."""
+    if isinstance(value, dict):
+        return {key: stable(item) for key, item in value.items() if key != "saved"}
+    return [stable(item) for item in value] if isinstance(value, list) else value
+
+
+def names(result):
+    return [Path(session["root"]).name for session in result["sessions"]]
+
+
+def events(cwd, *args, code=0, **faults):
+    log = home / "events"
+    log.unlink(missing_ok=True)
+    run(cwd, binary, *args, code=code, FAULT_LOG=str(log), **faults)
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def synced(path):
+    return f"sync-directory {path.stat().st_ino}"
+
+
+def private(path, data):
+    path.write_bytes(data)
+    path.chmod(0o600)
+
+
+def overlapping_reads():
+    sessions, index = state / "sessions.v1", state / "projects.v1"
+    run(first, binary, "pause", "old note")
+    old = sessions.read_bytes()
+    run(second, binary, "pause", "new note")
+    new = sessions.read_bytes()
+    commands = ((("recent",), lambda r: names(r) == ["first"]),
+                (("resume",), lambda r: r["session"]["note"] == "old note"),
+                (("sweep",), lambda r: len(r["projects"]) == 1),
+                (("departure", "--project", "first"), None))
+    for args, expected in commands:
+        private(sessions, old)
+        baseline = sp.run([binary, *args, "--json"], cwd=first, env=env,
+                          capture_output=True, timeout=15)
+        for fault in ("FAULT_REPLACE", "FAULT_UNLINK"):
+            private(sessions, old)
+            if fault == "FAULT_REPLACE":
+                private(state / "sessions.v1.next", new)
+            result = report(first, *args, code=baseline.returncode, **{fault: "sessions.v1"})
+            assert stable(result) == stable(json.loads(baseline.stdout)), (args, fault, result)
+            assert expected is None or expected(result), (args, fault, result)
+            if fault == "FAULT_REPLACE":
+                assert names(report(first, "recent")) == ["second", "first"]
+            else:
+                assert not sessions.exists()
+
+    old_index = report(home, "scan", first)
+    data = index.read_bytes()
+    report(home, "scan", second)
+    next_data = index.read_bytes()
+    for fault in ("FAULT_REPLACE", "FAULT_UNLINK"):
+        private(index, data)
+        if fault == "FAULT_REPLACE":
+            private(state / "projects.v1.next", next_data)
+        assert report(home, "find", **{fault: "projects.v1"}) == old_index
+        assert index.exists() == (fault == "FAULT_REPLACE")
+
+    # A second name is still unsafe, for every read and write of both files.
+    private(sessions, old)
+    private(index, data)
+    for path, commands in ((sessions, (("recent",), ("pause",), ("forget", "1"))),
+                           (index, (("find",), ("scan", first), ("scan", "--clear")))):
+        extra = home / "extra-link"
+        extra.hardlink_to(path)
+        before = path.read_bytes()
+        for args in commands:
+            run(first, binary, *args, code=2)
+        assert path.read_bytes() == before and path.samefile(extra)
+        extra.unlink()
+        run(first, binary, *commands[0])
+    # A writer must never proceed with a lock file that lost its name.
+    run(first, binary, "pause", code=2, FAULT_UNLINK=".lock")
+    assert sessions.read_bytes() == old
+
+
+def directory_sync():
+    sessions = state / "sessions.v1"
+    saved = ["rename sessions.v1", synced(state)]
+    log = events(first, "pause", "one")
+    assert log[0].startswith("sync-file ") and log[1:] == saved, log
+    events(second, "pause", "two")
+    log = events(first, "forget", "1")
+    assert log[0].startswith("sync-file ") and log[1:] == saved, log
+    assert events(first, "forget", "--all") == ["unlink sessions.v1", synced(state)]
+    # Retry after an unconfirmed removal: nothing to unlink, but sync again.
+    assert events(first, "forget", "--all") == [synced(state)]
+    assert events(first, "recent") == []
+
+    for code in ("EINVAL", "ENOTSUP", "EINTR"):
+        log = events(first, "pause", code, FAULT_SYNC=code)
+        assert log[1:] == saved + [synced(state)] * (code == "EINTR"), log
+        assert report(first, "resume")["session"]["note"] == code
+
+    # The change is visible but unconfirmed, so report exit 2 and keep it.
+    failed = report(first, "pause", "unconfirmed", code=2, FAULT_SYNC="EIO")
+    assert set(failed) == {"schema", "error"}
+    assert report(first, "resume")["session"]["note"] == "unconfirmed"
+    run(first, binary, "forget", "1", code=2, FAULT_SYNC="EIO")
+    assert not sessions.exists() and not list(state.glob(".sessions.*"))
+
+    # Every directory created for the first save is recorded in its parent.
+    base = home / "fresh"
+    base.mkdir()
+    fresh = base / "one" / "two" / "jarvis"
+    log = events(first, "pause", XDG_STATE_HOME=str(fresh.parent))
+    assert log[:3] == [synced(base), synced(base / "one"), synced(base / "one" / "two")], log
+    assert log[-1] == synced(fresh)
+    denied = home / "denied"
+    run(first, binary, "pause", code=2, FAULT_SYNC="EIO", XDG_STATE_HOME=str(denied))
+    assert not (denied / "jarvis").exists()
+
+    # A parent without read permission cannot be synced. Only that is tolerated.
+    if os.geteuid():  # Root ignores these permission bits.
+        locked = home / "locked"
+        locked.mkdir()
+        locked.chmod(0o311)
+        try:
+            base = locked / "one"
+            log = events(first, "pause", XDG_STATE_HOME=str(base))
+            assert log[0] == synced(base) and log[1].startswith("sync-file "), log
+            assert log[2:] == ["rename sessions.v1", synced(base / "jarvis")], log
+            run(first, binary, "pause", code=2, FAULT_REOPEN="EMFILE",
+                XDG_STATE_HOME=str(locked / "two"))
+            assert not (locked / "two" / "jarvis").exists()
+        finally:
+            locked.chmod(0o700)
+
+
+with tempfile.TemporaryDirectory(prefix="jalonne-state-faults-") as directory:
+    home = Path(directory).resolve()
+    state = home / "state" / "jarvis"
+    first, second = home / "first", home / "second"
+    env = dict(PATH=os.environ["PATH"], HOME=str(home),
+               XDG_STATE_HOME=str(state.parent), LC_ALL="C",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+               GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="test@example.invalid",
+               GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
+    env.update((key, value) for key, value in os.environ.items()
+               if key in ("ASAN_OPTIONS", "UBSAN_OPTIONS"))
+    for repo in (first, second):
+        run(home, "git", "init", "-b", "main", repo)
+        run(repo, "git", "commit", "--allow-empty", "-m", "fixture")
+    overlapping_reads()
+    print("ok reads overlapping a commit stay complete and hard links are refused")
+    directory_sync()
+    print("ok state directory synchronization follows each commit")

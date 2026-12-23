@@ -1,6 +1,7 @@
 /j
 *.o
 /j-mock
+/j-state-faults
 /dist/
 *.gcda
 *.gcno

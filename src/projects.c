@@ -130,10 +130,12 @@ static int walk(struct catalog *c, int fd, char *path, unsigned depth)
     return closedir(stream) ? -1 : rc;
 }
 
+/* Zero links means that another scan replaced or cleared the index after this
+ * one was opened. The old snapshot stays complete. Refuse extra hard links. */
 static bool owned(const struct stat *st)
 {
     return S_ISREG(st->st_mode) && st->st_uid == geteuid() &&
-           (st->st_mode & 0777) == 0600 && st->st_nlink == 1;
+           (st->st_mode & 0777) == 0600 && st->st_nlink <= 1;
 }
 
 static int save(int dir, const struct catalog *c)
@@ -314,11 +316,11 @@ static bool usable(const char *path)
     }
     char copy[PATH_CAP];
     strcpy(copy, path);
-    int fd = open("/", DIRECTORY_FLAGS);
+    int fd = directory_search(AT_FDCWD, "/");
     char *saveptr = NULL;
     for (char *name = strtok_r(copy, "/", &saveptr); fd >= 0 && name;
          name = strtok_r(NULL, "/", &saveptr)) {
-        int child = openat(fd, name, DIRECTORY_FLAGS);
+        int child = directory_search(fd, name);
         close(fd);
         fd = child;
     }

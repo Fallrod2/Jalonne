@@ -1,4 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE /* O_PATH */
+#endif
 #include "store.h"
 
 #include <errno.h>
@@ -29,6 +32,49 @@ static int finish(int fd, int result)
     return result;
 }
 
+/* Persist directory entries after a change. Some filesystems cannot sync a
+ * directory and say so. Every other failure leaves durability unconfirmed. */
+static int sync_directory(int fd)
+{
+    int rc;
+    do {
+        rc = fsync(fd);
+    } while (rc && errno == EINTR);
+    return rc && errno != EINVAL && errno != ENOTSUP ? -1 : 0;
+}
+
+/* Path lookup needs only search permission on an ancestor, not read access.
+ * POSIX spells that O_SEARCH (macOS) and Linux O_PATH. A system or SDK with
+ * neither keeps O_RDONLY and fails closed below unreadable ancestors. */
+#if defined(O_SEARCH)
+#define SEARCH_ACCESS O_SEARCH
+#elif defined(O_PATH)
+#define SEARCH_ACCESS O_PATH
+#else
+#define SEARCH_ACCESS O_RDONLY
+#endif
+
+int directory_search(int parent, const char *name)
+{
+    return openat(parent, name, SEARCH_ACCESS | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+}
+
+/* A search handle cannot be synced. Reopen the same directory for reading. */
+static int directory_read(int fd)
+{
+    return openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+}
+
+/* Persist a new entry in an ancestor. One that grants search but not read
+ * permission cannot be opened for syncing, so its durability stays unknown. */
+static int sync_ancestor(int fd)
+{
+    int readable = directory_read(fd);
+    if (readable < 0)
+        return errno == EACCES ? 0 : -1;
+    return finish(readable, sync_directory(readable));
+}
+
 /* Walk an absolute state path using directory handles. Never follow links
  * or create a missing component while reading. */
 int state_directory(const char *worktree)
@@ -49,8 +95,7 @@ int state_directory(const char *worktree)
     if (worktree && stat(worktree, &protected))
         return -1;
 
-    int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-    int fd = open("/", flags);
+    int fd = directory_search(AT_FDCWD, "/");
     char *cursor = NULL;
     for (char *part = strtok_r(full, "/", &cursor); fd >= 0 && part;
          part = strtok_r(NULL, "/", &cursor)) {
@@ -63,11 +108,11 @@ int state_directory(const char *worktree)
         }
         if (!strcmp(part, ".."))
             return finish(fd, error(EINVAL));
-        int next = openat(fd, part, flags);
+        int next = directory_search(fd, part);
         if (next < 0 && errno == ENOENT && worktree) {
-            if (mkdirat(fd, part, 0700) && errno != EEXIST)
+            if ((mkdirat(fd, part, 0700) && errno != EEXIST) || sync_ancestor(fd))
                 return finish(fd, -1);
-            next = openat(fd, part, flags);
+            next = directory_search(fd, part);
         }
         finish(fd, -1);
         fd = next;
@@ -81,9 +126,14 @@ int state_directory(const char *worktree)
         return finish(fd, error(EACCES));
     if (st.st_uid != geteuid() || (st.st_mode & 0777) != 0700)
         return finish(fd, error(EACCES));
-    return fd;
+    int readable = directory_read(fd);
+    finish(fd, -1);
+    return readable;
 }
 
+/* A reader can open the file just before another process replaces or removes
+ * it. That complete old snapshot has no name left, so accept zero links when
+ * only reading. Lock and temporary files must keep their single name. */
 static int private_file(int dir, const char *name, int flags)
 {
     int fd = openat(dir, name, flags | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
@@ -92,7 +142,8 @@ static int private_file(int dir, const char *name, int flags)
     struct stat st;
     if (fstat(fd, &st))
         return finish(fd, -1);
-    if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1 ||
+    bool unlinked = flags == O_RDONLY && st.st_nlink == 0;
+    if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || (st.st_nlink != 1 && !unlinked) ||
         (st.st_mode & 0777) != 0600)
         return finish(fd, error(EACCES));
     return fd;
@@ -266,10 +317,12 @@ int history_load(struct history *h)
     return finish(dir, load(dir, h));
 }
 
+/* A failed directory sync returns -1 although the change is already visible.
+ * An absent file still needs the sync when a previous removal went unconfirmed. */
 static int replace(int dir, const struct history *h)
 {
     if (!h->count)
-        return unlinkat(dir, FILE_NAME, 0) && errno != ENOENT ? -1 : 0;
+        return unlinkat(dir, FILE_NAME, 0) && errno != ENOENT ? -1 : sync_directory(dir);
     char *buf = malloc(BUFFER_SIZE);
     if (!buf)
         return -1;
@@ -297,7 +350,7 @@ static int replace(int dir, const struct history *h)
         unlinkat(dir, tmp, 0);
         return error(saved);
     }
-    return 0;
+    return sync_directory(dir);
 }
 
 /* Match on component boundaries, never probing an unselected checkout. */

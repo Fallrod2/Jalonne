@@ -153,4 +153,41 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
     report("pause", "Réviser l'entrée", cwd=unsafe)
     assert report("resume")["session"]["note"] == "Réviser l'entrée"
     run(home, BIN, "resume", "--path", code=2)
+
+    # Shared hosts often grant only search permission above a user's home.
+    if os.geteuid():  # Root ignores these permission bits.
+        school = home / "school"
+        user = school / "u"
+        work = user / "work"
+        git(home, "init", "-b", "main", work)
+        git(work, "commit", "--allow-empty", "-m", "baseline")
+        env["HOME"] = str(user)
+        school.chmod(0o311)
+        try:
+            # Creates every missing state component below the locked ancestor.
+            report("pause", "locked", cwd=work)
+            assert report("recent")["sessions"][0]["root"] == str(work)
+            assert report("resume")["session"]["note"] == "locked"
+            checks = json.loads(run(work, BIN, "doctor", "--json", code=1))["checks"]
+            status = {c["id"]: c["status"] for c in checks}
+            assert (status["state"], status["history"]) == ("PASS", "PASS"), status
+            run(work, BIN, "forget", "1")
+            assert report("recent")["sessions"] == []
+
+            # The first missing component can sit directly in the locked directory.
+            env["XDG_STATE_HOME"] = str(school / "state")
+            report("pause", "first", cwd=work)
+            assert report("resume")["session"]["note"] == "first"
+            run(work, BIN, "forget", "--all")
+            assert report("recent")["sessions"] == []
+
+            (user / "alias").symlink_to(user / ".local/state")
+            for unsafe_state in (user / "alias", f"{user}/work/../.local/state",
+                                 work / "state"):
+                env["XDG_STATE_HOME"] = str(unsafe_state)
+                run(work, BIN, "pause", code=2)
+            assert not (user / ".local/state/jarvis/sessions.v1").exists()
+            assert not (work / "state").exists()
+        finally:
+            school.chmod(0o700)
     print("ok workspace snapshots, privacy, concurrent saves and unsafe state")
