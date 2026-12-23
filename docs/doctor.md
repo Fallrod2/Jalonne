@@ -5,14 +5,14 @@ Run `j doctor` from any directory to check the Git executable and Jalonne sessio
 | Check | What to do if it needs attention |
 | --- | --- |
 | git | Ensure Git 2.45 or newer is available on PATH. The check runs the same Git flags used by passive inspections. |
-| worktree | Outside a clone this is optional. If you expected a worktree, check that Git can open it and that you trust its metadata. |
+| worktree | Outside a clone this is optional and skipped. UNKNOWN means a repository seems to be present but Git cannot open it. Check its ownership and that you trust its metadata, then run `git status` there to see why. |
 | filters | External clean or process filters, including global Git LFS configuration, prevent a passive status scan. Inspect your own Git configuration before changing anything. |
 | remotes | Check the intended destination with the repository owner. Use `j receipt --remote NAME --branch BRANCH` when you have several options. |
 | upstream | Check tracking configuration. A detached HEAD, unborn branch or missing cached ref can leave this unavailable. An explicit target lets receipt query a remote independently. |
 | state | Check that the [state directory](privacy.md) belongs to you, has mode 0700 and uses no symlinks. A missing directory is normal before the first save. |
 | history | Back up the private session file before troubleshooting. Check ownership and mode 0600. A truncated, modified or incompatible file can also fail validation. |
 
-The storage check reads existing session metadata and validates its format. It cannot confirm future writes will succeed. It does not inspect the project search index. The worktree probe reports a missing or inaccessible Git context as skipped when Git cannot distinguish the two. A cached upstream can be stale even with a passing check.
+The storage check reads existing session metadata and validates its format. It cannot confirm future writes will succeed. It does not inspect the project search index. When Git cannot open a repository, the worktree probe looks for a `.git` entry in the current directory and its parents, within the ceiling and filesystem limits Git uses. If one exists, or a parent cannot be inspected, the check is UNKNOWN and the command exits 2. Otherwise it is skipped. An empty `.git` directory does not count, as in Git. A bare repository has no `.git` entry, so it is skipped even when damaged. A cached upstream can be stale even with a passing check.
 
 Each Git probe accepts only complete LF-terminated records in its expected format. A truncated reply, missing terminator or malformed record makes the affected check UNKNOWN and the command exit 2. Doctor reports a generic detail instead of relaying the rejected Git output, which can contain private repository data.
 

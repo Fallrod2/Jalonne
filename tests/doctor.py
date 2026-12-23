@@ -46,6 +46,62 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     run(binary, "doctor", "--unknown", code=64)
     run(binary, "doctor", "--help")
 
+    # A repository Git refuses or cannot read is not the same as no repository.
+    broken = root / "private-marker-broken"
+    nested = broken / "private-marker-nested"
+    alias = root / "private-marker-alias"
+    run("git", "init", broken)
+    nested.mkdir()
+    alias.symlink_to(broken)
+    unopened = ["git", "worktree", "state", "history"]
+    config, head = broken / ".git" / "config", broken / ".git" / "HEAD"
+    for path, content in ((config, b"[private-marker"), (head, b"private-marker\n"),
+                          (config, b"[core]\nrepositoryformatversion = 99\n")):
+        original = path.read_bytes()
+        path.write_bytes(content)
+        for cwd in (broken, nested, broken / ".git"):
+            check(2, order=unopened, worktree="UNKNOWN")
+        cwd = nested
+        plain = run(binary, "doctor", code=2)
+        assert b"private-marker" not in plain.stdout and not plain.stderr
+        path.write_bytes(original)
+    env["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "1"
+    check(2, order=unopened, worktree="UNKNOWN")
+    env.pop("GIT_TEST_ASSUME_DIFFERENT_OWNER")
+
+    # Look exactly as far as Git does: found when healthy, UNKNOWN when broken.
+    ceiling = env["GIT_CEILING_DIRECTORIES"]
+    original = config.read_bytes()
+    for value, cwd, found in (
+            (broken, nested, False), (f"{broken}/", nested, False),
+            (alias, nested, False), (f"relative:{root}:{broken}", nested, False),
+            (f":{broken}", nested, False), ("/", nested, True),
+            (f":{alias}", nested, True), (nested, nested, True),
+            (broken, broken, True), (str(broken)[:-1], nested, True)):
+        env["GIT_CEILING_DIRECTORIES"] = str(value)
+        check(1 if found else 0, worktree="PASS" if found else "SKIPPED")
+        config.write_bytes(b"[private-marker")
+        check(2 if found else 0, worktree="UNKNOWN" if found else "SKIPPED")
+        config.write_bytes(original)
+    env["GIT_CEILING_DIRECTORIES"] = ceiling
+
+    # A linked worktree whose private Git directory is gone.
+    linked = root / "private-marker-linked"
+    linked.mkdir()
+    (linked / ".git").write_text(f"gitdir: {root}/private-marker-gone\n")
+    cwd = linked
+    check(2, order=unopened, worktree="UNKNOWN")
+
+    # Git passes over an empty .git directory and keeps looking above it.
+    for parent, code, status in ((root / "empty", 0, "SKIPPED"), (nested, 2, "UNKNOWN")):
+        (parent / ".git").mkdir(parents=True)
+        cwd = parent
+        config.write_bytes(b"[private-marker")
+        check(code, worktree=status)
+        config.write_bytes(original)
+    cwd = root
+    check(worktree="SKIPPED")
+
     shim_dir = root / "shim"
     shim_dir.mkdir()
     shim = shim_dir / "git"

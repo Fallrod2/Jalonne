@@ -1,12 +1,15 @@
+#define _XOPEN_SOURCE 700
 #include "doctor.h"
 #include "git.h"
 #include "report.h"
 #include "store.h"
+#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static bool complete_line(const struct output *o, size_t *length)
@@ -108,6 +111,85 @@ static void state_checks(struct report *r)
     free(h);
 }
 
+/* Length of the closest GIT_CEILING_DIRECTORIES entry above cwd, plus one, or
+ * zero without one. As in Git, entries are resolved until an empty one, cwd
+ * itself is no ceiling, and relative or unresolvable entries are ignored. */
+static size_t discovery_ceiling(const char *cwd)
+{
+    size_t closest = 0, n;
+    bool literal = false;
+    for (const char *entry = getenv("GIT_CEILING_DIRECTORIES"); entry;
+         entry = entry[n] ? entry + n + 1 : NULL) {
+        n = strcspn(entry, ":");
+        if (!n)
+            literal = true;
+        if (*entry != '/')
+            continue;
+        char *copy = strndup(entry, n);
+        char *resolved = copy && !literal ? realpath(copy, NULL) : NULL;
+        const char *ceiling = literal ? copy : resolved;
+        if (ceiling) {
+            size_t length = strlen(ceiling);
+            if (ceiling[length - 1] == '/')
+                length--;
+            if (!strncmp(cwd, ceiling, length) && cwd[length] == '/' &&
+                cwd[length + 1] && length + 1 > closest)
+                closest = length + 1;
+        }
+        free(resolved);
+        free(copy);
+    }
+    return closest;
+}
+
+static bool empty_directory(const char *path)
+{
+    DIR *dir = opendir(path);
+    if (!dir)
+        return false;
+    struct dirent *entry;
+    do {
+        errno = 0;
+        entry = readdir(dir);
+    } while (entry && (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")));
+    bool empty = !entry && !errno;
+    return !closedir(dir) && empty;
+}
+
+/* Git exits 128 both outside a repository and when it refuses or cannot read
+ * one. Look for .git where Git would, up to a ceiling or filesystem boundary.
+ * Return false only when every candidate is known to be absent or an empty
+ * directory, which Git also passes over. */
+static bool repository_marker(void)
+{
+    static const char marker[] = "/.git";
+    char path[4096 + sizeof marker];
+    struct stat st;
+    if (!getcwd(path, 4096) || path[0] != '/' || stat(path, &st))
+        return true;
+    dev_t device = st.st_dev;
+    /* Any value lifts the boundary: at worst this inspects more parents. */
+    bool across = getenv("GIT_DISCOVERY_ACROSS_FILESYSTEM") != NULL;
+    size_t ceiling = discovery_ceiling(path);
+    size_t length = path[1] ? strlen(path) : 0;
+    for (;;) {
+        memcpy(path + length, marker, sizeof marker);
+        if (lstat(path, &st) ? errno != ENOENT :
+            !S_ISDIR(st.st_mode) || !empty_directory(path))
+            return true;
+        if (!length)
+            return false;
+        while (path[--length] != '/') {}
+        if (length < ceiling)
+            return false;
+        path[length ? length : 1] = '\0';
+        if (stat(path, &st))
+            return true;
+        if (!across && st.st_dev != device)
+            return false;
+    }
+}
+
 static void worktree_checks(struct report *r, struct output *o)
 {
     int rc = GIT(o, "rev-parse", "--is-inside-work-tree");
@@ -115,6 +197,11 @@ static void worktree_checks(struct report *r, struct output *o)
     bool line = !rc && complete_line(o, &length);
     bool inside = line && length == sizeof "true" - 1 &&
                   !memcmp(o->data, "true", length);
+    if (rc == 128 && repository_marker()) {
+        check(r, "worktree", UNKNOWN,
+              "possible repository Git cannot open, check its ownership and metadata");
+        return;
+    }
     if (!inside) {
         bool absent = rc == 128 || (line && length == sizeof "false" - 1 &&
                                     !memcmp(o->data, "false", length));
