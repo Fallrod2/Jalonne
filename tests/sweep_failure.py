@@ -26,4 +26,15 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-failure-") as directory:
         "exit_code": 2,
     }
     assert private.encode() not in proc.stdout + proc.stderr
+    assert b"GIT_DIR" in proc.stderr or b"private history" in proc.stderr
+
+    del env["GIT_DIR"]
+    state = root / private / "jarvis"
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (state / "sessions.v1").write_bytes(b"corrupt")
+    (state / "sessions.v1").chmod(0o600)
+    proc = sp.run((binary, "sweep"), cwd=root, env=env,
+                  stdin=sp.DEVNULL, capture_output=True, timeout=15)
+    assert proc.returncode == 2 and not proc.stdout
+    assert proc.stderr == b"Cannot inspect sessions. Check private history.\n"
     print("ok sweep keeps its JSON contract on global failure")

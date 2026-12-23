@@ -401,8 +401,18 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     git("clone", "--ref-format=reftable", root / "disconnected.git", tables)
     check(0, cwd=tables, current_branch="PASS", other_branches="PASS", worktrees="PASS")
     git("config", "filter.example.clean", "touch SHOULD_NOT_RUN")
-    check(2, modified="UNKNOWN")
+    detail = check(2, modified="UNKNOWN")
+    for key in ("staged", "modified", "untracked"):
+        assert detail[key] == "Git filters block the scan, run j doctor"
     git("config", "--unset", "filter.example.clean")
+    # A failing status is not a filter problem.
+    index = repo / ".git/index"
+    saved_index = index.read_bytes()
+    index.write_bytes(b"private-marker")
+    detail = check(2, modified="UNKNOWN")
+    for key in ("staged", "modified", "untracked"):
+        assert detail[key] == "Git scan failed, check git status"
+    index.write_bytes(saved_index)
     git("switch", "--detach")
     check(2, current_branch="UNKNOWN")
     git("switch", "main")
@@ -454,7 +464,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     marker, nested = repo / "private-marker", repo / "nested"
     nested.mkdir()
     git("update-index", "--assume-unchanged", "private-marker")
-    check(2, modified="UNKNOWN")
+    detail = check(2, modified="UNKNOWN")
+    assert detail["modified"] == "index flags may hide edits, check git ls-files -v"
     marker.write_text("draft\n")
     check(2, cwd=nested, staged="UNKNOWN", modified="UNKNOWN", untracked="UNKNOWN")
     git("update-index", "--no-assume-unchanged", "private-marker")

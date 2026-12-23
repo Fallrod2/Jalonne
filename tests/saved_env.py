@@ -77,17 +77,27 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-env-") as tmp:
         ("GIT_CONFIG_VALUE_17", "private-marker"),
     ):
         overrides = {name: str(value), "GIT_TRACE2_EVENT": str(trace)}
+        # Numbered names are reported by their fixed prefix only.
+        shown = name.rstrip("0123456789")
+        shown = (shown + "*" if shown != name else name).encode()
         for args in (("resume",), ("resume", "--path"), ("resume", "--json"),
                      ("resume", "--project", "saved", "--changes", "--json"),
                      ("sweep",), ("sweep", "--json")):
             proc = run(home, binary, *args, extra=overrides, code=2)
             assert b"private-marker" not in proc.stdout + proc.stderr
+            assert str(git_dir).encode() not in proc.stdout + proc.stderr
             if "--json" not in args:
                 assert not proc.stdout and b"overrides" in proc.stderr
+                assert shown in proc.stderr and b"private history" not in proc.stderr
             elif args[0] == "resume":
-                assert "overrides" in json.loads(proc.stdout)["error"]
+                error = json.loads(proc.stdout)["error"]
+                assert "overrides" in error and shown.decode() in error
             else:
                 assert json.loads(proc.stdout)["projects"] is None
+                assert shown in proc.stderr
+        proc = run(home, binary, "departure", "--project", "saved", "--json",
+                   extra=overrides, code=2)
+        assert shown in proc.stdout and b"private-marker" not in proc.stdout
         assert trace.read_bytes() == trace_before, "an unsafe session reached Git"
         assert db.read_bytes() == before
 

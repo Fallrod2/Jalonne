@@ -35,6 +35,8 @@ struct operation {
 
 /* Check before inspecting saved sessions. Current-directory Git is unaffected. */
 bool saved_git_allowed(void);
+/* NULL when allowed, else a fixed variable name or prefix, never a value. */
+const char *saved_git_override(void);
 enum saved_worktree_state saved_worktree_open(struct saved_worktree *worktree,
                                                const char *root);
 enum saved_worktree_state saved_worktree_unchanged(const struct saved_worktree *worktree,

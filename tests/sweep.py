@@ -188,6 +188,26 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     env.pop("REAL_GIT")
     env["PATH"] = original_path
 
+    def plain(cause):
+        out = run(tmp, binary, "sweep", code=2)
+        assert cause in out, out
+        assert b"PRIVATE" not in out and b"secret-note" not in out
+
+    run(peer, "git", "switch", "--detach")
+    plain(b"upstream unknown (detached HEAD)")
+    run(peer, "git", "switch", "main")
+    run(peer, "git", "branch", "--unset-upstream")
+    plain(b"upstream unknown (no cached remote upstream)")
+    run(peer, "git", "branch", "--set-upstream-to=origin/main")
+    head = run(peer, "git", "rev-parse", "HEAD~1")
+    (peer / ".git/shallow").write_bytes(head)
+    plain(b"upstream unknown (shallow history)")
+    (peer / ".git/shallow").unlink()
+    run(peer, "git", "config", "filter.PRIVATE.clean", "false")
+    plain(b"changes unknown (Git filters, run j doctor)")
+    assert sweep(2)[0]["current"]["staged"] == -1
+    run(peer, "git", "config", "--unset", "filter.PRIVATE.clean")
+
     run(repo, binary, "pause")
     both = sweep(2)
     assert both[0]["status"] == "UNKNOWN" and both[1]["number"] == 2

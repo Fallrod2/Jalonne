@@ -12,6 +12,7 @@ struct session {
     char root[4096], branch[4096], head[65], note[NOTE_LIMIT + 1];
     long long saved;
     int staged, modified, untracked;
+    int scan; /* Not stored: why the counts are unknown. See scan_changes. */
 };
 
 struct history {

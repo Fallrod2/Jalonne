@@ -10,6 +10,7 @@ struct observation {
     bool available, tracked, changed;
     unsigned ahead, behind;
     int embedded; /* See embedded_repositories. */
+    const char *why; /* Fixed text for !tracked, NULL when no cause is known. */
 };
 
 const char *sweep_status(int code);

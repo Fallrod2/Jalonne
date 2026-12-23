@@ -141,8 +141,12 @@ static int error_result(bool json, int code, const char *message)
 
 int show_session(const struct session *s, bool json, bool path_only)
 {
-    if (!saved_git_allowed())
-        return error_result(json, 2, "Run j resume outside a Git hook without repository overrides.");
+    if (!saved_git_allowed()) {
+        char message[96];
+        snprintf(message, sizeof message, "Unset %s to run j resume without Git overrides.",
+                 saved_git_override());
+        return error_result(json, 2, message);
+    }
     struct session now = {0};
     bool confirmed = false;
     struct output *o = malloc(sizeof *o);

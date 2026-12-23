@@ -11,6 +11,24 @@ const char *sweep_status(int code)
     return code == 2 ? "UNKNOWN" : code ? "REVIEW" : "CLEAN";
 }
 
+/* Call only after cached counts failed. Claim a cause only on positive evidence. */
+static const char *upstream_reason(const struct session *s, struct output *o, int dirfd)
+{
+    if (!*s->head)
+        return "no local commit";
+    if (!*s->branch)
+        return "detached HEAD";
+    if (!GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository") &&
+        !strcmp(o->data, "true\n"))
+        return "shallow history";
+    char ref[sizeof s->branch + 11];
+    snprintf(ref, sizeof ref, "refs/heads/%s", s->branch);
+    if (!GIT_AT(o, dirfd, "for-each-ref", "--format=%(upstream)", ref) &&
+        o->len && strncmp(o->data, "refs/remotes/", 13))
+        return "no cached remote upstream";
+    return NULL;
+}
+
 int sweep_inspect(const struct session *saved, struct observation *obs, struct output *o)
 {
     memset(obs, 0, sizeof *obs);
@@ -25,6 +43,8 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     obs->changed = strcmp(s->branch, saved->branch) || strcmp(s->head, saved->head);
     obs->tracked = *s->head && *s->branch &&
         !cached_counts_at_fd(o, worktree.fd, &obs->ahead, &obs->behind);
+    if (!obs->tracked)
+        obs->why = upstream_reason(s, o, worktree.fd);
     obs->embedded = embedded_repositories(o, worktree.fd, saved->root);
     if (pending_operation(&obs->operation, o, worktree.fd) || s->staged < 0 ||
         !obs->tracked || obs->embedded < 0)
@@ -37,9 +57,10 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     /* Count again so an edit saved after the first scan cannot look clean. The
      * branch and commit check stays last to cover this scan as well. */
     struct session again;
-    if (snapshot_at_fd(&again, o, worktree.fd, saved->root) ||
-        again.staged || again.modified || again.untracked) {
+    int failed = snapshot_at_fd(&again, o, worktree.fd, saved->root);
+    if (failed || again.staged || again.modified || again.untracked) {
         obs->now.staged = obs->now.modified = obs->now.untracked = -1;
+        obs->now.scan = failed ? -1 : again.scan;
         goto done;
     }
     /* Never report a clean result across a branch or commit transition. */
@@ -47,13 +68,17 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         o->len != strlen(s->branch) + 12 || strncmp(o->data, "refs/heads/", 11) ||
         strncmp(o->data + 11, s->branch, strlen(s->branch)) ||
         GIT_AT(o, worktree.fd, "rev-parse", "--verify", "HEAD^{commit}") ||
-        o->len != strlen(s->head) + 1 || strncmp(o->data, s->head, strlen(s->head)))
+        o->len != strlen(s->head) + 1 || strncmp(o->data, s->head, strlen(s->head))) {
         obs->tracked = false;
-    else
+        obs->why = "HEAD changed or unreadable during inspection";
+    } else
         result = 0;
-done:
-    if (saved_worktree_unchanged(&worktree, saved->root) != SAVED_WORKTREE_AVAILABLE) {
+done:;
+    enum saved_worktree_state after = saved_worktree_unchanged(&worktree, saved->root);
+    if (after != SAVED_WORKTREE_AVAILABLE) {
         obs->tracked = false;
+        obs->why = after == SAVED_WORKTREE_UNAVAILABLE ?
+            "worktree changed during inspection" : "cannot recheck worktree";
         result = 2;
     }
     saved_worktree_close(&worktree);
@@ -97,7 +122,10 @@ static void row(const struct session *s, const struct observation *obs,
     if (obs->changed)
         fputs("   revision changed", stdout);
     if (obs->now.staged < 0)
-        fputs("   changes unknown", stdout);
+        printf("   changes unknown (%s)",
+               obs->now.scan == 1 ? "Git filters, run j doctor" :
+               obs->now.scan == 2 ? "index flags may hide edits" :
+               obs->now.scan ? "Git scan failed" : "files changed during inspection");
     else if (obs->now.staged || obs->now.modified || obs->now.untracked)
         printf("   %d staged, %d modified, %d new", obs->now.staged,
                obs->now.modified, obs->now.untracked);
@@ -106,6 +134,8 @@ static void row(const struct session *s, const struct observation *obs,
                                   "   embedded repository without its files", stdout);
     if (obs->tracked)
         printf("   %u ahead, %u behind", obs->ahead, obs->behind);
+    else if (obs->why)
+        printf("   upstream unknown (%s)", obs->why);
     else
         fputs("   upstream unknown", stdout);
     if (!obs->operation.kind)
@@ -132,10 +162,18 @@ int sweep(int argc, char **argv)
     }
     struct history *h = malloc(sizeof *h);
     struct output *o = malloc(sizeof *o);
-    if (!h || !o || history_load(h) || !saved_git_allowed()) {
+    bool memory = h && o;
+    bool loaded = memory && !history_load(h);
+    if (!loaded || !saved_git_allowed()) {
         if (json)
             puts("{\"schema\":1,\"offline\":true,\"projects\":null,\"exit_code\":2}");
-        fputs("Cannot inspect sessions. Check private history and Git path overrides.\n", stderr);
+        if (!memory)
+            fputs("Cannot inspect sessions. Out of memory.\n", stderr);
+        else if (!loaded)
+            fputs("Cannot inspect sessions. Check private history.\n", stderr);
+        else
+            fprintf(stderr, "Cannot inspect sessions. Unset %s to run j sweep "
+                            "without Git overrides.\n", saved_git_override());
         free(h);
         free(o);
         return 2;

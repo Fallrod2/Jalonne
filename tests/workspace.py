@@ -177,8 +177,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
         shown = run(damaged, BIN, "dashboard", "--plain")
         assert b"Git worktree unavailable" in shown and b"unborn" not in shown
         for args, cwd in departures:
-            checks = {c["id"]: c["status"] for c in report(*args, cwd=cwd, code=2)["checks"]}
+            found = report(*args, cwd=cwd, code=2)["checks"]
+            checks = {c["id"]: c["status"] for c in found}
             assert all(checks[k] == "UNKNOWN" for k in ("repository", *edits)), checks
+            assert {c["detail"] for c in found if c["id"] in edits} == {
+                "not scanned, current commit unreadable"}, found
             assert checks["stash"] == "WARNING" and checks["conflicts"] == "PASS", checks
             # Git cannot list branches at all when an object is corrupt.
             if contents is None:

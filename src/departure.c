@@ -15,11 +15,11 @@
     ((dirfd) >= 0 ? GIT_AT((out), (dirfd), __VA_ARGS__) : \
                     GIT((out), "-C", (char *)(path), __VA_ARGS__))
 
-static void changes(struct report *r, const char *id, int count)
+static void changes(struct report *r, const char *id, int count, const char *reason)
 {
     char detail[64];
     if (count < 0) {
-        check(r, id, UNKNOWN, "worktree scan unavailable");
+        check(r, id, UNKNOWN, reason);
         return;
     }
     snprintf(detail, sizeof detail, "%d", count);
@@ -329,9 +329,13 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
             return;
         s.staged = s.modified = s.untracked = -1;
     }
-    changes(r, "staged", s.staged);
-    changes(r, "modified", s.modified);
-    changes(r, "untracked", s.untracked);
+    const char *reason = damaged ? "not scanned, current commit unreadable" :
+                         s.scan == 1 ? "Git filters block the scan, run j doctor" :
+                         s.scan == 2 ? "index flags may hide edits, check git ls-files -v" :
+                                       "Git scan failed, check git status";
+    changes(r, "staged", s.staged, reason);
+    changes(r, "modified", s.modified, reason);
+    changes(r, "untracked", s.untracked, reason);
     if (DEPARTURE_GIT(o, dirfd, s.root, KEEP_SPARSE_INDEX, "ls-files", "--sparse",
                       "--unmerged", "-z"))
         check(r, "conflicts", UNKNOWN, "index unavailable");
@@ -406,9 +410,12 @@ static void inspect_saved(struct report *r, struct output *o, const char *projec
     size_t number = history_project(h, project);
     if (!number)
         check(r, "project", FAIL, "no unique saved project. Check j recent or use a longer path");
-    else if (!saved_git_allowed())
-        check(r, "project", UNKNOWN, "Git path overrides prevent saved project checks");
-    else {
+    else if (!saved_git_allowed()) {
+        char detail[96];
+        snprintf(detail, sizeof detail, "%s override prevents saved project checks",
+                 saved_git_override());
+        check(r, "project", UNKNOWN, detail);
+    } else {
         const char *root = h->items[number - 1].root;
         struct saved_worktree worktree;
         if (saved_worktree_open(&worktree, root) != SAVED_WORKTREE_AVAILABLE)

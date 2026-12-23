@@ -70,7 +70,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-safety-") as directory:
         return ([rows[key] for key in ("staged", "modified", "untracked")],
                 [current[key] for key in ("staged", "modified", "untracked")])
 
-    unknown = ([("UNKNOWN", "worktree scan unavailable")] * 3, [-1] * 3)
+    flagged = ([("UNKNOWN", "index flags may hide edits, check git ls-files -v")] * 3, [-1] * 3)
+    unknown = ([("UNKNOWN", "Git scan failed, check git status")] * 3, [-1] * 3)
     clone = tmp / "clone"
     git("clone", src.as_uri(), clone)
     sp.run([binary, "pause"], cwd=clone, env=env, check=True, capture_output=True, timeout=15)
@@ -89,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-safety-") as directory:
     assert len(listing) > 1024 * 1024
     assert counts(1) == ([("PASS", "0")] * 3, [0, 0, 0])
     git("-C", clone, "update-index", "--assume-unchanged", "nm/" + sorted(os.listdir(folder))[-1])
-    assert counts(2) == unknown
+    assert counts(2) == flagged
     git("-C", clone, "reset", "--hard", "HEAD~1")
     print("ok 16,000 tracked files, clean and with a late index flag")
 

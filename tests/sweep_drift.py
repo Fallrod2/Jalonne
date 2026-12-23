@@ -92,6 +92,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-drift-") as directory:
     swapped.unlink()
     plain = run(caller, binary, "sweep", code=2, PATH=path)
     assert b"saved-worktree" in plain and os.fsencode(root) not in plain
+    assert b"upstream unknown (worktree changed during inspection)" in plain
     for marker in (b"secret-note", b"private-replacement", b"private-parked",
                    b"private-caller", b"caller-one", b"caller-two"):
         assert marker not in plain
@@ -140,6 +141,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-drift-") as directory:
         row = sweep_row(2, PATH=late, **state)
         assert all(row["current"][key] == -1 for key in edits), row
         assert row["changed"] is False
+        if kind == "untracked":
+            (repo / "late-file").unlink()
+            plain = run(root, binary, "sweep", code=2, PATH=late, **state)
+            assert b"changes unknown (files changed during inspection)" in plain
         # Without further drift, the next sweep reports the edit itself.
         assert sweep_row(1, **state)["current"][kind] == 1
     print("ok sweep rechecks worktree counts before a clean result")

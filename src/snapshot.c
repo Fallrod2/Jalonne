@@ -16,7 +16,7 @@ extern char **environ;
 /* Git -C changes directories, but inherited repository paths still take
  * precedence. Refuse these before inspecting a separately saved worktree.
  * Never strip them globally, as current-worktree commands may depend on them. */
-bool saved_git_allowed(void)
+const char *saved_git_override(void)
 {
     static const char *const overrides[] = {
         "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
@@ -26,14 +26,24 @@ bool saved_git_allowed(void)
     };
     for (size_t i = 0; i < sizeof overrides / sizeof *overrides; i++)
         if (getenv(overrides[i]))
-            return false;
-    if (getenv("GIT_CONFIG_COUNT") || getenv("GIT_CONFIG_PARAMETERS"))
-        return false;
-    for (char **entry = environ; *entry; entry++)
-        if (!strncmp(*entry, "GIT_CONFIG_KEY_", sizeof "GIT_CONFIG_KEY_" - 1) ||
-            !strncmp(*entry, "GIT_CONFIG_VALUE_", sizeof "GIT_CONFIG_VALUE_" - 1))
-            return false;
-    return true;
+            return overrides[i];
+    if (getenv("GIT_CONFIG_COUNT"))
+        return "GIT_CONFIG_COUNT";
+    if (getenv("GIT_CONFIG_PARAMETERS"))
+        return "GIT_CONFIG_PARAMETERS";
+    /* Report only the fixed prefix: the rest of the name is caller data. */
+    for (char **entry = environ; *entry; entry++) {
+        if (!strncmp(*entry, "GIT_CONFIG_KEY_", sizeof "GIT_CONFIG_KEY_" - 1))
+            return "GIT_CONFIG_KEY_*";
+        if (!strncmp(*entry, "GIT_CONFIG_VALUE_", sizeof "GIT_CONFIG_VALUE_" - 1))
+            return "GIT_CONFIG_VALUE_*";
+    }
+    return NULL;
+}
+
+bool saved_git_allowed(void)
+{
+    return !saved_git_override();
 }
 
 static bool unavailable_error(int error)
@@ -414,9 +424,8 @@ int scan_changes(struct session *s, struct output *o, const char *path)
     s->staged = s->modified = s->untracked = -1;
     int filters = GIT(o, "-C", (char *)path, "config", "--name-only", "--get-regexp",
                       "^filter\\..*\\.(clean|process)$");
-    if (filters != 1)
-        return filters == 0 ? 1 : -1;
-    return read_status(s, o, path, -1);
+    s->scan = filters == 1 ? read_status(s, o, path, -1) : filters == 0 ? 1 : -1;
+    return s->scan;
 }
 
 /* Git also returns 1 for HEAD^{commit} when the branch names a missing or
@@ -483,8 +492,7 @@ int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *r
     s->staged = s->modified = s->untracked = -1;
     int filters = GIT_AT(o, dirfd, "config", "--name-only", "--get-regexp",
                          "^filter\\..*\\.(clean|process)$");
-    if (filters == 1)
-        read_status(s, o, NULL, dirfd);
+    s->scan = filters == 1 ? read_status(s, o, NULL, dirfd) : filters == 0 ? 1 : -1;
     s->saved = (long long)time(NULL);
     return s->saved < 0 ? -1 : 0;
 }

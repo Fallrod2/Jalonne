@@ -121,8 +121,12 @@ static const char *compare(struct output *o, const struct session *s,
 const char *load_changes(const struct session *s, struct changed_paths *paths)
 {
     *paths = (struct changed_paths){0};
-    if (!saved_git_allowed())
-        return "Run outside a Git hook without repository overrides.";
+    if (!saved_git_allowed()) {
+        static char message[96];
+        snprintf(message, sizeof message, "Unset %s to compare without Git overrides.",
+                 saved_git_override());
+        return message;
+    }
     struct output *o = malloc(sizeof *o);
     if (!o)
         return "Out of memory.";
