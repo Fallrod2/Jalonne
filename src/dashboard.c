@@ -138,7 +138,7 @@ static void projects(const struct board *b, const struct screen *v)
         paint(v, active ? ACCENT : MUTED);
         printf("  %s %2zu   ", active ? ">" : " ", i + 1);
         paint(v, active ? ACCENT : TITLE);
-        field(project_name(s), room / 2, true);
+        project_field(&b->history, i, room / 2, true);
         fputs("  ", stdout);
         paint(v, NORMAL);
         field(*s->branch ? s->branch : "detached", room / 2, true);

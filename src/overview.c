@@ -56,7 +56,7 @@ static int scan(const struct history *h, struct screen *v, struct review *r)
         if (v->width >= 38 && v->rows >= 14) {
             rule(v);
             label(v, "CHECKING");
-            field(project_name(&h->items[i]), v->width - 13, false);
+            project_field(h, i, v->width - 13, false);
             puts("\n\n  Offline    Esc cancel");
         }
         if (fflush(stdout) == EOF) {
@@ -167,7 +167,7 @@ static void table(const struct history *h, const struct review *r, const struct 
         paint(v, active ? ACCENT : MUTED);
         printf("  %c%2zu  ", active ? '>' : ' ', i + 1);
         paint(v, active ? ACCENT : TITLE);
-        field(project_name(&h->items[i]), name, true);
+        project_field(h, i, name, true);
         paint(v, NORMAL);
         fputs("  ", stdout);
         field(!o->available ? "-" : *o->now.branch ? o->now.branch : "detached", branch, true);
@@ -200,7 +200,9 @@ static void details(const struct history *h, const struct review *r, const struc
         char date[32];
         local_date(saved->saved, date);
         line(v, "PAUSED", date);
-        line(v, "PROJECT", saved->root);
+        label(v, "PROJECT");
+        tail_field(saved->root, v->width - 13);
+        putchar('\n');
         line(v, "NOTE", *saved->note ? saved->note : "No saved note");
         snprintf(text, sizeof text, "j resume %zu", i + 1);
         line(v, "FULL", text);

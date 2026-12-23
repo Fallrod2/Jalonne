@@ -165,6 +165,32 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
             finally:
                 if proc.poll() is None:
                     proc.kill()
+
+    def plain(cwd):
+        return sp.run([binary, "dashboard", "--plain"], cwd=cwd, env=env, check=True,
+                      capture_output=True, timeout=15).stdout
+
+    def project(name):
+        repo = home / name
+        sp.run(["git", "init", "-q", "-b", "main", repo], env=env, check=True)
+        return repo
+
+    # Marks follow a base. Controls, bidi overrides and unattached marks do not pass.
+    for name, shown in (("cafe\u0301-nfd", "cafe\u0301-nfd"),
+                        ("\u0915\u093f\u0924\u093e\u092c", "\u0915\u093f\u0924\u093e\u092c"),
+                        ("\u1112\u1161\u11ab", "\u1112\u1161\u11ab"),
+                        ("\u0301lead", "?lead"),
+                        ("a\u202eb\u200dc\u061cd", "a?b?c?d"),
+                        ("e\x1b\u0301", "e??")):
+        line = next(x for x in plain(project(name)).decode().splitlines() if "NOW" in x)
+        assert line.split("NOW")[1].split("  /  ")[0].strip() == shown, (name, line)
+    # At width 80 the current name gets 31 cells. A final mark is not clipped away,
+    # and a wide character is never split at the boundary.
+    for name, shown in (("x" * 30 + "e\u0301", "x" * 30 + "e\u0301"),
+                        ("y" * 29 + "\u754c\u754c", "y" * 29 + "~"),
+                        ("z" * 30 + "\u2764\ufe0f", "z" * 30 + "~")):
+        assert ("NOW       " + shown + "  /  ").encode() in plain(project(name)), name
+    print("ok combining marks, unsafe characters and cell clipping")
     print("ok terminal movement, private detail, snapshot time, resize, refresh and signal cleanup, blocked-output resize")
 
 

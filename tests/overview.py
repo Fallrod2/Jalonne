@@ -90,6 +90,54 @@ def paging():
         os.close(master)
 
 
+def duplicates():
+    global master
+    base = home / "dup"
+    roots = [base / "one" / "tiger", base / "two" / "tiger",
+             base / "course-algorithms" / "lion", base / "course-systems" / "lion",
+             base / "solo"]
+    for root in roots:
+        run(home, "git", "init", "-q", "-b", "main", str(root))
+        run(root, binary, "pause")
+    for columns in (80, 38):
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
+        try:
+            with sp.Popen([binary, "-i"], cwd=home, env=env, stdin=slave, stdout=slave,
+                          stderr=slave) as proc:
+                try:
+                    for frame in (read_frame(), read_frame(b"s")):
+                        lines = frame.splitlines()
+                        assert all(len(line) <= columns for line in lines), frame
+                        labels = [re.split(r"\s{2,}", found[1])[0] for found in
+                                  (re.match(r"  [> ] ?[ 0-9]\d +(.*)", line)
+                                   for line in lines) if found][:5]
+                        assert len(set(labels)) == 5 and "solo" in labels, frame
+                        if columns == 80:
+                            assert {"one/tiger", "two/tiger", "course-systems/lion"} <= set(labels), frame
+                    if columns == 38:
+                        # The newest session is selected. Move to two/tiger.
+                        for _ in range(3):
+                            read_frame(b"j")
+                        os.write(master, b"\r")
+                        data = b""
+                        while QUIT not in data:
+                            assert select.select([master], [], [], 5)[0], data
+                            data += os.read(master, 8192)
+                        path = next(x for x in CSI.sub(b"", data).decode().splitlines()
+                                    if "PROJECT  " in x and "#" not in x)
+                        assert path.endswith("two/tiger") and "~" in path, path
+                        assert len(path) < columns, path
+                    read_frame(b"q", end=b"\x1b[?1049l")
+                    assert proc.wait(timeout=5) == 0
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+        finally:
+            os.close(slave)
+            os.close(master)
+
+
 def exercise(narrow):
     global master
     master, slave = pty.openpty()
@@ -168,4 +216,5 @@ with tempfile.TemporaryDirectory(prefix="jarvis-overview-") as directory:
         run(home / name, binary, "pause")
         (home / name).rename(home / f"moved-{number}")
     paging()
+    duplicates()
     print("ok 32-session paging and compact interactive sweep order, navigation, filter, privacy, refresh and compact layout")
