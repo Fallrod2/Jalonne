@@ -34,6 +34,8 @@ Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream 
 - The submodule_links line says whether the advertised commit contains submodules. Their contents and remotes are never checked, so verify them separately. It does not affect the exit code.
 - --json selects a single schema 1 object. Plain text never uses terminal color or interactive prompts.
 
+With `--tag NAME`, a tag of the same name in your clone is compared with the advertised one. If they lead to different commits, `local_tag` is a WARNING (exit 1). This happens after a rejected tag push, or when someone moved the tag on the server and your copy is stale. Decide which commit you intend to submit before moving either tag. All other checks still describe the advertised tag.
+
 Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure or warning. Exit 2 takes precedence for incomplete evidence or output failure. Usage errors return 64 and print to stderr. Option values starting with two hyphens are rejected to prevent a missing argument from consuming --offline. Inspect all checks even when the exit code is 2.
 
 ## [Workspace](workspace.md)

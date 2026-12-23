@@ -526,6 +526,31 @@ static bool advertised(struct report *r, struct output *o, char *remote,
     return true;
 }
 
+/* Warn when this clone holds another revision under the requested tag, as after
+ * a rejected push. The local tag never stands in for the advertised one. */
+static void local_tag(struct report *r, struct output *o, const char *ref, const char *live)
+{
+    char name[WIDTH + 4], local[65];
+    strcpy(name, ref);
+    /* rev-parse alone would also try branches or remotes for an absent tag. */
+    int rc = GIT(o, "show-ref", "--exists", name);
+    /* Git can report an error, not absence, for a/b when a tag is named a. */
+    char *tag = name + sizeof "refs/tags/" - 1, *slash;
+    while (rc == 1 && (slash = strrchr(tag, '/'))) {
+        *slash = 0;
+        if (!GIT(o, "show-ref", "--exists", name))
+            rc = 2;
+    }
+    if (rc == 2)
+        return;
+    snprintf(name, sizeof name, "%s^{}", ref);
+    if (rc || GIT(o, "rev-parse", "--verify", name) || !line(o, local, sizeof local) ||
+        !valid_oid(local))
+        check(r, "local_tag", UNKNOWN, "local tag unreadable");
+    else if (strcmp(local, live))
+        check(r, "local_tag", WARNING, "local tag is not the advertised revision");
+}
+
 static void compare(struct report *r, struct output *o, char *local, char *live)
 {
     if (!strcmp(local, live)) {
@@ -657,6 +682,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         } else if (!commit)
             check(r, "object", UNKNOWN, "target object unavailable locally");
     }
+    if (known && opt->tag)
+        local_tag(r, o, ref, live);
     if (opt->expect) {
         if (!known)
             check(r, "expected_commit", SKIPPED, "no advertised revision");

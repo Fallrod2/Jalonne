@@ -246,6 +246,75 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     assert len(full) == 64
     receipt(0, "--expect", full, cwd=sha256, expected_commit="PASS")
 
+    # The tag in a clone can differ from the advertised one in either direction.
+    server, author = tmp / "tags.git", tmp / "author"
+    moved = "local tag is not the advertised revision"
+    git(tmp, "init", "--bare", "-b", "main", server)
+    git(tmp, "init", "--ref-format=files", "-b", "main", author)
+    git(author, "remote", "add", "origin", server)
+    git(author, "commit", "--allow-empty", "-m", "first")
+    first = git(author, "rev-parse", "HEAD")
+    kinds = {"light": (), "annotated": ("-a", "-m", "fixture")}
+    for name, options in kinds.items():
+        git(author, "tag", *options, name)
+    git(author, "push", "-u", "origin", "main", "--tags")
+    for name in kinds:
+        git(tmp, "clone", server, tmp / f"mate-{name}")
+    git(author, "switch", "-c", "fix")
+    git(author, "commit", "--allow-empty", "-m", "second")
+    git(author, "push", "origin", "fix")
+    second = git(author, "rev-parse", "HEAD")
+    git(author, "switch", "main")
+    for name, options in kinds.items():
+        checks = receipt(0, "--tag", name, cwd=author, revision="synchronized")
+        assert "local_tag" not in checks
+        # Another tag object or kind for the same commit is still the same revision.
+        for same in kinds.values():
+            git(author, "tag", "-f", *same, name, first)
+            assert "local_tag" not in receipt(0, "--tag", name, cwd=author)
+
+        # The new local tag is rejected, so the server keeps the old revision.
+        git(author, "tag", "-f", *options, name, second)
+        assert run(author, "git", "push", "origin", f"refs/tags/{name}").returncode == 1
+        checks = receipt(1, "--tag", name, "--expect", first, cwd=author, local_tag="WARNING",
+                         remote_commit=first, revision="synchronized", expected_commit="PASS")
+        assert checks["local_tag"]["detail"] == moved
+        assert "local_tag" not in receipt(0, cwd=author, revision="synchronized")
+        checks = receipt(2, "--tag", name, "--offline", cwd=author, remote_commit="UNKNOWN")
+        assert "local_tag" not in checks
+
+        # A teammate moves the tag. The stale clone does not hold the new commit.
+        mate = tmp / f"mate-{name}"
+        git(author, "push", "-f", "origin", f"refs/tags/{name}")
+        receipt(2, "--tag", name, cwd=mate, remote_commit=second, object="UNKNOWN",
+                local_tag="WARNING")
+        git(mate, "fetch", "--no-tags", "origin", "fix")
+        receipt(1, "--tag", name, cwd=mate, revision="behind", local_tag="WARNING")
+        git(mate, "switch", "--detach", second)
+        receipt(1, "--tag", name, cwd=mate, revision="synchronized", local_tag="WARNING")
+
+        # An absent local tag adds nothing, even if a branch has its full name.
+        git(mate, "tag", "-d", name)
+        git(mate, "branch", f"refs/tags/{name}", first)
+        assert "local_tag" not in receipt(0, "--tag", name, cwd=mate, revision="synchronized")
+        git(mate, "fetch", "origin", f"refs/tags/{name}:refs/tags/{name}")
+        assert "local_tag" not in receipt(0, "--tag", name, cwd=mate, revision="synchronized")
+
+    # Local tag a prevents a/b from existing here, whatever the server holds.
+    git(author, "push", "origin", f"{first}:refs/tags/group/one/two")
+    git(author, "tag", "group")
+    assert "local_tag" not in receipt(0, "--tag", "group/one/two", cwd=author)
+    # Present but unreadable is not absent.
+    git(author, "push", "origin", f"{first}:refs/tags/dangling", f"{first}:refs/tags/damaged")
+    git(author, "symbolic-ref", "refs/tags/dangling", "refs/tags/nowhere")
+    (author / ".git/refs/tags/damaged").write_text(MARKER)
+    for name in ("dangling", "damaged"):
+        receipt(2, "--tag", name, cwd=author, revision="synchronized", local_tag="UNKNOWN")
+    # A tag that is not on the server has nothing to be compared with.
+    git(author, "tag", "forgotten", second)
+    checks = receipt(1, "--tag", "forgotten", cwd=author, remote_commit="ref not advertised")
+    assert "local_tag" not in checks
+
     literal = tmp / "literal"
     git(tmp, "init", "-b", "main", literal)
     (literal / "*.c").write_text("/* fixture */\n")
