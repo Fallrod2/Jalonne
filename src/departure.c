@@ -212,6 +212,21 @@ static bool refs_complete(struct ref_names *b, const char *root, int common, boo
     return loose_listed(b, common, root, 0, 0);
 }
 
+/* Commits of local branches that no cached remote branch contains, or NULL
+ * when that cannot be established. A tip absent from the list is published. */
+static struct output *unpublished_commits(const char *path, int dirfd)
+{
+    struct output *list = malloc(sizeof *list);
+    if (list &&
+        !DEPARTURE_GIT(list, dirfd, path, "rev-parse", "--is-shallow-repository") &&
+        !strcmp(list->data, "false\n") &&
+        !DEPARTURE_GIT(list, dirfd, path, "rev-list", "--branches", "--not",
+                       "--remotes", "--"))
+        return list;
+    free(list);
+    return NULL;
+}
+
 static void branches(struct report *r, struct output *o, const struct session *s,
                      const char *path, int dirfd, bool damaged, int common,
                      bool reftable)
@@ -219,7 +234,7 @@ static void branches(struct report *r, struct output *o, const struct session *s
     /* Tab and LF cannot occur in ref names. Never print refs or remote URLs. */
     if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref",
                       "--format=%(HEAD)%09%(upstream)%09%(upstream:trackshort)%09"
-                      "%(refname:lstrip=2)",
+                      "%(objectname)%09%(refname:lstrip=2)",
                       "refs/heads")) {
         check(r, "branches", UNKNOWN, "cannot inspect cached tracking refs");
         return;
@@ -230,27 +245,51 @@ static void branches(struct report *r, struct output *o, const struct session *s
     struct ref_names names = {.items = malloc((lines + 1) * sizeof *names.items)};
     const char *current = NULL;
     enum state status = UNKNOWN;
-    int missing = 0, ahead = 0, behind = 0, other = 0;
+    int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0;
+    struct output *unpublished = NULL;
+    bool queried = false;
     char *save = NULL;
     for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
         char *sep = strchr(p, '\t');
         char *track = sep ? strchr(sep + 1, '\t') : NULL;
-        char *name = track ? strchr(track + 1, '\t') : NULL;
-        if (!name || sep != p + 1 || (*p != '*' && *p != ' ')) {
+        char *tip = track ? strchr(track + 1, '\t') : NULL;
+        char *name = tip ? strchr(tip + 1, '\t') : NULL;
+        if (name)
+            *name++ = 0;
+        if (!name || sep != p + 1 || (*p != '*' && *p != ' ') || !valid_oid(tip + 1)) {
             check(r, "branches", UNKNOWN, "unexpected Git reply");
             free(names.items);
+            free(unpublished);
             return;
         }
         *track++ = 0;
-        *name++ = 0;
+        *tip++ = 0;
         if (names.items)
             names.items[names.count++] = name;
         bool remote = !strncmp(sep + 1, "refs/remotes/", 13);
         bool equal = remote && !strcmp(track, "=");
         bool local = remote && (!strcmp(track, ">") || !strcmp(track, "<>"));
         bool older = remote && !strcmp(track, "<");
+        bool published = false;
+        if (!equal && !older) {
+            if (!queried) {
+                unpublished = unpublished_commits(path, dirfd);
+                queried = true;
+            }
+            published = unpublished && !strstr(unpublished->data, tip);
+        }
+        /* A diverged branch still lacks commits from its upstream. */
+        bool diverged = published && local && *track == '<';
+        if (diverged) {
+            local = published = false;
+            older = true;
+        }
         if (*p != '*') {
             other++;
+            if (published) {
+                elsewhere++;
+                continue;
+            }
             ahead += local;
             behind += older;
             missing += !equal && !local && !older;
@@ -259,17 +298,22 @@ static void branches(struct report *r, struct output *o, const struct session *s
         if (equal) {
             current = "matches cached upstream";
             status = PASS;
+        } else if (published) {
+            current = "commits on a cached remote branch";
+            status = PASS;
         } else if (local) {
             current = !strcmp(track, ">") ? "ahead of cached upstream" :
                                             "diverged from cached upstream";
             status = WARNING;
         } else if (older) {
-            current = "behind cached upstream";
+            current = diverged ? "behind upstream, local commits on a cached remote branch" :
+                                 "behind cached upstream";
             status = WARNING;
         } else {
             current = "no usable cached remote upstream";
         }
     }
+    free(unpublished);
     if (!current)
         current = damaged ? "commit unavailable" :
                   !s->head[0] ? "no local commit" :
@@ -277,15 +321,20 @@ static void branches(struct report *r, struct output *o, const struct session *s
     /* Git can omit damaged refs from a successful list. Never pass on absence. */
     enum state clear = damaged ? UNKNOWN : PASS;
     check(r, "current_branch", status == PASS ? clear : status, current);
-    bool complete = !o->warned && refs_complete(&names, "refs/heads", common, reftable);
+    bool all_listed = !o->warned && refs_complete(&names, "refs/heads", common, reftable);
     free(names.items);
-    char summary[160];
-    snprintf(summary, sizeof summary,
-             "%d total, %d ahead or divergent, %d behind, %d without cached upstream%s",
-             other, ahead, behind, missing, complete ? "" : ", list incomplete");
-    check(r, "other_branches", missing || !complete ? UNKNOWN :
+    char summary[192];
+    int n = snprintf(summary, sizeof summary,
+                     "%d total, %d ahead or divergent, %d behind, %d without cached upstream",
+                     other, ahead, behind, missing);
+    if (elsewhere && n > 0 && (size_t)n < sizeof summary)
+        n += snprintf(summary + n, sizeof summary - (size_t)n,
+                      ", %d on a cached remote branch", elsewhere);
+    if (!all_listed && n > 0 && (size_t)n < sizeof summary)
+        snprintf(summary + n, sizeof summary - (size_t)n, ", list incomplete");
+    check(r, "other_branches", missing || !all_listed ? UNKNOWN :
                                ahead || behind ? WARNING : clear, summary);
-    if (!r->json && (missing || ahead || behind || !complete))
+    if (!r->json && (missing || ahead || behind || !all_listed))
         puts("         Review individual branches with git branch -vv");
 }
 
@@ -580,7 +629,7 @@ int departure(int argc, char **argv)
         puts("j departure [--project NAME | --project=NAME] [--json]\n"
              "Check local work before switching machines.\n"
              "Use --project for a unique, trusted paused worktree.\n"
-             "Only cached upstream refs are used. No network access or file transfer.\n"
+             "Only cached remote-tracking refs are used. No network access or file transfer.\n"
              "Exit 0 no alerts, 1 review or no unique project, 2 incomplete, 64 invalid usage.");
         return 0;
     }
@@ -618,8 +667,8 @@ int departure(int argc, char **argv)
     if (r.json)
         return end(&r);
     if (!project)
-        puts("Cached upstream only. Push destination may differ. Try j receipt.");
+        puts("Cached refs only. Push destination may differ. Try j receipt.");
     else if (!r.code)
-        puts("Cached upstream only. Push destination may differ. Run j receipt there.");
+        puts("Cached refs only. Push destination may differ. Run j receipt there.");
     return fflush(stdout) == EOF || ferror(stdout) ? 2 : r.code;
 }
