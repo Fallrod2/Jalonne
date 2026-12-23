@@ -53,9 +53,7 @@ static bool combining(wchar_t wc)
     return false;
 }
 
-/* Return the bytes of one printable character and its marks, with their width.
- * An unsafe or unattached character is one byte sequence to show as '?'. */
-static size_t glyph(const char *p, int *cells, bool *unsafe)
+size_t glyph(const char *p, int *cells, bool *unsafe)
 {
     mbstate_t state = {0};
     wchar_t wc;
@@ -245,43 +243,46 @@ static void clip(char *out, const char *p, int width)
 }
 
 /* A project's folder name, or enough of its path to tell equal names apart. */
-void project_field(const struct history *h, size_t self, int width, bool pad)
+void project_field(const struct history *h, const char *root, int width, bool pad)
 {
-    const char *root = h->items[self].root;
-    char (*paths)[TEXT_LIMIT] = width > 0 ? malloc(h->count * sizeof *paths) : NULL;
+    char (*paths)[TEXT_LIMIT] = width > 0 ? malloc((h->count + 1) * sizeof *paths) : NULL;
     if (!paths) {
         field(last_component(root), width, pad);
         return;
     }
-    for (size_t i = 0; i < h->count; i++)
-        printable(paths[i], h->items[i].root);
-    const char *suffixes[SESSION_LIMIT];
-    for (size_t i = 0; i < h->count; i++)
-        suffixes[i] = distinct_suffix(paths, h->count, i);
-    const char *suffix = suffixes[self];
-    if (suffix == last_component(paths[self]) || text_width(suffix) <= width) {
+    /* Only saved projects with the same folder name need comparing. */
+    size_t count = 1;
+    printable(paths[0], root);
+    const char *name = last_component(paths[0]);
+    for (size_t i = 0; i < h->count; i++) {
+        printable(paths[count], h->items[i].root);
+        if (strcmp(h->items[i].root, root) && !strcmp(last_component(paths[count]), name))
+            count++;
+    }
+    const char *suffixes[SESSION_LIMIT + 1];
+    for (size_t i = 0; i < count; i++)
+        suffixes[i] = distinct_suffix(paths, count, i);
+    const char *suffix = suffixes[0];
+    if (suffix == name || text_width(suffix) <= width) {
         field(suffix, width, pad);
         free(paths);
         return;
     }
     char best[TEXT_LIMIT + 2], candidate[TEXT_LIMIT + 2], mine[TEXT_LIMIT + 2];
-    char theirs[TEXT_LIMIT + 2];
+    char theirs[TEXT_LIMIT + 2], other[TEXT_LIMIT + 2];
     shorten(best, suffix, 0, width);
     /* A folder name has at most 255 bytes, which bounds the useful windows. */
     for (int n = 0; n < width + 256 && shorten(candidate, suffix, n, width); n++) {
         clip(mine, candidate, width);
         size_t i;
-        for (i = 0; i < h->count; i++) {
-            if (i == self || strcmp(last_component(paths[i]), last_component(paths[self])))
-                continue;
-            char other[TEXT_LIMIT + 2];
+        for (i = 1; i < count; i++) {
             if (!shorten(other, suffixes[i], n, width))
                 continue;
             clip(theirs, other, width);
             if (!strcmp(mine, theirs))
                 break;
         }
-        if (i == h->count) {
+        if (i == count) {
             strcpy(best, candidate);
             break;
         }

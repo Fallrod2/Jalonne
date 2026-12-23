@@ -358,6 +358,43 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
 
     for size in SIZES[:3]:
         browse(size, missing)
+
+    # Opened views name the right one of two equal folders. Notes that terminals
+    # may draw wider than wcwidth reports must not scroll the pinned rows away.
+    for name in ("one", "two"):
+        repo = home / name / "tiger"
+        repo.mkdir(parents=True)
+        git("init", "-q", "-b", "main")
+        git("commit", "-q", "--allow-empty", "-m", name)
+        run(binary, "pause", "\u2764\ufe0f" * 170)
+        git("commit", "-q", "--allow-empty", "-m", "later")
+    repo = home / "one" / "tiger"
+    (repo / "f").write_text("1")
+    git("add", "f")
+    # Both sides of each width where a layout changes, at the minimum height.
+    WIDTHS = 38, 39, 41, 42, 43, 44, 45, 46, 47, 48, 51, 52, 59, 60, 61, 62, 63, 64, 70, 71, 92, 93, 120
+
+    def every_width(proc):
+        def follow(top, pinned):
+            for columns in WIDTHS:
+                resize(14, columns)
+                proc.send_signal(signal.SIGWINCH)
+                shown = frame((14, columns))
+                assert shown[0].startswith(top), (columns, shown)
+                assert all(any(line in row for row in shown) for line in pinned), (columns, shown)
+
+        follow("  JALONNE", ("NOW       one/tiger", "at pause", "q quit"))
+        # Another project is highlighted, but d inspects the current one.
+        shown = frame(size, b"d")
+        assert "WARNING  staged           1" in shown, shown
+        follow("Current worktree: one/tiger", ("1 alert   1 unknown", "MORE", "q quit"))
+        frame(size, b"\x1b")
+        frame(size, b"\r")
+        follow("RESUME   two/tiger", ("Saved", "Now", "Warning  Branch or commit changed", "q quit"))
+        frame(size, b"\x1b")
+
+    size = 14, WIDTHS[-1]
+    browse(size, every_width)
     os.close(master)
     os.close(slave)
     print("ok paged departure and detail views at small sizes, during resize and with long notes")

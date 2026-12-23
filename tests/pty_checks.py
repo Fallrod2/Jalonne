@@ -32,6 +32,10 @@ def visible(data, rows, columns):
             column = 0
         elif token == "\n":
             row += 1
+        elif token == "\ufe0f" and column and grid[row][column - 1]:
+            # Many terminals widen a narrow symbol shown as an emoji.
+            grid[row][column - 1] += token
+            column += 1
         elif unicodedata.combining(token):
             grid[row][max(0, column - 1)] += token
         else:

@@ -1,4 +1,5 @@
 """Git process isolation checks. Only the fixture helper can launch real Git."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import pty
 import select
 import shutil
 import signal
+import struct
 import subprocess as sp
 import sys
 import tempfile
@@ -44,7 +46,7 @@ def interrupt(sig, close_pipe, command=("receipt", "--json")):
                 proc.kill()
 
 
-def cancel_view(key, stall, cancel):
+def cancel_view(key, stall, cancel, resize=False):
     # Stall one Git call of a dashboard action, then cancel from the keyboard.
     # "status" lets earlier calls finish, so partial results already exist.
     marker.unlink(missing_ok=True)
@@ -72,9 +74,20 @@ def cancel_view(key, stall, cancel):
                     time.sleep(0.01)
                 assert marker.exists(), (key, stall)
                 pid = int(marker.read_text())
+                if resize:
+                    # The wait continues, then the list uses the new size.
+                    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 14, 38, 0, 0))
+                    proc.send_signal(signal.SIGWINCH)
+                    waiting = b""
+                    while select.select([master], [], [], 0.3)[0]:
+                        waiting += os.read(master, 8192)
+                    assert waiting.endswith(b"Checking locally. Esc cancel\r\n"), waiting
+                    os.kill(pid, 0)
                 os.write(master, cancel)
                 if cancel == b"\x1b":
                     again = frame()
+                    assert b"UNKNOWN" not in again and b"PASS" not in again, again
+                    assert (b" / OFFLINE as of" in again) == resize, again
                     assert b"RECENT" in again and b"Enter back" not in again, again
                     assert b"No active Git" not in again, again
                     try:
@@ -248,4 +261,6 @@ exec "$REAL_GIT" "$@"
     for key in (b"d", b"\r", b"r"):
         for cancel in (b"\x1b", b"q", b"\x03"):
             cancel_view(key, "status", cancel)
+    # Stop at the last check, when nearly every departure row already exists.
+    cancel_view(b"d", "worktree", b"\x1b", resize=True)
     print("ok local protocol limits, closed descriptors, signals and child reaping")

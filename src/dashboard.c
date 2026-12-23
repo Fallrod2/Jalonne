@@ -10,7 +10,6 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-#include <wchar.h>
 
 struct board {
     struct history history;
@@ -72,7 +71,7 @@ static void current(const struct board *b, const struct screen *v)
     }
     int room = v->width - 13;
     paint(v, TITLE);
-    field(project_name(s), room / 2 - 2, false);
+    project_field(&b->history, s->root, room / 2 - 2, false);
     paint(v, MUTED);
     fputs("  /  ", stdout);
     paint(v, NORMAL);
@@ -138,7 +137,7 @@ static void projects(const struct board *b, const struct screen *v)
         paint(v, active ? ACCENT : MUTED);
         printf("  %s %2zu   ", active ? ">" : " ", i + 1);
         paint(v, active ? ACCENT : TITLE);
-        project_field(&b->history, i, room / 2, true);
+        project_field(&b->history, s->root, room / 2, true);
         fputs("  ", stdout);
         paint(v, NORMAL);
         field(*s->branch ? s->branch : "detached", room / 2, true);
@@ -243,12 +242,16 @@ static void add_check(struct report *r, enum state state, const char *id, const 
     bool passed = state == PASS || state == SKIPPED;
     FILE *out = passed ? p->rest : p->review;
     if (!id) {
-        fprintf(out, "         %s\n", detail);
+        fputs("         ", out);
+        write_text(out, detail, false);
+        fputc('\n', out);
         return;
     }
     p->unknown += state == UNKNOWN;
     p->alerts += !passed && state != UNKNOWN;
-    fprintf(out, "%-8s %-16s %s\n", state_name(state), id, detail);
+    fprintf(out, "%-8s %-16s ", state_name(state), id);
+    write_text(out, detail, false);
+    fputc('\n', out);
 }
 
 static int finish(FILE *out)
@@ -338,18 +341,12 @@ static int load_detail(struct page *p, const struct session *s)
 /* Bytes that fit in one row, preferably ending at a space. */
 static size_t row_length(const char *p, int width)
 {
-    mbstate_t state = {0};
     size_t used = 0, space = 0;
     int cells = 0;
     while (p[used] && p[used] != '\n') {
-        wchar_t wc;
-        size_t n = mbrtowc(&wc, p + used, MB_CUR_MAX, &state);
-        int size = 1;
-        if (n == (size_t)-1 || n == (size_t)-2) {
-            n = 1;
-            memset(&state, 0, sizeof state);
-        } else if ((size = wcwidth(wc)) < 0)
-            size = 1;
+        int size;
+        bool unsafe; /* The text is already escaped. */
+        size_t n = glyph(p + used, &size, &unsafe);
         if (cells + size > width)
             return space && p[used] != ' ' ? space : used;
         if (p[used] == ' ' && cells > width / 2)
@@ -388,14 +385,15 @@ static void revision(const char *name, const struct session *s, const struct scr
 }
 
 /* Both headers return their row count and stay on every page. */
-static int detail_header(const struct page *p, const struct session *s, const struct screen *v)
+static int detail_header(const struct page *p, const struct history *h,
+                         const struct session *s, const struct screen *v)
 {
     if (!saved_git_allowed()) {
         puts("RESUME   Git path overrides set");
         return 1;
     }
     fputs("RESUME   ", stdout);
-    field(project_name(s), v->width - 10, false);
+    project_field(h, s->root, v->width - 10, false);
     putchar('\n');
     revision("Saved", s, v);
     bool available = p->state == SAVED_WORKTREE_AVAILABLE;
@@ -413,11 +411,11 @@ static int detail_header(const struct page *p, const struct session *s, const st
     return available ? 4 : 3;
 }
 
-static int departure_header(const struct page *p, const struct session *here,
-                            const struct screen *v)
+static int departure_header(const struct page *p, const struct history *h,
+                            const struct session *here, const struct screen *v)
 {
     fputs("Current worktree: ", stdout);
-    field(project_name(here), v->width - 19, false);
+    project_field(h, here->root, v->width - 19, false);
     puts("\nJalonne | Departure check");
     paint(v, p->unknown ? UNKNOWN_STYLE : p->alerts ? REVIEW : GOOD);
     printf("%u alert%s   %u unknown", p->alerts, p->alerts == 1 ? "" : "s", p->unknown);
@@ -426,12 +424,13 @@ static int departure_header(const struct page *p, const struct session *here,
     return 3;
 }
 
-/* s is the opened session, or the current worktree for the departure view. */
-static void draw_page(struct page *p, const struct session *s, bool departing,
+static void draw_page(struct page *p, const struct board *b, bool departing,
                       const struct screen *v)
 {
     fputs("\033[H\033[2J", stdout);
-    int used = departing ? departure_header(p, s, v) : detail_header(p, s, v);
+    const struct history *h = &b->history;
+    int used = departing ? departure_header(p, h, &b->here, v) :
+                           detail_header(p, h, &h->items[v->selected], v);
     rule(v);
     /* The rule, two footer rows and the cursor row also need space. */
     size_t room = (size_t)(v->rows - used - 4);
@@ -462,8 +461,7 @@ static int browse(struct board *b, struct screen *v)
         if (small || view == LIST)
             draw(b, v);
         else
-            draw_page(&page, view == DETAIL ? &b->history.items[v->selected] : &b->here,
-                      view == DEPARTURE, v);
+            draw_page(&page, b, view == DEPARTURE, v);
         if (fflush(stdout) == EOF) {
             result = 2;
             break;

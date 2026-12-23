@@ -16,9 +16,13 @@ enum style { NORMAL, ACCENT, TITLE, MUTED, GOOD, REVIEW, UNKNOWN_STYLE };
 void paint(const struct screen *v, enum style style);
 void dimensions(struct screen *v);
 void rule(const struct screen *v);
+/* Return the bytes of one printable character and its marks, with their width.
+ * An unsafe or unattached character is one byte sequence to show as '?'. */
+size_t glyph(const char *p, int *cells, bool *unsafe);
 void field(const char *p, int width, bool pad);
 void tail_field(const char *p, int width);
-void project_field(const struct history *h, size_t self, int width, bool pad);
+/* Name the project at root, saved or not, apart from saved projects in h. */
+void project_field(const struct history *h, const char *root, int width, bool pad);
 void label(const struct screen *v, const char *text);
 
 #endif

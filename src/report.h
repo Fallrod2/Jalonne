@@ -10,7 +10,8 @@ struct report {
     int code;
     int count;
     /* Receives checks instead of stdout when set. A null id marks follow-up
-     * text for the previous check. Strings are only valid during the call. */
+     * text for the previous check. Strings are unescaped and only valid during
+     * the call. */
     void (*row)(struct report *r, enum state state, const char *id, const char *detail);
 };
 const char *state_name(enum state state);
