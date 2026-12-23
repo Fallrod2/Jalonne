@@ -82,10 +82,45 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-upstream-") as directory:
     expect(True)
     git("config", "--unset", "remote.origin.pushurl")
 
+    # A partial clone adds a filter to Git's list. Only the first address is fetched.
+    git("config", "remote.origin.promisor", "true")
+    git("config", "remote.origin.partialclonefilter", "blob:none")
+    git("config", "--replace-all", "remote.origin.url", "private-marker.git")
+    expect(True)
+    git("config", "--unset", "remote.origin.promisor")
+    git("config", "--unset", "remote.origin.partialclonefilter")
+    git("config", "--add", "remote.origin.url", "https://example.invalid/private-marker.git")
+    expect(True)
+
+    # A relative path can equal the remote name.
+    git("config", "--replace-all", "remote.origin.url", "origin")
+    expect(True)
+
     # No address leaves the location unknown rather than hosted or local.
     git("config", "--unset", "remote.origin.url")
     expect(None, code=2)
-    git("config", "remote.origin.url", str(remote))
+    git("remote", "add", "origin2", "https://example.invalid/private-marker.git")
+    git("config", "remote.origin.pushurl", "https://example.invalid/private-marker.git")
+    expect(None, code=2)
+    git("remote", "remove", "origin2")
+    git("config", "--unset", "remote.origin.pushurl")
+
+    # A user configuration file can define the whole remote.
+    git("config", "--remove-section", "remote.origin")
+    shared = root / "shared.config"
+    shared.write_text('[remote "origin"]\n\turl = https://example.invalid/private-marker.git\n'
+                      "\tfetch = +refs/heads/*:refs/remotes/origin/*\n")
+    env["GIT_CONFIG_GLOBAL"] = str(shared)
+    expect(False)
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+
+    # The remote named "." is this repository, even for a ref below refs/remotes/.
+    git("config", "branch.main.remote", ".")
+    git("config", "branch.main.merge", "refs/remotes/origin/main")
+    expect(True)
+    git("config", "branch.main.remote", "origin")
+    git("config", "branch.main.merge", "refs/heads/main")
+    git("remote", "add", "origin", remote)
 
     # Without a cached remote upstream there is no remote to describe.
     # Its cached branch still counts as published for departure, not for sweep.

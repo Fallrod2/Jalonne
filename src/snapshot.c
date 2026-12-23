@@ -731,14 +731,26 @@ int upstream_is_local(struct output *o, int dirfd, const char *path, const char 
     int n = snprintf(ref, sizeof ref, "refs/heads/%s", branch);
     if (n < 0 || (size_t)n >= sizeof ref ||
         UPSTREAM_GIT(o, dirfd, path, "for-each-ref", "--format=%(upstream:remotename)", ref) ||
-        read_line(o, remote, sizeof remote) ||
-        /* This resolves url.*.insteadOf. The address never leaves the buffer. */
-        UPSTREAM_GIT(o, dirfd, path, "remote", "get-url", "--", remote) ||
-        o->len < 2 || o->data[o->len - 1] != '\n' || memchr(o->data, 0, o->len))
+        read_line(o, remote, sizeof remote))
         return -1;
-    o->data[o->len - 1] = 0;
-    /* Without a configured URL, Git repeats the remote name. */
-    return !strcmp(o->data, remote) ? -1 : local_url(o->data);
+    /* The remote named "." is the inspected repository itself. */
+    if (!strcmp(remote, "."))
+        return 1;
+    /* This resolves url.*.insteadOf. The addresses never leave the buffer. Unlike
+     * remote get-url, it accepts remotes from any configuration file and does not
+     * repeat the name of a remote without a URL. */
+    if (UPSTREAM_GIT(o, dirfd, path, "remote", "-v") || memchr(o->data, 0, o->len))
+        return -1;
+    size_t length = strlen(remote);
+    char *save = NULL;
+    for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
+        char *end = strstr(p, " (fetch)");
+        if (strncmp(p, remote, length) || p[length] != '\t' || !end || end <= p + length + 1)
+            continue;
+        *end = 0;
+        return local_url(p + length + 1);
+    }
+    return -1;
 }
 
 /* Paths of index links, plus the record being read. Other entries need no
