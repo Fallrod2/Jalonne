@@ -464,12 +464,14 @@ static bool suffixed(const char *name, size_t length, const char *ref, size_t re
 
 /* tag_object receives the advertised ID of an annotated tag itself. */
 static bool advertised(struct report *r, struct output *o, char *remote,
-                       char *ref, char *dest, char *tag_object)
+                       char *ref, char *dest, char *tag_object,
+                       bool *absent)
 {
     char peeled[WIDTH + 4];
     snprintf(peeled, sizeof peeled, "%s^{}", ref);
     int rc = GIT(o, "ls-remote", "--exit-code", "--", remote, ref, peeled);
     if (rc) {
+        *absent = rc == 2;
         check(r, "remote_commit", rc == 2 ? FAIL : UNKNOWN,
               rc == 2 ? "ref not advertised" : "remote unavailable");
         return false;
@@ -653,6 +655,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     check(r, "submodules", SKIPPED, "not inspected");
     check(r, "ignored_files", SKIPPED, "not inspected");
     bool known = false, typed = false, commit = false, queried = false;
+    bool absent = false; /* The remote answered without the requested ref. */
     bool resolved = target(o, opt, &initial);
     if (!resolved) {
         check(r, "target", UNKNOWN, initial.problem);
@@ -669,7 +672,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
                 if (note)
                     check(r, "ssh_command", SKIPPED, note);
                 git_set_ssh_command(*ssh ? ssh : NULL);
-                known = advertised(r, o, remote, ref, live, tag_object);
+                known = advertised(r, o, remote, ref, live, tag_object, &absent);
                 git_set_ssh_command(NULL);
             }
         }
@@ -707,10 +710,18 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "unpushed", known && has_head ? UNKNOWN : SKIPPED, "no comparison");
     }
     submodule_links(r, o, commit ? live : NULL);
-    required(r, o, commit ? live : NULL, opt);
-    if (opt->rules)
-        rules_check(opt->rules, r, o, commit ? live : NULL, false);
-    else if (!opt->count)
+    if (absent) {
+        /* That failure is definitive and leaves no revision to inspect. */
+        for (size_t i = 0; i < opt->count; i++)
+            check(r, "required_file", SKIPPED, opt->paths[i]);
+        if (opt->rules)
+            rules_skip(opt->rules, r);
+    } else {
+        required(r, o, commit ? live : NULL, opt);
+        if (opt->rules)
+            rules_check(opt->rules, r, o, commit ? live : NULL, false);
+    }
+    if (!opt->rules && !opt->count)
         check(r, "required_file", SKIPPED, "no paths supplied");
     const char *snapshot_error = NULL;
     if (has_head && (!resolve_commit(o, NULL, after) || strcmp(local, after)))

@@ -79,6 +79,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     receipt(1, remote="FAIL")
     git(repo, "remote", "add", "origin", remote)
     receipt(1, remote_commit="FAIL")
+    receipt(1, "--require", "Makefile", remote_commit="FAIL", required_file="SKIPPED")
     # Only the test fixture writes to its own disposable local bare repository.
     git(repo, "push", "-u", "origin", "main")
     receipt(0, revision="synchronized", unpushed="PASS")
@@ -159,7 +160,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     receipt(0, "--tag", "simple", target="refs/tags/simple", revision="synchronized")
     receipt(1, "--require", "*.c", required_file="FAIL")
     receipt(2, "--offline", remote_commit="UNKNOWN")
+    receipt(2, "--offline", "--require", "Makefile", required_file="UNKNOWN")
     receipt(1, "--tag", "submission", remote_commit="FAIL")
+    # A forgotten push is a definite failure, not incomplete evidence.
+    checks = receipt(1, "--tag", "submission", "--require", "missing", remote_commit="FAIL",
+                     required_file="SKIPPED", unpushed="SKIPPED")
+    assert checks["required_file"]["detail"] == "missing"
     git(repo, "tag", "-a", "submission", "-m", "fixture")
     git(repo, "push", "origin", "refs/tags/submission")
     receipt(0, "--tag", "submission", revision="synchronized")
@@ -182,6 +188,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     receipt(1, "--expect", "b"*64, revision="synchronized", expected_commit="FAIL")
     git(repo, "remote", "add", "offline", tmp/MARKER)
     receipt(2, "--remote", "offline", remote_commit="UNKNOWN")
+    receipt(2, "--remote", "offline", "--require", "Makefile", required_file="UNKNOWN")
     plain = run(repo, BIN, "receipt", "--remote", "offline")
     assert plain.returncode == 2 and MARKER.encode() not in plain.stdout + plain.stderr
     for protocols in ("https", "", "filex:ssh"):
@@ -227,6 +234,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(peer, "commit", "-m", "remote")
     git(peer, "push", "origin", "main")
     receipt(2, object="UNKNOWN")
+    receipt(2, "--require", "Makefile", object="UNKNOWN", required_file="UNKNOWN")
     receipt(2, "--expect", pinned, object="UNKNOWN", expected_commit="FAIL")
     receipt(2, "--expect", git(peer, "rev-parse", "HEAD"), expected_commit="SKIPPED")
     receipt(1, "--expect", pinned, cwd=peer, revision="synchronized", expected_commit="FAIL")

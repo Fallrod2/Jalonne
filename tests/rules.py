@@ -111,6 +111,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
                  ("required_file", "tests/data.bin")):
         assert checks[item] == "PASS"
     assert receipt("--offline", code=2)["forbidden_path", "*.o"] == "UNKNOWN"
+    # The remote answered without the tag: every rule is skipped, exclusions included.
+    absent = receipt("--tag", "absent", "--require", "tests/data.bin", code=1)
+    assert absent["remote_commit", "ref not advertised"] == "FAIL"
+    for item, status in checks.items():
+        if item[0] in ("required_file", "executable_file", "forbidden_path"):
+            assert status == "PASS" and absent[item] == "SKIPPED", item
     spec.write_text("jarvis-spec 1\nexecutable Makefile\nrequire tests/link\n"
                     "forbid tests/a b\nforbid *.bin\nrequire local\n")
     (nested / "data.bin").unlink()

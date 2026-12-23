@@ -7,6 +7,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+static const char *const ids[] = {"required_file", "executable_file", "forbidden_path"};
+
 static bool valid_operand(const struct rule *rule)
 {
     const char *s = rule->path;
@@ -215,7 +217,6 @@ static bool inspect_tree(const struct rules *rules, struct output *o, char *comm
 void rules_check(const struct rules *rules, struct report *r, struct output *o,
                  char *commit, bool show_lines)
 {
-    static const char *const ids[] = {"required_file", "executable_file", "forbidden_path"};
     enum state results[RULE_LIMIT];
     bool complete = inspect_tree(rules, o, commit, results);
     for (size_t i = 0; i < rules->count; i++) {
@@ -223,6 +224,12 @@ void rules_check(const struct rules *rules, struct report *r, struct output *o,
         check_at(r, ids[item->kind], complete ? results[i] : UNKNOWN, item->path,
                  show_lines ? item->line : 0);
     }
+}
+
+void rules_skip(const struct rules *rules, struct report *r)
+{
+    for (size_t i = 0; i < rules->count; i++)
+        check(r, ids[rules->entries[i].kind], SKIPPED, rules->entries[i].path);
 }
 
 int rules_command(int argc, char **argv)

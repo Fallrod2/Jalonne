@@ -29,5 +29,7 @@ void rules_check(const struct rules *rules, struct report *r, struct output *o,
 size_t tree_record(const struct output *o, size_t pos, size_t width, const char **path);
 int local_check(int argc, char **argv);
 int rules_command(int argc, char **argv);
+/* Report every rule as SKIPPED when it is certain that no revision exists. */
+void rules_skip(const struct rules *rules, struct report *r);
 
 #endif
