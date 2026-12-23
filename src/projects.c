@@ -300,6 +300,9 @@ static int rank_path(const char *root, const char *path, const char *query)
         size_t n = strlen(path), len = strlen(query);
         if (n > len && path[n - len - 1] == '/' && !strcmp(path + n - len, query))
             return 10;
+        /* Equal length and all characters matched: same suffix, other case. */
+        if (n > len && path[n - len - 1] == '/' && fuzzy(path + n - len, query) == 4)
+            return 9;
     }
     if (!strcmp(base, query))
         return 9;
