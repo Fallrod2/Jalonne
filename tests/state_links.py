@@ -135,6 +135,20 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-links-") as directory:
     env["XDG_STATE_HOME"] = str(link(system / "partial", real / "absent"))
     refused()
 
+    # Also when a further link comes before the missing part of the target.
+    link(system / "data" / "more", real)
+    env["XDG_STATE_HOME"] = str(link(system / "deep", "data/more/absent") / "state")
+    refused()
+
+    # Eight links are followed, not nine.
+    link(system / "hop-1", real)
+    for hop in range(2, 10):
+        link(system / f"hop-{hop}", f"hop-{hop - 1}")
+    env["XDG_STATE_HOME"] = str(system / "hop-8" / "hops")
+    run("pause", "hops")
+    env["XDG_STATE_HOME"] = str(system / "hop-9" / "hops")
+    refused()
+
     # Parent traversal in a target and link loops are refused.
     env["XDG_STATE_HOME"] = str(link(system / "traversal", "../real"))
     refused()

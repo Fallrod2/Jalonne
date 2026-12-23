@@ -1,6 +1,7 @@
 """New private state gets exact modes under a restrictive umask."""
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess as sp
 import sys
@@ -64,6 +65,20 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-umask-") as directory:
         run(repo, binary, "pause", "locked", mask=mask)
         check(state)
         run(repo, binary, "pause", "later")
+
+    # The mask applies only while creating state: Git children keep the caller's.
+    git = shutil.which("git", path=env["PATH"])
+    wrapper = root / "bin" / "git"
+    wrapper.parent.mkdir()
+    log = root / "masks"
+    wrapper.write_text(f"#!/bin/sh\numask >> '{log}'\nexec '{git}' \"$@\"\n")
+    wrapper.chmod(0o755)
+    path = env["PATH"]
+    env["PATH"] = f"{wrapper.parent}:{path}"
+    run(repo, binary, "pause", "mask", mask=0o027)
+    run(repo, binary, "resume", mask=0o027)
+    env["PATH"] = path
+    assert {int(line, 8) for line in log.read_text().split()} == {0o27}
 
     # A directory that already has another mode is refused, never changed.
     state.chmod(0o500)
