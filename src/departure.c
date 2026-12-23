@@ -420,8 +420,8 @@ static void directory(struct report *r, struct output *o)
         check(r, "directory", WARNING,
               "files here are not in Git. Run git check-ignore -v . to see why");
         if (!r->json)
-            puts("         To include them, edit that rule. For a separate project, run git init here.\n"
-                 "         If these are only build files, check again from the project root.");
+            puts("         To include them, edit that rule. For a separate project, run git init in its\n"
+                 "         top directory. If these are only build files, check again from the project root.");
     }
 }
 

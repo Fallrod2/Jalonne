@@ -46,7 +46,9 @@ def ignored(path):
     row = checks(path, 1, "departure")["directory"]
     assert row["status"] == "WARNING" and "git check-ignore -v ." in row["detail"], row
     plain = j(path, 1, "departure")
-    assert "git init here" in plain and "private-" not in plain, plain
+    # The caller may stand below the project, so never suggest git init "here".
+    assert "git init in its\n         top directory" in plain and "init here" not in plain
+    assert "private-" not in plain, plain
     # The verified revision is unchanged, so this only marks the receipt's scope.
     row = checks(path, 0, "receipt")["directory"]
     assert row["status"] == "SKIPPED" and "j departure" in row["detail"], row
@@ -87,6 +89,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-ignored-") as home:
     git("push", "-u", "origin", "main")
 
     ignored(project)
+    ignored(folder("private-work/project [1]*/src"))
     local = folder("private-local")
     (repo / ".git/info").mkdir(exist_ok=True)
     (repo / ".git/info/exclude").write_text("private-local\n")
@@ -114,7 +117,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-ignored-") as home:
     # Both suggested steps lead to a report about these files.
     git("init", "-b", "main", cwd=project)
     rows = checks(project, 2, "departure")
-    assert "directory" not in rows and rows["untracked"]["detail"] == "1", rows
+    assert "directory" not in rows and rows["untracked"]["detail"] == "2", rows
     (repo / ".git/info/exclude").write_text("")
     rows = checks(local, 1, "departure")
     assert "directory" not in rows and rows["untracked"]["detail"] == "1", rows
