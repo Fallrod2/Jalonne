@@ -18,7 +18,7 @@ def run(*args, code=0):
 
 
 def files():
-    return {p.relative_to(root): (p.stat().st_mode, p.read_bytes() if p.is_file() else None)
+    return {p.relative_to(root): (p.lstat().st_mode, p.read_bytes() if p.is_file() else None)
             for p in root.rglob("*")}
 
 
@@ -131,6 +131,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "    raise SystemExit(int(os.environ.get('DOCTOR_REF', '125')))\n"
         "elif 'ls-files' in args:\n"
         "    raise SystemExit(0)\n"
+        "elif '--absolute-git-dir' in args:\n"
+        "    command = 'selected'\n"
+        "    reply = os.fsencode(os.getcwd()) + b'\\n'\n"
         "elif 'config' in args:\n"
         "    raise SystemExit(1)\n"
         "elif args[-2:] == ['remote', '-v']:\n"
@@ -183,11 +186,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     worktree_short = ["git", "worktree", "state", "history"]
     full = ["git", "worktree", "metadata", "filters", "remotes", "upstream", "state", "history"]
     for target, order in (("version", short), ("worktree", worktree_short),
-                          ("upstream", full)):
+                          ("selected", worktree_short), ("upstream", full)):
         env["DOCTOR_TARGET"] = target
+        name = {"version": "git", "selected": "worktree"}.get(target, target)
         for variant in ("no_lf", "multiline", "nul", "empty"):
             env["DOCTOR_VARIANT"] = variant
-            check(2, order=order, **{target if target != "version" else "git": "UNKNOWN"})
+            check(2, order=order, **{name: "UNKNOWN"})
     env["DOCTOR_TARGET"] = "remote"
     for variant in ("no_lf", "multiline", "nul", "blank_line"):
         env["DOCTOR_VARIANT"] = variant
@@ -260,6 +264,57 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     run("git", "branch", "--set-upstream-to=origin/private-marker-branch")
     remote.rename(root / "disconnected")
     check(metadata="PASS", remotes="PASS", upstream="PASS")
+
+    # Git passes over an unusable .git and describes the repository above it.
+    nested = project / "private-marker-nested"
+    deep = nested / "deep"
+    run("git", "init", nested)
+    deep.mkdir()
+    marker, away = nested / ".git", root / "private-marker-away"
+    for cwd in (nested, deep):
+        check(1, order=full, worktree="PASS", remotes="WARNING")
+        for name in ("HEAD", "objects", "refs"):
+            (marker / name).rename(away)
+            check(1, order=worktree_short, worktree="FAIL")
+            plain = run(binary, "doctor", code=1)
+            assert b"FAIL     worktree" in plain.stdout and b".git" in plain.stdout
+            assert b"private-marker" not in plain.stdout and not plain.stderr
+            env["GIT_DIR"] = str(project / ".git")
+            check(1, worktree="PASS", environment="WARNING")
+            del env["GIT_DIR"]
+            away.rename(marker / name)
+        head = (marker / "HEAD").read_bytes()
+        (marker / "HEAD").write_bytes(b"private-marker-garbage\n")
+        check(1, order=worktree_short, worktree="FAIL")
+        (marker / "HEAD").write_bytes(head)
+    cwd = marker / "refs"
+    (marker / "HEAD").rename(away)
+    check(1, order=worktree_short, worktree="FAIL")
+    away.rename(marker / "HEAD")
+    cwd = deep
+    marker.rename(away)
+    marker.symlink_to(root / "private-marker-absent")
+    check(1, order=worktree_short, worktree="FAIL")
+    marker.unlink()
+
+    # Ordinary directories, links and .git files still select their repository.
+    check(order=full, worktree="PASS", remotes="PASS")
+    marker.mkdir()  # Git ignores an empty directory
+    check(order=full, worktree="PASS", remotes="PASS")
+    marker.rmdir()
+    marker.symlink_to(away)
+    check(1, order=full, worktree="PASS", remotes="WARNING")
+    marker.unlink()
+    marker.write_text(f"gitdir: {away}\n")  # as in a submodule
+    check(1, order=full, worktree="PASS", remotes="WARNING")
+    marker.unlink()
+    linked = project / "private-marker-linked"
+    cwd = project
+    run("git", "worktree", "add", "-b", "private-marker-side", linked)
+    cwd = linked
+    check(1, order=full, worktree="PASS", remotes="PASS", upstream="WARNING")
+    cwd = project
+    run("git", "worktree", "remove", linked)
 
     # Git lists a remote for any key. Only a URL makes it a destination.
     config = root / "private-marker-config"
