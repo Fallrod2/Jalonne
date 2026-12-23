@@ -327,7 +327,8 @@ static struct output *unpublished_commits(const char *root, int dirfd)
     return NULL;
 }
 
-static void branches(struct report *r, struct output *o, const struct session *s,
+/* Return whether the current branch has a usable cached upstream. */
+static bool branches(struct report *r, struct output *o, const struct session *s,
                      const char *path, int dirfd, bool damaged, int common,
                      bool reftable)
 {
@@ -337,7 +338,7 @@ static void branches(struct report *r, struct output *o, const struct session *s
                       "%(objectname)%09%(refname:lstrip=2)",
                       "refs/heads")) {
         check(r, "branches", UNKNOWN, "cannot inspect cached tracking refs");
-        return;
+        return false;
     }
     size_t lines = 0;
     for (const char *p = o->data; (p = strchr(p, '\n')); p++)
@@ -347,7 +348,7 @@ static void branches(struct report *r, struct output *o, const struct session *s
     enum state status = UNKNOWN;
     int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0;
     struct output *unpublished = NULL;
-    bool queried = false;
+    bool queried = false, tracked = false;
     char *save = NULL;
     for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
         char *sep = strchr(p, '\t');
@@ -360,7 +361,7 @@ static void branches(struct report *r, struct output *o, const struct session *s
             check(r, "branches", UNKNOWN, "unexpected Git reply");
             free(names.items);
             free(unpublished);
-            return;
+            return false;
         }
         *track++ = 0;
         *tip++ = 0;
@@ -395,6 +396,7 @@ static void branches(struct report *r, struct output *o, const struct session *s
             missing += !equal && !local && !older;
             continue;
         }
+        tracked = equal || local || older;
         if (equal) {
             current = "matches cached upstream";
             status = PASS;
@@ -446,6 +448,19 @@ static void branches(struct report *r, struct output *o, const struct session *s
                                ahead || behind ? WARNING : clear, summary);
     if (!r->json && (missing || ahead || behind || !all_listed))
         puts("         Review individual branches with git branch -vv");
+    return tracked;
+}
+
+/* A path can be a network share, so this never changes the verdict by itself. */
+static void upstream_remote(struct report *r, struct output *o, const char *branch,
+                            const char *path, int dirfd)
+{
+    int local = upstream_is_local(o, dirfd, path, branch);
+    if (local < 0)
+        check(r, "upstream_remote", UNKNOWN, "cannot read the upstream remote address");
+    else if (local)
+        check(r, "upstream_remote", SKIPPED,
+              "local path, commits may exist only on this machine");
 }
 
 static void operation(struct report *r, struct output *o, int dirfd)
@@ -653,7 +668,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
 
     bool reftable = false;
     int common = open_common(o, path, dirfd, &reftable);
-    branches(r, o, &s, path, dirfd, damaged, common, reftable);
+    if (branches(r, o, &s, path, dirfd, damaged, common, reftable))
+        upstream_remote(r, o, s.branch, path, dirfd);
     if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--is-shallow-repository") ||
         strcmp(o->data, "false\n"))
         check(r, "history", UNKNOWN, "history may be incomplete");

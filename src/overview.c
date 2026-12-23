@@ -118,6 +118,8 @@ static const char *reason(const struct observation *o)
         return "Status unavailable";
     if (!o->tracked)
         return "No cached counts";
+    if (o->local < 0)
+        return "Address unknown";
     if (!o->operation.kind)
         return "Operation unknown";
     if (operation_pending(&o->operation))
@@ -218,7 +220,9 @@ static void details(const struct history *h, const struct review *r, const struc
                  o->embedded > 0 ? "   embedded" : "");
     line(v, "WORKTREE", text);
     if (o->tracked)
-        snprintf(text, sizeof text, "%u ahead   %u behind", o->ahead, o->behind);
+        snprintf(text, sizeof text, "%u ahead   %u behind%s", o->ahead, o->behind,
+                 o->local < 0 ? "   address unknown" : !o->local ? "" :
+                 v->width < 56 ? "  local" : "   local path");
     else
         strcpy(text, "Upstream unknown");
     line(v, "CACHED", text);

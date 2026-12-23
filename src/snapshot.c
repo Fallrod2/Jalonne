@@ -718,6 +718,29 @@ int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *
     return dirfd < 0 ? -1 : upstream_counts(o, dirfd, NULL, ahead, behind);
 }
 
+/* Git reads a URL as a path unless a scheme or host precedes the first slash. */
+static bool local_url(const char *url)
+{
+    const char *colon = strchr(url, ':'), *slash = strchr(url, '/');
+    return !strncmp(url, "file://", 7) || !colon || (slash && slash < colon);
+}
+
+int upstream_is_local(struct output *o, int dirfd, const char *path, const char *branch)
+{
+    char ref[sizeof ((struct session *)0)->branch + 11], remote[4096];
+    int n = snprintf(ref, sizeof ref, "refs/heads/%s", branch);
+    if (n < 0 || (size_t)n >= sizeof ref ||
+        UPSTREAM_GIT(o, dirfd, path, "for-each-ref", "--format=%(upstream:remotename)", ref) ||
+        read_line(o, remote, sizeof remote) ||
+        /* This resolves url.*.insteadOf. The address never leaves the buffer. */
+        UPSTREAM_GIT(o, dirfd, path, "remote", "get-url", "--", remote) ||
+        o->len < 2 || o->data[o->len - 1] != '\n' || memchr(o->data, 0, o->len))
+        return -1;
+    o->data[o->len - 1] = 0;
+    /* Without a configured URL, Git repeats the remote name. */
+    return !strcmp(o->data, remote) ? -1 : local_url(o->data);
+}
+
 /* Paths of index links, plus the record being read. Other entries need no
  * memory, so only the number of links limits the size of the index. */
 struct link_scan {

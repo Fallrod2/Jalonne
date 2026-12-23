@@ -1,0 +1,97 @@
+"""Departure and sweep say when the upstream remote is a path, never which one."""
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+
+binary = Path(sys.argv[1]).resolve()
+if not __debug__:
+    raise RuntimeError("Run with Python assertions enabled")
+
+
+def run(cwd, *args, code=0):
+    proc = sp.run(args, cwd=cwd, env=env, capture_output=True, timeout=15)
+    assert proc.returncode == code, (args, proc.returncode, proc.stdout, proc.stderr)
+    if args[0] == binary:
+        assert b"private-marker" not in proc.stdout + proc.stderr
+    return proc.stdout
+
+
+def git(*args):
+    return run(repo, "git", "-c", "maintenance.auto=false", *args)
+
+
+def expect(local, code=0):
+    report = json.loads(run(repo, binary, "departure", "--json", code=code))
+    rows = {c["id"]: (c["status"], c["detail"]) for c in report["checks"]}
+    assert rows["current_branch"] == ("PASS", "matches cached upstream")
+    status, detail = rows.get("upstream_remote", (None, ""))
+    assert status == {True: "SKIPPED", False: None, None: "UNKNOWN"}[local], rows
+    assert ("local path" in detail) == (local is True)
+    named = run(root, binary, "departure", "--project", "repo", code=code)
+    assert (b"upstream_remote" in named) == (local is not False)
+    assert (b"only on this machine" in named) == (local is True)
+
+    report = json.loads(run(root, binary, "sweep", "--json", code=code))
+    row, = report["projects"]
+    assert row["upstream_local_path"] is local, row
+    assert row["status"] == ("UNKNOWN" if code else "CLEAN")
+    assert row["cached_upstream"] == {"ahead": 0, "behind": 0}
+    plain = run(root, binary, "sweep", code=code)
+    assert (b"upstream is a local path" in plain) == (local is True)
+    assert (b"upstream address unknown" in plain) == (local is None)
+
+
+with tempfile.TemporaryDirectory(prefix="jalonne-local-upstream-") as directory:
+    root = Path(directory).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C",
+               GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="test@example.invalid",
+               GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
+    repo, remote = root / "repo", root / "private-marker.git"
+    run(root, "git", "init", "-b", "main", repo)
+    git("commit", "--allow-empty", "-m", "base")
+    git("clone", "--bare", ".", remote)
+    git("remote", "add", "origin", remote)
+    git("fetch", "origin")
+    git("branch", "--set-upstream-to=origin/main")
+    run(repo, binary, "pause")
+
+    for url in (str(remote), "../private-marker.git", remote.as_uri(), "./private-marker:odd"):
+        git("remote", "set-url", "origin", url)
+        expect(True)
+    for url in ("ssh://git@example.invalid/private-marker.git",
+                "git@example.invalid:private-marker.git",
+                "https://example.invalid/private-marker.git"):
+        git("remote", "set-url", "origin", url)
+        expect(False)
+
+    # A rewrite can hide a path behind a hosted address, and the reverse.
+    git("config", f"url.{root}/.insteadOf", "https://example.invalid/")
+    expect(True)
+    git("config", "--unset", f"url.{root}/.insteadOf")
+    git("remote", "set-url", "origin", str(remote))
+    git("config", "url.https://example.invalid/.insteadOf", f"{root}/")
+    expect(False)
+    git("config", "--unset", "url.https://example.invalid/.insteadOf")
+
+    # A separate push address does not say where the cached upstream came from.
+    git("remote", "set-url", "--push", "origin", "https://example.invalid/private-marker.git")
+    expect(True)
+    git("config", "--unset", "remote.origin.pushurl")
+
+    # No address leaves the location unknown rather than hosted or local.
+    git("config", "--unset", "remote.origin.url")
+    expect(None, code=2)
+    git("config", "remote.origin.url", str(remote))
+
+    # Without a cached remote upstream there is no remote to describe.
+    # Its cached branch still counts as published for departure, not for sweep.
+    git("branch", "--unset-upstream")
+    report = json.loads(run(repo, binary, "departure", "--json"))
+    assert "upstream_remote" not in {c["id"] for c in report["checks"]}
+    row, = json.loads(run(root, binary, "sweep", "--json", code=2))["projects"]
+    assert row["cached_upstream"] is None and row["upstream_local_path"] is None
+    print("ok local upstream paths, hosted remotes, rewrites and unknown addresses")

@@ -43,11 +43,13 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     obs->changed = strcmp(s->branch, saved->branch) || strcmp(s->head, saved->head);
     obs->tracked = *s->head && *s->branch &&
         !cached_counts_at_fd(o, worktree.fd, &obs->ahead, &obs->behind);
-    if (!obs->tracked)
+    if (obs->tracked)
+        obs->local = upstream_is_local(o, worktree.fd, NULL, s->branch);
+    else
         obs->why = upstream_reason(s, o, worktree.fd);
     obs->embedded = embedded_repositories(o, worktree.fd, saved->root);
     if (pending_operation(&obs->operation, o, worktree.fd) || s->staged < 0 ||
-        !obs->tracked || obs->embedded < 0)
+        !obs->tracked || obs->local < 0 || obs->embedded < 0)
         goto done;
     if (obs->changed || obs->ahead || obs->behind || s->staged || s->modified ||
         s->untracked || obs->embedded || operation_pending(&obs->operation)) {
@@ -104,6 +106,8 @@ static void row(const struct session *s, const struct observation *obs,
             printf("{\"ahead\":%u,\"behind\":%u}", obs->ahead, obs->behind);
         else
             fputs("null", stdout);
+        printf(",\"upstream_local_path\":%s", !obs->tracked || obs->local < 0 ? "null" :
+               obs->local ? "true" : "false");
         if (obs->operation.kind)
             printf(",\"operation\":{\"kind\":\"%s\",\"autostash\":%s}",
                    obs->operation.kind, obs->operation.autostash ? "true" : "false");
@@ -134,7 +138,9 @@ static void row(const struct session *s, const struct observation *obs,
         fputs(obs->embedded < 0 ? "   embedded repositories unknown" :
                                   "   embedded repository without its files", stdout);
     if (obs->tracked)
-        printf("   %u ahead, %u behind", obs->ahead, obs->behind);
+        printf("   %u ahead, %u behind%s", obs->ahead, obs->behind,
+               obs->local < 0 ? "   upstream address unknown" :
+               obs->local ? "   upstream is a local path" : "");
     else if (obs->why)
         printf("   upstream unknown (%s)", obs->why);
     else
