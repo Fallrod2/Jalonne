@@ -638,6 +638,26 @@ static void compare(struct report *r, struct output *o, char *local, char *live)
     }
 }
 
+/* Git for macOS composes the accents of its arguments and can find the file
+ * under other bytes than the given ones. A path queried alone needs no match. */
+static enum state accented(struct output *o, char *live, char *path)
+{
+    const char *p = path, *name;
+    while (*p && (unsigned char)*p < 128)
+        p++;
+    if (!*p)
+        return FAIL;
+    if (GIT(o, "ls-tree", "-z", "--full-tree", live, "--", path))
+        return UNKNOWN;
+    if (!o->len)
+        return FAIL;
+    size_t length = tree_record(o, 0, strlen(live), &name);
+    if (!length || length + 1 != o->len)
+        return UNKNOWN;
+    return !strncmp(o->data, "100644 blob ", 12) ||
+           !strncmp(o->data, "100755 blob ", 12) ? PASS : FAIL;
+}
+
 /* Keep each argv within the adapter limit while preserving caller order.
  * Only a complete tree listing can establish that a regular file is absent. */
 static void required(struct report *r, struct output *o, char *live, struct options *opt)
@@ -668,7 +688,8 @@ static void required(struct report *r, struct output *o, char *live, struct opti
             pos += length + 1;
         }
         for (size_t j = 0; j < count; j++)
-            check(r, "required_file", ok ? (present[j] ? PASS : FAIL) : UNKNOWN, paths[j]);
+            check(r, "required_file", !ok ? UNKNOWN : present[j] ? PASS :
+                  accented(o, live, paths[j]), paths[j]);
     }
 }
 

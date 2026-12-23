@@ -6,6 +6,7 @@ import shutil
 import subprocess as sp
 import sys
 import tempfile
+import unicodedata
 
 BIN = Path(sys.argv[1]).resolve()
 MARKER = "FAKE_PRIVATE_MARKER"
@@ -780,3 +781,53 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         out = run(ignored, BIN, "receipt", *args)
         assert out.returncode == 0 and b"ignored_files" in out.stdout
         assert b"hidden_source" not in out.stdout + out.stderr
+
+    # Git for macOS composes its arguments. The wrapper does so on any platform.
+    accents = tmp / "accents"
+    git(tmp, "init", "-b", "main", accents)
+    resume, folder, link = "R\u00e9sum\u00e9.md", "D\u00e9j\u00e0", "li\u00e9.md"
+    (accents / resume).write_text("fixture\n")
+    (accents / folder).mkdir()
+    (accents / folder / "file").write_text("fixture\n")
+    (accents / link).symlink_to("target")
+    native = unicodedata.normalize("NFD", "caf\u00e9.txt")
+    (accents / native).write_text("fixture\n")
+    git(accents, "add", ".")
+    git(accents, "commit", "-m", "accents")
+    git(tmp, "clone", "--bare", accents, tmp / "accents.git")
+    git(accents, "remote", "add", "origin", tmp / "accents.git")
+    # On macOS this name is stored composed. Git decides whether it is present.
+    assert git(accents, "ls-tree", "HEAD", "--", native)
+    receipt(0, "--require", native, cwd=accents, required_file="PASS")
+    composing = tmp / "composing"
+    composing.mkdir()
+    (composing / "git").write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys, unicodedata\n"
+        "args = [unicodedata.normalize('NFC', os.fsencode(a).decode()) for a in sys.argv[1:]]\n"
+        "if 'ls-tree' in args and args[-2] == '--' and 'ALONE_REPLY' in os.environ:\n"
+        "    sys.stdout.write(os.environ['ALONE_REPLY'].replace('|', chr(0)))\n"
+        "    sys.exit()\n"
+        f"os.execv({shutil.which('git')!r}, ['git'] + [a.encode() for a in args])\n")
+    (composing / "git").chmod(0o700)
+    typed = [unicodedata.normalize("NFD", name) for name in (resume, folder, link, "\u00e9t\u00e9")]
+    args = [part for path in ("absent", *typed, resume) for part in ("--require", path)]
+
+    def accented(code, *statuses):
+        proc = run(accents, BIN, "receipt", "--json", *args)
+        rows = [c for c in json.loads(proc.stdout)["checks"] if c["id"] == "required_file"]
+        assert proc.returncode == code and [c["status"] for c in rows] == list(statuses), rows
+        # JSON maps each byte of the typed path to one code point.
+        assert [c["detail"].encode("latin-1").decode() for c in rows] == args[1::2]
+
+    if sys.platform != "darwin":
+        accented(1, "FAIL", "FAIL", "FAIL", "FAIL", "FAIL", "PASS")
+    env["PATH"] = f"{composing}{os.pathsep}{path}"
+    accented(1, "FAIL", "PASS", "FAIL", "FAIL", "FAIL", "PASS")
+    entry = f"100644 blob {'a' * 40}\tother|"
+    for damaged in (entry[:-1], entry * 2, "garbage|", "|", entry.replace("a" * 40, "bad")):
+        env["ALONE_REPLY"] = damaged
+        accented(2, "FAIL", *["UNKNOWN"] * 4, "PASS")
+    del env["ALONE_REPLY"]
+    env["PATH"] = path
+    print("ok accents composed by Git")
