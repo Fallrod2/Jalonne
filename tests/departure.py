@@ -805,3 +805,27 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     detail = check(1, staged="PASS", modified="WARNING", untracked="PASS")
     assert detail["modified"] == "1"
     assert sorted((repo / ".git/objects").rglob("*")) == objects
+
+    # A bare hub has no checkout. Only linked worktrees can hold files.
+    repo = root
+    hub, first, second = root / "hub.git", root / "first", root / "second"
+    git("clone", "--bare", root / "disconnected.git", hub)
+    git("-C", hub, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    git("-C", hub, "fetch", "origin")
+    git("-C", hub, "worktree", "add", first, "main")
+    git("-C", first, "branch", "--set-upstream-to=origin/main")
+    check(0, cwd=first, worktrees="PASS")
+    git("-C", hub, "worktree", "add", "--detach", second)
+    check(1, cwd=first, worktrees="WARNING")
+    # The hub does not hide that the only other checkout is gone.
+    second.rename(root / "gone")
+    stale = check(1, cwd=first, worktrees="WARNING")["worktrees"]
+    assert stale.startswith("other entries look stale"), stale
+    (root / "gone").rename(second)
+    # A checkout that Git does not list must not hide the one linked worktree.
+    git("-C", hub, "worktree", "remove", second)
+    loose = root / "loose"
+    loose.mkdir()
+    env.update(GIT_DIR=str(hub), GIT_WORK_TREE=str(loose))
+    git("reset", "--hard")
+    check(1, cwd=loose, worktrees="WARNING")
