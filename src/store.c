@@ -58,6 +58,16 @@ static int finish(int fd, int result)
     return result;
 }
 
+/* New private state gets its exact mode even under a restrictive umask, which
+ * would otherwise make later runs refuse it. Existing objects keep theirs. */
+static int make_directory(int parent, const char *name)
+{
+    mode_t mask = umask(077);
+    int rc = mkdirat(parent, name, 0700);
+    umask(mask);
+    return rc;
+}
+
 /* Persist directory entries after a change. Some filesystems cannot sync a
  * directory and say so. Every other failure leaves durability unconfirmed. */
 static int sync_directory(int fd)
@@ -168,7 +178,7 @@ static int open_state(const char *worktree, bool create)
         }
         int next = directory_search(fd, part);
         if (next < 0 && errno == ENOENT && create) {
-            if ((mkdirat(fd, part, 0700) && errno != EEXIST) || sync_ancestor(fd))
+            if ((make_directory(fd, part) && errno != EEXIST) || sync_ancestor(fd))
                 return finish(fd, -1);
             next = directory_search(fd, part);
         }
@@ -256,7 +266,9 @@ int state_lock_usable(int dir)
 
 static int private_file(int dir, const char *name, int flags)
 {
+    mode_t mask = umask(077);
     int fd = openat(dir, name, flags | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+    umask(mask);
     if (fd < 0)
         return -1;
     struct stat st;

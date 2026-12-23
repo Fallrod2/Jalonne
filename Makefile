@@ -62,6 +62,7 @@ test: j j-state-faults unit demo-receipt
 	python3 -B tests/state_temp_recovery.py ./j
 	python3 -B tests/state_file_limit.py ./j
 	python3 -B tests/state_faults.py ./j-state-faults
+	python3 -B tests/state_umask.py ./j
 	python3 -B tests/doctor.py ./j
 	python3 -B tests/shell.py ./j
 	python3 -B tests/sweep.py ./j
