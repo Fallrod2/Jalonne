@@ -131,6 +131,14 @@ static void worktree_checks(struct report *r, struct output *o)
     else
         check(r, "filters", UNKNOWN, "cannot inspect filter configuration");
 
+    /* A row appears only when history is not known to be complete. */
+    rc = GIT(o, "rev-parse", "--is-shallow-repository");
+    line = !rc && complete_line(o, &length);
+    if (line && length == 4 && !memcmp(o->data, "true", length))
+        check(r, "clone", WARNING, "shallow clone, ahead or behind counts unavailable");
+    else if (!line || length != 5 || memcmp(o->data, "false", length))
+        check(r, "clone", UNKNOWN, "cannot tell whether history is complete");
+
     rc = GIT(o, "remote");
     size_t remotes;
     if (rc)

@@ -414,6 +414,12 @@ static void branches(struct report *r, struct output *o, const struct session *s
         }
     }
     free(unpublished);
+    /* A cut history can hide a merge base, so only unequal tips are certain. */
+    bool partial = (status == WARNING || ahead || behind) &&
+        (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--is-shallow-repository") ||
+         strcmp(o->data, "false\n"));
+    if (partial && status == WARNING)
+        current = "differs from cached upstream, history may be incomplete";
     if (!current)
         current = damaged ? "commit unavailable" :
                   !s->head[0] ? "no local commit" :
@@ -424,9 +430,13 @@ static void branches(struct report *r, struct output *o, const struct session *s
     bool all_listed = !o->warned && refs_complete(&names, "refs/heads", common, reftable);
     free(names.items);
     char summary[192];
-    int n = snprintf(summary, sizeof summary,
-                     "%d total, %d ahead or divergent, %d behind, %d without cached upstream",
-                     other, ahead, behind, missing);
+    int n = partial && (ahead || behind) ?
+        snprintf(summary, sizeof summary,
+                 "%d total, %d differ with relation unknown, %d without cached upstream",
+                 other, ahead + behind, missing) :
+        snprintf(summary, sizeof summary,
+                 "%d total, %d ahead or divergent, %d behind, %d without cached upstream",
+                 other, ahead, behind, missing);
     if (elsewhere && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n,
                       ", %d on a cached remote branch", elsewhere);

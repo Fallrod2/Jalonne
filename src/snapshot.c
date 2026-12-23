@@ -671,26 +671,51 @@ static bool parse_counts(const struct output *o, unsigned *ahead, unsigned *behi
            count_field(&p, end, behind) && p == end;
 }
 
-int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned *behind)
+/* Use the pinned directory when dirfd is valid, or path otherwise. */
+#define UPSTREAM_GIT(out, dirfd, path, ...) \
+    ((dirfd) >= 0 ? GIT_AT((out), (dirfd), __VA_ARGS__) : \
+                    GIT((out), "-C", (char *)(path), __VA_ARGS__))
+
+/* Exactly two complete lines holding the same full object ID. */
+static bool same_commits(struct output *o)
 {
-    char *dir = (char *)path;
-    if (GIT(o, "-C", dir, "rev-parse", "--is-shallow-repository",
-            "--symbolic-full-name", "@{upstream}") ||
-        strncmp(o->data, "false\nrefs/remotes/", 19) ||
-        GIT(o, "-C", dir, "rev-list", "--left-right", "--count", "HEAD...@{upstream}", "--"))
+    size_t n = o->len / 2;
+    if (!n || o->len != 2 * n || o->data[n - 1] != '\n' ||
+        memcmp(o->data, o->data + n, n))
+        return false;
+    o->data[n - 1] = 0;
+    return strlen(o->data) == n - 1 && valid_oid(o->data);
+}
+
+static int upstream_counts(struct output *o, int dirfd, const char *path,
+                           unsigned *ahead, unsigned *behind)
+{
+    if (UPSTREAM_GIT(o, dirfd, path, "rev-parse", "--is-shallow-repository",
+                     "--symbolic-full-name", "@{upstream}"))
+        return -1;
+    if (!strncmp(o->data, "true\nrefs/remotes/", 18)) {
+        /* Cut history cannot support counts, but equal tips need no history. */
+        if (UPSTREAM_GIT(o, dirfd, path, "rev-parse", "HEAD^{commit}",
+                         "@{upstream}^{commit}") || !same_commits(o))
+            return -1;
+        *ahead = *behind = 0;
+        return 0;
+    }
+    if (strncmp(o->data, "false\nrefs/remotes/", 19) ||
+        UPSTREAM_GIT(o, dirfd, path, "rev-list", "--left-right", "--count",
+                     "HEAD...@{upstream}", "--"))
         return -1;
     return parse_counts(o, ahead, behind) ? 0 : -1;
 }
 
+int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned *behind)
+{
+    return upstream_counts(o, -1, path, ahead, behind);
+}
+
 int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *behind)
 {
-    if (GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository",
-               "--symbolic-full-name", "@{upstream}") ||
-        strncmp(o->data, "false\nrefs/remotes/", 19) ||
-        GIT_AT(o, dirfd, "rev-list", "--left-right", "--count",
-               "HEAD...@{upstream}", "--"))
-        return -1;
-    return parse_counts(o, ahead, behind) ? 0 : -1;
+    return dirfd < 0 ? -1 : upstream_counts(o, dirfd, NULL, ahead, behind);
 }
 
 /* Paths of index links, plus the record being read. Other entries need no

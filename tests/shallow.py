@@ -1,0 +1,95 @@
+"""A shallow clone gets the same verdict from every offline command."""
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+
+binary = Path(sys.argv[1]).resolve()
+if not __debug__:
+    raise RuntimeError("Run with Python assertions enabled")
+
+
+def run(cwd, *args, code=0):
+    proc = sp.run(args, cwd=cwd, env=env, capture_output=True, timeout=15)
+    assert proc.returncode == code, (args, proc.returncode, proc.stdout, proc.stderr)
+    return proc.stdout
+
+
+def git(cwd, *args):
+    return run(cwd, "git", "-c", "maintenance.auto=false", *args)
+
+
+def departure(code=2):
+    report = json.loads(run(clone, binary, "departure", "--json", code=code))
+    return {c["id"]: (c["status"], c["detail"]) for c in report["checks"]}
+
+
+def verdict(equal):
+    """Sweep and dashboard must agree, whatever departure can add."""
+    run(clone, binary, "pause")
+    counts = {"ahead": 0, "behind": 0} if equal else None
+    row, = json.loads(run(root, binary, "sweep", "--json", code=0 if equal else 2))["projects"]
+    assert row["status"] == ("CLEAN" if equal else "UNKNOWN"), row
+    assert row["cached_upstream"] == counts, row
+    board = json.loads(run(clone, binary, "dashboard", "--json"))
+    assert board["cached_upstream"] == counts, board
+    checks = departure()
+    assert checks["history"][0] == "UNKNOWN"
+    status, detail = checks["current_branch"]
+    if equal:
+        assert (status, detail) == ("PASS", "matches cached upstream")
+    else:
+        assert status == "WARNING" and detail.startswith("differs from cached upstream"), detail
+    for claim in ("ahead", "behind", "diverged"):
+        assert claim not in detail
+    doctor = json.loads(run(clone, binary, "doctor", "--json", code=1))
+    named, = [c for c in doctor["checks"] if c["id"] == "clone"]
+    assert named["status"] == "WARNING" and "shallow" in named["detail"]
+    return checks
+
+
+for algorithm in ("sha1", "sha256"):
+    with tempfile.TemporaryDirectory(prefix="jalonne-shallow-") as directory:
+        root = Path(directory).resolve()
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C",
+                   GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="test@example.invalid",
+                   GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
+        seed, remote, clone = root / "seed", root / "remote", root / "clone"
+        git(root, "init", "-b", "main", f"--object-format={algorithm}", seed)
+        for message in ("one", "two"):
+            git(seed, "commit", "--allow-empty", "-m", message)
+        git(root, "clone", "--bare", seed, remote)
+        git(seed, "remote", "add", "origin", remote)
+        git(root, "clone", "--depth", "1", remote.as_uri(), clone)
+        assert git(clone, "rev-parse", "--is-shallow-repository") == b"true\n"
+        assert verdict(True)["other_branches"][0] == "PASS"
+
+        # Ahead by one commit, on the current branch and then on another one.
+        git(clone, "commit", "--allow-empty", "-m", "local")
+        verdict(False)
+        git(clone, "branch", "--track", "side", "origin/main")
+        git(clone, "switch", "side")
+        status, detail = verdict(True)["other_branches"]
+        assert status == "WARNING" and detail.startswith("1 total, 1 differ with relation unknown")
+        git(clone, "switch", "main")
+        git(clone, "branch", "-D", "side")
+        git(clone, "reset", "--hard", "origin/main")
+
+        # Only behind, although Git calls the cut histories diverged.
+        git(seed, "commit", "--allow-empty", "-m", "three")
+        git(seed, "push", "origin", "main")
+        git(clone, "fetch", "--depth", "1")
+        track = git(clone, "for-each-ref", "--format=%(upstream:trackshort)", "refs/heads/main")
+        assert track == b"<>\n"
+        verdict(False)
+
+        git(clone, "fetch", "--unshallow")
+        checks = departure(1)
+        assert checks["current_branch"] == ("WARNING", "behind cached upstream")
+        assert "history" not in checks
+        doctor = json.loads(run(clone, binary, "doctor", "--json"))
+        assert "clone" not in {c["id"] for c in doctor["checks"]}
+        print("ok shallow equal, ahead and behind clones agree across commands,", algorithm)

@@ -46,6 +46,8 @@ bool valid_oid(const char *s);
 /* NULL selects HEAD. Explicit IDs must resolve to that exact commit. */
 bool resolve_commit(struct output *o, const char *id, char dest[65]);
 bool resolve_commit_at(struct output *o, const char *path, const char *id, char dest[65]);
+/* 0 with counts, -1 without evidence. A shallow clone yields counts only when
+ * HEAD equals its upstream, since any other relation needs the cut history. */
 int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned *behind);
 int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *behind);
 /* False if root has a .git entry for a repository other than the one Git selects

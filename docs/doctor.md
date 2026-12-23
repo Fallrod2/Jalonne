@@ -7,6 +7,7 @@ Run `j doctor` from any directory to check the Git executable and Jalonne sessio
 | git | Ensure Git 2.45 or newer is available on PATH. The check runs the same Git flags used by passive inspections. |
 | worktree | Outside a clone this is optional. If you expected a worktree, check that Git can open it and that you trust its metadata. |
 | filters | External clean or process filters, including global Git LFS configuration, prevent a passive status scan. Inspect your own Git configuration before changing anything. |
+| clone | Shown only for a shallow clone or when Git cannot tell. Sweep, departure and the dashboard can confirm equal commits, but not ahead or behind counts. `git fetch --unshallow` contacts the remote and retrieves the full history. |
 | remotes | Check the intended destination with the repository owner. Use `j receipt --remote NAME --branch BRANCH` when you have several options. |
 | upstream | Check tracking configuration. A detached HEAD, unborn branch or missing cached ref can leave this unavailable. An explicit target lets receipt query a remote independently. |
 | state | Check that the [state directory](privacy.md) belongs to you, has mode 0700 and uses no symlinks. A missing directory is normal before the first save. |

@@ -62,6 +62,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "elif '--is-inside-work-tree' in args:\n"
         "    command = 'worktree'\n"
         "    reply = b'true\\n'\n"
+        "elif '--is-shallow-repository' in args:\n"
+        "    command = 'clone'\n"
+        "    reply = b'false\\n'\n"
         "elif 'config' in args:\n"
         "    raise SystemExit(1)\n"
         "elif args[-1:] == ['remote']:\n"
@@ -115,6 +118,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     for variant in ("no_lf", "nul", "blank_line"):
         env["DOCTOR_VARIANT"] = variant
         check(2, order=full, remotes="UNKNOWN")
+
+    # Complete history adds no row. Anything unclear must not look complete.
+    env["DOCTOR_TARGET"] = "clone"
+    clone = full[:3] + ["clone"] + full[3:]
+    for variant in ("no_lf", "multiline", "nul", "empty", "local", "absent"):
+        env["DOCTOR_VARIANT"] = variant
+        check(2, order=clone, clone="UNKNOWN")
 
     # Complete command-specific formats retain their established meanings.
     env["DOCTOR_TARGET"] = "version"
