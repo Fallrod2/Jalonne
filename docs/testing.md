@@ -16,6 +16,8 @@ The dashboard tests use temporary Git traces to check offline behavior. A separa
 
 Departure tests cover conflicts, isolated and damaged stashes, unfinished operations, linked worktrees, multiple branches, tags outside cached remote branches and stale tracking refs with the remote disconnected. Rules tests inspect literal paths, modes, forbidden suffixes and invalid files. The safety suite exercises a tree-filtered partial clone and an oversized Git reply. Run `python3 -B tests/safety.py ./j --slow` to include a deliberate ten-second Git timeout.
 
+Run `python3 -B tests/ignore_case.py ./j` to check names that differ only by case. On a case-sensitive filesystem it sets a contradictory `core.ignoreCase` and primes the untracked cache. A second hard link to a gitfile stands in for the probe result of a case-insensitive volume. On such a volume, it checks case-only renames and a new file instead.
+
 The process suite exercises closed descriptors, inherited signal policies and interrupted subprocess groups. Receipt tests also verify 64 required paths in order, including duplicates, absent paths and symlinks.
 
 Project tests include duplicate names, unusual Unicode paths, control bytes, gitfiles, stale markers, permission errors, symlinks and scan depth limits. Sweep tests inspect only paused temporary worktrees, including a disconnected remote. Doctor runs in isolated environments and rejects truncated or malformed Git records without copying their private bytes into diagnostics. Bash is required to exercise the shell wrapper. Zsh and Fish are tested when installed.

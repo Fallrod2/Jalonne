@@ -59,8 +59,8 @@ int pending_operation(struct operation *op, struct output *o, int dirfd);
 bool operation_pending(const struct operation *op);
 /* 0 on success, 1 for configured filters, 2 for index flags that can hide
  * edits, 3 for staged changes with files outside a sparse checkout, -1 if
- * unavailable. */
-int scan_changes(struct session *s, struct output *o, const char *path);
+ * unavailable. path can be nested in the worktree at root. */
+int scan_changes(struct session *s, struct output *o, const char *path, const char *root);
 /* Options for a command that reads the index only. If files exist in a collapsed
  * directory, or sparse checkout was turned off without updating the index, Git
  * would otherwise expand a sparse index and can write objects. */

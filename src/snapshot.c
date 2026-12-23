@@ -419,11 +419,31 @@ static int scan_flags(void *context, const char *data, size_t len)
     return 0;
 }
 
+/* The untracked cache can repeat omissions made under another core.ignoreCase. */
+#define UNCACHED "core.untrackedCache=false"
+
+/* A copied checkout or global configuration can set core.ignoreCase on a
+ * case-sensitive filesystem. Git then omits a new file whose name differs from
+ * a tracked one only by case. Keep the setting only if .GIT also names the root's
+ * .git entry. Without that evidence, override it and risk an extra alert. */
+static char *case_setting(int dirfd, const char *root)
+{
+    int fd = dirfd >= 0 ? dirfd : open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    struct stat marker, other;
+    bool ignored = fd >= 0 && !fstatat(fd, ".git", &marker, AT_SYMLINK_NOFOLLOW) &&
+                   !fstatat(fd, ".GIT", &other, AT_SYMLINK_NOFOLLOW) &&
+                   marker.st_dev == other.st_dev && marker.st_ino == other.st_ino;
+    if (fd >= 0 && fd != dirfd)
+        close(fd);
+    return ignored ? UNCACHED : "core.ignoreCase=false";
+}
+
 /* Publish counts only when both streams succeeded and ended on a record. Return
  * 2 if an index flag can still hide an edit, 3 if only a write could tell, -1 if
  * unavailable. Submodule pointers belong to this repository. "dirty" compares
  * them without starting Git in a submodule. */
-static int read_status(struct session *s, struct output *o, const char *path, int dirfd)
+static int read_status(struct session *s, struct output *o, const char *path, int dirfd,
+                       const char *root)
 {
     char *dir = dirfd >= 0 ? "." : (char *)path;
     struct flag_scan flags = {.directory = dirfd};
@@ -456,7 +476,8 @@ static int read_status(struct session *s, struct output *o, const char *path, in
     }
     struct status_scan scan = {0};
     if (git_stream(o, dirfd, (char *const[]){
-            "-C", dir, CHECK_PRESENT_FILES, "status", "--porcelain=v1", "-z", "--no-renames",
+            "-C", dir, CHECK_PRESENT_FILES, "-c", UNCACHED, "-c", case_setting(dirfd, root),
+            "status", "--porcelain=v1", "-z", "--no-renames",
             "--untracked-files=all", "--ignore-submodules=dirty", NULL},
             scan_status, &scan) || o->warned || scan.position)
         return -1;
@@ -466,12 +487,12 @@ static int read_status(struct session *s, struct output *o, const char *path, in
     return 0;
 }
 
-int scan_changes(struct session *s, struct output *o, const char *path)
+int scan_changes(struct session *s, struct output *o, const char *path, const char *root)
 {
     s->staged = s->modified = s->untracked = -1;
     int filters = GIT(o, "-C", (char *)path, "config", "--name-only", "--get-regexp",
                       "^filter\\..*\\.(clean|process)$");
-    s->scan = filters == 1 ? read_status(s, o, path, -1) : filters == 0 ? 1 : -1;
+    s->scan = filters == 1 ? read_status(s, o, path, -1, root) : filters == 0 ? 1 : -1;
     return s->scan;
 }
 
@@ -508,7 +529,7 @@ int snapshot_at(struct session *s, struct output *o, const char *path)
             return -1;
     } else if (rc != 1 || !*s->branch || !unborn(o, -1, path))
         return -1;
-    scan_changes(s, o, path);
+    scan_changes(s, o, path, s->root);
     s->saved = (long long)time(NULL);
     return s->saved < 0 ? -1 : 0;
 }
@@ -539,7 +560,7 @@ int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *r
     s->staged = s->modified = s->untracked = -1;
     int filters = GIT_AT(o, dirfd, "config", "--name-only", "--get-regexp",
                          "^filter\\..*\\.(clean|process)$");
-    s->scan = filters == 1 ? read_status(s, o, ".", dirfd) : filters == 0 ? 1 : -1;
+    s->scan = filters == 1 ? read_status(s, o, ".", dirfd, root) : filters == 0 ? 1 : -1;
     s->saved = (long long)time(NULL);
     return s->saved < 0 ? -1 : 0;
 }

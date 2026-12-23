@@ -74,9 +74,9 @@ static const char *why(const char *otherwise)
     return otherwise;
 }
 
-static bool worktree(struct report *r, struct output *o, struct session *s)
+static bool worktree(struct report *r, struct output *o, struct session *s, const char *root)
 {
-    int rc = scan_changes(s, o, ".");
+    int rc = scan_changes(s, o, ".", root);
     if (rc) {
         check(r, "worktree", UNKNOWN, rc == 1 ? "external filters configured" :
                                       rc == 2 ? "index flags may hide edits" :
@@ -306,7 +306,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     bool has_head = resolve_commit(o, NULL, local);
     check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : why("no local commit"));
     struct session initial_worktree;
-    bool worktree_known = worktree(r, o, &initial_worktree);
+    bool worktree_known = worktree(r, o, &initial_worktree, root);
     check(r, "submodules", SKIPPED, "not inspected");
     bool known = false, typed = false, commit = false, queried = false;
     bool resolved = target(o, opt, &initial);
@@ -368,7 +368,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         snapshot_error = "remote destination changed or unavailable";
     if (worktree_known) {
         struct session final_worktree;
-        if (scan_changes(&final_worktree, o, ".") ||
+        if (scan_changes(&final_worktree, o, ".", root) ||
             initial_worktree.staged != final_worktree.staged ||
             initial_worktree.modified != final_worktree.modified ||
             initial_worktree.untracked != final_worktree.untracked) {

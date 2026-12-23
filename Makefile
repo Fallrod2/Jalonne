@@ -52,6 +52,7 @@ test: j unit demo-receipt
 	python3 -B tests/rules.py ./j
 	python3 -B tests/local_check.py ./j
 	python3 -B tests/safety.py ./j
+	python3 -B tests/ignore_case.py ./j
 	python3 -B tests/process.py ./j
 	python3 -B tests/broken_pipe.py ./j
 	python3 -B tests/projects.py ./j
