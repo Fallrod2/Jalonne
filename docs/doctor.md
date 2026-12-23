@@ -10,6 +10,7 @@ Run `j doctor` from any directory to check the Git executable and Jalonne sessio
 | clone | Shown only for a shallow clone or when Git cannot tell. Sweep, departure and the dashboard can confirm equal commits, but not ahead or behind counts. `git fetch --unshallow` contacts the remote and retrieves the full history. |
 | remotes | Check the intended destination with the repository owner. Use `j receipt --remote NAME --branch BRANCH` when you have several options. |
 | upstream | Check tracking configuration. A detached HEAD, unborn branch or missing cached ref can leave this unavailable. An explicit target lets receipt query a remote independently. |
+| objects | Shown only when an object store this clone [borrows from](departure.md#borrowed-history) is unavailable. Restore it or correct `.git/objects/info/alternates` before you copy or delete the clone. |
 | state | Check that the [state directory](privacy.md) belongs to you, has mode 0700 and uses no symlinks. A missing directory is normal before the first save. |
 | history | Back up the private session file before troubleshooting. Check ownership and mode 0600. A truncated, modified or incompatible file can also fail validation. |
 
@@ -19,7 +20,7 @@ Each Git probe accepts only complete LF-terminated records in its expected forma
 
 ## Automation
 
-`j doctor --json` emits one schema 1 object with `checks` and `exit_code`. Each check includes `id`, `status` and `detail`. Check the status by ID. Tests that require an unavailable prerequisite may be omitted. Results omit paths, URLs, refs and notes. Reply validation adds no fields or status values.
+`j doctor --json` emits one schema 1 object with `checks` and `exit_code`. Each check includes `id`, `status` and `detail`. Check the status by ID. Tests that require an unavailable prerequisite may be omitted. The objects check appears only as UNKNOWN. Results omit paths, URLs, refs and notes. Reply validation adds no fields or status values.
 
 - 0 means no alerts, including optional skipped checks.
 - 1 means at least one warning or failure needs review.

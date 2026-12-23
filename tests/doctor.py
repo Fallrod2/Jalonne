@@ -73,6 +73,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "elif '@{upstream}' in args:\n"
         "    command = 'upstream'\n"
         "    reply = b'refs/remotes/origin/main\\n'\n"
+        "elif args[-2:] == ['--git-path', 'objects']:\n"
+        "    command = 'objects'\n"
+        "    reply = b'\\n.\\n'\n"
         "else:\n"
         "    raise SystemExit(125)\n"
         "if command == target:\n"
@@ -114,6 +117,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         for variant in ("no_lf", "multiline", "nul", "empty"):
             env["DOCTOR_VARIANT"] = variant
             check(2, order=order, **{target if target != "version" else "git": "UNKNOWN"})
+    env["DOCTOR_TARGET"] = "objects"
+    for variant in ("no_lf", "multiline", "nul", "empty"):
+        env["DOCTOR_VARIANT"] = variant
+        check(2, order=full[:5] + ["objects"] + full[5:], objects="UNKNOWN")
     env["DOCTOR_TARGET"] = "remote"
     for variant in ("no_lf", "nul", "blank_line"):
         env["DOCTOR_VARIANT"] = variant

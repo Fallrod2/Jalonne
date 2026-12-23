@@ -1,4 +1,5 @@
 #include "doctor.h"
+#include "alternates.h"
 #include "git.h"
 #include "report.h"
 #include "store.h"
@@ -163,6 +164,8 @@ static void worktree_checks(struct report *r, struct output *o)
         check(r, "upstream", UNKNOWN, "cannot inspect local tracking configuration");
     else
         check(r, "upstream", PASS, "cached tracking ref present, possibly stale");
+    if (!alternates_available(o, -1))
+        check(r, "objects", UNKNOWN, ALTERNATES_UNAVAILABLE);
 }
 
 int doctor(int argc, char **argv)

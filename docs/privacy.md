@@ -34,6 +34,8 @@ Departure inspects local branch tracking, stash presence, unfinished operations,
 
 Departure compares an opening and closing snapshot from the same worktree before accepting complete evidence. A persistent change to the root, branch, commit or worktree counts produces snapshot UNKNOWN without printing those values. This sampling does not detect a transition that is restored before the closing snapshot and does not make concurrently changing Git metadata trustworthy.
 
+Departure, doctor and sweep read Git's alternates lists and open the object store directories they name, as Git does. Only Git reads the objects in them. The paths are never printed.
+
 A named departure check pins the opened worktree directory for its Git children and compares the saved path and `.git` identity before and after the inspection. A persistent move, replacement or disappearance produces incomplete evidence without printing the path. This prevents a path swap from redirecting later Git commands to another checkout; it does not make untrusted Git metadata safe or authenticate a replacement at the same path.
 
 Git receives an empty transport allowlist for local operations. Only explicit remote advertisement queries enable file, SSH or HTTPS. Set GIT_ALLOW_PROTOCOL for a narrower policy. It overrides protocol-specific configuration. The [process audit](audit/process.md) describes the trust boundary and interrupt handling.

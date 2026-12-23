@@ -66,3 +66,11 @@ In a shallow clone, equal tips still count as a match. For different tips the mi
 | 64 | Invalid arguments |
 
 Run `python3 -B tests/departure.py ./j` after building to exercise disposable repositories, including a disconnected remote, a divergent history and a merge conflict seen from a nested directory.
+
+## Borrowed history
+
+A clone made with `git clone --reference` or `--shared` borrows objects from another repository, listed in `.git/objects/info/alternates`. When that object store has moved or its disk is not mounted, branch tips can still match while older commits and files are unreadable. Departure then adds objects UNKNOWN, with a fixed message that omits the path, and exits 2. The check is absent otherwise. [Doctor](doctor.md) reports the same check and [sweep](sweep.md) marks the project UNKNOWN. Restore the store or correct its path before you copy or delete either checkout.
+
+The check opens each listed store, including nested ones and those named by `GIT_ALTERNATE_OBJECT_DIRECTORIES`. It never walks the history, so its cost does not grow with the number of commits. More than 256 entries, or nesting deeper than Git follows, also leaves the evidence incomplete. A stale entry is reported even if the clone no longer needs it. If `git fsck --connectivity-only` succeeds, you can remove that line.
+
+Healthy partial and shallow clones never cause this check to appear, since Git leaves out their missing objects on purpose. Other missing objects are outside its scope: objects pruned from a store that still exists, an empty or different repository at the same path, and damaged or deleted files in the clone's own store. Use `git fsck --connectivity-only` for those. It can take a long time on a large history.

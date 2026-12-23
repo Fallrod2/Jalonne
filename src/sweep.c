@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "sweep.h"
+#include "alternates.h"
 #include "snapshot.h"
 #include "workspace.h"
 #include <stdio.h>
@@ -41,12 +42,14 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         goto done;
     const struct session *s = &obs->now;
     obs->changed = strcmp(s->branch, saved->branch) || strcmp(s->head, saved->head);
-    obs->tracked = *s->head && *s->branch &&
+    /* Without every store, equal tips do not show that the history is readable. */
+    bool stores = alternates_available(o, worktree.fd);
+    obs->tracked = stores && *s->head && *s->branch &&
         !cached_counts_at_fd(o, worktree.fd, &obs->ahead, &obs->behind);
     if (obs->tracked)
         obs->local = upstream_is_local(o, worktree.fd, NULL, s->branch);
     else
-        obs->why = upstream_reason(s, o, worktree.fd);
+        obs->why = stores ? upstream_reason(s, o, worktree.fd) : "alternate store unavailable";
     obs->embedded = embedded_repositories(o, worktree.fd, saved->root);
     if (pending_operation(&obs->operation, o, worktree.fd) || s->staged < 0 ||
         !obs->tracked || obs->local < 0 || obs->embedded < 0)

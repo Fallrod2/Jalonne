@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "departure.h"
+#include "alternates.h"
 #include "report.h"
 #include "snapshot.h"
 #include <dirent.h>
@@ -689,6 +690,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
               "one remote is a local path, commits may exist only on this machine");
     if (!complete)
         check(r, "history", UNKNOWN, "history may be incomplete");
+    if (!alternates_available(o, dirfd))
+        check(r, "objects", UNKNOWN, ALTERNATES_UNAVAILABLE);
 
     /* Only exit 2 means absent. --verify then rejects a missing stash object. */
     int rc = DEPARTURE_GIT(o, dirfd, path, "show-ref", "--exists", "refs/stash");

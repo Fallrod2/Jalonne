@@ -30,6 +30,8 @@ A local checkout and a remote tag can move together. For a live receipt, let a c
 
 A remote name can stay the same while its URL changes, including through Git URL rewriting. Recheck the effective URLs locally after the single advertisement to catch persistent changes without another network request or storing endpoints. These samples cannot prove the identity of the server or provide an atomic snapshot.
 
+Equal tips say nothing about older history that a clone borrows from another object store. Read Git's alternates lists and open each named store instead of walking objects, since a connectivity check grows with the history and would report the intended gaps of partial clones. Report an unavailable store as incomplete evidence even when the clone may no longer need it. Leave objects missing from an available store to git fsck.
+
 Keep the CLI and versioned JSON as the integration boundary. Shell functions can change the parent directory and invoke the binary with quoted arguments. Reviewed rule files remain data only. Revisit plugins or a shared C ABI after concrete consumers show where the process boundary falls short.
 
 ## Interactive review

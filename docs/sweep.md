@@ -22,6 +22,8 @@ Before reporting CLEAN, Jalonne scans the worktree a second time and then rechec
 
 Each row also has an operation object. Its kind is `none`, `merge`, `cherry-pick`, `revert`, `cherry-pick or revert` (a queued sequence with no current commit), `am` or `rebase`. Its autostash is true while Git holds uncommitted edits [outside the stash list](departure.md). A null operation means insufficient evidence and makes the row UNKNOWN. The plain report adds the same information only when there is something to review.
 
+A project that [borrows history](departure.md#borrowed-history) from an unavailable object store is UNKNOWN and its cached_upstream is null. Run `j doctor` there for the matching check.
+
 ## Interactive review
 
 From the main list in `j -i`, press **s** when you trust the saved worktrees. Jalonne checks the dashboard's current list in order with the same pinned-worktree inspection as the standalone command. Progress shows the active project. Escape cancels a running sweep, discards partial results and returns to the list. A blocking filesystem call can delay cancellation.
