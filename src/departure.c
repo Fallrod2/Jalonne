@@ -218,11 +218,12 @@ static bool refs_complete(struct ref_names *b, const char *root, int common, boo
 }
 
 /* A remote that is this very repository, or one of its worktrees, holds nothing
- * that another machine could fetch. Unclear addresses count as this one. */
-static bool same_repository(struct output *o, const char *root, int dirfd,
-                            char *remote, const char *common, bool *path)
+ * that another machine could fetch. Unclear addresses count as this one. Git
+ * resolves a relative address from the worktree root. */
+static bool same_repository(struct output *o, const char *path, const char *root, int dirfd,
+                            char *remote, const char *common, bool *local)
 {
-    if (DEPARTURE_GIT(o, dirfd, root, "remote", "get-url", "--", remote) ||
+    if (DEPARTURE_GIT(o, dirfd, path, "remote", "get-url", "--", remote) ||
         !o->len || o->data[o->len - 1] != '\n')
         return true;
     o->data[--o->len] = 0;
@@ -233,7 +234,7 @@ static bool same_repository(struct output *o, const char *root, int dirfd,
             return true;
     } else if (url[strcspn(url, ":/")] == ':')
         return false; /* Another scheme or an SSH address. */
-    *path = true;
+    *local = true;
     size_t n = strlen(url);
     /* A worktree has a .git file, which cannot be entered. */
     if (n > 5 && !strcmp(url + n - 5, "/.git"))
@@ -258,15 +259,16 @@ static bool same_repository(struct output *o, const char *root, int dirfd,
  * other ref below refs/remotes can be hand-made or left by a removed remote.
  * Skipping one only hides evidence of publication. Set nearby if one of these
  * remotes is a path, which another machine may not reach. */
-static size_t remote_globs(struct output *o, struct output *config, const char *root,
-                           int dirfd, char *globs[], size_t max, bool *nearby)
+static size_t remote_globs(struct output *o, struct output *config, const char *path,
+                           const char *root, int dirfd, char *globs[], size_t max,
+                           bool *nearby)
 {
     size_t count = 0;
-    if (DEPARTURE_GIT(o, dirfd, root, "rev-parse", "--path-format=absolute",
+    if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--path-format=absolute",
                       "--git-common-dir"))
         return 0;
     char *common = strdup(o->data);
-    if (!common || DEPARTURE_GIT(config, dirfd, root, "config", "-z", "--get-regexp",
+    if (!common || DEPARTURE_GIT(config, dirfd, path, "config", "-z", "--get-regexp",
                                  "^remote\\..*\\.fetch$")) {
         free(common);
         return 0;
@@ -280,8 +282,8 @@ static size_t remote_globs(struct output *o, struct output *config, const char *
         if (!ref || spec[1] == '^' || strncmp(++ref, "refs/remotes/", 13) || !ref[13])
             continue;
         spec[-(int)(sizeof ".fetch" - 1)] = 0;
-        bool path = false;
-        if (same_repository(o, root, dirfd, name, common, &path))
+        bool local = false;
+        if (same_repository(o, path, root, dirfd, name, common, &local))
             continue;
         size_t size = strlen(ref) + sizeof "--glob=[]";
         char *glob = malloc(size);
@@ -294,29 +296,30 @@ static size_t remote_globs(struct output *o, struct output *config, const char *
             snprintf(glob, size, "--glob=%.*s[%s]", (int)strlen(ref) - 1, ref,
                      ref + strlen(ref) - 1);
         globs[count++] = glob;
-        *nearby |= path;
+        *nearby |= local;
     }
     free(common);
     return count;
 }
 
 /* Commits of local branches that no cached remote branch contains, or NULL
- * when that cannot be established. A tip absent from the list is published. */
-static struct output *unpublished_commits(const char *root, int dirfd, bool complete,
-                                          bool *nearby)
+ * when that cannot be established. A tip absent from the list is published, so
+ * stay in path: from the root, Git could discover and list another repository. */
+static struct output *unpublished_commits(const char *path, const char *root, int dirfd,
+                                          bool complete, bool *nearby)
 {
     enum { GLOBS = 16 }; /* Fits the argument limit of git_run. */
     char *globs[GLOBS + 1] = {0};
     struct output *list = malloc(sizeof *list), *config = malloc(sizeof *config);
     bool known = complete && list && config &&
-        remote_globs(list, config, root, dirfd, globs, GLOBS, nearby);
+        remote_globs(list, config, path, root, dirfd, globs, GLOBS, nearby);
     free(config);
     if (known) {
         char *args[GLOBS + 7];
         size_t n = 0;
         if (dirfd < 0) {
             args[n++] = "-C";
-            args[n++] = (char *)root;
+            args[n++] = (char *)path;
         }
         args[n++] = "rev-list";
         args[n++] = "--branches";
@@ -386,7 +389,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         bool published = false;
         if (!equal && !older) {
             if (!queried) {
-                unpublished = unpublished_commits(s->root, dirfd, complete, &nearby);
+                unpublished = unpublished_commits(path, s->root, dirfd, complete, &nearby);
                 queried = true;
             }
             published = unpublished && !strstr(unpublished->data, tip);

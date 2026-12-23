@@ -947,6 +947,25 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     config("remote.backup.url", str(fork))
     details(0, other_branches=summary(1, elsewhere=1))
 
+    # The root of a dotfile setup has no .git, so Git would find another repository
+    # from there. Its remote branches say nothing about commits made here.
+    published, repo = repo, repo / "home" / "dotfiles"
+    repo.mkdir(parents=True)
+    git("init", "-b", "main")
+    git("config", "core.worktree", "../..")
+    git("remote", "add", "origin", "../remote.git")
+    git("commit", "--allow-empty", "-m", "only here")
+    details(2, current_branch="no usable cached remote upstream")
+    # A relative address still starts at that root.
+    git("init", "--bare", published / "remote.git")
+    git("push", "origin", "main")
+    details(0, current_branch="commits on a cached remote branch")
+    git("config", "remote.origin.url", "dotfiles")
+    details(2, current_branch="no usable cached remote upstream")
+    shutil.rmtree(repo.parent)
+    shutil.rmtree(published / "remote.git")
+    repo = published
+
     # core.bare=true in an ordinary clone still leaves files to inspect.
     git("worktree", "add", root / "beside", "feature")
     git("branch", "--set-upstream-to=backup/feature", "feature")
