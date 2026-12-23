@@ -81,7 +81,8 @@ static bool worktree(struct report *r, struct output *o, struct session *s)
     return true;
 }
 
-/* Read a single configured value. Multiple values are ambiguous. */
+/* Like Git, take the last value of a single-valued key. Git keeps every
+ * branch.NAME.merge, so several of those remain ambiguous. */
 static bool setting(struct output *o, char *branch, const char *suffix, char *dest)
 {
     char key[WIDTH + 32];
@@ -89,7 +90,7 @@ static bool setting(struct output *o, char *branch, const char *suffix, char *de
         snprintf(key, sizeof key, "branch.%s.%s", branch, suffix);
     else
         snprintf(key, sizeof key, "%s", suffix);
-    int rc = GIT(o, "config", "--get-all", key);
+    int rc = GIT(o, "config", strcmp(suffix, "merge") ? "--get" : "--get-all", key);
     return rc == 1 || (rc == 0 && line(o, dest, WIDTH));
 }
 

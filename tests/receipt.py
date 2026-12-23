@@ -106,12 +106,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         git(repo, "config", "--unset", key)
     # Every unchosen target names its cause without echoing configured values.
     ambiguous = "ambiguous or unreadable Git configuration"
-    for key in ("branch.main.remote", "branch.main.merge", "branch.main.pushRemote",
-                "remote.pushDefault"):
+    # Only upstream merge refs stay ambiguous when repeated. An empty last
+    # value of a single-valued key cannot be used.
+    for key, added in (("branch.main.remote", ""), ("branch.main.merge", MARKER),
+                       ("branch.main.pushRemote", ""), ("remote.pushDefault", "")):
         saved = run(repo, "git", "config", "--get-all", key).stdout.decode().split()
-        git(repo, "config", "--add", key, MARKER)
-        if not saved:
-            git(repo, "config", "--add", key, MARKER)
+        git(repo, "config", "--add", key, added)
         receipt(2, target=ambiguous)
         git(repo, "config", "--unset-all", key)
         for value in saved:
@@ -129,6 +129,31 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(repo, "symbolic-ref", "HEAD", "refs/remotes/origin/main")
     receipt(2, target="HEAD unavailable or not a local branch")
     git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
+
+    # A local value overrides a global one, as in Git. Both files are fixtures.
+    shared = tmp / "global.gitconfig"
+    env["GIT_CONFIG_GLOBAL"] = str(shared)
+    for key in ("remote.pushDefault", "branch.main.pushRemote"):
+        for global_value, local_value in (("school", "origin"), ("origin", "origin")):
+            git(repo, "config", "--global", key, global_value)
+            git(repo, "config", key, local_value)
+            receipt(0, revision="synchronized")
+        git(repo, "config", "--global", key, "origin")
+        git(repo, "config", key, "school")
+        receipt(2, target="UNKNOWN")
+        git(repo, "config", "--global", "--unset", key)
+        git(repo, "config", "--unset", key)
+    for global_value in ("school", "origin"):
+        git(repo, "config", "--global", "branch.main.remote", global_value)
+        receipt(0, remote="origin", revision="synchronized")
+    git(repo, "config", "branch.main.remote", "elsewhere")
+    receipt(1, remote="FAIL")
+    git(repo, "config", "branch.main.remote", "origin")
+    git(repo, "config", "--global", "--unset", "branch.main.remote")
+    git(repo, "config", "--global", "branch.main.merge", "refs/heads/main")
+    receipt(2, target="UNKNOWN")
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    shared.unlink()
     git(repo, "tag", "simple")
     git(repo, "push", "origin", "refs/tags/simple")
     receipt(0, "--tag", "simple", target="refs/tags/simple", revision="synchronized")
