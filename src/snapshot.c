@@ -342,6 +342,15 @@ int scan_changes(struct session *s, struct output *o, const char *path)
     return read_status(s, o, path, -1);
 }
 
+/* Git also returns 1 for HEAD^{commit} when the branch names a missing or
+ * damaged commit. Only a HEAD without any object ID is unborn. */
+static bool unborn(struct output *o, int dirfd, const char *path)
+{
+    int rc = path ? GIT(o, "-C", (char *)path, "rev-parse", "--verify", "--quiet", "HEAD") :
+                    GIT_AT(o, dirfd, "rev-parse", "--verify", "--quiet", "HEAD");
+    return rc == 1;
+}
+
 int snapshot_at(struct session *s, struct output *o, const char *path)
 {
     memset(s, 0, sizeof *s);
@@ -364,7 +373,7 @@ int snapshot_at(struct session *s, struct output *o, const char *path)
         if (read_line(o, s->head, sizeof s->head) ||
             !valid_oid(s->head))
             return -1;
-    } else if (rc != 1 || !*s->branch)
+    } else if (rc != 1 || !*s->branch || !unborn(o, -1, path))
         return -1;
     scan_changes(s, o, path);
     s->saved = (long long)time(NULL);
@@ -391,7 +400,7 @@ int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *r
     if (rc == 0) {
         if (read_line(o, s->head, sizeof s->head) || !valid_oid(s->head))
             return -1;
-    } else if (rc != 1 || !*s->branch)
+    } else if (rc != 1 || !*s->branch || !unborn(o, dirfd, NULL))
         return -1;
 
     s->staged = s->modified = s->untracked = -1;

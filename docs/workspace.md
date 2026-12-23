@@ -8,6 +8,8 @@ Run these commands from a trusted clone. A plain pause replaces the previous not
 
 Pause stores one entry per absolute worktree root. Each entry contains the local time of observation as Unix seconds, branch, revision, counts of staged, unstaged and untracked paths, and an optional note up to 1024 bytes. Renames count as delete and add. Pass a note beginning with a dash after `--`. Never include secrets. Arguments may be visible to local processes or saved in shell history.
 
+A branch without any commit is saved as unborn. If the branch names a commit that Git cannot read, for example because its object is missing or damaged, pause returns 2 and keeps the previous entry, including its note and commit. Until the commit is readable again, resume still shows the saved entry but reports the worktree as unavailable and returns 2. `--path` still prints the root and returns 0, with a warning on stderr, if Git confirms that root and the saved path and `.git` marker still identify it. This lets you open the project and run `git fsck`.
+
 ## Refresh or pipe a note
 
 Use `j pause --keep-note` from the saved checkout to record the latest branch, commit and edit counts while retaining its note. A first pause with this option saves an empty note. The update uses the same lock as other history changes.
@@ -30,7 +32,7 @@ Use a name when the position changes. If you have paused both `team/api` and `la
 
 Matching is exact and case-sensitive, on complete path components. An absolute path must match the entire saved path. Use `--project=NAME` when the name begins with a dash; the value after `=` is always treated as the name, even if it resembles another option. The command consults only saved sessions, including missing directories, and refuses ties before inspecting any worktree. It never uses the scan index. A missing or ambiguous match returns 1 without printing candidate paths or notes. Inspect `j recent` privately to choose a longer suffix.
 
-Resume without a selector opens the most recent session. Resume compares the saved and current revisions and shows the note, even if the directory has moved. Jalonne opens an available saved worktree once for the current snapshot, path lookup and interactive detail, then checks that the saved path and its `.git` marker still identify it. A persistent move, replacement or disappearance makes the current snapshot unavailable; `--path` prints nothing. The comparison cannot identify different edits with the same counts. It never switches branches, replays commands or changes your shell's directory. To navigate in a POSIX shell, check the result first.
+Resume without a selector opens the most recent session. Resume compares the saved and current revisions and shows the note, even if the directory has moved. Jalonne opens an available saved worktree once for the current snapshot, path lookup and interactive detail, then checks that the saved path and its `.git` marker still identify it. A persistent move, replacement or disappearance makes the current snapshot unavailable; `--path` then prints nothing. The comparison cannot identify different edits with the same counts. It never switches branches, replays commands or changes your shell's directory. To navigate in a POSIX shell, check the result first.
 
     project=$(j resume 2 --path) && cd -- "$project"
 

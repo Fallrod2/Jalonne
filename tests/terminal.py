@@ -84,6 +84,25 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
             finally:
                 if proc.poll() is None:
                     proc.kill()
+
+    # Departure stays reachable when only the current commit is unreadable.
+    sp.run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+            "commit", "-q", "--allow-empty", "-m", "base"], cwd=repo, env=env, check=True)
+    head = sp.run(["git", "rev-parse", "HEAD"], cwd=repo, env=env, check=True,
+                  capture_output=True, text=True).stdout.strip()
+    (repo / ".git" / "objects" / head[:2] / head[2:]).rename(home / "lost-commit")
+    with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
+                  cwd=repo, env=env) as proc:
+        try:
+            assert b"Git worktree unavailable" in until(b"q quit")
+            os.write(master, b"d")
+            detail = until(b"Enter back")
+            assert b"Departure check" in detail and b"UNKNOWN  repository" in detail
+            os.write(master, b"q")
+            assert proc.wait(timeout=5) == 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
     os.close(master)
     os.close(slave)
     print("ok terminal movement, private detail, resize, refresh and signal cleanup")

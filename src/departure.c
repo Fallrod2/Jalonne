@@ -22,7 +22,7 @@ static void changes(struct report *r, const char *id, int count)
 }
 
 static void branches(struct report *r, struct output *o, const struct session *s,
-                     const char *path, int dirfd)
+                     const char *path, int dirfd, bool damaged)
 {
     /* Tab and LF cannot occur in ref names. Never print refs or remote URLs. */
     if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref",
@@ -69,14 +69,17 @@ static void branches(struct report *r, struct output *o, const struct session *s
         }
     }
     if (!current)
-        current = !s->head[0] ? "no local commit" :
+        current = damaged ? "commit unavailable" :
+                  !s->head[0] ? "no local commit" :
                   !s->branch[0] ? "detached HEAD" : "branch unavailable";
-    check(r, "current_branch", status, current);
+    /* Git can omit damaged refs from a successful list. Never pass on absence. */
+    enum state clear = damaged ? UNKNOWN : PASS;
+    check(r, "current_branch", status == PASS ? clear : status, current);
     char summary[128];
     snprintf(summary, sizeof summary,
              "%d total, %d ahead or divergent, %d behind, %d without cached upstream",
              other, ahead, behind, missing);
-    check(r, "other_branches", missing ? UNKNOWN : ahead || behind ? WARNING : PASS, summary);
+    check(r, "other_branches", missing ? UNKNOWN : ahead || behind ? WARNING : clear, summary);
     if (!r->json && (missing || ahead || behind))
         puts("         Review individual branches with git branch -vv");
 }
@@ -96,9 +99,14 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     struct session s = {0};
     int snapshot = dirfd >= 0 ? snapshot_at_fd(&s, o, dirfd, path) :
                                 snapshot_at(&s, o, path);
+    /* A confirmed root can still hold readable branches and stashes. */
+    bool damaged = snapshot && *s.root;
     if (snapshot) {
-        check(r, "repository", UNKNOWN, "Git worktree unavailable");
-        return;
+        check(r, "repository", UNKNOWN, damaged ? "current branch or commit unreadable" :
+                                                  "Git worktree unavailable");
+        if (!damaged)
+            return;
+        s.staged = s.modified = s.untracked = -1;
     }
     changes(r, "staged", s.staged);
     changes(r, "modified", s.modified);
@@ -108,7 +116,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     else
         check(r, "conflicts", o->len ? FAIL : PASS, o->len ? "unmerged entries" : "none");
 
-    branches(r, o, &s, path, dirfd);
+    branches(r, o, &s, path, dirfd, damaged);
     if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--is-shallow-repository") ||
         strcmp(o->data, "false\n"))
         check(r, "history", UNKNOWN, "history may be incomplete");
@@ -117,6 +125,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
                            "refs/stash");
     if (rc != 0 && rc != 1)
         check(r, "stash", UNKNOWN, "stash unavailable");
+    else if (rc && damaged)
+        check(r, "stash", UNKNOWN, "no readable stash");
     else
         check(r, "stash", rc ? PASS : WARNING, rc ? "none" : "review git stash list");
 
@@ -134,6 +144,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "worktrees", total > 1 ? WARNING : PASS,
               total > 1 ? "inspect other worktrees with git worktree list" : "current only");
 
+    if (damaged)
+        return;
     struct session after = {0};
     int final = dirfd >= 0 ? snapshot_at_fd(&after, o, dirfd, path) :
                              snapshot_at(&after, o, path);

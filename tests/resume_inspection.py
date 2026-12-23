@@ -117,4 +117,33 @@ with tempfile.TemporaryDirectory(prefix="jalonne-resume-inspection-") as directo
         parked.rename(target)
         swapped.unlink()
 
+    # If the final identity check itself fails, the root is no longer confirmed.
+    # Permission bits do not restrict root, so skip this case there.
+    if os.geteuid():
+        parent = root / "parent"
+        parent.mkdir()
+        guarded = parent / "guarded"
+        git(root, "init", "-b", "main", guarded)
+        git(guarded, "commit", "--allow-empty", "-m", "fixture")
+        run(guarded, binary, "pause", "synthetic note")
+        lock_dir = root / "lock-git"
+        lock_dir.mkdir()
+        (lock_dir / "git").write_text(
+            f"#!{sys.executable}\n"
+            "import os\n"
+            "import sys\n"
+            "if 'HEAD^{commit}' in sys.argv:\n"
+            f"    os.chmod({str(parent)!r}, 0)\n"
+            "    sys.exit(125)\n"
+            f"os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])\n"
+        )
+        (lock_dir / "git").chmod(0o700)
+        try:
+            proc = run(caller, binary, "resume", "--path", code=2,
+                       PATH=str(lock_dir) + os.pathsep + env["PATH"])
+            assert not proc.stdout and proc.stderr
+            assert not parent.stat().st_mode & 0o777
+        finally:
+            parent.chmod(0o700)
+
     print("ok resume distinguishes Git failure from unavailable saved roots")

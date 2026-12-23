@@ -143,7 +143,8 @@ int show_session(const struct session *s, bool json, bool path_only)
 {
     if (!saved_git_allowed())
         return error_result(json, 2, "Run j resume outside a Git hook without repository overrides.");
-    struct session now;
+    struct session now = {0};
+    bool confirmed = false;
     struct output *o = malloc(sizeof *o);
     if (!o)
         return error_result(json, 2, "Out of memory.");
@@ -152,6 +153,8 @@ int show_session(const struct session *s, bool json, bool path_only)
     if (state == SAVED_WORKTREE_AVAILABLE) {
         int inspected = snapshot_at_fd(&now, o, worktree.fd, s->root);
         enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
+        /* Git sets now.root only when it reports the saved root. */
+        confirmed = after == SAVED_WORKTREE_AVAILABLE && *now.root;
         state = after != SAVED_WORKTREE_AVAILABLE ? after :
                 inspected ? SAVED_WORKTREE_ERROR : SAVED_WORKTREE_AVAILABLE;
         saved_worktree_close(&worktree);
@@ -161,12 +164,15 @@ int show_session(const struct session *s, bool json, bool path_only)
     int unavailable = state == SAVED_WORKTREE_UNAVAILABLE;
     bool changed = available && (strcmp(s->head, now.head) || strcmp(s->branch, now.branch));
     if (path_only) {
-        if (!available)
+        if (!available && !confirmed)
             return error_result(false, unavailable ? 1 : 2, "Saved worktree unavailable.");
         for (const unsigned char *p = (const unsigned char *)s->root; *p; p++)
             if (*p < 32 || *p == 127)
                 return error_result(false, 2, "Unsafe terminal path.");
         puts(s->root);
+        if (!available)
+            fputs("j: Cannot read the current branch or commit there. Try git fsck.\n", stderr);
+        return 0;
     } else if (json) {
         fputs("{\"schema\":1,\"session\":", stdout);
         session_json(s, true);
@@ -231,7 +237,9 @@ static int pause_project(const char *note, bool json, bool keep_note)
     int rc = snapshot(&s, o);
     free(o);
     if (rc)
-        return error_result(json, 2, "Run j pause in a trusted Git worktree.");
+        return error_result(json, 2, *s.root ?
+            "Cannot read the current branch or commit. Saved context is unchanged." :
+            "Run j pause in a trusted Git worktree.");
     strcpy(s.note, note);
     if (history_save(&s, keep_note))
         return error_result(json, 2, "Cannot save private history. Check state permissions and format.");

@@ -17,7 +17,7 @@ Press **c** on the main list to compare the highlighted pause with that project'
 
 Press **s** on the main list to [review all trusted paused projects offline](sweep.md). Use **f** to filter alerts, **Enter** to toggle a saved note, **r** to rescan and **Esc** to cancel or go back. Only the main list reloads the history file on refresh.
 
-Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream (ahead and behind counts or null), sessions (all saved projects without notes) and history_available. Cached counts require one complete `<ahead>\t<behind>\n` Git record; malformed or truncated output leaves cached_upstream null and is not copied into diagnostics. Unavailable history sets sessions to null and returns 2. A missing repository is normal outside a clone. Invalid options return 64. Reply validation does not change the schema.
+Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream (ahead and behind counts or null), sessions (all saved projects without notes) and history_available. Cached counts require one complete `<ahead>\t<behind>\n` Git record; malformed or truncated output leaves cached_upstream null and is not copied into diagnostics. Unavailable history sets sessions to null and returns 2. A missing repository is normal outside a clone. If Git finds the worktree but cannot read its branch or commit, current is null and the text view shows `Git worktree unavailable`. Invalid options return 64. Reply validation does not change the schema.
 
 ## Receipt
 
@@ -48,7 +48,7 @@ Use `j pause --stdin` with a pipe or redirected file, or `j pause --keep-note` t
 
 Run resume and sweep from a regular shell outside Git hooks. Inherited [repository overrides](privacy.md#saved-sessions) make saved worktree inspections unavailable (exit 2), including path lookup. You can still list or forget sessions.
 
-Ordinary resume returns 1 for a missing selection or an absent or replaced saved worktree. Inspection, process and I/O failures return 2 without changing its text or JSON shape.
+Ordinary resume returns 1 for a missing selection or an absent or replaced saved worktree. Inspection, process and I/O failures return 2 without changing its text or JSON shape. If Git confirms the saved root but cannot read its branch or commit, `--path` prints the root, warns on stderr and returns 0.
 
 Use [`j resume --changes`](workspace.md#compare-committed-paths) to inspect net path changes between the saved commit and local HEAD. The report excludes notes, working files and staged edits. A complete comparison returns 0 even if paths differ. Missing or ambiguous selection returns 1, an unavailable comparison returns 2, and invalid arguments including `--path` with `--changes` return 64.
 

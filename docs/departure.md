@@ -19,7 +19,7 @@ Detached or unborn HEAD, branches without usable remote-tracking refs, shallow h
 
 ## Automation
 
-`j departure --json` uses schema 1 with an ordered checks array and exit_code. The live_remote check is always SKIPPED. Reports omit paths, ref names, messages, credentials and URLs. The plain report is also suitable for a pipe. An unsuccessful named selection adds a project check with FAIL for an absent or ambiguous name and UNKNOWN for inaccessible history or inherited overrides. An unavailable worktree or one whose saved identity changes during inspection yields repository UNKNOWN. A persistent change between the opening and closing snapshots adds snapshot UNKNOWN.
+`j departure --json` uses schema 1 with an ordered checks array and exit_code. The live_remote check is always SKIPPED. Reports omit paths, ref names, messages, credentials and URLs. The plain report is also suitable for a pipe. An unsuccessful named selection adds a project check with FAIL for an absent or ambiguous name and UNKNOWN for inaccessible history or inherited overrides. An unavailable worktree, a branch whose commit cannot be read or a worktree whose saved identity changes during inspection yields repository UNKNOWN. When only the branch or commit is unreadable, the report still lists conflicts, branches, stashes and worktrees so you can find surviving work. The edit counts are UNKNOWN, and a branch or stash check that finds nothing to review is UNKNOWN instead of PASS because Git can skip damaged refs. A persistent change between the opening and closing snapshots adds snapshot UNKNOWN.
 
 | Exit | Meaning |
 | --- | --- |

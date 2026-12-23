@@ -61,6 +61,12 @@ static void current(const struct board *b, const struct screen *v)
 {
     const struct session *s = &b->here;
     label(v, "NOW");
+    if (!b->repo && *s->root) {
+        puts("Git worktree unavailable");
+        puts(v->width >= 52 ? "            Cannot read the current branch or commit." :
+                              "            Cannot read its commit.");
+        return;
+    }
     if (!b->repo) {
         puts("No active Git worktree");
         puts(v->width >= 52 ? "            Open a clone to inspect local changes." :
@@ -171,7 +177,9 @@ static void draw(const struct board *b, const struct screen *v)
     projects(b, v);
     putchar('\n');
     label(v, "NEXT");
-    if (!b->repo)
+    if (!b->repo && *b->here.root)
+        puts("git fsck");
+    else if (!b->repo)
         puts(b->history.count ? "j resume 1" : "cd to your project");
     else if (b->here.staged < 0)
         puts(v->width >= 43 ? "Review Git filters and status" : "j doctor");
@@ -266,7 +274,7 @@ static int browse(struct board *b, struct screen *v)
                 view = LIST;
             else if (b->history.count && !small)
                 view = DETAIL;
-        } else if (key == 'd' && !small && b->repo)
+        } else if (key == 'd' && !small && (b->repo || *b->here.root))
             view = DEPARTURE;
         else if (key == 'j' && v->selected + 1 < b->history.count)
             v->selected++;
