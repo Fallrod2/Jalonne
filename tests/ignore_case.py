@@ -91,6 +91,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-case-") as directory:
         git(repo, "status")
     expect("WARNING", 2, "untracked cache written under core.ignoreCase")
 
+    # Another entry named .GIT is not evidence of a case-insensitive filesystem.
+    # It is itself a new file.
+    (repo / ".GIT").write_bytes((repo / ".git").read_bytes())
+    expect("WARNING", 3, "separate .GIT file")
+    (repo / ".GIT").unlink()
+    (repo / ".GIT").symlink_to(".git")
+    expect("WARNING", 3, "symbolic link named .GIT")
+    (repo / ".GIT").unlink()
+
     # Two names for one marker reproduce the probe result of a case-insensitive
     # volume, where Git's setting must stay in effect.
     os.link(repo / ".git", repo / ".GIT")
