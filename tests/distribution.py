@@ -277,6 +277,26 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
                 # compression even when the host defaults to a faster level.
                 with (folder / name).open("rb") as stream:
                     assert stream.read(9) == bytes.fromhex("1f 8b 08 00 00 00 00 00 02"), name
+    # Inherited build settings must neither reach the binary nor pass unnoticed.
+    hostile_headers = tmp / "hostile headers"
+    hostile_headers.mkdir()
+    (hostile_headers / "stdio.h").write_text("#error inherited include path\n")
+    hostile_makefile = tmp / "hostile.mk"
+    hostile_makefile.write_text("override LDFLAGS += -Wl,-rpath,/nonexistent/makefiles\n")
+    hostile = dict(CFLAGS="-O0", CPPFLAGS="-fstack-protector-all", LDFLAGS="-Wl,-z,now",
+                   CPATH=str(hostile_headers), LD_RUN_PATH="/nonexistent/runpath",
+                   MAKEFILES=str(hostile_makefile),
+                   MAKEFLAGS="LDFLAGS=-Wl,-rpath,/nonexistent/makeflags")
+    third = tmp / "hostile build settings"
+    proc = sp.run([*dist, "--output", third], cwd=ROOT, env={**env, **hostile},
+                  timeout=180, capture_output=True)
+    assert proc.returncode == 0, proc.stderr.decode(errors="replace")
+    assert (third / "SHA256SUMS").read_text().splitlines() == sums, "inherited settings leaked"
+    assert b"dist: ignoring inherited CFLAGS, CPPFLAGS, LDFLAGS" in proc.stderr
+    assert f"Native build: CC={env.get('CC', 'cc')} (".encode() in proc.stdout
+    assert b"nonexistent" not in proc.stdout + proc.stderr
+    print("ok inherited build settings are ignored and the compiler is reported")
+
     version = run("git", "show", "HEAD:VERSION").decode().strip()
     prefix = f"jalonne-{version}"
     source = first / f"{prefix}-source.tar.gz"
