@@ -131,6 +131,130 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     assert checkout_files() == real_files
     print("ok distribution ignores replacement refs and inherited repository overrides")
 
+    # The release build must pin the macOS target over any inherited value.
+    compiler = tmp / "recording-cc"
+    compiler.write_text('#!/bin/sh\nprintf %s "$MACOSX_DEPLOYMENT_TARGET" > "$HOME/target"\n'
+                        'exec ${REAL_CC:-cc} "$@"\n')
+    compiler.chmod(0o755)
+    run(sys.executable, "-B", "scripts/dist.py", "--output", tmp / "pinned",
+        extra_env={"CC": str(compiler), "REAL_CC": env.get("CC", "cc"),
+                   "MACOSX_DEPLOYMENT_TARGET": "99.0"})
+    assert (tmp / "target").read_text() == "13.0"
+    print("ok release build pins the macOS deployment target")
+
+    release = [sys.executable, "-B", ROOT / "scripts/release.py"]
+    tools = tmp / "tools"
+    tools.mkdir()
+    for tool in ("otool", "readelf"):
+        (tools / tool).write_text('#!/bin/sh\nprintf "%s\\n" "$TOOL_OUTPUT"\n')
+        (tools / tool).chmod(0o755)
+
+    def floor(system, output, fail=False):
+        run(*release, "floor", system, "j", fail=fail,
+            extra_env={"PATH": f"{tools}{os.pathsep}{env['PATH']}", "TOOL_OUTPUT": output})
+
+    floor("macos", " cmd LC_BUILD_VERSION\n minos 13.0\n sdk 15.0")
+    floor("macos", " cmd LC_VERSION_MIN_MACOSX\n version 13.0")
+    floor("macos", " cmd LC_BUILD_VERSION\n minos 15.0", fail=True)
+    floor("macos", " cmd LC_SOURCE_VERSION\n version 13.0", fail=True)
+    floor("linux", "  Name: GLIBC_2.2.5  Flags: none\n  Name: GLIBC_2.34  Flags: none")
+    floor("linux", "  Name: GLIBC_2.38  Flags: none", fail=True)
+    floor("linux", "  Name: GLIBC_2.34\n  Name: GLIBC_ABI_DT_RELR", fail=True)
+    floor("linux", "No version information found in this file.", fail=True)
+    print("ok platform floor checks fail on newer or unknown requirements")
+
+    version = (ROOT / "VERSION").read_text().strip()
+    source_name = f"jalonne-{version}-source.tar.gz"
+
+    platforms = ("linux-arm64", "linux-x86_64", "macos-arm64", "macos-x86_64")
+    debian = {"linux-arm64": "arm64", "linux-x86_64": "amd64"}
+
+    def checksums(folder):
+        (folder / "SHA256SUMS").write_text("".join(
+            f"{digest(path)}  {path.name}\n" for path in sorted(folder.iterdir())
+            if path.name != "SHA256SUMS"))
+
+    def pin(data):
+        url = f"https://github.com/Fallrod2/Jalonne/releases/download/v{version}/{source_name}"
+        return f'  url "{url}"\n  sha256 "{hashlib.sha256(data).hexdigest()}"\n'.encode()
+
+    def candidates(label, change=None):
+        root = tmp / label
+        for name in platforms:
+            folder = root / name
+            folder.mkdir(parents=True)
+            files = {source_name: b"source", "jalonne.rb": pin(b"source"),
+                     f"jalonne-{version}-{name}.tar.gz": name.encode()}
+            if name in debian:
+                files[f"jalonne-cli_{version}_{debian[name]}.deb"] = b"deb " + name.encode()
+            if change:
+                change(name, files)
+            for file, data in files.items():
+                (folder / file).write_bytes(data)
+            checksums(folder)
+        return root
+
+    def merge(root, fail=False):
+        output = tmp / f"{root.name} merged"
+        run(*release, "manifest", root, output, fail=fail)
+        assert output.exists() != fail
+        return output
+
+    def check_merged(output):
+        lines = (output / "SHA256SUMS").read_text().splitlines()
+        assert {line.split("  ")[1] for line in lines} == {
+            path.name for path in output.iterdir()} - {"SHA256SUMS"} == {
+            source_name, "jalonne.rb",
+            *(f"jalonne-{version}-{name}.tar.gz" for name in platforms),
+            *(f"jalonne-cli_{version}_{arch}.deb" for arch in debian.values())}
+        assert len(lines) == 8
+        assert all(digest(output / line.split("  ")[1]) == line.split("  ")[0] for line in lines)
+
+    check_merged(merge(candidates("matching")))
+
+    def on(platform, action):
+        return lambda name, files: action(files) if name == platform else None
+
+    def rename(files, old, new):
+        files[new] = files.pop(old)
+
+    mac = f"jalonne-{version}-macos-arm64.tar.gz"
+    deb_name = f"jalonne-cli_{version}_amd64.deb"
+    rejected = {
+        "differing sources": on("macos-arm64", lambda f: f.update({source_name: b"different"})),
+        "differing formula": on("macos-arm64", lambda f: f.update(
+            {"jalonne.rb": f["jalonne.rb"] + b"# changed\n"})),
+        "wrong version": on("macos-arm64", lambda f: rename(
+            f, mac, "jalonne-0.0.0-macos-arm64.tar.gz")),
+        "missing formula": on("macos-arm64", lambda f: f.pop("jalonne.rb")),
+        "missing package": on("linux-x86_64", lambda f: f.pop(deb_name)),
+        "wrong package": on("linux-x86_64", lambda f: rename(
+            f, deb_name, f"jalonne-cli_{version}_arm64.deb")),
+        "macos package": on("macos-arm64", lambda f: f.update({deb_name: b"deb"})),
+        "extra file": on("linux-arm64", lambda f: f.update({"extra": b"x"})),
+        "unpinned formula": lambda name, f: f.update({"jalonne.rb": pin(b"other source")}),
+    }
+    for label, change in rejected.items():
+        merge(candidates(label, change), fail=True)
+    missing = candidates("missing runner")
+    shutil.rmtree(missing / "macos-arm64")
+    merge(missing, fail=True)
+    duplicate = candidates("duplicate platform")
+    shutil.rmtree(duplicate / "macos-arm64")
+    shutil.copytree(duplicate / "macos-x86_64", duplicate / "macos-arm64")
+    merge(duplicate, fail=True)
+    for label, victim in (("corrupt archive", f"jalonne-{version}-linux-arm64.tar.gz"),
+                          ("corrupt package", f"jalonne-cli_{version}_arm64.deb")):
+        corrupt = candidates(label)
+        (corrupt / "linux-arm64" / victim).write_bytes(b"changed")
+        merge(corrupt, fail=True)
+    unlisted = candidates("unlisted file")
+    listing = unlisted / "linux-arm64/SHA256SUMS"
+    listing.write_text("".join(line for line in listing.read_text().splitlines(True)
+                               if not line.endswith(".deb\n")))
+    merge(unlisted, fail=True)
+    print("ok one manifest only for identical shared files and complete, matching candidates")
+
     dist = [sys.executable, "-B", "scripts/dist.py", "--formula"]
     deb = all(shutil.which(x) for x in ("dpkg", "dpkg-deb", "dpkg-shlibdeps"))
     if deb:
@@ -175,6 +299,21 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(tar.extractfile(member).read())
     print("ok byte-identical builds, SHA-256 manifest and Homebrew source pin")
+
+    host = native.name.removeprefix(f"{prefix}-").removesuffix(".tar.gz")
+
+    def stand_in(name, files):
+        shared = (first / source.name).read_bytes()
+        files[source.name] = shared
+        files["jalonne.rb"] = (first / "jalonne.rb").read_bytes()
+
+    real = candidates("real output", stand_in)
+    for path in first.iterdir():
+        shutil.copyfile(path, real / host / path.name)
+    if host in debian and not deb:
+        checksums(real / host)
+    check_merged(merge(real))
+    print("ok the manifest accepts the files the packager stages")
 
     if sys.platform.startswith("linux"):
         with tarfile.open(native) as tar:

@@ -18,6 +18,8 @@ TOP = {"Makefile", "VERSION", "LICENSE", "AGENTS.md", ".gitignore", ".editorconf
        ".clang-format", ".gitattributes"}
 TREES = {"src", "tests", "docs", "scripts", "packaging", "examples", "completions", "Formula", ".github"}
 PROJECT = "https://github.com/Fallrod2/Jalonne"
+# Oldest macOS that native archives declare support for.
+MACOS_MINIMUM = "13.0"
 GIT_CONTEXT = {
     "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_INDEX_FILE", "GIT_NAMESPACE",
@@ -193,6 +195,7 @@ def build(root, stage, args):
     arch = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "x86_64"}.get(platform.machine())
     if not system or not arch:
         raise ValueError("native binary packaging needs Linux or macOS on x86_64 or arm64")
+    os.environ["MACOSX_DEPLOYMENT_TARGET"] = MACOS_MINIMUM
     cflags, ldflags = hardening(system, args.allow_missing_hardening)
     ldflags = " ".join([os.environ.get("LDFLAGS", ""), *ldflags]).strip()
     run("make", "-j1", f"CFLAGS={' '.join(['-O2', *cflags])}", f"LDFLAGS={ldflags}", "j",

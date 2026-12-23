@@ -42,7 +42,7 @@ The package test checks formatting and the example rules from the rebuilt source
 
 ## Manual staging only
 
-When an approved revision is on main, a maintainer can select **Actions → Verify Jalonne → Run workflow → main**. The workflow must already be on the default branch. The candidate jobs require all checks to pass. Each native runner builds two independent sets of candidates, compares their bytes, verifies SHA-256 checksums and stores them for seven days as workflow artifacts. A failed comparison blocks that platform. This tests repeatability on one runner, without establishing reproducibility across compilers, images or hosts.
+When an approved revision is on main, a maintainer can select **Actions → Verify Jalonne → Run workflow → main**. The workflow must already be on the default branch. The candidate jobs require all checks to pass. Each native runner builds two independent sets of candidates, compares their bytes, verifies SHA-256 checksums and stores candidates for seven days as workflow artifacts. A failed comparison blocks that platform. Each runner also checks its executable against the [minimum platform versions](distribution.md#minimum-platform-versions). This tests repeatability on one runner, without establishing reproducibility across compilers, images or hosts.
 
 | Download | Staging job |
 | --- | --- |
@@ -52,12 +52,14 @@ When an approved revision is on main, a maintainer can select **Actions → Veri
 | jalonne-VERSION-macos-x86_64.tar.gz | macos-15-intel |
 | jalonne-cli_VERSION_amd64.deb | ubuntu-24.04 |
 | jalonne-cli_VERSION_arm64.deb | ubuntu-24.04-arm |
-| jalonne-VERSION-source.tar.gz | All four. Select one canonical copy. |
-| jalonne.rb | All four. Take it from the same job as the source archive. |
+| jalonne-VERSION-source.tar.gz | All four. The copies must be identical. |
+| jalonne.rb | All four. The copies must be identical. |
 
-The formula pins the digest of the source archive built beside it. Each job's SHA256SUMS covers only its own files, so compute the final manifest over the selected downloads. The staging job does not install the candidate formula with Homebrew.
+The formula pins the digest of the source archive built beside it. Each runner's SHA256SUMS covers only its own files. The staging job does not install the candidate formula with Homebrew.
 
-Confirm the source revision, review the candidate contents and compare source archives across platforms. Independently validate the installation and document the runtime requirements for each platform. Publish checksums through a trusted channel only after a separate release decision. Artifacts are accessible to eligible repository readers. The workflow has no tag, release, signing or external upload step beyond GitHub's short-lived workflow artifact storage. See [distribution](distribution.md).
+After all four runners succeed, one more job downloads their artifacts. It fails if the source archives or formulas differ, the formula does not pin that source archive, a checksum does not match, or a runner's file set is incomplete, unexpected or for another version. Otherwise it stores the source archive, the formula, the four native archives, both Debian packages and one `SHA256SUMS` covering them as `release-candidate-COMMIT` for seven days.
+
+Confirm the source revision and review the combined candidate contents. Independently validate the installation and state the minimum platform versions in the release notes. Publish checksums through a trusted channel only after a separate release decision. Artifacts are accessible to eligible repository readers. The workflow has no tag, release, signing or external upload step beyond GitHub's short-lived workflow artifact storage. See [distribution](distribution.md).
 
 ## Homebrew release checks
 
