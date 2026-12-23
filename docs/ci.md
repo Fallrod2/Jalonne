@@ -34,6 +34,17 @@ Run the analyzer step from the workflow in Bash for the exact diagnostic gate. W
 
 The package test checks formatting and the example rules from the rebuilt source archive. Linux runners also compare the live pseudo-terminal replay and preview with the committed demonstration.
 
+## Floors not tested in CI
+
+The documentation requires Git 2.45+ to run j and Python 3.9+ to run the tests, and directs musl systems to a source build. No job verifies any of these three. The hosted images supply glibc or Apple libc with their current Git and Python, and each test job prints the versions it used. Check the floor you depend on by hand.
+
+Two jobs would close the gap. Both are blocked until a maintainer approves container images pinned by digest, because the repository pins none:
+
+- musl: a musl image such as Alpine with a C17 compiler, Make, Bash, Python 3 and Git 2.45+.
+- Minimum toolchain: an image providing Python 3.9 and Git 2.45. The job must fail if `python3 --version` or `git version` reports another minor release.
+
+Each job should run `make CFLAGS="-O2 -g -Werror" test` as an unprivileged user, since root bypasses the permission failures the tests provoke. Pin packages or source archives added to an image as well.
+
 ## Maintainer controls
 
 - Keep [Actions permissions minimal](https://docs.github.com/en/actions/reference/security/secure-use). Grant only read access to repository contents, keep fork approval enabled and avoid self-hosted runners for contributions. The workflow never requests publishing keys. Checkout discards credentials. Use the ordinary pull request event for untrusted code.
