@@ -409,6 +409,65 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     assert installed.is_symlink()
     print("ok source rebuild, staged install, removal and command collisions")
 
+    # Advice about PATH, with only the tools the script needs so no real j interferes.
+    tools_only = tmp / "path tools"
+    tools_only.mkdir()
+    for tool in ("chmod", "cp", "ln", "mkdir", "mktemp", "unlink"):
+        (tools_only / tool).symlink_to(shutil.which(tool))
+    other = tmp / "other commands"
+    other.mkdir()
+    (other / "j").write_text("#!/bin/sh\necho other\n")
+    (other / "j").chmod(0o755)
+    startup = tmp / "startup home"
+    profiles = {startup / name: f"# {name}\n".encode() for name in
+                (".profile", ".bashrc", ".zshrc", ".config/fish/config.fish")}
+    for path, data in profiles.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    missing = "is not on your PATH."
+    shadowed = f"j currently runs {other / 'j'}, not the file just installed."
+
+    def check_advice(output, expected):
+        lines = output.decode().splitlines()[1:]
+        assert len(lines) == len(expected) + bool(expected), lines
+        assert all(want in line for want, line in zip(expected, lines)), lines
+        if expected:
+            assert "aliases and functions are not checked" in lines[-1], lines
+            assert "docs/distribution.md" in lines[-1], lines
+
+    def advice(label, path_entries, expected, destdir=""):
+        prefix_dir = startup / label
+        bindir = prefix_dir / "bin"
+        entries = [str(bindir) + "/" if entry == "installed" else str(entry)
+                   for entry in path_entries]
+        output = run("/bin/sh", "scripts/local-install.sh", "install", cwd=checkout,
+                     extra_env={"HOME": str(startup), "PREFIX": str(prefix_dir),
+                                "DESTDIR": destdir,
+                                "PATH": os.pathsep.join([*entries, str(tools_only)])})
+        assert Path(f"{destdir}{bindir}/j").read_bytes() == (checkout / "j").read_bytes()
+        check_advice(output, expected)
+
+    advice("absent", [], [missing])
+    advice("shadowed", [other, "installed"], [shadowed])
+    advice("both", [other], [missing, shadowed])
+    advice("ready", ["installed", other], [])
+    advice("staged", [other], [], destdir=str(tmp / "advice root"))
+    assert {path: path.read_bytes() for path in startup.rglob("*")
+            if path.is_file() and path.name != "j"} == profiles
+    print("ok install reports a missing or shadowed PATH entry and edits no startup file")
+
+    # The documented Bash command must make the installed file the one that runs.
+    section = (ROOT / "docs/distribution.md").read_text().split(
+        "### Put j on your PATH\n")[1].split("\n### ")[0]
+    command = section.split("```sh\n")[1].split("```")[0]
+    documented_home = startup / "documented"
+    (documented_home / ".local/bin").mkdir(parents=True)
+    shutil.copy(checkout / "j", documented_home / ".local/bin/j")
+    found = run("bash", "--noprofile", "--norc", "-c", command + "command -v j", cwd=checkout,
+                extra_env={"HOME": str(documented_home), "PATH": f"{other}:{env['PATH']}"})
+    assert found.decode().strip() == str(documented_home / ".local/bin/j")
+    print("ok documented PATH command selects the installed file")
+
     # Run the documented upgrade commands against an older, different binary.
     section = (ROOT / "docs/distribution.md").read_text().split(
         "### Upgrade a 0.5.0 source install to 0.6.0\n")[1].split("\n## ")[0]
@@ -474,6 +533,18 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     alias.symlink_to(tmp)
     run(*installer[:-1], alias / "new", native, "--sha256", digest(native), fail=True)
     assert not (tmp / "new").exists()
+    def installed_advice(label, path_entries, expected):
+        where = tmp / label
+        output = run(*installer[:-1], where, native, "--sha256", digest(native),
+                     extra_env={"PATH": os.pathsep.join(
+                         str(where / "bin") if entry == "installed" else str(entry)
+                         for entry in path_entries)})
+        check_advice(output, expected)
+
+    installed_advice("native absent", [tools_only], [missing])
+    installed_advice("native shadowed", [other, "installed"], [shadowed])
+    installed_advice("native both", [other], [missing, shadowed])
+    installed_advice("native ready", ["installed", other], [])
     run(*installer, native, "--sha256", digest(native))
     assert version.encode() in run(binary, "--version")
     assert binary.stat().st_mode & 0o777 == 0o755

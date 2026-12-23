@@ -21,7 +21,25 @@ Use a C17 compiler and GNU Make on Linux or macOS. The Makefile uses GNU syntax.
     make install
     "$HOME/.local/bin/j" --version
 
-Add `$HOME/.local/bin` to PATH if needed. Check `command -v j` for name conflicts. Use an absolute, trusted `PREFIX` for installation and removal. `DESTDIR` stages the installation for packaging. Installation refuses any existing j. Removal requires the identical local binary and rejects symlinks. To update an installed copy, follow the upgrade steps below. A rebuild changes `./j`, so `make uninstall` can refuse the older copy. To erase the path index run `j scan --clear` before uninstalling. Remove session state separately with `j forget --all` only if you intend to delete that history.
+If `j` is not found or another program answers, see [PATH](#put-j-on-your-path). Use an absolute, trusted `PREFIX` for installation and removal. `DESTDIR` stages the installation for packaging. Installation refuses any existing j. Removal requires the identical local binary and rejects symlinks. To update an installed copy, follow the upgrade steps below. A rebuild changes `./j`, so `make uninstall` can refuse the older copy. To erase the path index run `j scan --clear` before uninstalling. Remove session state separately with `j forget --all` only if you intend to delete that history.
+
+### Put j on your PATH
+
+After an install without `DESTDIR`, `make install` and `scripts/install.py` add a note when the installed directory is not on PATH or when `j` resolves to another file. The install still succeeds. No shell startup file is changed. Aliases and shell functions are not visible to these scripts, so check them with `type j`.
+
+For the current Bash or Zsh session, run this command.
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+For the current Fish session, run this one.
+
+```fish
+set -gx PATH "$HOME/.local/bin" $PATH
+```
+
+Then `command -v j` should print `~/.local/bin/j` as a full path. These commands put that directory first, ahead of any other `j`. With another prefix, use its `bin` directory. To keep the setting, add the line to your shell startup file yourself.
 
 ### Upgrade a 0.5.0 source install to 0.6.0
 
