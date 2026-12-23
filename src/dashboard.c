@@ -27,6 +27,9 @@ static int refresh(struct board *b)
     b->taken = (long long)time(NULL);
     b->history_error = history_load(&b->history) != 0;
     b->repo = !snapshot(&b->here, o);
+    /* HEAD still resolves to an ID when its commit is missing. Exit 1 alone means unborn. */
+    if (b->repo && !*b->here.head)
+        b->repo = GIT(o, "rev-parse", "--verify", "--quiet", "HEAD") == 1;
     b->failed = !b->repo && (*b->here.root || !worktree_absent(o));
     b->tracking = b->repo && *b->here.head && *b->here.branch &&
         !cached_counts(o, ".", &b->ahead, &b->behind);

@@ -120,11 +120,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
     marker = repo / ".git/HEAD"
     cases = [(None, {"PATH": str(tmp / "missing")}),
              (None, {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}),
-             (ref, {}), (config, {}), (marker, {})]
-    for path, extra in cases:
+             (ref, {}), (config, {}), (marker, {}), (ref, {}, "1" * 40 + "\n")]
+    for path, extra, *content in cases:
         intact = path and path.read_bytes()
         if path:
-            path.write_text("[garbage\n")
+            path.write_text(content[0] if content else "[garbage\n")
         for cwd in (repo, nested):
             for args in ((), ("--plain",), ("dashboard", "--plain")):
                 text = dashboard(cwd, *args, code=2, **extra)
@@ -138,6 +138,26 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
             path.write_bytes(intact)
     assert dashboard(repo, "--json")["repository_unreadable"] is False
     dashboard(home, "--json", code=2, GIT_DIR=str(tmp / "missing"))
+
+    # Unknown edit counts are never clean, but the repository itself is readable.
+    index = repo / ".git/index"
+    for path, content in ((index, b"garbage"),
+                          (config, config.read_bytes() + b'[filter "x"]\n\tclean = cat\n')):
+        intact = path.read_bytes()
+        path.write_bytes(content)
+        text = dashboard(repo, "--plain")
+        assert b"scan unavailable" in text and b"clean worktree" not in text, text
+        data = dashboard(repo, "--json")
+        assert data["repository_unreadable"] is False and data["current"]["head"] == head
+        assert all(data["current"][key] == -1 for key in ("staged", "modified", "untracked"))
+        path.write_bytes(intact)
+
+    # A new repository has no commit and is healthy.
+    unborn = home / "unborn"
+    run(home, "git", "init", "-b", "main", unborn)
+    assert b"unborn" in dashboard(unborn, "--plain")
+    data = dashboard(unborn, "--json")
+    assert data["current"]["head"] == "" and data["repository_unreadable"] is False
 
     # Without a worktree, the output and exit code stay normal, even without Git.
     bare, stray = home / "bare.git", home / "stray"
