@@ -295,8 +295,12 @@ static int rank_path(const char *root, const char *path, const char *query)
         return 1;
     if (*query == '/')
         return !strcmp(path, query) ? 10 : 0;
-    if (strchr(query, '/') && !strcmp(relative, query))
-        return 10;
+    if (strchr(query, '/')) {
+        /* Whole trailing components, as history_project matches them. */
+        size_t n = strlen(path), len = strlen(query);
+        if (n > len && path[n - len - 1] == '/' && !strcmp(path + n - len, query))
+            return 10;
+    }
     if (!strcmp(base, query))
         return 9;
     int score = fuzzy(base, query);

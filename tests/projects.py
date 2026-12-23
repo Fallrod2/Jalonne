@@ -106,6 +106,28 @@ with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
     run("scan", duplicate, code=2)
     run("find", code=2)
     assert db.is_symlink() and not (home / "test").exists()
+    # A whole-component suffix outranks prefix and gapped matches. Markers
+    # are enough here because scanning never reads them.
+    db.unlink()
+    ranked = home / "ranked"
+    nested = ranked / "school" / "team" / "api"
+    longer = ranked / "team" / "api-old"
+    partial = ranked / "steam" / "api"
+    for repo in (nested, longer, partial):
+        (repo / ".git").mkdir(parents=True)
+    run("scan", ranked)
+    assert run("go", "team/api") == os.fsencode(nested) + b"\n"
+    assert report("find", "team/api")["projects"] == list(map(str, [nested, longer, partial]))
+    # The saved path counts, including the scan root, as for j resume.
+    assert run("go", "ranked/team/api-old") == os.fsencode(longer) + b"\n"
+    # Two whole suffixes tie, even if one is the entire root-relative path.
+    for tied in (ranked / "labs" / "team" / "api", ranked / "team" / "api"):
+        (tied / ".git").mkdir(parents=True)
+        run("scan", ranked)
+        assert run("go", "team/api", code=1) == b""
+        assert report("find", "team/api")["projects"][:2] == sorted(map(str, [nested, tied]))
+        assert run("go", str(tied)) == os.fsencode(tied) + b"\n"
+        (tied / ".git").rmdir()
     # Ancestors that are searchable but not listable must not hide state or
     # projects. Root ignores these permission bits.
     if os.geteuid():
