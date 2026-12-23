@@ -34,6 +34,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
                GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="test@example.invalid",
                GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
     assert sweep(0) == []
+    # Without a commit at pause there is nothing to compare, only to record.
+    unborn = tmp/"unborn"
+    env["XDG_STATE_HOME"] = str(tmp/"unborn-state")
+    run(tmp, "git", "init", "-q", "-b", "main", unborn)
+    run(unborn, binary, "pause")
+    run(unborn, "git", "commit", "-q", "--allow-empty", "-m", "first")
+    resumed = run(unborn, binary, "resume")
+    assert b"--keep-note" in resumed and b"--changes" not in resumed
+    del env["XDG_STATE_HOME"]
     run(tmp, binary, "sweep", "--online", code=64)
     repo, peer, remote = tmp/"one", tmp/"two", tmp/"remote"
     run(tmp, "git", "init", "-b", "main", repo)
@@ -43,12 +52,20 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     run(peer, binary, "pause", "secret-note")
     remote.rename(tmp/"disconnected")
     assert sweep(0)[0]["status"] == "CLEAN"
+    for args in (("sweep",), ("resume",)):
+        assert b"--keep-note" not in run(tmp, binary, *args)
     run(peer, "git", "commit", "--allow-empty", "-m", "local")
     (peer / "local file").touch()
     row = sweep(1)[0]
     assert row["changed"] and row["current"]["untracked"] == 1
     assert row["cached_upstream"] == {"ahead": 1, "behind": 0}
-    assert b"secret-note" not in run(tmp, binary, "sweep", code=1)
+    plain = run(tmp, binary, "sweep", code=1)
+    assert b"secret-note" not in plain
+    assert b"j resume N --changes" in plain and b"j pause --keep-note" in plain
+    resumed = run(tmp, binary, "resume", "1")
+    assert b"Inspect  j resume 1 --changes\n" in resumed
+    assert b"Record   j pause --keep-note from that checkout" in resumed
+    assert b"j resume 1 --changes" not in run(tmp, binary, "resume", "--json")
 
     # Cached counts require the complete bounded Git record: <uint>\t<uint>\n.
     real_git = shutil.which("git", path=env["PATH"])

@@ -228,7 +228,7 @@ static int browse(struct board *b, struct screen *v)
             if (view == DETAIL && !saved_git_allowed())
                 puts("  RESUME   Git path overrides set");
             else if (view == DETAIL)
-                show_session(&b->history.items[v->selected], false, false);
+                show_session(&b->history.items[v->selected], v->selected + 1, false, false);
             else {
                 char *args[] = {"departure", NULL};
                 departure(1, args);

@@ -140,7 +140,7 @@ static int error_result(bool json, int code, const char *message)
     return code;
 }
 
-int show_session(const struct session *s, bool json, bool path_only)
+int show_session(const struct session *s, size_t number, bool json, bool path_only)
 {
     if (!saved_git_allowed())
         return error_result(json, 2, "Run j resume outside a Git hook without repository overrides.");
@@ -191,8 +191,13 @@ int show_session(const struct session *s, bool json, bool path_only)
             revision(&now);
             fputs("   ", stdout);
             counts(&now);
-            if (changed)
+            if (changed) {
                 fputs("\nWarning  Branch or commit changed since pause.", stdout);
+                /* A comparison needs a commit at both ends. */
+                if (*s->head && *now.head)
+                    printf("\nInspect  j resume %zu --changes", number);
+                fputs("\nRecord   j pause --keep-note from that checkout (keeps the note)", stdout);
+            }
         } else
             fputs("\nWarning  Saved worktree unavailable.", stdout);
         if (*s->note) {
@@ -484,7 +489,7 @@ int workspace(int argc, char **argv)
         if (error)
             result = error_result(json, 2, error);
     } else
-        result = show_session(&h->items[number - 1], json, path);
+        result = show_session(&h->items[number - 1], number, json, path);
     free(h);
     return result;
 usage:

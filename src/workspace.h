@@ -20,6 +20,7 @@ struct changed_paths {
 const char *load_changes(const struct session *s, struct changed_paths *paths);
 /* NULL after printing a complete comparison, otherwise a static diagnostic. */
 const char *show_changes(const struct session *s, bool json);
-int show_session(const struct session *s, bool json, bool path_only);
+/* number is the one-based session position named in suggested commands. */
+int show_session(const struct session *s, size_t number, bool json, bool path_only);
 
 #endif
