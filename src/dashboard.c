@@ -15,6 +15,7 @@
 struct board {
     struct history history;
     struct session here;
+    long long taken;
     bool repo, history_error, tracking;
     unsigned ahead, behind;
 };
@@ -24,6 +25,7 @@ static int refresh(struct board *b)
     struct output *o = malloc(sizeof *o);
     if (!o)
         return -1;
+    b->taken = (long long)time(NULL);
     b->history_error = history_load(&b->history) != 0;
     b->repo = !snapshot(&b->here, o);
     b->tracking = b->repo && *b->here.head && *b->here.branch &&
@@ -122,8 +124,11 @@ static void projects(const struct board *b, const struct screen *v)
     size_t to = from + (size_t)capacity;
     if (to > count)
         to = count;
+    int room = v->width - (v->width >= 62 ? 36 : 21);
     paint(v, MUTED);
-    printf("%zu-%zu of %zu   %s\n", from + 1, to, count, v->width >= 43 ? "saved locally" : "saved");
+    /* Head the status column: these counts were recorded by j pause. */
+    int gap = 1 + 2 * (room / 2) - printf("%zu-%zu of %zu", from + 1, to, count);
+    printf("%*sat pause\n", gap > 2 ? gap : 2, "");
     paint(v, NORMAL);
     for (size_t i = from; i < to; i++) {
         const struct session *s = &b->history.items[i];
@@ -133,7 +138,6 @@ static void projects(const struct board *b, const struct screen *v)
         paint(v, active ? ACCENT : MUTED);
         printf("  %s %2zu   ", active ? ">" : " ", i + 1);
         paint(v, active ? ACCENT : TITLE);
-        int room = v->width - (v->width >= 62 ? 36 : 21);
         field(project_name(s), room / 2, true);
         fputs("  ", stdout);
         paint(v, NORMAL);
@@ -151,14 +155,22 @@ static void projects(const struct board *b, const struct screen *v)
 static void draw(const struct board *b, const struct screen *v)
 {
     char date[32];
-    local_date((long long)time(NULL), date);
+    local_date(b->taken, date);
+    /* Interactive redraws reuse the snapshot, so date it instead of the screen. */
+    bool narrow = v->interactive && v->width < 48;
     if (v->interactive)
         fputs("\033[H\033[2J", stdout);
     paint(v, ACCENT);
     fputs("  JALONNE", stdout);
     paint(v, MUTED);
-    fputs("   /   OFFLINE", stdout);
-    if (v->width > 44)
+    fputs(narrow ? " / OFFLINE" : "   /   OFFLINE", stdout);
+    if (v->interactive) {
+        char stamp[40];
+        snprintf(stamp, sizeof stamp, "as of %s",
+                 narrow && strlen(date) == 16 ? date + 5 : date);
+        if (v->width >= 38)
+            printf("%*s", v->width - (narrow ? 20 : 25), stamp);
+    } else if (v->width > 44)
         printf("%*s", v->width - 25, date);
     paint(v, NORMAL);
     putchar('\n');
@@ -401,21 +413,25 @@ static int detail_header(const struct page *p, const struct session *s, const st
     return available ? 4 : 3;
 }
 
-static int departure_header(const struct page *p, const struct screen *v)
+static int departure_header(const struct page *p, const struct session *here,
+                            const struct screen *v)
 {
-    puts("Jalonne | Departure check");
+    fputs("Current worktree: ", stdout);
+    field(project_name(here), v->width - 19, false);
+    puts("\nJalonne | Departure check");
     paint(v, p->unknown ? UNKNOWN_STYLE : p->alerts ? REVIEW : GOOD);
     printf("%u alert%s   %u unknown", p->alerts, p->alerts == 1 ? "" : "s", p->unknown);
     paint(v, NORMAL);
     putchar('\n');
-    return 2;
+    return 3;
 }
 
-/* s is the opened session, or NULL for the departure view. */
-static void draw_page(struct page *p, const struct session *s, const struct screen *v)
+/* s is the opened session, or the current worktree for the departure view. */
+static void draw_page(struct page *p, const struct session *s, bool departing,
+                      const struct screen *v)
 {
     fputs("\033[H\033[2J", stdout);
-    int used = s ? detail_header(p, s, v) : departure_header(p, v);
+    int used = departing ? departure_header(p, s, v) : detail_header(p, s, v);
     rule(v);
     /* The rule, two footer rows and the cursor row also need space. */
     size_t room = (size_t)(v->rows - used - 4);
@@ -446,7 +462,8 @@ static int browse(struct board *b, struct screen *v)
         if (small || view == LIST)
             draw(b, v);
         else
-            draw_page(&page, view == DETAIL ? &b->history.items[v->selected] : NULL, v);
+            draw_page(&page, view == DETAIL ? &b->history.items[v->selected] : &b->here,
+                      view == DEPARTURE, v);
         if (fflush(stdout) == EOF) {
             result = 2;
             break;

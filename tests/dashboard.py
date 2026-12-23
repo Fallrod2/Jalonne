@@ -1,10 +1,16 @@
 """Noninteractive dashboard tests. All Git state is synthetic and local."""
+import fcntl
 import json
 import os
 from pathlib import Path
+import pty
+import select
+import shutil
+import struct
 import subprocess as sp
 import sys
 import tempfile
+import termios
 
 BIN = Path(sys.argv[1]).resolve()
 NOTE = "PRIVATE_NOTE_MARKER"
@@ -36,6 +42,22 @@ def dashboard(cwd, *args, **extra):
 
 def snapshot():
     return {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()}
+
+
+def terminal_lines(cwd, columns):
+    master, slave = pty.openpty()
+    try:
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
+        proc = sp.run([BIN, "--plain"], cwd=cwd, env={**env, "GIT_TRACE2_EVENT": str(trace)},
+                      stdin=sp.DEVNULL, stdout=slave, stderr=sp.PIPE, timeout=10)
+        assert proc.returncode == 0 and not proc.stderr, proc.stderr
+        data = b""
+        while select.select([master], [], [], 0.2)[0]:
+            data += os.read(master, 8192)
+        return data.decode().splitlines()
+    finally:
+        os.close(master)
+        os.close(slave)
 
 
 with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
@@ -90,6 +112,18 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
     outside = dashboard(home, "--json")
     assert outside["current"] is None and outside["sessions"] == [saved]
     assert snapshot() == before, "dashboard changed repository or saved history"
+
+    # A saved status is history: head its column, without opening the saved project.
+    gone = home / "gone"
+    run(home, "git", "init", "-b", "main", gone)
+    run(gone, BIN, "pause")
+    shutil.rmtree(gone)
+    for columns in (38, 62, 92):
+        lines = terminal_lines(home, columns)
+        heading = next(line for line in lines if "RECENT" in line)
+        row = next(line for line in lines if " gone " in line)
+        assert heading.index("at pause") == row.index("clean"), (columns, heading, row)
+        assert max(len(heading), len(row)) < columns, (columns, heading, row)
 
     # Trace the synthetic dashboard commands only. A blocked request is also a failure.
     names = {event["name"] for event in map(json.loads, trace.read_text().splitlines())

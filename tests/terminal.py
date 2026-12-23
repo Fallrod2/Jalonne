@@ -3,6 +3,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import struct
@@ -67,8 +68,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                     resize(24, 80)
                     proc.send_signal(signal.SIGWINCH)
                     until(b"j/k move")
+                    # The list highlights parser, but d inspects the current directory.
                     os.write(master, b"d")
-                    assert b"Departure check" in until(b"Enter back")
+                    departed = until(b"Enter back")
+                    name = b"Current worktree: allocator\r\n"
+                    assert departed.index(name) < departed.index(b"Departure check"), departed
+                    assert b"parser" not in departed
                     os.write(master, b"\r")
                     until(b"j/k move")
                     os.write(master, b"r")
@@ -84,9 +89,45 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
             finally:
                 if proc.poll() is None:
                     proc.kill()
+
+    # Redraws reuse the startup snapshot, so they must keep its time, not the clock.
+    # Crossing a real minute is too slow here; the label ties the time to the data.
+    late = home / ("late\033[31m" + "x" * 80)
+    sp.run(["git", "init", "-q", "-b", "main", late], env=env, check=True)
+    for columns, pattern in ((80, rb"as of \d{4}-\d\d-\d\d \d\d:\d\d\r\n"),
+                             (38, rb"as of \d\d-\d\d \d\d:\d\d\r\n")):
+        resize(24, columns)
+        with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
+                      cwd=late, env=env) as proc:
+            try:
+                first = until(b"q quit\r\n")
+                stamp = re.search(pattern, first)
+                assert stamp and b"clean" in first, first
+                (late / "added").touch()
+                os.write(master, b"j")
+                redrawn = until(b"q quit\r\n")
+                assert stamp[0] in redrawn and b"clean" in redrawn, redrawn
+                os.write(master, b"d")
+                departed = until(b"q quit\r\n")
+                names = [line for line in departed.split(b"\r\n") if b"worktree: " in line]
+                assert len(names) == 1 and b"late?[31mx" in names[0], departed
+                assert names[0].endswith(b"~") and len(names[0].split(b"\x1b[2J")[-1]) < columns
+                os.write(master, b"\r")
+                back = until(b"q quit\r\n")
+                assert stamp[0] in back and b"clean" in back, back
+                os.write(master, b"r")
+                reloaded = until(b"q quit\r\n")
+                assert b"clean" not in reloaded.split(b"NOW")[1].split(b"CACHED")[0], reloaded
+                os.write(master, b"q")
+                until(b"\x1b[?1049l")
+                assert proc.wait(timeout=5) == 0
+                (late / "added").unlink()
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
     os.close(master)
     os.close(slave)
-    print("ok terminal movement, private detail, resize, refresh and signal cleanup")
+    print("ok terminal movement, private detail, snapshot time, resize, refresh and signal cleanup")
 
 
 def frame(size, key=b""):
@@ -116,6 +157,8 @@ def pages(size, shown, pinned):
     return " ".join(" ".join(body).split()), step + 1
 
 
+# The inspected directory stays named on every page, not only on the first one.
+CHECKED = "Current worktree: project", "Departure check"
 SIZES = (14, 38), (14, 80), (24, 80), (15, 39), (18, 47), (40, 120)
 
 with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
@@ -171,7 +214,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
     def staged(proc):
         shown = frame(size, b"d")
         assert "WARNING  staged           1" in shown, (size, shown)
-        text, count = pages(size, shown, ("Departure check", "1 alert   0 unknown"))
+        text, count = pages(size, shown, CHECKED + ("1 alert   0 unknown",))
         # Every line of the command remains reachable, whatever the width.
         report = sp.run([binary, "departure"], cwd=repo, env=env, capture_output=True, timeout=15)
         assert report.returncode == 1
@@ -190,7 +233,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
         shown = frame(size, b"d")
         assert any(line.startswith("UNKNOWN  other_branches") for line in shown)
         assert any(line.startswith("WARNING  stash") for line in shown)
-        text, _ = pages(size, shown, ("Departure check", "1 alert   1 unknown"))
+        text, _ = pages(size, shown, CHECKED + ("1 alert   1 unknown",))
         assert "Review individual branches with git branch -vv" in text
 
     for size in SIZES:
@@ -220,9 +263,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
             proc.send_signal(signal.SIGWINCH)
             return frame((rows, columns))
 
-        for key, fixed in ((b"\r", pinned), (b"d", ("Departure check", "1 alert   2 unknown"))):
+        for key, fixed in ((b"\r", pinned), (b"d", CHECKED + ("1 alert   2 unknown",))):
             frame((14, 38), key)
-            assert any("  MORE  7-" in line or "  MORE  9-" in line
+            assert any("  MORE  7-" in line or "  MORE  8-" in line
                        for line in frame((14, 38), b"j"))
             # Growing past the current page must not leave an empty body.
             for new_size in ((24, 80), (50, 200), (14, 38), (10, 32), (14, 80), (14, 38)):
