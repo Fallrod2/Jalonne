@@ -227,7 +227,7 @@ int snapshot_at(struct session *s, struct output *o, const char *path)
     return s->saved < 0 ? -1 : 0;
 }
 
-int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root)
+int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *root)
 {
     memset(s, 0, sizeof *s);
     char observed[sizeof s->root];
@@ -249,8 +249,14 @@ int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *r
             return -1;
     } else if (rc != 1 || !*s->branch)
         return -1;
-
     s->staged = s->modified = s->untracked = -1;
+    return 0;
+}
+
+int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root)
+{
+    if (revision_at_fd(s, o, dirfd, root))
+        return -1;
     int filters = GIT_AT(o, dirfd, "config", "--name-only", "--get-regexp",
                          "^filter\\..*\\.(clean|process)$");
     if (filters == 1 && !GIT_AT(o, dirfd, "status", "--porcelain=v1", "-z",

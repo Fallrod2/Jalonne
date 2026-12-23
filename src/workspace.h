@@ -25,7 +25,7 @@ const char *load_changes(const struct session *s, struct changed_paths *paths);
 const char *show_changes(const struct session *s, bool json);
 /* Inspect the saved root now. The caller first checks saved_git_allowed(). */
 enum saved_worktree_state session_now(const struct session *s, struct session *now,
-                                     struct output *o);
+                                     struct output *o, bool revision_only);
 /* number is the one-based session position named in suggested commands. */
 int show_session(const struct session *s, size_t number, bool json, bool path_only);
 

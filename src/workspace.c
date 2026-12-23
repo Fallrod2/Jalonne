@@ -151,12 +151,13 @@ static int error_result(bool json, int code, const char *message)
 }
 
 enum saved_worktree_state session_now(const struct session *s, struct session *now,
-                                     struct output *o)
+                                     struct output *o, bool revision_only)
 {
     struct saved_worktree worktree;
     enum saved_worktree_state state = saved_worktree_open(&worktree, s->root);
     if (state == SAVED_WORKTREE_AVAILABLE) {
-        int inspected = snapshot_at_fd(now, o, worktree.fd, s->root);
+        int inspected = (revision_only ? revision_at_fd : snapshot_at_fd)(now, o, worktree.fd,
+                                                                          s->root);
         enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
         state = after != SAVED_WORKTREE_AVAILABLE ? after :
                 inspected ? SAVED_WORKTREE_ERROR : SAVED_WORKTREE_AVAILABLE;
@@ -173,7 +174,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
     struct output *o = malloc(sizeof *o);
     if (!o)
         return error_result(json, 2, "Out of memory.");
-    enum saved_worktree_state state = session_now(s, &now, o);
+    enum saved_worktree_state state = session_now(s, &now, o, path_only);
     free(o);
     bool available = state == SAVED_WORKTREE_AVAILABLE;
     int unavailable = state == SAVED_WORKTREE_UNAVAILABLE;
