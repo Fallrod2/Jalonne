@@ -127,7 +127,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     changes(r, "staged", s.staged);
     changes(r, "modified", s.modified);
     changes(r, "untracked", s.untracked);
-    if (DEPARTURE_GIT(o, dirfd, s.root, "ls-files", "--unmerged", "-z"))
+    if (DEPARTURE_GIT(o, dirfd, s.root, KEEP_SPARSE_INDEX, "ls-files", "--sparse",
+                      "--unmerged", "-z"))
         check(r, "conflicts", UNKNOWN, "index unavailable");
     else
         check(r, "conflicts", o->len ? FAIL : PASS, o->len ? "unmerged entries" : "none");

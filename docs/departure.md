@@ -20,11 +20,11 @@ Detached or unborn HEAD, branches without usable remote-tracking refs, shallow h
 
 ## Embedded Git repositories
 
-If you create or clone a repository inside another one, `git add` records only a link to its current commit, without its files. The outer repository then looks clean and can be pushed while that work stays on this machine. When the index holds such a link and the recorded `.gitmodules` declares no submodule at that path, the report adds embedded_repos WARNING. It prints no path. Use `git ls-files --stage :/` and look for mode 160000.
+If you create or clone a repository inside another one, `git add` records only a link to its current commit, without its files. The outer repository then looks clean and can be pushed while that work stays on this machine. When the index holds such a link and the recorded `.gitmodules` declares no usable submodule at that path, the report adds embedded_repos WARNING. A clone needs both a path and a nonempty url, read the way Git reads them. It prints no path. Use `git ls-files --stage :/` and look for mode 160000.
 
 To put the files in the outer repository, run `git rm --cached DIR`, move the inner `.git` directory outside the project, then add the directory again. To keep two repositories, publish the inner one and declare it with `git submodule add`.
 
-This check reads the index and never runs Git in the inner repository. A submodule declared in `.gitmodules` adds no line, and its contents and unpushed commits stay outside scope. An unreadable, unmerged or malformed recorded `.gitmodules` gives embedded_repos UNKNOWN. So does an index listing over the 1 MiB reply limit, which takes about 150,000 tracked files, or fewer when declared submodules require listing paths.
+This check reads the index and never runs Git in the inner repository. A submodule declared in `.gitmodules` adds no line, and its contents and unpushed commits stay outside scope. An unreadable, unmerged or malformed recorded `.gitmodules` gives embedded_repos UNKNOWN. The size of the index does not matter as long as each Git command finishes within ten seconds. With a sparse index, links inside collapsed directories are found too, without expanding the index.
 
 ## Automation
 

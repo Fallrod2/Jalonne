@@ -545,79 +545,244 @@ int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *
     return parse_counts(o, ahead, behind) ? 0 : -1;
 }
 
-#define INDEX_GIT(out, dirfd, root, ...) \
-    ((dirfd) >= 0 ? GIT_AT((out), (dirfd), __VA_ARGS__) : \
-                    GIT((out), "-C", (char *)(root), __VA_ARGS__))
+/* Paths of index links, plus the record being read. Other entries need no
+ * memory, so only the number of links limits the size of the index. */
+struct link_scan {
+    bool collapsed, unmerged; /* A sparse directory, a conflicted .gitmodules. */
+    bool raw, header, wanted; /* Raw diff records instead of an index listing. */
+    char modules[65];         /* Object ID of the recorded .gitmodules. */
+    size_t width, length, used;
+    char record[sizeof ((struct session *)0)->root + 80];
+    char links[CAP];
+};
 
-static int path_order(const void *left, const void *right)
+static int add_link(struct link_scan *scan, const char *path)
 {
-    return strcmp(*(const char *const *)left, *(const char *const *)right);
+    size_t size = strlen(path) + 1;
+    if (size > sizeof scan->links - scan->used)
+        return -1;
+    memcpy(scan->links + scan->used, path, size);
+    scan->used += size;
+    return 0;
 }
 
-/* Sort the submodule.NAME.path values of git config -z --list for lookup.
- * The caller frees the single block holding the pointers and their text. */
-static const char **declared_paths(const struct output *o, size_t *count)
+/* "MODE ID STAGE PATH" */
+static int scan_index_entry(struct link_scan *scan)
 {
-    size_t entries = 0;
-    for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1)
-        entries++;
-    const char **paths = malloc(entries * sizeof *paths + o->len + 1);
-    if (!paths)
-        return NULL;
-    const char *text = memcpy(paths + entries, o->data, o->len + 1);
-    *count = 0;
-    for (size_t i = 0; i < o->len; i += strlen(text + i) + 1) {
-        const char *key = text + i;
-        const char *value = strchr(key, '\n');
-        /* Git ignores an empty submodule name and a path without a value. */
-        if (value && value - key > (ptrdiff_t)sizeof "submodule..path" - 1 &&
-            !strncmp(key, "submodule.", 10) && !strncmp(value - 5, ".path", 5))
-            paths[(*count)++] = value + 1;
+    char *id = scan->record + 7;
+    if (scan->length < 7 + 40 + 4)
+        return -1;
+    size_t width = scan->width = strspn(id, "0123456789abcdef");
+    if ((width != 40 && width != 64) || scan->length < 7 + width + 4 ||
+        id[-1] != ' ' || id[width] != ' ' || id[width + 2] != ' ')
+        return -1;
+    const char *path = id + width + 3;
+    if (!strncmp(scan->record, "160000", 6))
+        return add_link(scan, path);
+    scan->collapsed |= !strncmp(scan->record, "040000", 6);
+    /* Git does not follow a .gitmodules recorded as a symbolic link. */
+    if (!strncmp(scan->record, "100", 3) && !strcmp(path, ".gitmodules")) {
+        scan->unmerged |= id[width + 1] != '0';
+        memcpy(scan->modules, id, width);
+        scan->modules[width] = 0;
     }
-    qsort(paths, *count, sizeof *paths, path_order);
-    return paths;
+    return 0;
+}
+
+/* ":OLDMODE NEWMODE OLDID NEWID STATUS", then the path as its own record. */
+static int scan_raw_entry(struct link_scan *scan)
+{
+    scan->header = !scan->header;
+    if (!scan->header)
+        return !scan->length || (scan->wanted && add_link(scan, scan->record)) ? -1 : 0;
+    if (scan->length < 15 || scan->record[0] != ':' || scan->record[7] != ' ')
+        return -1;
+    scan->wanted = !strncmp(scan->record + 8, "160000 ", 7);
+    return 0;
+}
+
+static int scan_links(void *context, const char *data, size_t len)
+{
+    struct link_scan *scan = context;
+    while (len) {
+        const char *end = memchr(data, 0, len);
+        size_t n = end ? (size_t)(end - data) : len;
+        if (n >= sizeof scan->record - scan->length)
+            return -1;
+        memcpy(scan->record + scan->length, data, n);
+        scan->length += n;
+        if (!end)
+            return 0;
+        scan->record[scan->length] = 0;
+        if (scan->raw ? scan_raw_entry(scan) : scan_index_entry(scan))
+            return -1;
+        scan->length = 0;
+        data += n + 1;
+        len -= n + 1;
+    }
+    return 0;
+}
+
+/* Find every link without letting Git expand a sparse index, which can write
+ * tree objects. The listing shows a collapsed directory as one entry. Only a
+ * comparison with the empty tree names the links inside it. */
+static int read_links(struct link_scan *scan, struct output *o, int dirfd, const char *root)
+{
+    char *dir = dirfd >= 0 ? "." : (char *)root;
+    memset(scan, 0, offsetof(struct link_scan, record));
+    if (git_stream(o, dirfd, (char *const[]){
+            "-C", dir, KEEP_SPARSE_INDEX, "ls-files", "-z", "--sparse",
+            "--format=%(objectmode) %(objectname) %(stage) %(path)", NULL},
+            scan_links, scan) || o->warned || scan->length)
+        return -1;
+    if (!scan->collapsed)
+        return 0;
+    scan->raw = true;
+    char *empty = scan->width == 40 ?
+        "4b825dc642cb6eb9a060e54bf8d69288fbee4904" :
+        "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
+    if (git_stream(o, dirfd, (char *const[]){
+            "-C", dir, KEEP_SPARSE_INDEX, "diff", "--cached", "--raw", "-z",
+            "--no-renames", "--no-relative", "-O/dev/null",
+            "--ignore-submodules=dirty", empty, "--", NULL},
+            scan_links, scan) || o->warned || scan->length || scan->header)
+        return -1;
+    return 0;
+}
+
+struct setting {
+    const char *name, *value;
+    bool url;
+};
+
+struct declaration {
+    const char *path;
+    bool usable;
+};
+
+static int setting_order(const void *left, const void *right)
+{
+    const struct setting *a = left, *b = right;
+    int order = strcmp(a->name, b->name);
+    /* Names point into one reply, so their addresses keep the file order. */
+    return order ? order : (a->name > b->name) - (a->name < b->name);
+}
+
+static int declaration_order(const void *left, const void *right)
+{
+    const struct declaration *a = left, *b = right;
+    int order = strcmp(a->path, b->path);
+    return order ? order : a->usable - b->usable;
+}
+
+/* Git ignores a submodule without a name or with ".." as a part of it. */
+static bool usable_name(const char *name)
+{
+    if (!*name)
+        return false;
+    for (;;) {
+        size_t n = strcspn(name, "/\\");
+        if (n == 2 && !strncmp(name, "..", 2))
+            return false;
+        if (!name[n])
+            return true;
+        name += n + 1;
+    }
+}
+
+/* Read a git config -z --list reply as Git reads .gitmodules: the last path and
+ * url of each name count, and a clone needs both. The result points into the
+ * modified reply and is sorted by path, with an unusable declaration first. */
+static struct declaration *declarations(struct output *o, size_t *count)
+{
+    static const char *const text[] = {"path", "url", "update", "branch", "ignore"};
+    size_t lines = 1, used = 0;
+    for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1)
+        lines++;
+    struct setting *settings = malloc(lines * sizeof *settings);
+    struct declaration *found = malloc(lines * sizeof *found);
+    if (!settings || !found) {
+        free(settings);
+        free(found);
+        return NULL;
+    }
+    bool rejected = false;
+    for (size_t i = 0; i < o->len;) {
+        char *name = o->data + i;
+        i += strlen(name) + 1;
+        char *value = strchr(name, '\n');
+        if (value)
+            *value++ = 0;
+        char *item = strrchr(name, '.');
+        if (strncmp(name, "submodule.", 10) || item < name + 10)
+            continue;
+        *item++ = 0;
+        size_t kind = 0;
+        while (kind < sizeof text / sizeof *text && strcmp(item, text[kind]))
+            kind++;
+        /* Git refuses the whole file if one of these has no value at all. */
+        if (!value)
+            rejected |= kind < sizeof text / sizeof *text;
+        /* Git skips a path or url that looks like an option. */
+        else if (kind < 2 && *value != '-')
+            settings[used++] = (struct setting){name + 10, value, kind == 1};
+    }
+    qsort(settings, used, sizeof *settings, setting_order);
+    *count = 0;
+    for (size_t i = 0; i < used && !rejected;) {
+        const char *name = settings[i].name, *path = NULL, *url = NULL;
+        for (; i < used && !strcmp(settings[i].name, name); i++)
+            *(settings[i].url ? &url : &path) = settings[i].value;
+        if (path)
+            found[(*count)++] = (struct declaration){path, url && *url && usable_name(name)};
+    }
+    free(settings);
+    qsort(found, *count, sizeof *found, declaration_order);
+    return found;
+}
+
+/* 1 if a link has no usable declaration, 0 if all do, -1 if unavailable. */
+static int undeclared(const struct link_scan *scan, struct output *o, int dirfd,
+                      const char *root)
+{
+    char blob[80];
+    if (scan->unmerged)
+        return -1;
+    if (!*scan->modules)
+        return 1;
+    /* Read the recorded file, as an ignored or edited copy does not travel. Name
+     * its object, because ":.gitmodules" would expand a sparse index. */
+    snprintf(blob, sizeof blob, "--blob=%s", scan->modules);
+    if (SCAN_GIT(o, dirfd, root, "config", blob, "--no-includes", "-z", "--list") ||
+        o->warned)
+        return -1;
+    size_t count;
+    struct declaration *found = declarations(o, &count);
+    if (!found)
+        return -1;
+    int result = 0;
+    for (size_t i = 0; !result && i < scan->used; i += strlen(scan->links + i) + 1) {
+        const char *path = scan->links + i;
+        size_t low = 0, high = count;
+        while (low < high) {
+            size_t middle = low + (high - low) / 2;
+            if (strcmp(found[middle].path, path) < 0)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+        result = low == count || strcmp(found[low].path, path) || !found[low].usable;
+    }
+    free(found);
+    return result;
 }
 
 int embedded_repositories(struct output *o, int dirfd, const char *root)
 {
-    /* Modes alone let a large index without links fit in the bounded reply. */
-    if (INDEX_GIT(o, dirfd, root, "ls-files", "--format=%(objectmode)") || o->len % 7)
-        return -1;
-    bool linked = false;
-    for (size_t i = 0; i < o->len; i += 7) {
-        if (o->data[i + 6] != '\n')
-            return -1;
-        linked |= !strncmp(o->data + i, "160000", 6);
-    }
-    if (!linked)
-        return 0;
-    if (INDEX_GIT(o, dirfd, root, "ls-files", "-z", "--", ".gitmodules"))
-        return -1;
-    if (strcmp(o->data, ".gitmodules"))
-        return 1;
-    /* Read the recorded file, as an ignored or edited copy does not travel.
-     * --list fails on an unmerged or malformed file, unlike --get-regexp. */
-    if (INDEX_GIT(o, dirfd, root, "config", "--blob=:.gitmodules", "--no-includes",
-                  "-z", "--list"))
-        return -1;
-    size_t count;
-    const char **paths = declared_paths(o, &count);
-    if (!paths)
-        return -1;
-    int result = INDEX_GIT(o, dirfd, root, "ls-files", "-z",
-                           "--format=%(objectmode) %(path)") ? -1 : 0;
-    for (size_t i = 0; !result && i < o->len;) {
-        const char *entry = o->data + i;
-        size_t n = strlen(entry);
-        if (n < 8 || i + n >= o->len || entry[6] != ' ')
-            result = -1;
-        else if (!strncmp(entry, "160000", 6)) {
-            const char *path = entry + 7;
-            if (!bsearch(&path, paths, count, sizeof *paths, path_order))
-                result = 1;
-        }
-        i += n + 1;
-    }
-    free(paths);
+    struct link_scan *scan = malloc(sizeof *scan);
+    int result = scan ? read_links(scan, o, dirfd, root) : -1;
+    if (!result && scan->used)
+        result = undeclared(scan, o, dirfd, root);
+    free(scan);
     return result;
 }

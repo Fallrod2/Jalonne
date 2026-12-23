@@ -395,6 +395,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     check(1, staged="PASS", modified="WARNING")
     git("add", "module")
     check(1, staged="WARNING", modified="PASS")
+
     # After git add, an embedded repository is only a link in the outer index.
     # Its quoted name checks that raw paths are compared and never printed.
     repo = root / "outer"
@@ -434,13 +435,30 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     events = trace.read_text()
     assert '"event":"start"' in events and '"event":"child_start"' not in events
 
-    # Only a path recorded in .gitmodules itself declares the submodule.
+    # Only .gitmodules itself declares the submodule, and a clone needs a url.
     path = "\tpath = " + json.dumps(inner) + "\n"
-    declared = '[submodule "lib"]\n' + path
+    url = "\turl = ../inner\n"
+    declared = '[submodule "lib"]\n' + path + url
     (root / "included").write_text(declared)
     declare('[submodule "other"]\n\tpath = other\n\tpath\n[submodule]\n' + path +
             f'[include]\n\tpath = {root / "included"}\n')
     check(1, embedded_repos="WARNING")
+    # Git refuses each of these in a clone, so the files would still be missing.
+    for unusable in (
+            '[submodule "lib"]\n' + path,
+            declared + "\turl =\n",
+            declared + "\turl\n",
+            declared + "\tpath = other\n",
+            '[submodule "lib"]\n' + path + "\turl = -x\n",
+            '[submodule "a/../lib"]\n' + path + url,
+            declared + '[submodule "other"]\n' + path,
+            declared + '[submodule "other"]\n\tpath\n'):
+        declare(unusable)
+        check(1, embedded_repos="WARNING", current_branch="PASS")
+    # The last path counts, and Git ignores a value that looks like an option.
+    declare('[submodule "lib"]\n\tpath = other\n' + path +
+            '[submodule "a..b"]\n\tpath = a\n[submodule "lib"]\n' + url + "\turl = -x\n")
+    check(0, embedded_repos=None)
     declare(declared)
     check(0, embedded_repos=None)
     declare(declared + "[broken\n")
@@ -452,7 +470,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     publish()
     check(1, embedded_repos="WARNING", untracked="PASS")
 
-    # A path listing over the 1 MiB limit matters only when it is needed.
+    # A path listing over the 1 MiB reply limit is still read completely.
     deep = repo / ("d" * 220) / ("e" * 220)
     deep.mkdir(parents=True)
     for i in range(1600):
@@ -462,8 +480,32 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     check(1, embedded_repos="WARNING")
     git("add", "--force", ".gitmodules")
     publish()
-    check(2, embedded_repos="UNKNOWN")
+    check(0, embedded_repos=None)
     git("rm", "--cached", inner)
     (repo / inner).rename(root / "moved")
     publish()
     check(0, embedded_repos=None)
+
+    # A sparse index can hide a link inside a collapsed directory. Finding it must
+    # not expand the index, because Git would then write tree objects.
+    (repo / "out").mkdir()
+    (repo / "out/file").touch()
+    git("add", "out")
+    publish()
+    head = sp.run(["git", "rev-parse", "HEAD"], env=env, cwd=repo, check=True,
+                  capture_output=True, timeout=15).stdout.decode().strip()
+    git("update-index", "--add", "--cacheinfo", f"160000,{head},out/link")
+    git("commit", "-m", "link")
+    git("push")
+    git("reset", "--hard", "HEAD~")
+    git("sparse-checkout", "set", "--cone", "--sparse-index", "nested")
+    check(1, embedded_repos=None, current_branch="WARNING")
+    git("merge", "--ff-only", "origin/main")
+    (repo / "nested/new").touch()
+    git("add", "nested/new")
+    listing = sp.run(["git", "ls-files", "--sparse", "--stage"], env=env, cwd=repo,
+                     check=True, capture_output=True, timeout=15).stdout
+    assert b"040000" in listing and b"160000" not in listing
+    objects = sorted((repo / ".git/objects").rglob("*"))
+    check(1, embedded_repos="WARNING", staged="WARNING", conflicts="PASS")
+    assert sorted((repo / ".git/objects").rglob("*")) == objects

@@ -265,7 +265,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     plain = run(tmp, binary, "sweep", code=1)
     assert b"embedded repository" in plain and b"inner-marker" not in plain
     for text, code, status, embedded in (
-            ("[submodule \"lib\"]\n\tpath = inner-marker\n", 0, "CLEAN", False),
+            ("[submodule \"lib\"]\n\tpath = inner-marker\n", 1, "REVIEW", True),
+            ("[submodule \"lib\"]\n\tpath = inner-marker\n\turl = ../inner\n", 0, "CLEAN", False),
             ("[broken\n", 2, "UNKNOWN", None)):
         (outer / ".gitmodules").write_text(text)
         run(outer, "git", "add", ".gitmodules")
@@ -274,5 +275,31 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         run(outer, binary, "pause")
         row = sweep(code)[0]
         assert row["status"] == status and row["embedded_repos"] is embedded
+
+    # A sparse index hides the link in a collapsed directory. Finding it must not
+    # expand the index, because Git would then write tree objects.
+    run(outer, "git", "rm", "--quiet", "--cached", "inner-marker", ".gitmodules")
+    (outer / "inner-marker").rename(tmp / "moved-inner")
+    (outer / ".gitmodules").unlink()
+    for name in ("nested/file", "out/file"):
+        (outer / name).parent.mkdir()
+        (outer / name).touch()
+    run(outer, "git", "add", ".")
+    run(outer, "git", "commit", "-m", "directories")
+    head = run(outer, "git", "rev-parse", "HEAD").decode().strip()
+    run(outer, "git", "update-index", "--add", "--cacheinfo", f"160000,{head},out/link")
+    run(outer, "git", "commit", "-m", "link")
+    run(outer, "git", "push")
+    run(outer, "git", "reset", "--hard", "HEAD~")
+    run(outer, "git", "sparse-checkout", "set", "--cone", "--sparse-index", "nested")
+    run(outer, "git", "merge", "--ff-only", "origin/main")
+    run(outer, binary, "pause")
+    (outer / "nested/new").touch()
+    run(outer, "git", "add", "nested/new")
+    assert b"160000" not in run(outer, "git", "ls-files", "--sparse", "--stage")
+    before = fixture_files()
+    row = sweep(1)[0]
+    assert row["embedded_repos"] is True and row["current"]["staged"] == 1, row
+    assert fixture_files() == before
     print("ok sweep clean, offline edits, unknown upstream, replaced root, embedded repository "
           "and note privacy")

@@ -58,8 +58,11 @@ bool operation_pending(const struct operation *op);
 /* 0 on success, 1 for configured filters, 2 for index flags that can hide
  * edits, -1 if unavailable. */
 int scan_changes(struct session *s, struct output *o, const char *path);
-/* Look for index entries that link to another repository without a path in the
- * index's .gitmodules. Inspect root through dirfd unless it is negative.
+/* Options for a command that reads the index only. If files exist in a collapsed
+ * directory, Git would otherwise expand a sparse index and can write objects. */
+#define KEEP_SPARSE_INDEX "-c", "sparse.expectFilesOutsideOfPatterns=true"
+/* Look for index entries that link to another repository without a path and url
+ * in the index's .gitmodules. Inspect root through dirfd unless it is negative.
  * 0 if none, 1 if found, -1 if unavailable. Git never enters the linked repository. */
 int embedded_repositories(struct output *o, int dirfd, const char *root);
 
