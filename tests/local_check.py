@@ -233,3 +233,59 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
     assert ("tree_listing", "UNKNOWN", reason) in rows and report["exit_code"] == 2
     assert reason.encode() in run(*receipt, code=2)
     print("ok oversized tree listing stays unknown and names the limit")
+
+    # Only --show-paths names entries behind a failure. Default output never does.
+    repo = tmp / "paths"
+    repo.mkdir()
+    git("init", "-q", "-b", "main")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    git("config", "maintenance.auto", "false")
+    (repo / "Makefile").symlink_to("run.sh")
+    (repo / "run.sh").touch()
+    for folder in ("folder", "build"):
+        (repo / folder).mkdir()
+        (repo / folder / "private").touch()
+    odd = 'a "q"\\\n\x1b\u00e9.o'
+    (repo / odd).touch()
+    for n in range(11):
+        (repo / f"m{n:02}.o").touch()
+    git("add", ".")
+    blob = git("hash-object", "-w", "run.sh")
+    long_name = "/".join(["z" * 200] * 21) + "/long.o"
+    git("update-index", "--add", "--cacheinfo", "100644," + blob + "," + long_name)
+    git("update-index", "--add", "--cacheinfo", "100644," + blob + "," + long_name[:-1] + "big")
+    git("update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",vendor")
+    commit()
+    spec.write_text("jarvis-spec 1\nrequire Makefile\nrequire folder\nrequire vendor\n"
+                    "require missing\nexecutable run.sh\nforbid build\n"
+                    "forbid *.o\nforbid absent\nforbid *.big\n")
+    command = (binary, "spec", "check", spec)
+    plain = run(*command, code=1)
+    shown = run(*command, "--show-paths", code=1)
+    base = json.loads(run(*command, "--json", code=1))
+    full = json.loads(run(*command, "--json", "--show-paths", code=1))
+    assert b"private" not in shown and b"\x1b" not in shown
+    assert b"".join(x for x in shown.splitlines(True) if not x.startswith(b"  ")) == plain
+    assert b"  found symlink\n" in shown and b"  found mode 100644\n" in shown
+    assert b'  match a \\"q\\"\\\\\\x0a\\x1b\\xc3\\xa9.o\n' in shown, shown
+    assert b"  match m08.o\n  3 more not shown\n" in shown, shown
+    # A name over the byte limit is counted and never printed.
+    assert b"*.big\n  1 more not shown\n" in shown and b"z" * 200 not in shown, shown
+    rows = [r for r in full["checks"] if "line" in r]
+    assert [r.pop("observed", None) for r in rows] == [
+        "symlink", "directory", "submodule", "absent", "mode 100644", None, None, None, None]
+    assert [r.pop("match_count", None) for r in rows] == [None] * 5 + [1, 13, None, 1]
+    listed = [r.pop("matches", None) for r in rows]
+    encoded = odd.encode().decode("latin-1")
+    assert listed == [None] * 5 + [
+        ["build"], [encoded] + [f"m{n:02}.o" for n in range(9)], None, []]
+    assert full == base
+    run(*command, "--show-paths", "--show-paths", code=64)
+    assert b"--show-paths" in run(binary, "spec", "check", "--help")
+    assert b"--show-paths" in run(binary, "spec", "--help")
+    # Incomplete evidence names nothing.
+    tree = git("rev-parse", "HEAD^{tree}")
+    (repo / ".git/objects" / tree[:2] / tree[2:]).unlink()
+    assert run(*command, "--show-paths", code=2) == run(*command, code=2)
+    print("ok opt-in failing paths, bounded and escaped")

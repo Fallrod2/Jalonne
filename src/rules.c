@@ -381,6 +381,65 @@ static bool inspect_tree(const struct rules *rules, struct output *o, char *comm
     return true;
 }
 
+/* --show-paths bounds: entries per rule and bytes per listed name. */
+enum { SHOWN_PATHS = 10, SHOWN_BYTES = 4095 };
+
+struct evidence {
+    const struct rule *rule;
+    const struct output *listing;
+};
+
+/* Only entries that cannot satisfy a requirement reach this function. */
+static const char *entry_kind(const char *record)
+{
+    if (!strncmp(record, "100644 ", 7))
+        return "mode 100644";
+    if (!strncmp(record, "120000 ", 7))
+        return "symlink";
+    return strncmp(record, "040000 ", 7) ? "submodule" : "directory";
+}
+
+/* Explain one failure from the listing that inspect_tree already validated.
+ * Scanning again keeps default checks from collecting any committed name. */
+static void show_evidence(const void *data, bool json)
+{
+    const struct evidence *e = data;
+    bool forbid = e->rule->kind == FORBID;
+    const char *kind = "absent";
+    size_t shown = 0, total = 0;
+    if (json && forbid)
+        fputs(",\"matches\":[", stdout);
+    for (size_t pos = 0; pos < e->listing->len;) {
+        const char *record = e->listing->data + pos;
+        const char *name = strchr(record, '\t') + 1;
+        size_t len = strlen(name);
+        pos += (size_t)(name - record) + len + 1;
+        if (!matches(e->rule, name, len))
+            continue;
+        if (!forbid) {
+            kind = entry_kind(record);
+            break;
+        }
+        total++;
+        if (shown == SHOWN_PATHS || len > SHOWN_BYTES)
+            continue;
+        if (json && shown)
+            putchar(',');
+        else if (!json)
+            fputs("  match ", stdout);
+        report_bytes(name, json);
+        if (!json)
+            putchar('\n');
+        shown++;
+    }
+    if (!forbid)
+        printf(json ? ",\"observed\":\"%s\"" : "  found %s\n", kind);
+    else if (json)
+        printf("],\"match_count\":%zu", total);
+    else if (total > shown)
+        printf("  %zu more not shown\n", total - shown);
+}
+
 bool rules_check(const struct rules *rules, struct report *r, struct output *o,
                  char *commit, bool show_lines)
 {
@@ -390,8 +449,14 @@ bool rules_check(const struct rules *rules, struct report *r, struct output *o,
     bool complete = inspect_tree(rules, o, commit, results, &gitlink);
     for (size_t i = 0; i < rules->count; i++) {
         const struct rule *item = &rules->entries[i];
+        struct evidence evidence = {item, o};
+        if (r->show_paths && complete && results[i] == FAIL) {
+            r->extra = show_evidence;
+            r->extra_data = &evidence;
+        }
         check_at(r, ids[item->kind], complete ? results[i] : UNKNOWN, item->path,
                  show_lines ? item->line : 0);
+        r->extra = NULL;
     }
     /* An unresolved commit is already explained by the caller's rows. */
     if (commit && !complete)
@@ -406,7 +471,7 @@ int rules_command(int argc, char **argv)
     if (argc == 1 || (argc == 2 && !strcmp(argv[1], "--help"))) {
         puts("j spec template          Print an example to stdout\n"
              "j spec validate FILE     Check syntax without Git or network access\n"
-             "j spec check FILE [--commit OID] [--json]\n"
+             "j spec check FILE [--commit OID] [--json] [--show-paths]\n"
              "                         Check HEAD or an exact local commit offline\n"
              "j receipt --spec FILE    Check the advertised revision\n"
              "Use one rule per line. Paths start at the repository root.\n"

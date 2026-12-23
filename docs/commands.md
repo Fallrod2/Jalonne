@@ -66,7 +66,7 @@ Use `--project NAME` for one [trusted paused checkout](departure.md) instead of 
 
     j spec template
     j spec validate FILE
-    j spec check FILE [--commit OID] [--json]
+    j spec check FILE [--commit OID] [--json] [--show-paths]
     j receipt --spec FILE
 
 Each `spec` subcommand accepts `--help`, or use `j help spec SUBCOMMAND`.
@@ -74,7 +74,7 @@ To validate a checklist literally named `--help`, use `j spec validate ./--help`
 
 The first two commands need neither a Git repository nor a network. Save a reviewed checklist outside the project. The last command checks the exact advertised revision.
 
-Use `spec check` for an offline preview of HEAD. Supply a full lowercase commit ID (40 or 64 hex digits) to inspect that exact local commit. Each rule shows its line number. Staged, modified and untracked files cannot change the result. See the [local JSON contract](specifications/local-check.md).
+Use `spec check` for an offline preview of HEAD. Supply a full lowercase commit ID (40 or 64 hex digits) to inspect that exact local commit. Each rule shows its line number. Add `--show-paths` to see [what made a rule fail](rules.md#see-why-a-rule-failed). Staged, modified and untracked files cannot change the result. See the [local JSON contract](specifications/local-check.md).
 
 Exit 0 means every rule passed on the selected commit. Exit 1 means a rule failed. Exit 2 means incomplete evidence or an output error. If HEAD moves during the default check, rerun it. Use `receipt` to check a remote target.
 

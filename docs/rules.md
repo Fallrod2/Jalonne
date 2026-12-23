@@ -67,6 +67,19 @@ Submodule contents are not inspected. When the commit contains a submodule, the 
 
 If the commit cannot be resolved, its row says whether Git 2.45 or newer is required, no Git repository was found, or the commit is unavailable (for example before the first commit). See [local schema 1](specifications/local-check.md).
 
+## See why a rule failed
+
+A report normally names only what the checklist names. Add `--show-paths` to `j spec check` to see what made each failed rule fail.
+
+    j spec check "$HOME/handin.rules" --show-paths
+
+    FAIL     required_file    line 3    Makefile
+      found symlink
+    FAIL     forbidden_path   line 5    *.o
+      match src/main.o
+
+For `require` and `executable`, `found` is the entry that the commit has at that exact path: `absent`, `mode 100644` (a regular file without the executable bit), `symlink`, `directory` or `submodule`. Submodule contents are not listed, so a path below a submodule is `absent`. For `forbid`, up to 10 matching entries are listed per rule in Git tree order, followed by the number of other matches. A name longer than 4,095 bytes is counted without being printed. A matching directory is listed by its own name, not by the files inside it. Names use the same byte escaping as other report output. Nothing is added to passing or `UNKNOWN` rules, and `j receipt` has no such option. Read [privacy and limits](privacy.md) before sharing this output.
+
 ## Evidence
 
 Receipt checks the advertised commit tree using local objects. It never substitutes the working copy. A missing tree or a recursive Git listing over 1 MiB makes the spec checks UNKNOWN. A `tree_listing` UNKNOWN row then follows them, in both receipt and spec check. Its detail is `Git tree listing incomplete`, with `: over the 1 MiB limit` appended when size is the cause. Retrying the same commit cannot succeed in that case. The listing covers the whole commit, so large tracked vendor or generated folders count toward the limit. Use `receipt --require PATH` to check that individual files are present; it does not check executable or forbidden rules. No submodule contents are inspected. A `forbid` path inside a submodule is therefore UNKNOWN and the command exits 2. Forbid the submodule path itself to reject the whole submodule. A `*.` pattern covers only entries listed in this repository and can pass while a submodule contains a match. `require` and `executable` need a file tracked by this repository, so a path inside a submodule fails. Separate `--require` checks remain independent. The JSON IDs of rule checks are `required_file`, `executable_file` and `forbidden_path`. Each of their details is the supplied operand. A passing result means the reviewed conditions held for this revision.

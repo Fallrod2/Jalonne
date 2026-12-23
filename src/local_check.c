@@ -5,10 +5,11 @@
 #include <string.h>
 
 static const char help[] =
-    "j spec check FILE [--commit OID] [--json]\n"
+    "j spec check FILE [--commit OID] [--json] [--show-paths]\n"
     "Check the last local commit (HEAD) against a reviewed checklist offline.\n"
     "Use a full lowercase commit ID to inspect a specific local revision.\n"
     "Staged and working files are excluded. Use j receipt for a live target.\n"
+    "--show-paths explains failed rules and may print private committed names.\n"
     "Exit 0 all rules pass, 1 mismatch, 2 incomplete, 64 invalid usage or file.";
 
 /* Probe only after a failure so that successful checks run no extra command. */
@@ -63,6 +64,8 @@ int local_check(int argc, char **argv)
         const char *arg = argv[i];
         if (!strcmp(arg, "--json") && !r.json)
             r.json = true;
+        else if (!strcmp(arg, "--show-paths") && !r.show_paths)
+            r.show_paths = true;
         else if (!strcmp(arg, "--commit") && !id && i + 1 < argc && valid_oid(argv[i + 1]))
             id = argv[++i];
         else if (!file && *arg && *arg != '-')
