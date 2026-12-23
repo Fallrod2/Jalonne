@@ -114,7 +114,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-temp-") as directory:
         assert b".sessions" not in output
         return proc.stdout
 
-    removed = b"Saved context removed. Worktrees are unchanged.\n"
+    removed = b"Removed %d saved %s. Worktrees are unchanged.\n"
+    erased = b"Also erased %d leftover session %s from interrupted saves.\n"
     run(repo, binary, "forget", "--all")
     for path in list(state.iterdir()):
         if path.name.startswith(".sessions."):
@@ -153,7 +154,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-temp-") as directory:
             assert child.poll() is None and all(path.exists() for path in ours)
             fcntl.lockf(lock, fcntl.LOCK_UN)
             out, _ = child.communicate(timeout=10)
-    assert child.returncode == 0 and out == removed
+    assert child.returncode == 0
+    assert out == removed % (0, b"entries") + erased % (4, b"files")
     assert entries() == {*unrelated, *others}, entries()
 
     # Matching names that are not our own single-link regular files stay, with notice.
@@ -169,7 +171,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-temp-") as directory:
     run(repo, binary, "pause", "private-note")
     leftover(".sessions.25")
     out = forget_all()
-    assert out.startswith(removed + b"Warning  ") and out.count(b"\n") == 2, out
+    done = removed % (1, b"entry") + erased % (1, b"file")
+    assert out.startswith(done + b"Warning  ") and out.count(b"\n") == 3, out
     assert entries() == {*unrelated, *others, *hostile}, entries()
     assert (state / ".sessions.21").readlink() == target
     assert (state / ".sessions.22" / "keep").read_text() == "private-nested"

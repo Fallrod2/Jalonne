@@ -34,7 +34,7 @@ A session number from a previous read can identify a different project by the ti
 
 `forget --all` is a request to erase saved context, so it also covers what a stopped writer left behind. Under the writer lock it removes regular files owned by the user, with exactly one link, named `.sessions.PID` or `.sessions.PID.N` with N from 1 to 63. Session writers create these names only while holding that lock. It removes no other object. A matching symlink, directory, special file, hard link or another user's file stays, the command says so without printing names, and still returns 0 because the history is gone. Project index temporaries belong to a different writer and stay. A removal failure returns 2 before the history file is touched.
 
-The same command does not decode the history it removes. This is the only way the CLI discards a damaged or incompatible file, including one written by a newer format. The file must still pass the ownership, type, mode and link checks. Every other command refuses it and leaves its bytes unchanged.
+The same command decodes the history it removes only to report how many entries it held, and removes it even when that fails. This is the only way the CLI discards a damaged or incompatible file, including one written by a newer format. The file must still pass the ownership, type, mode and link checks. Every other command refuses it and leaves its bytes unchanged.
 
 ## Inherited Git settings
 

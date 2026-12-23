@@ -28,6 +28,14 @@ struct save_effect {
     bool evicted, note_cleared;
 };
 
+/* What a successful forget removed, observed under the writer lock. */
+struct removal {
+    size_t count;     /* Zero if the whole history was unreadable. */
+    size_t leftovers; /* Session temporaries erased when removing all. */
+    bool unreadable;
+    char root[4096];  /* The one removed entry. Empty after removing all. */
+};
+
 /* Caller owns all arguments. Unless noted, return 0 on success or -1 with errno set.
  * Most recent first. Saving a root replaces its previous entry.
  * Forget uses one-based positions. Zero explicitly removes all entries, even
@@ -60,11 +68,11 @@ int history_load(struct history *h);
  * keep_note copies a prior note for this root into s under the writer lock.
  * effect is meaningful only on success. */
 int history_save(struct session *s, bool keep_note, struct save_effect *effect);
-int history_forget(size_t number);
+int history_forget(size_t number, struct removal *removed);
 
 /* Return the unique one-based session number, or zero for no match or a tie. */
 size_t history_project(const struct history *h, const char *query);
 /* 0 removed, 1 no unique match, -1 storage error, HISTORY_BUSY. Resolves under the lock. */
-int history_forget_project(const char *project);
+int history_forget_project(const char *project, struct removal *removed);
 
 #endif

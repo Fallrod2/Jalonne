@@ -46,10 +46,15 @@ void write_string(const char *text, bool json)
         putchar('"');
 }
 
+static const char *folder_name(const char *root)
+{
+    const char *p = strrchr(root, '/');
+    return p && p[1] ? p + 1 : root;
+}
+
 const char *project_name(const struct session *s)
 {
-    const char *p = strrchr(s->root, '/');
-    return p && p[1] ? p + 1 : s->root;
+    return folder_name(s->root);
 }
 
 void local_date(long long saved, char date[32])
@@ -452,7 +457,9 @@ int workspace(int argc, char **argv)
         }
     }
     if (forget) {
-        int rc = project ? history_forget_project(project) : history_forget(number);
+        struct removal removed;
+        int rc = project ? history_forget_project(project, &removed) :
+                           history_forget(number, &removed);
         if (rc == HISTORY_BUSY)
             return error_result(false, 2, busy);
         if (rc == 1)
@@ -461,7 +468,18 @@ int workspace(int argc, char **argv)
                 "No such saved project. Try j recent or j pause.");
         if (rc && rc != HISTORY_LEFTOVERS)
             return error_result(false, 2, "Cannot remove entry. Check j recent and state permissions.");
-        puts("Saved context removed. Worktrees are unchanged.");
+        if (number || project) {
+            fputs("Saved context removed for ", stdout);
+            write_string(folder_name(removed.root), false);
+            puts(". Worktrees are unchanged.");
+        } else if (removed.unreadable)
+            puts("Removed unreadable saved history. Worktrees are unchanged.");
+        else
+            printf("Removed %zu saved %s. Worktrees are unchanged.\n", removed.count,
+                   removed.count == 1 ? "entry" : "entries");
+        if (removed.leftovers)
+            printf("Also erased %zu leftover session %s from interrupted saves.\n",
+                   removed.leftovers, removed.leftovers == 1 ? "file" : "files");
         if (rc == HISTORY_LEFTOVERS)
             puts("Warning  Left unsafe entries with temporary names in the state directory. "
                  "They may hold saved notes.");

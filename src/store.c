@@ -503,8 +503,9 @@ static bool session_temporary(const char *name)
 
 /* Call only under the writer lock. Session writers create temporaries while
  * holding it, so any found here was left behind and may contain notes. Return 0,
- * 1 if a matching entry is not our single-link regular file and stays, or -1. */
-static int remove_temporaries(int dir)
+ * 1 if a matching entry is not our single-link regular file and stays, or -1.
+ * erased counts the removed files. */
+static int remove_temporaries(int dir, size_t *erased)
 {
     int fd = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0)
@@ -536,8 +537,10 @@ static int remove_temporaries(int dir)
             kept = true;
         else if (unlinkat(dir, entry->d_name, 0))
             result = -1;
-        else
+        else {
             removed = true;
+            ++*erased;
+        }
     }
     int saved = errno;
     closedir(entries);
@@ -567,19 +570,23 @@ size_t history_project(const struct history *h, const char *query)
 }
 
 static int update(int dir, struct session *s, size_t number, bool keep_note, const char *project,
-                  struct save_effect *effect)
+                  struct save_effect *effect, struct removal *removed)
 {
     struct history *h = malloc(sizeof *h);
     if (!h)
         return -1;
-    /* Removing everything needs no decoding, so it also clears damaged history.
-     * The file must still pass the private file checks. */
+    /* Removing everything decodes the file only to count entries, so it also
+     * clears damaged history. The file must still pass the private checks. */
     bool all = !s && !project && !number;
     int kept = 0, result;
     h->count = 0;
     if (all) {
         int fd = private_file(dir, FILE_NAME, O_RDONLY);
         result = fd >= 0 ? finish(fd, 0) : errno == ENOENT ? 0 : -1;
+        if (!result && load(dir, h)) {
+            removed->unreadable = true;
+            failure = BY_ERRNO; /* A later error has its own cause. */
+        }
     } else {
         result = load(dir, h);
     }
@@ -609,12 +616,16 @@ static int update(int dir, struct session *s, size_t number, bool keep_note, con
         } else if (number > h->count) {
             result = 1;
         } else if (number) {
+            removed->count = 1;
+            strcpy(removed->root, h->items[number - 1].root);
             memmove(h->items + number - 1, h->items + number,
                     (h->count - number) * sizeof *h->items);
             h->count--;
         } else {
-            kept = remove_temporaries(dir);
+            kept = remove_temporaries(dir, &removed->leftovers);
             result = kept < 0 ? -1 : 0;
+            removed->count = h->count;
+            h->count = 0;
         }
         if (!result)
             result = replace(dir, h);
@@ -651,7 +662,7 @@ static int lock_writer(int fd)
 
 /* Lock a stable inode across the entire read-modify-rename transaction. */
 static int change(struct session *s, size_t number, bool keep_note, const char *project,
-                  struct save_effect *effect)
+                  struct save_effect *effect, struct removal *removed)
 {
     int dir = state_directory(s ? s->root : NULL);
     if (dir < 0) {
@@ -664,7 +675,7 @@ static int change(struct session *s, size_t number, bool keep_note, const char *
         return finish(dir, -1);
     int result = lock_writer(fd);
     if (!result)
-        result = update(dir, s, number, keep_note, project, effect);
+        result = update(dir, s, number, keep_note, project, effect, removed);
     return finish(dir, finish(fd, result));
 }
 
@@ -675,17 +686,19 @@ int history_save(struct session *s, bool keep_note, struct save_effect *effect)
         failure = BY_ERRNO;
         return error(EINVAL);
     }
-    return change(s, 0, keep_note, NULL, effect);
+    return change(s, 0, keep_note, NULL, effect, NULL);
 }
 
-int history_forget(size_t number)
+int history_forget(size_t number, struct removal *removed)
 {
-    return change(NULL, number, false, NULL, NULL);
+    *removed = (struct removal){0};
+    return change(NULL, number, false, NULL, NULL, removed);
 }
 
-int history_forget_project(const char *project)
+int history_forget_project(const char *project, struct removal *removed)
 {
+    *removed = (struct removal){0};
     if (!project || !*project)
         return error(EINVAL);
-    return change(NULL, 0, false, project, NULL);
+    return change(NULL, 0, false, project, NULL, removed);
 }

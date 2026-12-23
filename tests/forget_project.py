@@ -25,6 +25,10 @@ def run(*args, cwd=None, code=0):
     return proc.stdout
 
 
+def removed_line(name):
+    return f"Saved context removed for {name}. Worktrees are unchanged.\n".encode()
+
+
 def recent():
     return json.loads(run("recent", "--json"))["sessions"]
 
@@ -74,6 +78,7 @@ def reorder_while_waiting(db, original, target):
                 fcntl.lockf(lock, fcntl.LOCK_UN)
                 out, err = child.communicate(timeout=10)
                 assert child.returncode == 0 and b"private-note" not in out + err
+                assert out == removed_line("api")
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -173,9 +178,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
     assert recent() == initial and worktrees() == before
 
     # A numeric name is not a position. Matching requires complete path components.
-    run("forget", "--project", "1")
+    assert run("forget", "--project", "1") == removed_line("1")
     assert recent() == [initial[0], initial[2], initial[3]]
-    run("forget", "--project", "lab one/api")
+    assert run("forget", "--project", "lab one/api") == removed_line("api")
     assert recent() == [initial[0], initial[2]]
     assert run("resume", "--project", "api", "--path") == os.fsencode(two) + b"\n"
     run("forget", "--project", "api")
@@ -203,7 +208,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
         assert db.read_bytes() == saved
     run("forget", "--project=--all")
     assert [s["root"] for s in recent()] == [str(dashed)]
-    run("forget", "--project=-équipe=a")
+    assert run("forget", "--project=-équipe=a") == removed_line("-équipe=a")
     assert recent() == [] and dashed.is_dir() and option_named.is_dir()
 
     # Resubmitting the last removed position stays a generic, private miss.
@@ -227,7 +232,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
             assert db.read_bytes() == data
         run("pause", "private-note-new", cwd=dashed, code=2)
         assert db.read_bytes() == data
-        run("forget", "--all")
+        # The number of lost entries is unknown, so never report zero.
+        assert run("forget", "--all") == (b"Removed unreadable saved history. "
+                                          b"Worktrees are unchanged.\n")
         assert not db.exists()
         run("pause", "private-note-damaged", cwd=dashed)
         assert len(recent()) == 1
@@ -257,4 +264,17 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
     assert db.is_fifo()
     db.unlink()
     assert worktrees() == before
+
+    # By position the name comes from the deleted entry, with controls escaped.
+    env["LC_ALL"] = "C.UTF-8" if sys.platform.startswith("linux") else "en_US.UTF-8"
+    odd = projects / "odd\x1b[2J\u202ename"
+    sp.run(["git", "init", "-q", "-b", "main", odd], env=env, check=True, timeout=15)
+    for root in (dashed, odd):
+        run("pause", "private-note-odd", cwd=root)
+    assert run("forget", "1") == removed_line("odd\\u001b[2J\\u202ename")
+    run("pause", "private-note-odd", cwd=odd)
+    assert run("forget", "--all") == b"Removed 2 saved entries. Worktrees are unchanged.\n"
+    assert run("forget", "--all") == b"Removed 0 saved entries. Worktrees are unchanged.\n"
+    run("pause", "private-note-odd", cwd=dashed)
+    assert run("forget", "--all") == b"Removed 1 saved entry. Worktrees are unchanged.\n"
     print("ok forget by exact project, ambiguity, invalid combinations, private state and stale roots")
