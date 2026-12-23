@@ -119,6 +119,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "elif '--is-inside-work-tree' in args:\n"
         "    command = 'worktree'\n"
         "    reply = b'true\\n'\n"
+        "elif '--show-toplevel' in args:\n"
+        "    command = 'toplevel'\n"
+        "    reply = os.fsencode(os.path.dirname(os.path.abspath(__file__))) + b'\\n'\n"
         "elif 'config' in args:\n"
         "    raise SystemExit(1)\n"
         "elif args[-1:] == ['remote']:\n"
@@ -172,6 +175,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     for variant in ("no_lf", "nul", "blank_line"):
         env["DOCTOR_VARIANT"] = variant
         check(2, order=full, remotes="UNKNOWN")
+
+    # Without a worktree path, state may be inside it: never report it as fine.
+    env["DOCTOR_TARGET"] = "toplevel"
+    for variant in ("no_lf", "multiline", "nul", "empty", "absent"):
+        env["DOCTOR_VARIANT"] = variant
+        check(2, order=full, worktree="PASS", state="UNKNOWN", history="SKIPPED")
 
     # Complete command-specific formats retain their established meanings.
     env["DOCTOR_TARGET"] = "version"
@@ -261,6 +270,41 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         run(binary, "pause", code=2)
         env = saved
     env["XDG_STATE_HOME"] = state_home
+
+    # Pause refuses state inside the worktree it saves, before and after that
+    # state exists. Other worktrees and directories are unaffected.
+    dotfiles = root / "private-marker-dotfiles"
+    nested = dotfiles / "nested"
+    run("git", "init", dotfiles)
+    run("git", "init", nested)
+    alias = root / "private-marker-state-alias"
+    alias.symlink_to(dotfiles)
+    env["XDG_STATE_HOME"] = str(dotfiles / "state")
+    for history in ("SKIPPED", "PASS"):
+        (dotfiles / "sub").mkdir(exist_ok=True)
+        for cwd in (dotfiles, dotfiles / "sub", alias / "sub"):
+            details = check(1, worktree="PASS", state="FAIL", history=history)
+            assert "inside this worktree" in details["state"]
+            assert "XDG_STATE_HOME" in details["state"]
+            assert run(binary, "pause", code=2).stderr.count(b"inside the worktree") == 1
+        for cwd, code in ((nested, 1), (project, 0), (root, 0)):
+            check(code, state="PASS" if history == "PASS" else "SKIPPED", history=history)
+        cwd = project
+        run(binary, "pause")
+    for location in (dotfiles, dotfiles / ".git"):
+        env["XDG_STATE_HOME"] = str(location)
+        cwd = dotfiles
+        check(1, state="FAIL", history="SKIPPED")
+        run(binary, "pause", code=2)
+    # The default location, in a home directory that is itself a repository.
+    saved = env.copy()
+    del env["XDG_STATE_HOME"]
+    env["HOME"] = str(dotfiles)
+    check(1, state="FAIL", history="SKIPPED")
+    run(binary, "pause", code=2)
+    env = saved
+    env["XDG_STATE_HOME"] = state_home
+    cwd = project
 
     # Overrides that make saved-project commands refuse, even when empty.
     assert "environment" not in check()

@@ -101,13 +101,32 @@ static bool absolute_variable(const char *name)
     return value && value[0] == '/';
 }
 
-static void state_checks(struct report *r)
+/* 1 if pause would refuse the state path for lying in the current worktree, 0
+ * if not, or -1 if Git or the filesystem cannot tell. */
+static int state_in_worktree(struct output *o)
 {
+    size_t length;
+    if (GIT(o, "rev-parse", "--show-toplevel") || !complete_line(o, &length) ||
+        o->data[0] != '/')
+        return -1;
+    o->data[length] = '\0';
+    return state_inside(o->data);
+}
+
+static void state_checks(struct report *r, int inside)
+{
+    static const char conflict[] =
+        "inside this worktree, set XDG_STATE_HOME to a directory outside it";
+    static const char unknown[] = "cannot compare state location with this worktree";
     int fd = state_directory(NULL);
     if (fd < 0) {
         if (errno == ENOENT) {
-            if (state_writable())
+            if (inside == 1)
+                check(r, "state", FAIL, conflict);
+            else if (state_writable())
                 state_unwritable(r);
+            else if (inside)
+                check(r, "state", UNKNOWN, unknown);
             else
                 check(r, "state", SKIPPED, "not initialized, normal before first save");
         } else if (!absolute_variable("XDG_STATE_HOME") && !absolute_variable("HOME"))
@@ -123,6 +142,8 @@ static void state_checks(struct report *r)
     int lock_error = errno;
     if (close(fd))
         check(r, "state", UNKNOWN, "cannot close state directory");
+    else if (inside == 1)
+        check(r, "state", FAIL, conflict);
     else if (!writable) {
         errno = write_error;
         state_unwritable(r);
@@ -130,6 +151,8 @@ static void state_checks(struct report *r)
         check(r, "state", FAIL, "check .lock is a regular file you own, mode 0600, one link");
     else if (!lock)
         check(r, "state", UNKNOWN, "cannot inspect state lock");
+    else if (inside)
+        check(r, "state", UNKNOWN, unknown);
     else
         check(r, "state", PASS, "private directory");
     struct history *h = malloc(sizeof *h);
@@ -223,7 +246,8 @@ static bool repository_marker(void)
     }
 }
 
-static void worktree_checks(struct report *r, struct output *o)
+/* Return whether Git confirmed that the current directory is in a worktree. */
+static bool worktree_checks(struct report *r, struct output *o)
 {
     int rc = GIT(o, "rev-parse", "--is-inside-work-tree");
     size_t length;
@@ -233,14 +257,14 @@ static void worktree_checks(struct report *r, struct output *o)
     if (rc == 128 && repository_marker()) {
         check(r, "worktree", UNKNOWN,
               "possible repository Git cannot open, check its ownership and metadata");
-        return;
+        return false;
     }
     if (!inside) {
         bool absent = rc == 128 || (line && length == sizeof "false" - 1 &&
                                     !memcmp(o->data, "false", length));
         check(r, "worktree", absent ? SKIPPED : UNKNOWN,
               "no accessible worktree, retry in a trusted clone");
-        return;
+        return false;
     }
     check(r, "worktree", PASS, "inside a Git worktree");
     rc = GIT(o, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$");
@@ -275,6 +299,7 @@ static void worktree_checks(struct report *r, struct output *o)
         check(r, "upstream", UNKNOWN, "cannot inspect local tracking configuration");
     else
         check(r, "upstream", PASS, "cached tracking ref present, possibly stale");
+    return true;
 }
 
 int doctor(int argc, char **argv)
@@ -294,6 +319,7 @@ int doctor(int argc, char **argv)
     else
         puts("Jalonne | Offline diagnostics");
     struct output *o = malloc(sizeof *o);
+    int inside = 0;
     if (!o)
         check(&r, "git", UNKNOWN, "insufficient memory");
     else {
@@ -311,7 +337,8 @@ int doctor(int argc, char **argv)
                 check(&r, "git", FAIL, "install Git 2.45 or newer on PATH");
             else {
                 check(&r, "git", PASS, "Git 2.45+ with required flags");
-                worktree_checks(&r, o);
+                if (worktree_checks(&r, o))
+                    inside = state_in_worktree(o);
             }
         }
     }
@@ -320,7 +347,7 @@ int doctor(int argc, char **argv)
     if (!saved_git_allowed())
         check(&r, "environment", WARNING,
               "unset GIT_DIR-style or GIT_CONFIG_* overrides, saved projects refuse them");
-    state_checks(&r);
+    state_checks(&r, inside);
     if (r.json)
         printf("],\"exit_code\":%d}\n", r.code);
     return fflush(stdout) == EOF || ferror(stdout) ? 2 : r.code;

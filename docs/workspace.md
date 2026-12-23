@@ -87,7 +87,7 @@ Pause, recent, resume and forget exit 2 and name the cause when Jalonne can iden
 | Cause | What to do |
 | --- | --- |
 | No space, quota or file size limit | Free space or raise the limit, then retry. |
-| State directory inside the worktree or scan root | Common when your home directory is itself a Git repository. Set `XDG_STATE_HOME` to an absolute directory outside it, and keep the same value for later commands. |
+| State directory inside the worktree or scan root | Common when your home directory is itself a Git repository. `j doctor` reports it from that worktree. Set `XDG_STATE_HOME` to an absolute directory outside it, and keep the same value for later commands. |
 | Symbolic link in the state path | Jalonne follows no links, including a linked home directory. Point `XDG_STATE_HOME`, or `HOME` if you use the default location, to the physical path. |
 | Unsafe or unwritable state | Check ownership, directory mode 0700, file mode 0600, file types, hard links and that the filesystem is writable. |
 | No usable state location | Set `HOME` or `XDG_STATE_HOME` to an absolute path without `..`. |
