@@ -69,6 +69,9 @@ Use `--project NAME` for one [trusted paused checkout](departure.md) instead of 
     j spec check FILE [--commit OID] [--json]
     j receipt --spec FILE
 
+Each `spec` subcommand accepts `--help`, or use `j help spec SUBCOMMAND`.
+To validate a checklist literally named `--help`, use `j spec validate ./--help`.
+
 The first two commands need neither a Git repository nor a network. Save a reviewed checklist outside the project. The last command checks the exact advertised revision.
 
 Use `spec check` for an offline preview of HEAD. Supply a full lowercase commit ID (40 or 64 hex digits) to inspect that exact local commit. Each rule shows its line number. Staged, modified and untracked files cannot change the result. See the [local JSON contract](specifications/local-check.md).
