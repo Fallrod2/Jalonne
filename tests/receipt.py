@@ -386,6 +386,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         receipt(2, "--offline", cwd=bundled, remote=refused)
     plain = run(bundled, BIN, "receipt")
     assert plain.returncode == 2 and MARKER.encode() not in plain.stdout + plain.stderr
+    # Outside the worktree, Git resolves a relative bundle from the caller.
+    env.update(GIT_DIR=str(bundled / ".git"), GIT_WORK_TREE=str(bundled))
+    git(bundled, "remote", "set-url", "origin", "../../" + bundle.name)
+    receipt(2, cwd=tmp / "elsewhere/deep", remote=refused, revision="SKIPPED")
+    del env["GIT_DIR"], env["GIT_WORK_TREE"]
     # Git itself cannot read a bundle through file://.
     git(bundled, "remote", "set-url", "origin", bundle.as_uri())
     receipt(2, cwd=bundled, remote_commit="remote unavailable")

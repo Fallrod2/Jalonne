@@ -164,6 +164,15 @@ static int hex(char c)
     return p ? (int)(p - digits) % 16 : -1;
 }
 
+/* Git resolves a relative URL from the top level unless started outside the
+ * worktree. Return NULL when that directory cannot be determined. */
+static const char *relative_base(struct output *o, const char *root)
+{
+    if (GIT(o, "rev-parse", "--is-inside-work-tree"))
+        return NULL;
+    return !strcmp(o->data, "true\n") ? root : !strcmp(o->data, "false\n") ? "." : NULL;
+}
+
 /* Turn a URL into the path that Git opens on this machine. Return 0 for any
  * other transport and -1 when the path cannot be determined. */
 static int local_path(struct output *o, const char *root, const char *url, char *path)
@@ -200,13 +209,9 @@ static int local_path(struct output *o, const char *root, const char *url, char 
             return -1;
         url += n;
     } else if (*url != '/') {
-        /* Git runs from the top level unless started outside the worktree. */
-        if (GIT(o, "rev-parse", "--is-inside-work-tree"))
-            return -1;
-        if (!strcmp(o->data, "true\n")) {
-            base = root;
-            separator = "/";
-        } else if (strcmp(o->data, "false\n"))
+        base = relative_base(o, root);
+        separator = "/";
+        if (!base)
             return -1;
     }
     int n = snprintf(path, LOCAL_PATH, "%s%s%s", base, separator, url);
@@ -349,16 +354,22 @@ static bool destination_url(struct report *r, struct output *o, const char *root
 }
 
 /* Git reads a bundle named by a local path like a repository, but nothing can
- * be pushed to it. Resolve the path as Git does, from the worktree root. A
- * gitfile is also a regular file, but it leads to a repository. */
-static bool receivable(struct report *r, const char *root, const char *url)
+ * be pushed to it. Git does not expand a leading tilde here. A gitfile is
+ * also a regular file, but it leads to a repository. */
+static bool receivable(struct report *r, struct output *o, const char *root,
+                       const char *url)
 {
     const char *colon = strchr(url, ':'), *slash = strchr(url, '/');
     if (colon && (!slash || colon < slash))
         return true; /* A URL or host:path, not a local path to Git. */
     char path[2 * WIDTH], head[8];
     bool absolute = *url == '/';
-    snprintf(path, sizeof path, "%s%s%s", absolute ? "" : root, absolute ? "" : "/", url);
+    const char *base = absolute ? "" : relative_base(o, root);
+    if (!base) {
+        check(r, "remote", UNKNOWN, "local remote unverified");
+        return false;
+    }
+    snprintf(path, sizeof path, "%s%s%s", base, absolute ? "" : "/", url);
     struct stat st;
     if (stat(path, &st) || !S_ISREG(st.st_mode))
         return true;
@@ -530,7 +541,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "target", UNKNOWN, initial.problem);
     } else {
         check(r, "target", PASS, ref);
-        if (destination_url(r, o, root, remote, fetch) && receivable(r, root, fetch)) {
+        if (destination_url(r, o, root, remote, fetch) && receivable(r, o, root, fetch)) {
             check(r, "remote", PASS, remote);
             if (offline)
                 check(r, "remote_commit", UNKNOWN, "offline by request");
