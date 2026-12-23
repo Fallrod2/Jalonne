@@ -496,6 +496,35 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     git("worktree", "add", "--detach", root / "linked")
     check(1, worktrees="WARNING")
     git("worktree", "remove", root / "linked")
+
+    def detail(cwd=None):
+        proc = sp.run([binary, "departure", "--json"], env=env, cwd=cwd or repo,
+                      check=False, capture_output=True, timeout=15)
+        report = json.loads(proc.stdout)
+        found = next(c for c in report["checks"] if c["id"] == "worktrees")
+        assert proc.returncode == report["exit_code"] and found["status"] == "WARNING", report
+        return found["detail"]
+
+    inspect = "inspect other worktrees with git worktree list"
+    stale = "other entries look stale, check git worktree list before git worktree prune"
+    gone, away = root / "gone", root / "away"
+    git("worktree", "add", "--detach", gone)
+    gone.rename(away)  # Like an unmounted disk: the checkout still exists.
+    assert detail() == stale
+    assert b"gone" in sp.run(["git", "worktree", "list"], env=env, cwd=repo, check=True,
+                             capture_output=True, timeout=15).stdout  # Never pruned.
+    # A moved checkout is itself prunable while the main one still needs a look.
+    assert detail(cwd=away) == inspect
+    git("worktree", "add", "--detach", root / "linked")
+    assert detail() == inspect
+    git("worktree", "remove", root / "linked")
+    away.rename(gone)
+    git("worktree", "lock", gone)
+    gone.rename(away)
+    assert detail() == inspect  # Git never marks a locked entry prunable.
+    away.rename(gone)
+    git("worktree", "unlock", gone)
+    git("worktree", "remove", gone)
     git("switch", "-c", "private-marker", "--no-track")
     check(2, current_branch="UNKNOWN")
     marker.write_text("side\n")

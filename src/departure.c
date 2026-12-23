@@ -483,9 +483,19 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
             close(common);
         return;
     }
-    int total = 0;
-    for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1)
-        total += !strncmp(o->data + i, "worktree ", 9);
+    int total = 0, prunable = 0;
+    bool current = false;
+    for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1) {
+        const char *field = o->data + i;
+        if (!strncmp(field, "worktree ", 9)) {
+            total++;
+            current |= !strcmp(field + 9, s.root);
+        } else
+            prunable += !strncmp(field, "prunable", 8);
+    }
+    /* A missing directory may only be unmounted or moved, so never call it deleted.
+     * A moved current checkout is itself prunable and matches no listed path. */
+    bool stale = current && prunable && prunable == total - 1;
     int linked = common < 0 ? -1 : linked_entries(common);
     if (common >= 0)
         close(common);
@@ -495,6 +505,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "worktrees", UNKNOWN, "linked worktree list incomplete");
     else
         check(r, "worktrees", total > 1 ? WARNING : PASS,
+              stale ? "other entries look stale, check git worktree list before git worktree prune" :
               total > 1 ? "inspect other worktrees with git worktree list" : "current only");
 
     if (damaged)
