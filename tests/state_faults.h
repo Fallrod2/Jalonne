@@ -1,0 +1,101 @@
+/* Force-included into the j-state-faults test build. Each wrapper calls the real
+ * function, then applies one fault or records one event chosen by the test. */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE /* O_PATH, as in the production build of store.c */
+#endif
+#define _XOPEN_SOURCE 700
+#define _POSIX_C_SOURCE 200809L
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static inline int fault_setting(const char *name, const char *file)
+{
+    const char *value = getenv(name);
+    return value && !strcmp(value, file);
+}
+
+static inline void fault_event(const char *event, const char *detail)
+{
+    const char *path = getenv("FAULT_LOG");
+    FILE *log = path ? fopen(path, "a") : NULL;
+    if (log) {
+        fprintf(log, "%s %s\n", event, detail);
+        fclose(log);
+    }
+}
+
+/* Complete another writer's commit after the reader opens the old file and
+ * before it can inspect it. FILE.next replaces FILE, or FILE disappears.
+ * FAULT_REOPEN refuses to reopen a searched directory for reading. */
+static inline int fault_openat(int dir, const char *name, int flags, ...)
+{
+    va_list args;
+    va_start(args, flags);
+    int mode = flags & O_CREAT ? va_arg(args, int) : 0;
+    va_end(args);
+    if (!strcmp(name, ".") && fault_setting("FAULT_REOPEN", "EMFILE")) {
+        errno = EMFILE;
+        return -1;
+    }
+    int fd = openat(dir, name, flags, mode);
+    if (fd >= 0 && fault_setting("FAULT_REPLACE", name)) {
+        char next[64];
+        snprintf(next, sizeof next, "%s.next", name);
+        if (renameat(dir, next, dir, name))
+            abort();
+    } else if (fd >= 0 && fault_setting("FAULT_UNLINK", name) && unlinkat(dir, name, 0))
+        abort();
+    return fd;
+}
+
+/* FAULT_SYNC names the errno returned for directories. EINTR occurs once. */
+static inline int fault_fsync(int fd)
+{
+    static int interrupted;
+    struct stat st;
+    if (fstat(fd, &st))
+        return -1;
+    char inode[32];
+    snprintf(inode, sizeof inode, "%llu", (unsigned long long)st.st_ino);
+    fault_event(S_ISDIR(st.st_mode) ? "sync-directory" : "sync-file", inode);
+    if (S_ISDIR(st.st_mode)) {
+        int code = fault_setting("FAULT_SYNC", "EIO") ? EIO :
+                   fault_setting("FAULT_SYNC", "ENOSPC") ? ENOSPC :
+                   fault_setting("FAULT_SYNC", "EINVAL") ? EINVAL :
+                   fault_setting("FAULT_SYNC", "ENOTSUP") ? ENOTSUP :
+                   fault_setting("FAULT_SYNC", "EINTR") && !interrupted++ ? EINTR : 0;
+        if (code) {
+            errno = code;
+            return -1;
+        }
+    }
+    return fsync(fd);
+}
+
+static inline int fault_renameat(int from, const char *old, int to, const char *name)
+{
+    int rc = renameat(from, old, to, name);
+    if (!rc)
+        fault_event("rename", name);
+    return rc;
+}
+
+static inline int fault_unlinkat(int dir, const char *name, int flags)
+{
+    int rc = unlinkat(dir, name, flags);
+    if (!rc)
+        fault_event("unlink", name);
+    return rc;
+}
+
+#define openat fault_openat
+#define fsync fault_fsync
+#define renameat fault_renameat
+#define unlinkat fault_unlinkat
