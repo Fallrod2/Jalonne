@@ -396,8 +396,9 @@ static bool suffixed(const char *name, size_t length, const char *ref, size_t re
     return true;
 }
 
+/* tag_object receives the advertised ID of an annotated tag itself. */
 static bool advertised(struct report *r, struct output *o, char *remote,
-                       char *ref, char *dest)
+                       char *ref, char *dest, char *tag_object)
 {
     char peeled[WIDTH + 4];
     snprintf(peeled, sizeof peeled, "%s^{}", ref);
@@ -454,6 +455,7 @@ static bool advertised(struct report *r, struct output *o, char *remote,
         return false;
     }
     strcpy(dest, tags ? tag : base);
+    strcpy(tag_object, tags ? base : "");
     check(r, "remote_commit", PASS, dest);
     return true;
 }
@@ -517,7 +519,7 @@ static void required(struct report *r, struct output *o, char *live, struct opti
 
 static void inspect(struct report *r, struct output *o, struct options *opt, bool offline)
 {
-    char root[WIDTH], local[65], live[65], type[16], after[65];
+    char root[WIDTH], local[65], live[65], tag_object[65], type[16], after[65];
     struct destination initial = {0}, final = {0};
     char *remote = initial.remote, *ref = initial.ref, fetch[WIDTH], final_fetch[WIDTH];
     if (GIT(o, "version")) {
@@ -547,7 +549,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
                 check(r, "remote_commit", UNKNOWN, "offline by request");
             else {
                 queried = true;
-                known = advertised(r, o, remote, ref, live);
+                known = advertised(r, o, remote, ref, live, tag_object);
             }
         }
     }
@@ -563,7 +565,10 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         if (!known)
             check(r, "expected_commit", SKIPPED, "no advertised revision");
         else if (strcmp(opt->expect, live))
-            check(r, "expected_commit", FAIL, "different advertised revision");
+            check(r, "expected_commit", FAIL,
+                  !strcmp(opt->expect, tag_object) && (!typed || commit) ?
+                  "ID is the advertised tag object; use remote_commit ID" :
+                  "different advertised revision");
         else if (!typed)
             check(r, "expected_commit", SKIPPED, "commit type unverified");
         else if (!commit)

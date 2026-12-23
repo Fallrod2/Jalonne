@@ -28,7 +28,7 @@ Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream 
 - --branch and --tag select an exact ref. Use one on a detached HEAD. Without either, the current branch supplies the target, subject to upstream rules in [configuration](configuration.md). If no target can be chosen, the target detail names the cause, such as a detached HEAD, a different push remote, ambiguous configuration, an unsupported remote name or an invalid ref name.
 - --require checks a literal repository-relative regular file in the advertised revision. Repeat up to 64 times. Symlinks and directories fail. Absolute paths, empty components and dot segments are invalid.
 - --spec reads one explicitly selected [assignment checklist](rules.md). Its checks follow any --require paths.
-- --expect compares the advertised revision to a full lowercase commit ID (40 or 64 hex digits). Use the commit from a previous verified receipt to detect a changed tag or branch even after updating your local copy. Always recheck the remote and target independently.
+- --expect compares the advertised revision to a full lowercase commit ID (40 or 64 hex digits). Use the commit from a previous verified receipt to detect a changed tag or branch even after updating your local copy. For an annotated tag, `git rev-parse NAME` and `git ls-remote` print the ID of the tag object first. Supply the commit ID shown in remote_commit, or `git rev-parse 'NAME^{commit}'`. The tag object ID fails with a detail that says so. Always recheck the remote and target independently.
 - --offline skips the live query. It reports incomplete evidence.
 - --json selects a single schema 1 object. Plain text never uses terminal color or interactive prompts.
 

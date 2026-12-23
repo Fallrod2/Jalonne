@@ -145,6 +145,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
             unpushed="UNKNOWN")
     pinned = git(repo, "rev-parse", "HEAD")
     receipt(0, "--tag", "submission", "--expect", pinned, expected_commit="PASS")
+    tag_object = git(repo, "rev-parse", "submission")
+    assert tag_object != pinned
+    receipt(1, "--tag", "submission", "--expect", tag_object, expected_commit="FAIL")
+    hint = "ID is the advertised tag object; use remote_commit ID"
+    checks = receipt(1, "--tag", "submission", "--expect", tag_object, remote_commit=pinned)
+    assert checks["expected_commit"]["detail"] == hint
+    # Only the advertised tag object gets the hint.
+    checks = receipt(1, "--expect", tag_object, expected_commit="FAIL")
+    assert checks["expected_commit"]["detail"] == "different advertised revision"
     receipt(1, "--expect", "b"*64, revision="synchronized", expected_commit="FAIL")
     git(repo, "remote", "add", "offline", tmp/MARKER)
     receipt(2, "--remote", "offline", remote_commit="UNKNOWN")
