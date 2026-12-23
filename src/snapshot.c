@@ -505,7 +505,9 @@ static bool unborn(struct output *o, int dirfd, const char *path)
     return rc == 1;
 }
 
-bool owns_worktree(struct output *o, const char *path, const char *root)
+/* selected_dir may point into o, so read it before the next Git call. */
+static bool holds_repository(struct output *o, const char *path, const char *root,
+                             const char *selected_dir)
 {
     char marker[sizeof ((struct session *)0)->root + 5], dir[4096];
     struct stat own, selected;
@@ -514,8 +516,7 @@ bool owns_worktree(struct output *o, const char *path, const char *root)
         return false;
     if (stat(marker, &own))
         return errno == ENOENT;
-    if (GIT(o, "-C", (char *)path, "rev-parse", "--absolute-git-dir") ||
-        read_line(o, dir, sizeof dir) || stat(dir, &selected))
+    if (stat(selected_dir, &selected))
         return false;
     /* Submodules and linked worktrees use a file that names the directory. */
     if (S_ISREG(own.st_mode) &&
@@ -523,6 +524,13 @@ bool owns_worktree(struct output *o, const char *path, const char *root)
          read_line(o, dir, sizeof dir) || stat(dir, &own)))
         return false;
     return own.st_dev == selected.st_dev && own.st_ino == selected.st_ino;
+}
+
+bool owns_worktree(struct output *o, const char *path, const char *root)
+{
+    char dir[4096];
+    return !GIT(o, "-C", (char *)path, "rev-parse", "--absolute-git-dir") &&
+           !read_line(o, dir, sizeof dir) && holds_repository(o, path, root, dir);
 }
 
 /* core.worktree or GIT_WORK_TREE can name a directory that does not contain
@@ -534,13 +542,18 @@ int worktree_root(struct output *o, const char *path, char *root, size_t size)
     static const char inside[] = "true\n";
     size_t skip = sizeof inside - 1;
     *root = 0;
-    if (GIT(o, "-C", (char *)path, "rev-parse", "--is-inside-work-tree", "--show-toplevel") ||
-        o->len < skip || memcmp(o->data, inside, skip))
+    if (GIT(o, "-C", (char *)path, "rev-parse", "--is-inside-work-tree", "--show-toplevel",
+            "--absolute-git-dir") ||
+        o->len < skip || memcmp(o->data, inside, skip) || memchr(o->data, 0, o->len))
         return -1;
-    o->len -= skip;
-    memmove(o->data, o->data + skip, o->len + 1);
-    if (!read_line(o, root, size) && *root == '/' &&
-        (getenv("GIT_DIR") || owns_worktree(o, path, root)))
+    /* Exactly two more lines. A path that contains a newline is refused. */
+    char *top = o->data + skip, *dir = strchr(top, '\n');
+    char *end = dir ? strchr(dir + 1, '\n') : NULL;
+    if (*top != '/' || !end || end != o->data + o->len - 1 || (size_t)(dir - top) >= size)
+        return -1;
+    *dir++ = *end = 0;
+    strcpy(root, top);
+    if (getenv("GIT_DIR") || holds_repository(o, path, root, dir))
         return 0;
     /* Callers take a root left after a failure for a damaged repository here. */
     *root = 0;

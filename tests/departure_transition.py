@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-transition-") as dire
         f"real = {real_git!r}\n"
         f"side = {side!r}\n"
         f"done = Path({str(transitioned)!r})\n"
-        "if '--is-shallow-repository' in sys.argv and not done.exists():\n"
+        "if 'refs/stash' in sys.argv and not done.exists():\n"
         "    subprocess.run([real, 'update-ref', 'refs/heads/private-side', side],\n"
         "                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
         "    subprocess.run([real, 'symbolic-ref', 'HEAD', 'refs/heads/private-side'],\n"

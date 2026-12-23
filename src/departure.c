@@ -185,19 +185,24 @@ static int linked_entries(int common)
     return count;
 }
 
-/* Git prints a path relative to the directory where it ran. */
-static int open_common(struct output *o, const char *path, int dirfd, bool *reftable)
+/* Git prints a path relative to the directory where it ran. complete tells that
+ * the history is not shallow. */
+static int open_common(struct output *o, const char *path, int dirfd, bool *reftable,
+                       bool *complete)
 {
-    if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--show-ref-format", "--git-common-dir"))
+    if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--is-shallow-repository",
+                      "--show-ref-format", "--git-common-dir"))
         return -1;
-    char *common = strchr(o->data, '\n');
+    char *format = strchr(o->data, '\n');
+    char *common = format ? strchr(format + 1, '\n') : NULL;
     if (!common || o->data[o->len - 1] != '\n')
         return -1;
-    *common++ = 0;
+    *format++ = *common++ = 0;
     if (!*common)
         return -1;
     o->data[o->len - 1] = 0;
-    *reftable = !strcmp(o->data, "reftable");
+    *complete = !strcmp(o->data, "false");
+    *reftable = !strcmp(format, "reftable");
     return openat(dirfd >= 0 ? dirfd : AT_FDCWD, common, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 }
 
@@ -297,14 +302,13 @@ static size_t remote_globs(struct output *o, struct output *config, const char *
 
 /* Commits of local branches that no cached remote branch contains, or NULL
  * when that cannot be established. A tip absent from the list is published. */
-static struct output *unpublished_commits(const char *root, int dirfd, bool *nearby)
+static struct output *unpublished_commits(const char *root, int dirfd, bool complete,
+                                          bool *nearby)
 {
     enum { GLOBS = 16 }; /* Fits the argument limit of git_run. */
     char *globs[GLOBS + 1] = {0};
     struct output *list = malloc(sizeof *list), *config = malloc(sizeof *config);
-    bool known = list && config &&
-        !DEPARTURE_GIT(list, dirfd, root, "rev-parse", "--is-shallow-repository") &&
-        !strcmp(list->data, "false\n") &&
+    bool known = complete && list && config &&
         remote_globs(list, config, root, dirfd, globs, GLOBS, nearby);
     free(config);
     if (known) {
@@ -336,8 +340,8 @@ static struct output *unpublished_commits(const char *root, int dirfd, bool *nea
 enum remote_note { NO_NOTE, UPSTREAM_ADDRESS, LOCAL_PATH };
 
 static enum remote_note branches(struct report *r, struct output *o, const struct session *s,
-                     const char *path, int dirfd, bool damaged, int common,
-                     bool reftable)
+                     const char *path, int dirfd, bool damaged, bool complete,
+                     int common, bool reftable)
 {
     /* Tab and LF cannot occur in ref names. Never print refs or remote URLs. */
     if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref",
@@ -382,7 +386,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         bool published = false;
         if (!equal && !older) {
             if (!queried) {
-                unpublished = unpublished_commits(s->root, dirfd, &nearby);
+                unpublished = unpublished_commits(s->root, dirfd, complete, &nearby);
                 queried = true;
             }
             published = unpublished && !strstr(unpublished->data, tip);
@@ -428,10 +432,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     }
     free(unpublished);
     /* A cut history can hide a merge base, so only unequal tips are certain. */
-    bool partial = (status == WARNING || ahead || behind) &&
-        (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--is-shallow-repository") ||
-         strcmp(o->data, "false\n"));
-    if (partial && status == WARNING)
+    if (!complete && status == WARNING)
         current = "differs from cached upstream, history may be incomplete";
     if (!current)
         current = damaged ? "commit unavailable" :
@@ -443,7 +444,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     bool all_listed = !o->warned && refs_complete(&names, "refs/heads", common, reftable);
     free(names.items);
     char summary[192];
-    int n = partial && (ahead || behind) ?
+    int n = !complete && (ahead || behind) ?
         snprintf(summary, sizeof summary,
                  "%d total, %d differ with relation unknown, %d without cached upstream",
                  other, ahead + behind, missing) :
@@ -677,16 +678,15 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
             puts("         Find mode 160000 with git ls-files --stage :/");
     }
 
-    bool reftable = false;
-    int common = open_common(o, path, dirfd, &reftable);
-    enum remote_note note = branches(r, o, &s, path, dirfd, damaged, common, reftable);
+    bool reftable = false, complete = false;
+    int common = open_common(o, path, dirfd, &reftable, &complete);
+    enum remote_note note = branches(r, o, &s, path, dirfd, damaged, complete, common, reftable);
     if (note == UPSTREAM_ADDRESS)
         upstream_remote(r, o, s.branch, path, dirfd);
     else if (note == LOCAL_PATH)
         check(r, "upstream_remote", SKIPPED,
               "one remote is a local path, commits may exist only on this machine");
-    if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--is-shallow-repository") ||
-        strcmp(o->data, "false\n"))
+    if (!complete)
         check(r, "history", UNKNOWN, "history may be incomplete");
 
     /* Only exit 2 means absent. --verify then rejects a missing stash object. */
