@@ -445,6 +445,8 @@ bool rules_check(const struct rules *rules, struct report *r, struct output *o,
 {
     static const char *const ids[] = {"required_file", "executable_file", "forbidden_path"};
     enum state results[RULE_LIMIT];
+    for (size_t i = 0; i < RULE_LIMIT; i++)
+        results[i] = UNKNOWN;
     bool gitlink = false;
     bool complete = inspect_tree(rules, o, commit, results, &gitlink);
     for (size_t i = 0; i < rules->count; i++) {
