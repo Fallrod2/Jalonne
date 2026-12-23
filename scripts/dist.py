@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import subprocess as sp
 import sys
@@ -132,6 +133,45 @@ Description: offline Git workspace and submission checks
         stage / f"jalonne-cli_{version}_{arch}.deb")
 
 
+def hardening(system):
+    """Return the CFLAGS and LDFLAGS for a packaged binary. Keep only what links here."""
+    # Level 3 is what some distribution compilers already default to. Older
+    # glibc treats it as 2. Apple's SDK stops at 2.
+    level = 3 if system == "linux" else 2
+    compile_flags = [["-fstack-protector-strong"],
+                     ["-U_FORTIFY_SOURCE", f"-D_FORTIFY_SOURCE={level}"]]
+    link_flags = []
+    if system == "linux":
+        compile_flags.append(["-fPIE"])
+        link_flags = [["-pie"], ["-Wl,-z,relro"], ["-Wl,-z,now"]]
+    compiler = shlex.split(os.environ.get("CC", "cc"))
+    user = [shlex.split(os.environ.get(name, "")) for name in ("CPPFLAGS", "LDFLAGS")]
+    with tempfile.TemporaryDirectory(prefix="jalonne-probe-") as directory:
+        probe = Path(directory) / "probe.c"
+        probe.write_text("#include <stdio.h>\nint main(void) { return puts(\"\") < 0; }\n")
+
+        def links(flags):
+            return sp.run([*compiler, *user[0], "-O2", "-Werror", *flags, str(probe),
+                           *user[1], "-o", str(probe.with_suffix(""))],
+                          cwd=directory, capture_output=True, timeout=60)
+
+        baseline = links([])
+        if baseline.returncode:
+            raise ValueError("compiler cannot build a test program: " +
+                             baseline.stderr.decode(errors="replace").strip())
+        selected = []
+        for groups in (compile_flags, link_flags):
+            accepted = []
+            for group in groups:
+                if links(group).returncode:
+                    print(f"dist: warning: hardening omitted, unsupported: {' '.join(group)}",
+                          file=sys.stderr)
+                else:
+                    accepted.extend(group)
+            selected.append(accepted)
+    return selected
+
+
 def build(root, stage, args):
     version, epoch = snapshot(root)
     os.environ.update(SOURCE_DATE_EPOCH=str(epoch), LC_ALL="C", TZ="UTC")
@@ -147,7 +187,10 @@ def build(root, stage, args):
     arch = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "x86_64"}.get(platform.machine())
     if not system or not arch:
         raise ValueError("native binary packaging needs Linux or macOS on x86_64 or arm64")
-    run("make", "-j1", "CFLAGS=-O2", "j", cwd=root, timeout=180)
+    cflags, ldflags = hardening(system)
+    ldflags = " ".join([os.environ.get("LDFLAGS", ""), *ldflags]).strip()
+    run("make", "-j1", f"CFLAGS={' '.join(['-O2', *cflags])}", f"LDFLAGS={ldflags}", "j",
+        cwd=root, timeout=180)
     if version not in run("./j", "--version", cwd=root).split():
         raise ValueError("executable version mismatch")
     archive(stage / f"{prefix}-{system}-{arch}.tar.gz", root, prefix,

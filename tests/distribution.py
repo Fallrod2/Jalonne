@@ -3,6 +3,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess as sp
 import sys
@@ -24,6 +25,22 @@ def run(*args, fail=False, cwd=ROOT, extra_env=None):
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def assert_hardened(binary):
+    def readelf(option):
+        return run("readelf", option, "-W", binary).decode()
+
+    assert re.search(r"Type:\s+DYN", readelf("-h")), "not position independent"
+    segments = readelf("-l")
+    assert "GNU_RELRO" in segments, "no RELRO"
+    assert re.search(r"GNU_STACK.*\sRW\s", segments), "executable stack"
+    dynamic = readelf("-d")
+    assert re.search(r"\(FLAGS_1\).*\bPIE\b", dynamic), "not a PIE executable"
+    assert re.search(r"\(BIND_NOW\)|\(FLAGS(_1)?\).*\b(BIND_)?NOW\b", dynamic), "lazy binding"
+    symbols = readelf("-s")
+    assert "__stack_chk_fail" in symbols, "no stack protector"
+    assert re.search(r"__\w+_chk@", symbols), "no FORTIFY"
 
 
 with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
@@ -159,6 +176,25 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
             dest.write_bytes(tar.extractfile(member).read())
     print("ok byte-identical builds, SHA-256 manifest and Homebrew source pin")
 
+    if sys.platform.startswith("linux"):
+        with tarfile.open(native) as tar:
+            packaged = tmp / "packaged j"
+            packaged.write_bytes(tar.extractfile(f"{prefix}/j").read())
+        assert_hardened(packaged)
+        print("ok packaged binary is PIE with full RELRO, stack protector and FORTIFY")
+
+    # A compiler lacking one option must still package, and must say so.
+    old_cc = tmp / "old-cc"
+    old_cc.write_text("#!/bin/sh\nfor arg; do\n"
+                      '    [ "$arg" != -fstack-protector-strong ] || exit 1\n'
+                      f'done\nexec {env.get("CC", "cc")} "$@"\n')
+    old_cc.chmod(0o755)
+    proc = sp.run([sys.executable, "-B", "scripts/dist.py", "--output", tmp / "old compiler"],
+                  cwd=ROOT, env={**env, "CC": str(old_cc)}, timeout=180, capture_output=True)
+    assert proc.returncode == 0, proc.stderr.decode(errors="replace")
+    assert b"hardening omitted, unsupported: -fstack-protector-strong" in proc.stderr
+    print("ok packaging skips and reports an unsupported hardening option")
+
     checkout = tmp / prefix
     shutil.copyfile(ROOT / "scripts/local-install.sh", checkout / "scripts/local-install.sh")
     staging = tmp / "package root"
@@ -238,6 +274,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
         assert run("dpkg-deb", "-f", package, "Version").decode().strip() == version
         run("dpkg-deb", "--extract", package, tmp / "debian")
         assert version.encode() in run(tmp / "debian/usr/bin/j", "--version")
+        assert_hardened(tmp / "debian/usr/bin/j")
         print("ok Debian package metadata and extracted binary")
 
     dest = tmp / "user prefix"

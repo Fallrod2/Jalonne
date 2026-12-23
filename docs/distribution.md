@@ -69,6 +69,12 @@ The installer verifies the archive before processing it and only writes the exec
 
 The source tarball contains regular Git blobs from the committed HEAD of the packager's repository under a versioned prefix. The index, working tree and replacement refs do not supply archive content. Git lazy fetching is disabled: every HEAD blob must already exist in the local object database, or packaging fails instead of contacting a promisor remote. This selection does not authenticate the commit or repository. Trust the checked-out packager, Git executable, repository metadata and object database. Gzip compression is pinned to level 9 to keep Python defaults from changing the source digest. File ordering, times, permissions and ownership are normalized following [reproducible archive guidance](https://reproducible-builds.org/docs/archives/). The binary tarball contains j, README, LICENSE and VERSION. Repeatability is scoped to the same commit, host ABI and toolchain, including compression libraries. A build may differ across platforms.
 
+### Binary hardening
+
+The packager builds the native binary, which the Debian package also contains, with `-O2`, a strong stack protector and FORTIFY. On Linux it also requests PIE and full RELRO with immediate binding (`BIND_NOW`). macOS uses its default position independent linking and receives no ELF linker options. Each option is first tried with the selected `CC`, `CPPFLAGS` and `LDFLAGS`. An unsupported one is skipped with a `hardening omitted` warning on standard error: review the output before using a candidate. `python3 -B tests/distribution.py` checks the Linux properties with `readelf` (binutils) on glibc. A musl toolchain may not provide FORTIFY.
+
+These options apply to packaged binaries only. `make`, `make install` and the Homebrew source build keep their own `CFLAGS` and `LDFLAGS`. The packager sets `CFLAGS` itself and appends its linker options to your `LDFLAGS`.
+
 ## Platform checklist
 
 - Debian and Ubuntu need a recent Git, build-essential and Python for tests. The optional native package needs dpkg-dev. Inspect with `dpkg-deb --info FILE` and extract into a temporary directory before considering system installation. It targets /usr/bin/j and uses [dpkg-shlibdeps](https://manpages.debian.org/trixie/dpkg-dev/dpkg-shlibdeps.1.en.html) for the libc constraint.
