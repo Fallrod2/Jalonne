@@ -46,6 +46,8 @@ Save context explicitly, list projects in newest-first order and compare a saved
 
 Use `j pause --stdin` with a pipe or redirected file, or `j pause --keep-note` to refresh counts and the revision while preserving the previous note for this worktree. Plain `j pause` still clears the note. Use `j resume --project api` to select a unique saved directory name, or `--project lab/api` to disambiguate. For a name beginning with a dash, use the unambiguous form `--project=-lab`. No match or multiple matches return 1. See [workspace input and matching](workspace.md#resume-by-project).
 
+Pause works in a Git hook when the inherited variables [match the current worktree](workspace.md#pause-from-a-git-hook); otherwise it returns 2 and saves nothing.
+
 Run resume and sweep from a regular shell outside Git hooks. Inherited [repository overrides](privacy.md#saved-sessions) make saved worktree inspections unavailable (exit 2), including path lookup. You can still list or forget sessions.
 
 Ordinary resume returns 1 for a missing selection or an absent or replaced saved worktree. Inspection, process and I/O failures return 2 without changing its text or JSON shape.

@@ -130,4 +130,84 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-env-") as tmp:
     assert filtered["current"]["staged"] == -1
 
     assert db.read_bytes() == before
+    run(saved, "git", "config", "--unset", "filter.fixture.clean")
+
+    # Pause refuses variables that name anything but the current worktree. Both
+    # output forms leave the history, with its note and revision, untouched.
+    def refused(cwd, name, value):
+        for flags in ((), ("--json",)):
+            proc = run(cwd, binary, "pause", *flags, extra={name: str(value)}, code=2)
+            assert b"private-marker" not in proc.stdout + proc.stderr
+            if flags:
+                error = json.loads(proc.stdout)["error"]
+            else:
+                assert not proc.stdout
+                error = proc.stderr.decode()
+            assert name in error and "override" in error
+            assert db.read_bytes() == before
+
+    for name, value in (
+        ("GIT_DIR", git_dir), ("GIT_WORK_TREE", other), ("GIT_COMMON_DIR", git_dir),
+        ("GIT_INDEX_FILE", git_dir / "index"), ("GIT_INDEX_FILE", git_dir / "index.lock"),
+        ("GIT_INDEX_FILE", saved / ".git/private-marker"), ("GIT_INDEX_FILE", ""),
+        ("GIT_DIR", ""), ("GIT_DIR", home / "private-marker-missing"),
+        ("GIT_OBJECT_DIRECTORY", git_dir / "objects"),
+        ("GIT_ALTERNATE_OBJECT_DIRECTORIES", git_dir / "objects"),
+        ("GIT_SHALLOW_FILE", git_dir / "shallow"), ("GIT_GRAFT_FILE", git_dir / "info/grafts"),
+        ("GIT_IMPLICIT_WORK_TREE", "0"),
+    ):
+        refused(saved, name, value)
+    refused(home, "GIT_DIR", saved / ".git")  # No worktree here without it.
+
+    # Matching variables are accepted and give the same entry as a run without
+    # them, even from a subdirectory or with a temporary commit index.
+    def paused(cwd, extra=None):
+        session = json.loads(run(cwd, binary, "pause", "--keep-note", "--json",
+                                 extra={**(extra or {}), "XDG_STATE_HOME": str(home / "hooks")}).stdout)
+        del session["session"]["saved"]
+        return session["session"]
+
+    sub = saved / "sub"
+    sub.mkdir()
+    (saved / "pending").touch()
+    expected = paused(saved)
+    assert expected["root"] == str(saved) and expected["untracked"] == 1
+    own = saved / ".git"
+    for extra in (
+        {"GIT_DIR": own}, {"GIT_DIR": own, "GIT_WORK_TREE": saved, "GIT_COMMON_DIR": own},
+        {"GIT_INDEX_FILE": own / "index"}, {"GIT_INDEX_FILE": own / "index.lock"},
+        {"GIT_INDEX_FILE": own / "next-index-12.lock"}, {"GIT_INDEX_FILE": ".git/index"},
+        {"GIT_CONFIG_PARAMETERS": "'core.abbrev'='12'"},
+    ):
+        extra = {name: str(value) for name, value in extra.items()}
+        assert paused(saved, extra) == expected, extra
+    assert paused(sub, {"GIT_DIR": str(own)}) == expected
+    assert paused(sub, {"GIT_INDEX_FILE": ".git/index"}) == expected
+
+    # Real hooks, in a main and a linked worktree, for plain and partial commits.
+    linked = home / "linked"
+    run(saved, "git", "worktree", "add", "-b", "linked", linked)
+    hook = own / "hooks/pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text('#!/bin/sh\nset -e\nif [ -n "$ELSEWHERE" ]; then cd "$ELSEWHERE"; fi\n'
+                    '"$J" pause hook >/dev/null\n')
+    hook.chmod(0o700)
+    hook_env = {"J": str(binary), "XDG_STATE_HOME": str(home / "hooks")}
+    for worktree in (saved, linked):
+        (worktree / "notes").write_text("one")
+        run(worktree, "git", "add", "notes")
+        for extra_args in ((), ("-a",), ("notes",)):
+            (worktree / "notes").write_text(f"two {extra_args}")
+            run(worktree, "git", "add", "notes")
+            run(worktree, "git", "commit", "-m", "hook", *extra_args, extra=hook_env)
+            report = json.loads(run(home, binary, "resume", "--json",
+                                    extra=hook_env).stdout)["session"]
+            assert report["root"] == str(worktree) and report["note"] == "hook"
+    # The same hook must not record another repository under this one's index.
+    (saved / "notes").write_text("three")
+    kept = (home / "hooks/jarvis/sessions.v1").read_bytes()
+    run(saved, "git", "commit", "-am", "elsewhere", code=1,
+        extra={**hook_env, "ELSEWHERE": str(other)})
+    assert (home / "hooks/jarvis/sessions.v1").read_bytes() == kept
+    assert db.read_bytes() == before
     print("ok saved session Git override isolation and current index compatibility")

@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <wchar.h>
@@ -203,6 +204,91 @@ int show_session(const struct session *s, bool json, bool path_only)
     return available ? 0 : unavailable ? 1 : 2;
 }
 
+static bool same_file(const char *a, const char *b)
+{
+    struct stat x, y;
+    return !stat(a, &x) && !stat(b, &y) && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+}
+
+/* One rev-parse path. A path holding a newline is refused. */
+static bool git_path(struct output *o, const char *option, char path[4096])
+{
+    if (GIT(o, "-C", ".", "rev-parse", (char *)option) || o->len < 2 || o->len > 4096 ||
+        o->data[o->len - 1] != '\n' || memchr(o->data, '\n', o->len - 1))
+        return false;
+    memcpy(path, o->data, o->len - 1);
+    path[o->len - 1] = 0;
+    return true;
+}
+
+/* The index of this worktree, or a temporary one that git commit puts beside
+ * it. As in Git, a relative name starts at the top of the worktree. */
+static bool own_index(const char *value, const char *top, const char *git_dir)
+{
+    char path[8192];
+    int n = *value == '/' ? snprintf(path, sizeof path, "%s", value) :
+                            snprintf(path, sizeof path, "%s/%s", top, value);
+    if (!*value || n < 0 || (size_t)n >= sizeof path)
+        return false;
+    char *name = strrchr(path, '/');
+    if (!name)
+        return false;
+    *name++ = 0;
+    size_t length = strlen(name);
+    return same_file(path, git_dir) &&
+           (!strcmp(name, "index") || !strcmp(name, "index.lock") ||
+            (!strncmp(name, "next-index-", 11) && length > 16 &&
+             !strcmp(name + length - 5, ".lock")));
+}
+
+/* Hooks inherit Git's repository variables. Accept those that name what Git
+ * finds without them, then drop them so they cannot change the snapshot.
+ * Returns the name of a variable that disagrees, or NULL. Configuration
+ * variables select no repository and are left alone. */
+static const char *pause_override(struct output *o)
+{
+    static const char *const refused[] = {
+        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE", "GIT_IMPLICIT_WORK_TREE"
+    };
+    static const char *const names[] = {
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"
+    };
+    enum { COUNT = sizeof names / sizeof *names };
+    for (size_t i = 0; i < sizeof refused / sizeof *refused; i++)
+        if (getenv(refused[i]))
+            return refused[i];
+    char values[COUNT][4096];
+    bool set[COUNT];
+    const char *first = NULL;
+    for (size_t i = 0; i < COUNT; i++) {
+        const char *value = getenv(names[i]);
+        set[i] = value != NULL;
+        if (!value)
+            continue;
+        int n = snprintf(values[i], sizeof values[i], "%s", value);
+        if (n < 0 || (size_t)n >= sizeof values[i])
+            return names[i];
+        if (!first)
+            first = names[i];
+    }
+    if (!first)
+        return NULL;
+    for (size_t i = 0; i < COUNT; i++)
+        if (set[i] && unsetenv(names[i]))
+            return names[i];
+    char top[4096], git_dir[4096], common[4096];
+    if (!git_path(o, "--show-toplevel", top) || !git_path(o, "--absolute-git-dir", git_dir) ||
+        !git_path(o, "--git-common-dir", common))
+        return first;
+    const char *const found[] = {git_dir, top, common};
+    for (size_t i = 0; i < COUNT; i++)
+        if (set[i] && !(i < 3 ? same_file(values[i], found[i]) :
+                                own_index(values[i], top, git_dir)))
+            return names[i];
+    return NULL;
+}
+
 /* One optional LF or CRLF and one extra byte to detect overflow. */
 static int read_note(char *text, size_t capacity)
 {
@@ -238,6 +324,15 @@ static int pause_project(const char *note, bool json, bool keep_note)
     struct output *o = malloc(sizeof *o);
     if (!o)
         return error_result(json, 2, "Out of memory.");
+    const char *override = pause_override(o);
+    if (override) {
+        char message[128];
+        snprintf(message, sizeof message,
+                 "%s override does not match this worktree. Saved context is unchanged.",
+                 override);
+        free(o);
+        return error_result(json, 2, message);
+    }
     int rc = snapshot(&s, o);
     free(o);
     if (rc)

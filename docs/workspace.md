@@ -20,6 +20,12 @@ If a tool already produces your next step, send the text through a pipe or redir
 
 Jalonne reads until EOF or the input limit. It removes one final LF or CRLF and preserves internal line breaks. The remaining note must be 1 to 1024 bytes and contain no NUL. Empty, oversized or interactive input returns 64. A read error returns 2. Invalid input leaves saved entries unchanged. Choose exactly one note source. Use `j pause -- --stdin` to save the literal word `--stdin`. Keep secrets out of notes and use `--json` only if you intend to print the note.
 
+## Pause from a Git hook
+
+Git passes repository variables to hooks. Pause accepts `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR` and `GIT_INDEX_FILE` when they match the worktree that Git finds from the current directory without them. An index named `index`, `index.lock` or `next-index-*.lock` in that worktree's Git directory matches. Pause then ignores these variables, so the entry is the one you would get without them. During `git commit -a` or a partial commit, its counts come from the regular index rather than the temporary one.
+
+Any other value, such as one pointing at another repository after the hook changes directory, returns 2 and leaves history unchanged. So do `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_SHALLOW_FILE`, `GIT_GRAFT_FILE` and `GIT_IMPLICIT_WORK_TREE` with any value. The message names the variable, never its value. A worktree that Git can only find through these variables cannot be paused. To pause a different repository from a hook, run `unset $(git rev-parse --local-env-vars)` in a subshell first. Configuration variables such as those set by `git -c` do not select a repository and are left in place.
+
 ## Resume by project
 
 Recent lists up to 32 entries in order of last pause, newest first. Saving a 33rd distinct project drops the oldest entry. The list omits notes. Numbers can change after another pause or deletion.
