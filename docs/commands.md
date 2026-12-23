@@ -38,6 +38,8 @@ With `--tag NAME`, a tag of the same name in your clone is compared with the adv
 
 If the remote answers but does not advertise the ref, for example after a forgotten tag push, `remote_commit` is FAIL, the path and checklist checks are SKIPPED and the exit code is 1. These checks stay UNKNOWN (exit 2) with `--offline`, an unreachable remote or an advertised commit missing from your clone.
 
+SKIPPED never means passed. Exit 1 covers this case as well as plain warnings, so a script must not continue on exit 1 as if the rules had been checked. Require exit 0, or PASS for each rule in the JSON.
+
 Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure or warning. Exit 2 takes precedence for incomplete evidence or output failure. Usage errors return 64 and print to stderr. Option values starting with two hyphens are rejected to prevent a missing argument from consuming --offline. Inspect all checks even when the exit code is 2.
 
 ## [Workspace](workspace.md)

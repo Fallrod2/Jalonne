@@ -50,4 +50,4 @@ Results follow checklist order and show physical line numbers. Missing objects, 
 
 ## Evidence
 
-Receipt checks the advertised commit tree using local objects. It never substitutes the working copy. A missing tree or a recursive Git listing over 1 MiB makes the spec checks UNKNOWN. No submodule contents are inspected. Separate `--require` checks remain independent. JSON check IDs are `required_file`, `executable_file` and `forbidden_path`. Each detail is the supplied operand. A passing result means the reviewed conditions held for this revision.
+Receipt checks the advertised commit tree using local objects. It never substitutes the working copy. A missing tree or a recursive Git listing over 1 MiB makes the spec checks UNKNOWN. If the remote answers without the requested ref, they are SKIPPED: no rule was checked, and the missing ref makes the receipt exit 1. No submodule contents are inspected. Separate `--require` checks remain independent. JSON check IDs are `required_file`, `executable_file` and `forbidden_path`. Each detail is the supplied operand. A passing result means the reviewed conditions held for this revision.

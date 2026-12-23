@@ -166,6 +166,19 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     checks = receipt(1, "--tag", "submission", "--require", "missing", remote_commit="FAIL",
                      required_file="SKIPPED", unpushed="SKIPPED")
     assert checks["required_file"]["detail"] == "missing"
+    # Incomplete evidence elsewhere still takes precedence over the missing ref.
+    git(repo, "config", "filter.fixture.clean", "cat")
+    receipt(2, "--tag", "submission", "--require", "missing", worktree="UNKNOWN",
+            remote_commit="FAIL", required_file="SKIPPED")
+    git(repo, "config", "--unset", "filter.fixture.clean")
+    # A server that exits 2 is unavailable. Only Git's own exit 2 means an absent ref.
+    broken = tmp / "broken-upload-pack"
+    broken.write_text("#!/bin/sh\nexit 2\n")
+    broken.chmod(0o755)
+    git(repo, "config", "remote.origin.uploadpack", broken)
+    receipt(2, "--tag", "submission", "--require", "missing", remote_commit="UNKNOWN",
+            required_file="UNKNOWN")
+    git(repo, "config", "--unset", "remote.origin.uploadpack")
     git(repo, "tag", "-a", "submission", "-m", "fixture")
     git(repo, "push", "origin", "refs/tags/submission")
     receipt(0, "--tag", "submission", revision="synchronized")
@@ -312,6 +325,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(author, "push", "origin", f"{first}:refs/tags/group/one/two")
     git(author, "tag", "group")
     assert "local_tag" not in receipt(0, "--tag", "group/one/two", cwd=author)
+    # The reverse: local tag deep/er makes deep a directory, not an unreadable tag.
+    git(author, "push", "origin", f"{first}:refs/tags/deep")
+    git(author, "tag", "deep/er", second)
+    assert "local_tag" not in receipt(0, "--tag", "deep", cwd=author)
     # Present but unreadable is not absent.
     git(author, "push", "origin", f"{first}:refs/tags/dangling", f"{first}:refs/tags/damaged")
     git(author, "symbolic-ref", "refs/tags/dangling", "refs/tags/nowhere")
