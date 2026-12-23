@@ -3,6 +3,7 @@ import errno
 import json
 import os
 from pathlib import Path
+import shlex
 import stat
 import subprocess as sp
 import sys
@@ -42,7 +43,7 @@ def fault_binary():
     flags = ["-std=c17", '-DJARVIS_VERSION="test"']
     if sys.platform == "darwin":
         flags.append("-D_DARWIN_C_SOURCE")
-    sp.run([os.environ.get("CC", "cc"), *flags, source / "tests" / "fault_projects.c",
+    sp.run([*shlex.split(os.environ.get("CC") or "cc"), *flags, source / "tests" / "fault_projects.c",
             *others, "-o", output], timeout=120, check=True)
     return output
 
