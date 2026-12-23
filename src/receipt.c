@@ -803,3 +803,14 @@ usage:
     fputs("Invalid arguments. See j receipt --help.\n", stderr);
     return 64;
 }
+
+bool receipt_remote(struct output *o, char remote[RECEIPT_REMOTE])
+{
+    _Static_assert((int)RECEIPT_REMOTE == (int)WIDTH, "remote name capacity");
+    struct options opt = {0};
+    struct destination dst = {0};
+    if (!target(o, &opt, &dst))
+        return false;
+    strcpy(remote, dst.remote);
+    return true;
+}

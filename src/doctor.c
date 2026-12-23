@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 #include "doctor.h"
 #include "git.h"
+#include "receipt.h"
 #include "report.h"
 #include "snapshot.h"
 #include "store.h"
@@ -204,13 +205,15 @@ static void metadata_check(struct report *r, struct output *o)
         check(r, "metadata", UNKNOWN, "index and HEAD tree inspection incomplete");
 }
 
-/* Count the remotes with a fetch URL in the output of git remote -v. Git also
- * lists a remote known only by another key, such as a global prune setting. */
-static bool usable_remotes(const struct output *o, size_t *usable)
+/* Count the remotes in the output of git remote -v, and those with a fetch
+ * URL. Git also lists a remote known only by another key, such as a global
+ * prune setting. A name restricts both counts to that remote. */
+static bool usable_remotes(const struct output *o, const char *name,
+                           size_t *listed, size_t *usable)
 {
     static const char push[] = " (push)";
     size_t lines;
-    *usable = 0;
+    *listed = *usable = 0;
     if (!complete_lines(o, &lines))
         return false;
     for (const char *line = o->data; lines; lines--) {
@@ -218,15 +221,32 @@ static bool usable_remotes(const struct output *o, size_t *usable)
         const char *url = memchr(line, '\t', (size_t)(end - line));
         if (!url++)
             return false;
+        size_t name_length = (size_t)(url - line) - 1;
+        bool match = !name || (strlen(name) == name_length &&
+                               !memcmp(line, name, name_length));
         size_t length = (size_t)(end - url);
         bool fetch = length < sizeof push - 1 ||
                      memcmp(end - (sizeof push - 1), push, sizeof push - 1);
         /* An empty URL leaves nothing or only Git's " (fetch)" suffix. */
-        if (fetch && length && *url != ' ')
-            (*usable)++;
+        if (fetch && match) {
+            (*listed)++;
+            *usable += length && *url != ' ';
+        }
         line = end + 1;
     }
     return true;
+}
+
+/* Tell whether receipt without options follows the current upstream to a
+ * remote with a URL. A different push remote needs an explicit choice. */
+static bool upstream_selects(struct output *o)
+{
+    char remote[RECEIPT_REMOTE];
+    size_t length, listed, usable;
+    return !GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}") &&
+           complete_line(o, &length) && !strncmp(o->data, "refs/remotes/", 13) &&
+           receipt_remote(o, remote) && !GIT(o, "remote", "-v") &&
+           usable_remotes(o, remote, &listed, &usable) && usable;
 }
 
 /* Length of the closest GIT_CEILING_DIRECTORIES entry above cwd, plus one, or
@@ -339,17 +359,20 @@ static bool worktree_checks(struct report *r, struct output *o)
         check(r, "filters", UNKNOWN, "cannot inspect filter configuration");
 
     rc = GIT(o, "remote", "-v");
-    size_t remotes;
+    size_t remotes, usable;
     if (rc)
         check(r, "remotes", UNKNOWN, "cannot list remotes");
-    else if (!usable_remotes(o, &remotes))
+    else if (!usable_remotes(o, NULL, &remotes, &usable))
         check(r, "remotes", UNKNOWN, "cannot list remotes");
-    else if (!remotes)
+    else if (!usable)
         check(r, "remotes", WARNING, "no remote with a URL configured for receipt");
-    else if (remotes > 1)
-        check(r, "remotes", WARNING, "multiple remotes, select one with j receipt --remote NAME");
-    else
+    else if (remotes == 1)
         check(r, "remotes", PASS, "one configured remote, connectivity untested");
+    else if (upstream_selects(o))
+        check(r, "remotes", PASS, "upstream selects one of several, connectivity untested");
+    else
+        check(r, "remotes", WARNING,
+              "several remotes, use j receipt --remote NAME with --branch BRANCH or --tag TAG");
 
     rc = GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}");
     line = !rc && complete_line(o, &length);

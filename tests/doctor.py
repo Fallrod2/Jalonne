@@ -273,6 +273,39 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     run("git", "config", "remote.origin.url", remote)
     env["GIT_CONFIG_GLOBAL"] = os.devnull
 
+    # Several remotes are fine while plain receipt follows the upstream.
+    alternate = "private-marker-alternate"
+    (root / "disconnected").rename(remote)
+    run("git", "remote", "add", alternate, root / "private-marker-absent")
+    run("git", "checkout", "-b", "private-marker-work", "--track",
+        "origin/private-marker-branch")
+    details = check(remotes="PASS", upstream="PASS")
+    assert "--" not in details["remotes"]
+    run(binary, "receipt")
+    run(binary, "receipt", "--remote", "origin", code=1)
+    for key in ("remote.pushDefault", "branch.private-marker-work.pushRemote"):
+        run("git", "config", key, alternate)
+        details = check(1, remotes="WARNING", upstream="PASS")
+        assert "--remote" in details["remotes"] and "--branch" in details["remotes"]
+        run(binary, "receipt", code=2)
+        run("git", "config", key, "origin")
+        check(remotes="PASS")
+        run("git", "config", "--unset", key)
+    # The selected remote needs a URL, whatever the other one has.
+    run("git", "config", "--unset", "remote.origin.url")
+    check(1, remotes="WARNING", upstream="PASS")
+    run("git", "config", "remote.origin.url", remote)
+    run("git", "config", "--unset", f"remote.{alternate}.url")
+    check(remotes="PASS", upstream="PASS")
+    run("git", "branch", "--unset-upstream")
+    details = check(1, remotes="WARNING", upstream="WARNING")
+    assert "--remote" in details["remotes"] and "--branch" in details["remotes"]
+    run("git", "checkout", "--detach")
+    check(1, remotes="WARNING", upstream="WARNING")
+    run("git", "checkout", "private-marker-branch")
+    run("git", "remote", "remove", alternate)
+    remote.rename(root / "disconnected")
+
     # Damage that makes departure and sweep incomplete cannot look healthy.
     original = index.read_bytes()
     index.write_bytes(b"private-marker-garbage")
@@ -404,7 +437,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
 
     run("git", "remote", "add", "private-marker-alternate", remote)
     run("git", "config", "filter.private-marker.clean", "touch SHOULD_NOT_RUN")
-    check(1, filters="WARNING", remotes="WARNING")
+    check(1, filters="WARNING", remotes="PASS")
     plain = run(binary, "doctor", code=1)
     assert b"private-marker" not in plain.stdout and not plain.stderr
     db = state / "sessions.v1"
