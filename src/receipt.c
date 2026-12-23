@@ -94,6 +94,65 @@ static bool setting(struct output *o, char *branch, const char *suffix, char *de
     return rc == 1 || (rc == 0 && line(o, dest, WIDTH));
 }
 
+/* Whether one push refspec sends the current branch to a ref other than the
+ * inferred branch ref. A refspec for other sources redirects nothing. */
+static bool redirects(const char *spec, const char *branch, const char *ref)
+{
+    spec += *spec == '+';
+    if (!strcmp(spec, ":")) /* Matching branches keep their names. */
+        return strcmp(branch, ref);
+    const char *colon = strrchr(spec, ':'), *dst = colon ? colon + 1 : branch;
+    size_t src = colon ? (size_t)(colon - spec) : strlen(spec), length = strlen(branch);
+    const char *star = memchr(spec, '*', src);
+    char expanded[WIDTH];
+    if (star) {
+        size_t head = (size_t)(star - spec), tail = src - head - 1;
+        if (length < head + tail || strncmp(branch, spec, head) ||
+            strncmp(branch + length - tail, star + 1, tail))
+            return false;
+        const char *out = colon ? strchr(dst, '*') : NULL;
+        if (out) {
+            int n = snprintf(expanded, sizeof expanded, "%.*s%.*s%s", (int)(out - dst), dst,
+                             (int)(length - head - tail), branch + head, out + 1);
+            if (n < 0 || n >= WIDTH)
+                return true;
+            dst = expanded;
+        }
+    } else {
+        const char *names[] = {"HEAD", "@", branch, branch + 5, branch + 11};
+        size_t i = 0;
+        while (i < 5 && (strlen(names[i]) != src || strncmp(spec, names[i], src)))
+            i++;
+        if (i == 5)
+            return false;
+        if (!colon)
+            dst = branch;
+    }
+    /* Git also accepts the heads/NAME and NAME forms of a branch destination. */
+    return strcmp(dst, ref) && strcmp(dst, ref + 5) && strcmp(dst, ref + 11);
+}
+
+/* Explain why a plain `git push` may not update the inferred ref, or return
+ * NULL. Push refspecs take precedence over push.default. */
+static const char *redirected(struct output *o, char *branch, const char *remote,
+                              const char *ref)
+{
+    static const char elsewhere[] = "git push updates another ref; use --branch or --tag";
+    static const char unread[] = "push settings unreadable; use --branch or --tag";
+    char key[WIDTH + 32], mode[WIDTH] = "";
+    snprintf(key, sizeof key, "remote.%s.push", remote);
+    int rc = GIT(o, "config", "--null", "--get-all", key);
+    if (!rc) {
+        for (size_t pos = 0; pos < o->len; pos += strlen(o->data + pos) + 1)
+            if (redirects(o->data + pos, branch, ref))
+                return elsewhere;
+        return NULL;
+    }
+    if (rc != 1 || (strcmp(branch, ref) && !setting(o, NULL, "push.default", mode)))
+        return unread;
+    return !strcmp(mode, "current") || !strcmp(mode, "matching") ? elsewhere : NULL;
+}
+
 struct destination {
     char branch[WIDTH], remote[WIDTH], ref[WIDTH];
     const char *problem; /* Fixed text. Set only when target() fails. */
@@ -146,6 +205,11 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
             return false;
         dst->problem = "invalid branch or tag name";
         strcpy(ref, *merge ? merge : branch);
+        const char *why = opt->remote ? NULL : redirected(o, branch, remote, ref);
+        if (why) { /* Keep any earlier text when nothing redirects. */
+            dst->problem = why;
+            return false;
+        }
     }
     rc = GIT(o, "check-ref-format", ref);
     if (rc) {
