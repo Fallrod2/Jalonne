@@ -109,6 +109,45 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
     run("pause", "--", "--stdin", cwd=one)
     assert report("resume")["session"]["note"] == "--stdin"
     assert report("pause", cwd=one)["session"]["note"] == ""
+    # Plain output names a loss without repeating the note or the dropped path.
+    cleared = b"Warning  Previous note cleared."
+    dropped = b"Warning  Project limit reached."
+    assert b"Warning" not in run("pause", "PRIVATE_FIRST", cwd=one)
+    assert b"Warning" not in run("pause", "PRIVATE_SECOND", cwd=one)
+    assert b"Warning" not in run("pause", "--keep-note", cwd=one)
+    for args, data in ((("pause",), b""), (("pause", ""), b"")):
+        run("pause", "PRIVATE_SECOND", cwd=one)
+        result = run(*args, cwd=one, data=data)
+        assert cleared in result and dropped not in result
+        assert b"PRIVATE" not in result
+        assert b"Warning" not in run(*args, cwd=one, data=data)
+    run("pause", "PRIVATE_SECOND", cwd=one)
+    assert set(report("pause", cwd=one)) == {"schema", "session"}
+
+    run("forget", "--all")
+    oldest = home / "PRIVATE_OLDEST"
+    fill = [oldest, *(home / f"fill-{i}" for i in range(32))]
+    for root in fill:
+        sp.run(["git", "init", "-q", "-b", "main", root], env=env, check=True, timeout=15)
+    for root in fill[:32]:
+        assert b"Warning" not in run("pause", "PRIVATE_NOTE", cwd=root)
+    assert b"Warning" not in run("pause", "--keep-note", cwd=oldest)
+    assert b"Warning" not in run("pause", "PRIVATE_NOTE", cwd=fill[1])
+    result = run("pause", cwd=fill[32])
+    assert dropped in result and cleared not in result and b"PRIVATE" not in result
+    assert len(report("recent")["sessions"]) == 32
+    # Saving an existing project at the limit evicts nothing, even the oldest.
+    last = Path(report("recent")["sessions"][-1]["root"])
+    result = run("pause", cwd=last)
+    assert dropped not in result and cleared in result
+    for root in fill[:32]:
+        run("pause", "PRIVATE_NOTE", cwd=root)
+    assert set(report("pause", cwd=fill[32])) == {"schema", "session"}
+    run("forget", "--all")
+    run("pause", "other", cwd=third)
+    run("pause", "unrelated", cwd=two)
+    run("pause", cwd=one)
+
     two.rename(home / "moved")
     run("resume", "--project", "api", code=1)
     missing = report("resume", "--project", "lab two/api", code=1)

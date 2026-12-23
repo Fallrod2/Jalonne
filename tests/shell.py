@@ -64,6 +64,7 @@ def exercise(shell, flags):
         assert [word for word in choices if word.startswith(b"--spe")] == [b"--spec"], choices
     else:
         code = 'source "$HOME/comp"\ncomplete -C "j rece"'
+        # Recent Fish versions bundle another completion for j, loaded from PATH.
         assert b"receipt" in run(*cmd, code, extra=extra)
         assert b"--spec" in run(*cmd, code.replace("j rece", "j receipt --spe"), extra=extra)
     print("ok shell", shell)
