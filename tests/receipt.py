@@ -56,7 +56,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     tmp = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_NOSYSTEM="1",
                GIT_CONFIG_GLOBAL=os.devnull, GIT_ALLOW_PROTOCOL="file",
-               LC_ALL="C", GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
+               LC_ALL="C", GIT_CEILING_DIRECTORIES=str(tmp.parent),
+               GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
                GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid")
     repo, remote, peer = tmp/"work", tmp/"remote.git", tmp/"other"
     for opts in ((), ("--help",), ("receipt", "--help")):
