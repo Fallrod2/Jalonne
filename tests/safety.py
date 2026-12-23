@@ -24,6 +24,15 @@ def inspect(repo, *args):
     return {c["id"]: c["status"] for c in json.loads(result.stdout)["checks"]}
 
 
+def detail(repo, name):
+    result = sp.run([binary, "receipt", "--json"], cwd=repo, env=env, capture_output=True,
+                    timeout=16, check=False)
+    assert result.returncode == 2, (result.returncode, result.stdout[:200])
+    found = {c["id"]: c for c in json.loads(result.stdout)["checks"]}[name]
+    assert found["status"] == "UNKNOWN", found
+    return found["detail"]
+
+
 with tempfile.TemporaryDirectory(prefix="jarvis-safety-") as directory:
     tmp = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_GLOBAL=os.devnull,
@@ -126,7 +135,29 @@ exec "$REAL_GIT" "$@"
     helper.write_text("#!/bin/sh\nexec head -c 1048577 /dev/zero\n")
     helper.chmod(0o700)
     assert inspect(src, "receipt")["git"] == "UNKNOWN"
+    assert detail(src, "git") == "Git output limit exceeded"
     print("ok oversized Git output")
+
+    # Process failures must not be reported as an old Git or a bad remote.
+    real = shutil.which("git", path=os.environ["PATH"])
+    for body, expected in (("kill -9 $$", "Git process was killed"),
+                           ("exit 127", "Git could not start"),
+                           ("exit 129", "Git 2.45 or newer required")):
+        helper.write_text("#!/bin/sh\n" + body + "\n")
+        assert detail(src, "git") == expected
+    for command, body, check, expected in (
+            ("version", "kill -9 $$", "git", "Git process was killed"),
+            ("ls-remote", "kill -9 $$", "remote_commit", "Git process was killed"),
+            ("ls-remote", "exec sleep 30", "remote_commit", "Git check timed out"),
+            ("ls-remote", "exit 128", "remote_commit", "remote unavailable"),
+            ("ls-files", "kill -9 $$", "worktree", "Git process was killed"),
+            ("status", "kill -9 $$", "worktree", "Git process was killed"),
+            # Git answered, so a malformed stream is not a process failure.
+            ("status", "printf '??xa\\0'; exit 0", "worktree", "status unavailable")):
+        helper.write_text(f'#!/bin/sh\nfor a; do [ "$a" = {command} ] && {{ {body}; }}; done\n'
+                          f'exec "{real}" "$@"\n')
+        assert detail(partial, check) == expected, (command, body)
+    print("ok Git timeout and killed child reasons")
     if "--slow" in sys.argv:
         helper.write_text("#!/bin/sh\nexec sleep 30\n")
         start = time.monotonic()

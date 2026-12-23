@@ -130,4 +130,32 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-env-") as tmp:
     assert filtered["current"]["staged"] == -1
 
     assert db.read_bytes() == before
+
+    # A wrapper that dispatches on its own name must behave the same for the
+    # current directory and saved projects, through absolute or relative PATH.
+    run(saved, "git", "config", "--unset", "filter.fixture.clean")
+    shim, links = home / "shim", home / "links"
+    shim.mkdir()
+    links.mkdir()
+    real = shutil.which("git", path=env["PATH"])
+    (shim / "dispatch").write_text(
+        f'#!/bin/sh\n[ "$(basename "$0")" = git ] || exit 127\nexec "{real}" "$@"\n')
+    (shim / "dispatch").chmod(0o700)
+    (links / "git").symlink_to("../shim/dispatch")
+    for cwd, entry in ((saved, str(links)), (saved, "../links"), (links, "")):
+        wrapped = {"PATH": entry + os.pathsep + env["PATH"]}
+        def departure(path, *args):
+            return sp.run([binary, "departure", *args, "--json"], cwd=path,
+                          env={**env, **wrapped}, capture_output=True, timeout=15)
+        named = departure(cwd, "--project", "saved")
+        assert b"Git worktree unavailable" not in named.stdout, named.stdout
+        if cwd == saved:
+            here = departure(cwd)
+            assert (here.returncode, here.stdout) == (named.returncode, named.stdout)
+        swept = sp.run([binary, "sweep", "--json"], cwd=cwd, env={**env, **wrapped},
+                       capture_output=True, timeout=15)
+        plain = sp.run([binary, "sweep", "--json"], cwd=cwd, env=env,
+                       capture_output=True, timeout=15)
+        assert (swept.returncode, swept.stdout) == (plain.returncode, plain.stdout)
+    print("ok saved projects run the PATH Git wrapper under its own name")
     print("ok saved session Git override isolation and current index compatibility")

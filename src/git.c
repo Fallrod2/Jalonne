@@ -17,6 +17,12 @@
  * the original disposition only after closing the pipe and reaping Git. */
 static volatile sig_atomic_t interrupted;
 static int (*cancel_requested)(void);
+static enum git_failure failure;
+
+enum git_failure git_last_failure(void)
+{
+    return failure;
+}
 
 void git_set_cancel(int (*requested)(void))
 {
@@ -145,8 +151,11 @@ static char *git_executable(void)
             }
             memcpy(p, "git", sizeof "git");
             struct stat st;
-            if (!stat(candidate, &st) && S_ISREG(st.st_mode) && !access(candidate, X_OK))
-                result = realpath(candidate, NULL);
+            /* Keep a final symlink: wrappers dispatch on the invoked name. */
+            if (!stat(candidate, &st) && S_ISREG(st.st_mode) && !access(candidate, X_OK)) {
+                result = candidate;
+                candidate = NULL;
+            }
             free(candidate);
             if (result)
                 break;
@@ -312,8 +321,12 @@ static int collect(pid_t pid, int fd, int errfd, struct output *out,
     int eof = 0;
     while (start >= 0 && !cancelled()) {
         int64_t now = millis();
-        if (now < 0 || now - start >= 10000)
+        if (now < 0)
             break;
+        if (now - start >= 10000) {
+            failure = GIT_TIMEOUT;
+            break;
+        }
         if (eof) {
             if (drain(errfd, &d, out))
                 continue;
@@ -322,7 +335,14 @@ static int collect(pid_t pid, int fd, int errfd, struct output *out,
             if (r == pid) {
                 out->data[out->len] = 0;
                 finish(errfd, &d, out);
-                return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+                if (!WIFEXITED(status)) {
+                    failure = GIT_KILLED;
+                    return -1;
+                }
+                /* child() and shells use these when nothing could be run. */
+                int code = WEXITSTATUS(status);
+                failure = code == 125 || code == 127 ? GIT_NOT_STARTED : GIT_COMPLETED;
+                return code;
             }
             if (r < 0 && errno != EINTR)
                 return -1;
@@ -347,12 +367,18 @@ static int collect(pid_t pid, int fd, int errfd, struct output *out,
         ssize_t n = read(fd, out->data + out->len, room);
         if (n < 0 && errno == EINTR)
             continue;
-        if (n < 0 || out->len + (size_t)n > CAP)
+        if (n < 0)
             break;
+        if (out->len + (size_t)n > CAP) {
+            failure = GIT_OUTPUT_LIMIT;
+            break;
+        }
         if (!consume)
             out->len += (size_t)n;
-        else if (n && consume(context, out->data, (size_t)n))
+        else if (n && consume(context, out->data, (size_t)n)) {
+            failure = GIT_REFUSED;
             break;
+        }
         eof = n == 0;
     }
     kill(-pid, SIGKILL);
@@ -363,8 +389,10 @@ static int collect(pid_t pid, int fd, int errfd, struct output *out,
 
 static int open_pipe(int fd[2])
 {
-    if (pipe(fd) < 0)
+    if (pipe(fd) < 0) {
+        failure = GIT_NOT_STARTED;
         return -1;
+    }
     /* A closed standard stream can become the write end of the pipe.
      * Keep it clear of the child's stdin and stderr redirections. */
     if (fd[1] <= STDERR_FILENO) {
@@ -372,6 +400,7 @@ static int open_pipe(int fd[2])
         if (moved < 0) {
             close(fd[0]);
             close(fd[1]);
+            failure = GIT_NOT_STARTED;
             return -1;
         }
         close(fd[1]);
@@ -398,6 +427,8 @@ static int run(struct output *out, int dirfd, const char *executable,
     close(fd[1]);
     if (!remote)
         close(err[1]);
+    if (pid < 0)
+        failure = GIT_NOT_STARTED;
     int result = pid < 0 ? -1 : collect(pid, fd[0], err[0], out, consume, context);
     close(fd[0]);
     if (!remote)
@@ -408,11 +439,13 @@ static int run(struct output *out, int dirfd, const char *executable,
 static int git_run_from(struct output *out, int dirfd, char *const args[],
                         git_consumer consume, void *context)
 {
+    failure = GIT_FAILED;
     char *executable = dirfd >= 0 ? git_executable() : NULL;
     if (dirfd >= 0 && !executable) {
         out->len = 0;
         out->warned = false;
         out->data[0] = 0;
+        failure = GIT_NOT_STARTED;
         return 127;
     }
     char *argv[40] = {

@@ -34,6 +34,8 @@ Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream 
 
 Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure or warning. Exit 2 takes precedence for incomplete evidence or output failure. Usage errors return 64 and print to stderr. Option values starting with two hyphens are rejected to prevent a missing argument from consuming --offline. Inspect all checks even when the exit code is 2.
 
+When a Git call itself fails, the UNKNOWN check says so: Git check timed out (ten-second limit), Git output limit exceeded, Git could not start or Git process was killed. Git 2.45 or newer required means Git exited normally but rejected the version probe. Raw Git diagnostics are never shown.
+
 ## [Workspace](workspace.md)
 
     j pause [NOTE | --stdin | --keep-note] [--json]

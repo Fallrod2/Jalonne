@@ -20,6 +20,13 @@ struct output {
  * The callback must not re-enter Git. Clear it before leaving the view. */
 void git_set_cancel(int (*requested)(void));
 int git_run(struct output *out, char *const args[]);
+/* Why the latest run gave no usable Git exit status. No raw diagnostics.
+ * GIT_REFUSED means that a stream consumer stopped a malformed reply. */
+enum git_failure {
+    GIT_COMPLETED, GIT_TIMEOUT, GIT_OUTPUT_LIMIT, GIT_NOT_STARTED, GIT_KILLED,
+    GIT_REFUSED, GIT_FAILED
+};
+enum git_failure git_last_failure(void);
 /* Run Git with the child process rooted at an already opened directory.
  * The parent process never changes its working directory. */
 int git_run_at(struct output *out, int dirfd, char *const args[]);

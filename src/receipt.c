@@ -59,13 +59,28 @@ static bool line(struct output *o, char *dest, size_t size)
     return true;
 }
 
+/* Prefer a process failure of the latest Git call over a claim about its cause. */
+static const char *why(const char *otherwise)
+{
+    switch (git_last_failure()) {
+    case GIT_TIMEOUT: return "Git check timed out";
+    case GIT_OUTPUT_LIMIT: return "Git output limit exceeded";
+    case GIT_NOT_STARTED: return "Git could not start";
+    case GIT_KILLED: return "Git process was killed";
+    case GIT_FAILED: return "Git process unavailable";
+    case GIT_REFUSED:
+    case GIT_COMPLETED: break;
+    }
+    return otherwise;
+}
+
 static bool worktree(struct report *r, struct output *o, struct session *s)
 {
     int rc = scan_changes(s, o, ".");
     if (rc) {
         check(r, "worktree", UNKNOWN, rc == 1 ? "external filters configured" :
                                       rc == 2 ? "index flags may hide edits" :
-                                              "status unavailable");
+                                              why("status unavailable"));
         return false;
     }
     check(r, "staged", s->staged ? WARNING : PASS, s->staged ? "changes staged" : "none");
@@ -141,14 +156,14 @@ static bool destination_url(struct report *r, struct output *o, char *remote, ch
     int rc = GIT(o, "remote", "get-url", "--all", "--", remote);
     if (rc) {
         if (r)
-            check(r, "remote", rc == 2 ? FAIL : UNKNOWN, remote);
+            check(r, "remote", rc == 2 ? FAIL : UNKNOWN, why(remote));
         return false;
     }
     if (!line(o, url, WIDTH) ||
         GIT(o, "remote", "get-url", "--push", "--all", "--", remote) ||
         !line(o, push, WIDTH) || strcmp(url, push)) {
         if (r)
-            check(r, "remote", UNKNOWN, "multiple or different fetch and push URLs");
+            check(r, "remote", UNKNOWN, why("multiple or different fetch and push URLs"));
         return false;
     }
     return true;
@@ -162,7 +177,7 @@ static bool advertised(struct report *r, struct output *o, char *remote,
     int rc = GIT(o, "ls-remote", "--exit-code", "--", remote, ref, peeled);
     if (rc) {
         check(r, "remote_commit", rc == 2 ? FAIL : UNKNOWN,
-              rc == 2 ? "ref not advertised" : "remote unavailable");
+              rc == 2 ? "ref not advertised" : why("remote unavailable"));
         return false;
     }
     char base[65] = "", tag[65] = "";
@@ -278,24 +293,24 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     struct destination initial = {0}, final = {0};
     char *remote = initial.remote, *ref = initial.ref, fetch[WIDTH], final_fetch[WIDTH];
     if (GIT(o, "version")) {
-        check(r, "git", UNKNOWN, "Git 2.45 or newer required");
+        check(r, "git", UNKNOWN, why("Git 2.45 or newer required"));
         return;
     }
     if (GIT(o, "rev-parse", "--show-toplevel") || !line(o, root, sizeof root)) {
-        check(r, "repository", UNKNOWN, "Git worktree unavailable");
+        check(r, "repository", UNKNOWN, why("Git worktree unavailable"));
         return;
     }
     const char *name = strrchr(root, '/');
     check(r, "repository", PASS, name && name[1] ? name + 1 : root);
     bool has_head = resolve_commit(o, NULL, local);
-    check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : "no local commit");
+    check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : why("no local commit"));
     struct session initial_worktree;
     bool worktree_known = worktree(r, o, &initial_worktree);
     check(r, "submodules", SKIPPED, "not inspected");
     bool known = false, typed = false, commit = false, queried = false;
     bool resolved = target(o, opt, &initial);
     if (!resolved) {
-        check(r, "target", UNKNOWN, "specify a valid remote and branch or tag");
+        check(r, "target", UNKNOWN, why("specify a valid remote and branch or tag"));
     } else {
         check(r, "target", PASS, ref);
         if (destination_url(r, o, remote, fetch)) {
@@ -314,7 +329,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         if (typed && !commit) {
             check(r, "object", FAIL, "target does not resolve to a commit");
         } else if (!commit)
-            check(r, "object", UNKNOWN, "target object unavailable locally");
+            check(r, "object", UNKNOWN, why("target object unavailable locally"));
     }
     if (opt->expect) {
         if (!known)

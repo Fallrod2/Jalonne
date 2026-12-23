@@ -8,6 +8,11 @@ void git_set_cancel(int (*requested)(void))
     (void)requested;
 }
 
+enum git_failure git_last_failure(void)
+{
+    return GIT_COMPLETED;
+}
+
 #define A "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #define B "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #define SAME(x) (!strcmp(scenario,x))
