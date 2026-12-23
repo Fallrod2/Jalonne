@@ -611,6 +611,19 @@ int snapshot(struct session *s, struct output *o)
     return snapshot_at(s, o, ".");
 }
 
+int directory_ignored(struct output *o)
+{
+    /* check-ignore rejects literal pathspecs. A lone dot has no magic. */
+    int rc = GIT(o, "--no-literal-pathspecs", "check-ignore", "--quiet", ".");
+    if (rc)
+        return rc == 1 ? 0 : -1;
+    /* A wildcard for everything inside a directory also matches the directory
+     * itself, even when a later negated pattern keeps some files visible. */
+    if (GIT(o, "ls-files", "--others", "--exclude-standard", "-z"))
+        return -1;
+    return !o->len;
+}
+
 static bool count_field(const char **cursor, const char *end, unsigned *value)
 {
     const char *p = *cursor;

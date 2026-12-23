@@ -37,6 +37,18 @@ To put the files in the outer repository, run `git rm --cached DIR`, move the in
 
 This check reads the index and never runs Git in the inner repository. A submodule declared in `.gitmodules` adds no line, and its contents and unpushed commits stay outside scope. An unreadable, unmerged or malformed recorded `.gitmodules` gives embedded_repos UNKNOWN. The size of the index does not matter as long as each Git command finishes within ten seconds. With a sparse index, links inside collapsed directories are found too, without expanding the index.
 
+## Ignored directory
+
+Git uses the nearest repository above the current directory. If your project has no `.git` of its own and that repository ignores it, for example in a dotfiles or coursework repository, none of its files are recorded there. The report adds directory WARNING and exits at least 1, even when the surrounding repository is clean.
+
+Run `git check-ignore -v .` to see the rule, then choose one:
+
+- To keep the files in the surrounding repository, edit that rule, then add and commit them.
+- If the project needs its own repository, run `git init` in the project directory, commit, add its remote and push.
+- If the directory holds only build output, run the check again from the project root.
+
+A directory with a tracked file, or with a file Git would list as untracked, adds no line. Neither does the repository root. If Git cannot answer, directory is UNKNOWN. A check with `--project` starts from the saved root and omits this line. `j receipt` marks the directory SKIPPED and `j pause` prints a warning, both without changing their exit code.
+
 ## Automation
 
 `j departure --json` uses schema 1 with an ordered checks array and exit_code. The live_remote check is always SKIPPED. The operation check is PASS with `none`, WARNING with a fixed description of the unfinished operation, or UNKNOWN when its state cannot be read. Reports omit paths, ref names, messages, credentials and URLs. The plain report is also suitable for a pipe. An unsuccessful named selection adds a project check with FAIL for an absent or ambiguous name and UNKNOWN for inaccessible history or inherited overrides. The override detail names one [refused variable](privacy.md#saved-sessions), never its value. An unavailable worktree, a branch whose commit cannot be read or a worktree whose saved identity changes during inspection yields repository UNKNOWN. When only the branch or commit is unreadable, the report still lists conflicts, branches, stashes and worktrees so you can find surviving work. The edit counts are UNKNOWN, and a branch or stash check that finds nothing to review is UNKNOWN instead of PASS because Git can skip damaged refs. A persistent change between the opening and closing snapshots adds snapshot UNKNOWN. When Git omits a branch it cannot read, the other_branches detail ends with `list incomplete`. The tags check reports the total, the number outside cached remote branches and the number without a commit. Either of the last two makes it WARNING. It is UNKNOWN when Git cannot answer, when a tag is missing from its list or when the list exceeds the 1 MiB reply limit, which takes more than 10,000 tags. The number of commits does not matter.
@@ -44,7 +56,7 @@ This check reads the index and never runs Git in the inner repository. A submodu
 | Exit | Meaning |
 | --- | --- |
 | 0 | No local alerts in the inspected scope |
-| 1 | Review local changes, conflicts, embedded repositories, branches, stashes, tags, unfinished operations or other checkouts, or check the project name |
+| 1 | Review an ignored directory, local changes, conflicts, embedded repositories, branches, stashes, tags, unfinished operations or other checkouts, or check the project name |
 | 2 | Evidence incomplete, possibly alongside other alerts |
 | 64 | Invalid arguments |
 

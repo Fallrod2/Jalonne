@@ -245,6 +245,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
         *s.root = 0;
         rc = -1;
     }
+    bool ignored = !rc && !json && directory_ignored(o) == 1;
     free(o);
     if (rc)
         return error_result(json, 2, *s.root ?
@@ -265,6 +266,9 @@ static int pause_project(const char *note, bool json, bool keep_note)
         fputs("\n         ", stdout);
         counts(&s);
         puts("\nContext saved locally. Files stay here. Run j resume to return.");
+        if (ignored)
+            puts("Warning  Git ignores this directory. Only the repository around it was paused.\n"
+                 "         Run j departure here for the next step.");
     }
     return 0;
 }

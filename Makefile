@@ -49,6 +49,7 @@ test: j unit demo-receipt
 	python3 -B tests/departure.py ./j
 	python3 -B tests/named_departure.py ./j
 	python3 -B tests/departure_transition.py ./j
+	python3 -B tests/ignored_directory.py ./j
 	python3 -B tests/rules.py ./j
 	python3 -B tests/local_check.py ./j
 	python3 -B tests/safety.py ./j

@@ -75,6 +75,7 @@ int git_run(struct output *o, char *const args[])
         if (SAME("detach")) return 1;
         v = SAME("switched") && calls++ ? "refs/heads/other\n" : "refs/heads/main\n";
     } else if (!strcmp(cmd,"check-ref-format")) return 0;
+    else if (!strcmp(cmd,"check-ignore")) return SAME("ignore-unknown") ? 128 : 1;
     else if (!strcmp(cmd,"remote")) {
         if (SAME("none")) return 2;
         v="/synthetic.git\n";

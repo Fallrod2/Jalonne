@@ -78,5 +78,8 @@ int scan_changes(struct session *s, struct output *o, const char *path, const ch
  * contains path if it is negative. From its root, Git could discover another one.
  * 0 if none, 1 if found, -1 if unavailable. Git never enters the linked repository. */
 int embedded_repositories(struct output *o, int dirfd, const char *path);
+/* 1 if Git ignores the current directory and nothing in it is tracked or could
+ * be added without force, 0 otherwise, -1 if unavailable. */
+int directory_ignored(struct output *o);
 
 #endif

@@ -303,6 +303,11 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     }
     const char *name = strrchr(root, '/');
     check(r, "repository", PASS, name && name[1] ? name + 1 : root);
+    int ignored = directory_ignored(o);
+    if (ignored)
+        check(r, "directory", SKIPPED, ignored < 0 ?
+              "cannot tell whether Git ignores this directory" :
+              "files here are ignored by Git, not in this receipt. Run j departure here");
     bool has_head = resolve_commit(o, NULL, local);
     check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : why("no local commit"));
     struct session initial_worktree;
