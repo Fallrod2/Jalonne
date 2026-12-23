@@ -114,6 +114,8 @@ static const char *reason(const struct observation *o)
 {
     if (!o->available)
         return "Path unavailable";
+    if (o->now.conflicts > 0)
+        return "Merge conflicts";
     if (o->now.staged < 0)
         return "Status unavailable";
     if (!o->tracked)
@@ -209,15 +211,16 @@ static void details(const struct history *h, const struct review *r, const struc
         line(v, "NEXT", "Check the saved path");
         return;
     }
+    char conflicts[32];
+    conflict_label(s, v->width < 56 ? "  " : "   ", conflicts);
     if (s->staged < 0)
-        strcpy(text, "Status unavailable");
+        snprintf(text, sizeof text, "%sStatus unavailable", conflicts);
     else if (v->width < 56)
-        snprintf(text, sizeof text, "S%d  M%d  ?%d%s", s->staged, s->modified, s->untracked,
-                 o->embedded > 0 ? "  embedded" : "");
+        snprintf(text, sizeof text, "%sS%d  M%d  ?%d%s", conflicts,
+                 s->staged, s->modified, s->untracked, o->embedded > 0 ? "  embedded" : "");
     else
-        snprintf(text, sizeof text, "%d staged   %d modified   %d new%s",
-                 s->staged, s->modified, s->untracked,
-                 o->embedded > 0 ? "   embedded" : "");
+        snprintf(text, sizeof text, "%s%d staged   %d modified   %d new%s", conflicts,
+                 s->staged, s->modified, s->untracked, o->embedded > 0 ? "   embedded" : "");
     line(v, "WORKTREE", text);
     if (o->tracked)
         snprintf(text, sizeof text, "%u ahead   %u behind%s", o->ahead, o->behind,
@@ -234,7 +237,7 @@ static void details(const struct history *h, const struct review *r, const struc
     else
         snprintf(text, sizeof text, "%.9s  unchanged", *s->head ? s->head : "unborn");
     line(v, "REVISION", text);
-    line(v, "IN REPO", s->staged < 0 ? "j doctor" :
+    line(v, "IN REPO", s->conflicts > 0 ? "git status" : s->staged < 0 ? "j doctor" :
          !o->operation.kind || operation_pending(&o->operation) ? "j departure" :
          s->staged || s->modified || s->untracked ? "git status --short" :
          !o->tracked ? "j doctor" : o->embedded ? "j departure" :

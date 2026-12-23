@@ -59,7 +59,7 @@ void local_date(long long saved, char date[32])
         strcpy(date, "unknown");
 }
 
-void session_json(const struct session *s, bool note)
+static void session_fields(const struct session *s, bool note)
 {
     fputs("{\"root\":", stdout);
     write_string(s->root, true);
@@ -71,8 +71,27 @@ void session_json(const struct session *s, bool note)
         fputs(",\"note\":", stdout);
         write_string(s->note, true);
     }
-    printf(",\"saved\":%lld,\"staged\":%d,\"modified\":%d,\"untracked\":%d}",
+    printf(",\"saved\":%lld,\"staged\":%d,\"modified\":%d,\"untracked\":%d",
            s->saved, s->staged, s->modified, s->untracked);
+}
+
+void session_json(const struct session *s, bool note)
+{
+    session_fields(s, note);
+    putchar('}');
+}
+
+void current_json(const struct session *s)
+{
+    session_fields(s, false);
+    printf(",\"conflicts\":%d}", s->conflicts);
+}
+
+void conflict_label(const struct session *s, const char *gap, char text[32])
+{
+    *text = 0;
+    if (s->conflicts > 0)
+        snprintf(text, 32, "%d conflict%s%s", s->conflicts, s->conflicts == 1 ? "" : "s", gap);
 }
 
 void recent_json(const struct history *h)
@@ -94,6 +113,9 @@ static void revision(const struct session *s)
 
 static void counts(const struct session *s)
 {
+    char conflicts[32];
+    conflict_label(s, "  ", conflicts);
+    fputs(conflicts, stdout);
     if (s->staged < 0)
         fputs("changes unknown", stdout);
     else if (!s->staged && !s->modified && !s->untracked)
@@ -182,7 +204,7 @@ int show_session(const struct session *s, bool json, bool path_only)
         session_json(s, true);
         fputs(",\"current\":", stdout);
         if (available)
-            session_json(&now, false);
+            current_json(&now);
         else
             fputs("null", stdout);
         printf(",\"changed\":%s}\n", !available ? "null" : changed ? "true" : "false");

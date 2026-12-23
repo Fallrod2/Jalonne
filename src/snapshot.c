@@ -310,10 +310,40 @@ bool resolve_commit_at(struct output *o, const char *path, const char *id, char 
            !read_line(o, dest, 65) && valid_oid(dest) && (!id || !strcmp(dest, id));
 }
 
+/* When the status scan is refused, the index can still be read without running
+ * filters. Entries are sorted by path, with one entry per stage. */
+static void index_conflicts(struct session *s, struct output *o, int dirfd, const char *path)
+{
+    char *dir = dirfd >= 0 ? "." : (char *)path;
+    char *const args[] = {"-C", dir, "--no-literal-pathspecs", "ls-files", "--unmerged",
+                          "-z", "--sparse", "--full-name", "--", ":/", NULL};
+    if ((dirfd >= 0 ? git_run_at(o, dirfd, args) : git_run(o, args)) ||
+        (o->len && o->data[o->len - 1]))
+        return;
+    const char *previous = "";
+    int conflicts = 0;
+    for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1) {
+        const char *name = strchr(o->data + i, '\t');
+        if (!name)
+            return;
+        conflicts += strcmp(previous, name) != 0;
+        previous = name;
+    }
+    s->conflicts = conflicts;
+}
+
+/* Porcelain v1 marks an unmerged path with U, AA or DD. It also counts once as
+ * staged and once as modified. */
+static bool unmerged(const char *code)
+{
+    return code[0] == 'U' || code[1] == 'U' ||
+           (code[0] == code[1] && (code[0] == 'A' || code[0] == 'D'));
+}
+
 /* Totals of a porcelain v1 -z stream, plus the position in the current record.
  * Paths are skipped, not stored, so memory stays fixed for any reply size. */
 struct status_scan {
-    int staged, modified, untracked;
+    int staged, modified, untracked, conflicts;
     unsigned position;
     char code[2];
 };
@@ -337,6 +367,7 @@ static int scan_status(void *context, const char *data, size_t len)
             else {
                 scan->staged += scan->code[0] != ' ';
                 scan->modified += scan->code[1] != ' ';
+                scan->conflicts += unmerged(scan->code);
             }
             scan->position = 0;
             continue;
@@ -484,15 +515,18 @@ static int read_status(struct session *s, struct output *o, const char *path, in
     s->staged = scan.staged;
     s->modified = scan.modified;
     s->untracked = scan.untracked;
+    s->conflicts = scan.conflicts;
     return 0;
 }
 
 int scan_changes(struct session *s, struct output *o, const char *path, const char *root)
 {
-    s->staged = s->modified = s->untracked = -1;
+    s->staged = s->modified = s->untracked = s->conflicts = -1;
     int filters = GIT(o, "-C", (char *)path, "config", "--name-only", "--get-regexp",
                       "^filter\\..*\\.(clean|process)$");
     s->scan = filters == 1 ? read_status(s, o, path, -1, root) : filters == 0 ? 1 : -1;
+    if (s->scan > 0)
+        index_conflicts(s, o, -1, path);
     return s->scan;
 }
 
@@ -611,10 +645,12 @@ int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *r
     } else if (rc != 1 || !*s->branch || !unborn(o, dirfd, NULL))
         return -1;
 
-    s->staged = s->modified = s->untracked = -1;
+    s->staged = s->modified = s->untracked = s->conflicts = -1;
     int filters = GIT_AT(o, dirfd, "config", "--name-only", "--get-regexp",
                          "^filter\\..*\\.(clean|process)$");
     s->scan = filters == 1 ? read_status(s, o, ".", dirfd, root) : filters == 0 ? 1 : -1;
+    if (s->scan > 0)
+        index_conflicts(s, o, dirfd, NULL);
     s->saved = (long long)time(NULL);
     return s->saved < 0 ? -1 : 0;
 }

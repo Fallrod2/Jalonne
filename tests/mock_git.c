@@ -36,8 +36,15 @@ int git_run(struct output *o, char *const args[])
         else if (SAME("unborn")) return 128;
         else v=A "\n";
     } else if (!strcmp(cmd,"config"))
-        return SAME("filter")&&!strcmp(args[1],"--name-only") ? 0 : 1;
-    else if (!strcmp(cmd,"status")) {
+        return !strncmp(scenario,"filter",6)&&!strcmp(args[1],"--name-only") ? 0 : 1;
+    else if (!strcmp(cmd,"ls-files") && !strcmp(args[1],"--unmerged")) {
+        if (SAME("filter-conflict")) {
+            const char records[] = "100644 " A " 2\tg\0" "100644 " B " 3\tg\0";
+            memcpy(o->data,records,sizeof records);
+            o->len=sizeof records-1;
+            return 0;
+        }
+    } else if (!strcmp(cmd,"status")) {
         /* Each bad record follows a valid one, so partial counts would show. */
         static const struct { const char *name, *data; size_t len; } bad[] = {
 #define BAD(name, data) {name, "?? ok\0" data, sizeof("?? ok\0" data) - 1}

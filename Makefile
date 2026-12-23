@@ -52,6 +52,7 @@ test: j unit demo-receipt
 	python3 -B tests/ignored_directory.py ./j
 	python3 -B tests/shallow.py ./j
 	python3 -B tests/local_upstream.py ./j
+	python3 -B tests/conflicts.py ./j
 	python3 -B tests/rules.py ./j
 	python3 -B tests/local_check.py ./j
 	python3 -B tests/safety.py ./j

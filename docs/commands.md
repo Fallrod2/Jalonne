@@ -9,7 +9,7 @@ All commands return 2 if their standard output cannot be written. This includes 
     j [--plain | --json | -i]
     j dashboard [--plain | --json | --interactive]
 
-The current worktree is inspected once. Ahead and behind counts use the local upstream ref, which can be stale. The recent section shows saved snapshots. Only the five newest are shown in the compact view. Use `j recent` for the complete list. A tilde marks clipped text. Counts on narrow displays use S for staged, M for modified and ? for untracked.
+The current worktree is inspected once. Ahead and behind counts use the local upstream ref, which can be stale. The recent section shows saved snapshots. Only the five newest are shown in the compact view. Use `j recent` for the complete list. A tilde marks clipped text. Counts on narrow displays use S for staged, M for modified and ? for untracked. Unmerged paths are named first as conflicts. Each one also counts as staged and as modified.
 
 The interactive view requires a terminal of at least 38 columns and 14 rows. Move with arrows or j and k. Enter opens a saved context. Enter or Escape returns to the list. Press d to check the current worktree before departure, even when a different saved project is highlighted. Refresh with r. Press q to exit. Ctrl-C and Ctrl-Z also exit and restore the terminal. No action checks out a branch. The compact view never waits for input. Pipes and `--plain` use unstyled text. Setting `NO_COLOR` disables color.
 
@@ -17,7 +17,7 @@ Press **c** on the main list to compare the highlighted pause with that project'
 
 Press **s** on the main list to [review all trusted paused projects offline](sweep.md). Use **f** to filter alerts, **Enter** to toggle a saved note, **r** to rescan and **Esc** to cancel or go back. Only the main list reloads the history file on refresh.
 
-Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream (ahead and behind counts or null), sessions (all saved projects without notes) and history_available. Cached counts require one complete `<ahead>\t<behind>\n` Git record; malformed or truncated output leaves cached_upstream null and is not copied into diagnostics. Unavailable history sets sessions to null and returns 2. A missing repository is normal outside a clone. If Git finds the worktree but cannot read its branch or commit, current is null and the text view shows `Git worktree unavailable`. Invalid options return 64. Reply validation does not change the schema.
+Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream (ahead and behind counts or null), sessions (all saved projects without notes) and history_available. A current snapshot adds conflicts, the number of unmerged paths or -1 when unavailable; saved sessions have no such field. Cached counts require one complete `<ahead>\t<behind>\n` Git record; malformed or truncated output leaves cached_upstream null and is not copied into diagnostics. Unavailable history sets sessions to null and returns 2. A missing repository is normal outside a clone. If Git finds the worktree but cannot read its branch or commit, current is null and the text view shows `Git worktree unavailable`. Invalid options return 64. Reply validation does not change the schema.
 
 ## Receipt
 

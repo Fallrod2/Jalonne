@@ -97,7 +97,7 @@ static void row(const struct session *s, const struct observation *obs,
         session_json(s, false);
         fputs(",\"current\":", stdout);
         if (obs->available)
-            session_json(&obs->now, false);
+            current_json(&obs->now);
         else
             fputs("null", stdout);
         printf(",\"changed\":%s,\"cached_upstream\":",
@@ -125,14 +125,16 @@ static void row(const struct session *s, const struct observation *obs,
     }
     if (obs->changed)
         fputs("   revision changed", stdout);
+    char conflicts[32];
+    conflict_label(&obs->now, ", ", conflicts);
     if (obs->now.staged < 0)
-        printf("   changes unknown (%s)",
+        printf("   %schanges unknown (%s)", conflicts,
                obs->now.scan == 1 ? "Git filters, run j doctor" :
                obs->now.scan == 2 ? "index flags may hide edits" :
                obs->now.scan == 3 ? "files outside the sparse checkout" :
                obs->now.scan ? "Git scan failed" : "files changed during inspection");
     else if (obs->now.staged || obs->now.modified || obs->now.untracked)
-        printf("   %d staged, %d modified, %d new", obs->now.staged,
+        printf("   %s%d staged, %d modified, %d new", conflicts, obs->now.staged,
                obs->now.modified, obs->now.untracked);
     if (obs->embedded)
         fputs(obs->embedded < 0 ? "   embedded repositories unknown" :
