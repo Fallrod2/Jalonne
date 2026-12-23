@@ -80,6 +80,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-bare-") as directory:
     git("-C", lab, "worktree", "add", "-b", "feature/topic", checkouts[0])
     git("-C", checkouts[1], "-c", "protocol.file.allow=always", "submodule", "update", "--init")
     assert (checkouts[1] / "sub" / ".git").is_file()
+    own = home / "own"
+    git("clone", "--separate-git-dir", own / ".bare", seed, own)
+    assert (own / ".git").is_file()
+    (own / ".gitmodules").unlink()
     env["PATH"] = str(home / "no-tools")
     for start in (root, lab):
         assert report("scan", start)["projects"] == list(map(str, checkouts))
@@ -88,6 +92,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-bare-") as directory:
     # Files checked out beside .bare keep the root, so submodules stay hidden.
     (lab / ".gitmodules").write_bytes(b"")
     assert report("scan", root)["projects"] == [str(lab)]
+    # So does a checkout whose repository, with its own index, is in .bare.
+    assert report("scan", own)["projects"] == [str(own)]
     # A saved container is no longer a jump target once it looks bare.
     (lab / ".gitmodules").unlink()
     assert run("go", "lab", code=1) == b""

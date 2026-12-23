@@ -58,6 +58,12 @@ static int compare(const void *left, const void *right)
     return a->score == b->score ? strcmp(a->path, b->path) : b->score - a->score;
 }
 
+static bool absent(int fd, const char *name)
+{
+    struct stat st;
+    return fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) && errno == ENOENT;
+}
+
 static bool entry_type(int fd, const char *name, mode_t type)
 {
     struct stat st;
@@ -65,13 +71,13 @@ static bool entry_type(int fd, const char *name, mode_t type)
 }
 
 /* A .git file beside a .bare repository marks a container with no checkout of
- * its own. .gitmodules means files are checked out here: keep submodules hidden. */
+ * its own. An index in .bare, as after git clone --separate-git-dir=.bare, or
+ * .gitmodules means files are checked out here: keep the root. */
 static bool bare_container(int fd)
 {
-    struct stat st;
     return entry_type(fd, ".bare", S_IFDIR) && entry_type(fd, ".bare/HEAD", S_IFREG) &&
            entry_type(fd, ".bare/objects", S_IFDIR) &&
-           fstatat(fd, ".gitmodules", &st, AT_SYMLINK_NOFOLLOW) && errno == ENOENT;
+           absent(fd, ".bare/index") && absent(fd, ".gitmodules");
 }
 
 /* A .git file can belong to a worktree or a submodule. Do not follow its
