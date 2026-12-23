@@ -77,7 +77,18 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     (repo/"link").symlink_to("Makefile")
     git(repo, "add", ".")
     git(repo, "commit", "-m", "baseline")
-    receipt(1, remote="FAIL")
+    # The failed check says what is missing, whatever other remotes exist.
+    unset = " is not configured in this repository"
+    receipt(1, remote="origin" + unset)
+    receipt(1, "--offline", remote="FAIL")
+    git(repo, "remote", "add", "upstream", tmp / MARKER)
+    for args, name in (((), "origin"), (("--remote", "upstrem"), "upstrem")):
+        checks = receipt(1, *args, remote=name + unset)
+        assert checks["remote"]["status"] == "FAIL" and "remote_commit" not in checks
+        plain = run(repo, BIN, "receipt", *args)
+        assert plain.returncode == 1 and (name + unset).encode() in plain.stdout
+        assert b"upstream" not in plain.stdout and MARKER.encode() not in plain.stdout
+    git(repo, "remote", "remove", "upstream")
     git(repo, "remote", "add", "origin", remote)
     receipt(1, remote_commit="FAIL")
     receipt(1, "--require", "Makefile", remote_commit="FAIL", required_file="SKIPPED")
@@ -149,7 +160,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         git(repo, "config", "--global", "branch.main.remote", global_value)
         receipt(0, remote="origin", revision="synchronized")
     git(repo, "config", "branch.main.remote", "elsewhere")
-    receipt(1, remote="FAIL")
+    receipt(1, remote="elsewhere" + unset)
     git(repo, "config", "branch.main.remote", "origin")
     git(repo, "config", "--global", "--unset", "branch.main.remote")
     git(repo, "config", "--global", "branch.main.merge", "refs/heads/main")

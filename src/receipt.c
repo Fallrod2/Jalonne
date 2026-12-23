@@ -27,6 +27,8 @@ static const char help[] =
     "          [--require PATH]... [--spec FILE] [--expect OID] [--offline]\n"
     "Defaults to the configured upstream or origin and the current branch.\n"
     "An explicit remote uses the current branch unless a target is given.\n"
+    "If a remote is not configured, list yours with git remote -v and pass\n"
+    "--remote NAME.\n"
     "Detached HEAD needs a branch or tag. Use only in trusted Git clones.\n"
     "Paths are literal, relative to the repository root. No builds or pushes.\n"
     "--expect compares the advertised commit to a full lowercase commit ID.\n"
@@ -399,8 +401,10 @@ static bool destination_url(struct report *r, struct output *o, const char *root
     char push[WIDTH];
     int rc = GIT(o, "remote", "get-url", "--all", "--", remote);
     if (rc) {
+        char missing[WIDTH + 48]; /* Git exits 2 only for an unknown name. */
+        snprintf(missing, sizeof missing, "%s is not configured in this repository", remote);
         if (r)
-            check(r, "remote", rc == 2 ? FAIL : UNKNOWN, remote);
+            check(r, "remote", rc == 2 ? FAIL : UNKNOWN, rc == 2 ? missing : remote);
         return false;
     }
     if (!line(o, url, WIDTH) ||

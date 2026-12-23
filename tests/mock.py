@@ -23,7 +23,7 @@ def case(scenario, code, key, state, detail=None, opts=()):
 if not __debug__:
     raise RuntimeError("Run with Python assertions enabled")
 case('clean', 0, 'revision', 'PASS', 'synchronized')
-case('none', 1, 'remote', 'FAIL')
+case('none', 1, 'remote', 'FAIL', 'origin is not configured in this repository')
 case('unavailable', 2, 'remote_commit', 'UNKNOWN')
 case('ahead', 1, 'unpushed', 'FAIL')
 case('behind', 1, 'revision', 'FAIL', 'behind')
