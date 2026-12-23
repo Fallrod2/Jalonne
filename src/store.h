@@ -19,18 +19,31 @@ struct history {
     struct session items[SESSION_LIMIT];
 };
 
+/* Losses caused by a successful save, observed under the writer lock. */
+struct save_effect {
+    bool evicted, note_cleared;
+};
+
 /* Caller owns all arguments. Unless noted, return 0 on success or -1 with errno set.
  * Most recent first. Saving a root replaces its previous entry.
  * Forget uses one-based positions. Zero explicitly removes all entries. */
+/* Return an owned handle for lookup below a directory, without following a
+ * link at name. It may not support reading entries. */
+int directory_search(int parent, const char *name);
 /* Return an owned directory fd. NULL opens existing state for reading.
- * A worktree path requests creation outside that root. */
+ * A worktree path requests creation outside that root. The fd is
+ * readable, so writers can sync it. */
 int state_directory(const char *worktree);
 /* Create one private temporary without disturbing an existing collision.
  * name receives the relative name owned by the caller on success. */
 int state_temporary_file(int dir, const char *prefix, char name[STATE_TEMP_NAME]);
+/* Call right after a failed state or history function. Return a fixed sentence
+ * without paths or saved content, or NULL when the cause is unknown. */
+const char *state_failure(void);
 int history_load(struct history *h);
-/* keep_note copies a prior note for this root into s under the writer lock. */
-int history_save(struct session *s, bool keep_note);
+/* keep_note copies a prior note for this root into s under the writer lock.
+ * effect is meaningful only on success. */
+int history_save(struct session *s, bool keep_note, struct save_effect *effect);
 int history_forget(size_t number);
 
 /* Return the unique one-based session number, or zero for no match or a tie. */

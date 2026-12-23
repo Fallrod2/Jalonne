@@ -1,6 +1,6 @@
 # Development
 
-Build with make. Use make unit for the scripted adapter and make test for all tests. make clean removes the two generated executables. No global installation is needed. Check git status before and after each change.
+Build with make. Use make unit for the scripted adapter and make test for all tests. make clean removes the generated executables. No global installation is needed. Check git status before and after each change.
 
 For a diagnostic build, run make clean followed by make CFLAGS="-O1 -g -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" LDFLAGS=tests/sanitizer_options.c test. Both additions make findings fail the suite, as described in [CI](ci.md#checks). Run make clean again before an ordinary build. Test on Debian and macOS before releasing. Avoid machine-specific assumptions about Git hash length and file names.
 

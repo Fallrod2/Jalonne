@@ -106,4 +106,23 @@ with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
     run("scan", duplicate, code=2)
     run("find", code=2)
     assert db.is_symlink() and not (home / "test").exists()
+    # Ancestors that are searchable but not listable must not hide state or
+    # projects. Root ignores these permission bits.
+    if os.geteuid():
+        locked = home / "locked"
+        user = locked / "me"
+        project = user / "dev" / "proj"
+        env.update(PATH=os.environ["PATH"], HOME=str(user), XDG_STATE_HOME=str(user / "state"))
+        git("init", "-b", "main", str(project))
+        locked.chmod(0o111)
+        try:
+            assert report("scan", user / "dev")["projects"] == [str(project)]
+            assert report("find")["projects"] == [str(project)]
+            assert run("go", "proj") == os.fsencode(project) + b"\n"
+            (user / "dev").rename(user / "real")
+            (user / "dev").symlink_to(user / "real")
+            assert run("go", "proj", code=1) == b""
+            run("scan", "--clear")
+        finally:
+            locked.chmod(0o700)
     print("ok project discovery, fuzzy search, stale paths and index privacy")

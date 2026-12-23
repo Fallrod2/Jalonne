@@ -34,6 +34,11 @@
 - Build distribution snapshots from the repository containing the packager, ignoring replacement refs and inherited Git repository selectors while continuing to exclude staged and local changes. Disable lazy fetching and fail if a committed HEAD blob is missing locally.
 - Require complete, well-formed Git replies in `doctor`. Truncated or malformed output produces UNKNOWN and exit 2 without relaying private Git bytes; schema 1 is unchanged.
 - Accept cached upstream counts only from a complete `<ahead>\t<behind>\n` Git reply. Malformed output leaves the cache unknown without relaying private Git bytes; dashboard and sweep schemas are unchanged.
+- Keep history and project reads working while another command saves or forgets, instead of reporting unsafe data (#81).
+- Sync the state directory after replacing or removing history (#94).
+- Save state and use `j go` below directories that grant search but not read permission (#95).
+- Name the storage failure in pause, recent, resume and scan when it is known (#96).
+- Warn when pause clears a note or drops the oldest saved project (#97).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
