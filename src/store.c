@@ -3,6 +3,7 @@
 #define _GNU_SOURCE /* O_PATH */
 #endif
 #include "store.h"
+#include "names.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -618,25 +619,28 @@ static int remove_temporaries(int dir, size_t *erased)
     return result ? result : kept;
 }
 
-/* Match on component boundaries, never probing an unselected checkout. */
-size_t history_project(const struct history *h, const char *query)
+static size_t find_project(const struct history *h, const char *query, bool either)
 {
-    size_t len = strlen(query), number = 0;
+    size_t number = 0;
     for (size_t i = 0; i < h->count; i++) {
-        const char *root = h->items[i].root;
-        size_t n = strlen(root);
-        if (n < len)
-            continue;
-        const char *suffix = root + (n - len);
-        if (strcmp(suffix, query))
-            continue;
-        if (suffix != root && (*query == '/' || suffix[-1] != '/'))
+        const char *suffix = name_suffix(h->items[i].root, query);
+        if (!suffix || !same_name(suffix, query, either))
             continue;
         if (number)
-            return 0;
+            return SESSION_LIMIT + 1;
         number = i + 1;
     }
     return number;
+}
+
+/* Match on component boundaries, never probing an unselected checkout. Accept
+ * the other spelling of an accent only when no entry has the same bytes. */
+size_t history_project(const struct history *h, const char *query)
+{
+    size_t number = find_project(h, query, false);
+    if (!number)
+        number = find_project(h, query, true);
+    return number > SESSION_LIMIT ? 0 : number;
 }
 
 static int update(int dir, struct session *s, size_t number, bool keep_note, const char *project,

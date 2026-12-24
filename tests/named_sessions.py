@@ -6,6 +6,7 @@ import pty
 import subprocess as sp
 import sys
 import tempfile
+import unicodedata
 
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -164,6 +165,48 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
     run("pause", "other", cwd=third)
     run("pause", "unrelated", cwd=two)
     run("pause", cwd=one)
+
+    # Either spelling of an accent selects a session. The same bytes come first.
+    forms = ("NFC", "NFD")
+    for number, form in enumerate(forms):
+        name = unicodedata.normalize(form, f"été {number}")
+        root = home / "accents" / name
+        root.mkdir(parents=True)  # Not by Git, which may compose names on macOS.
+        sp.run(["git", "init", "-q", "-b", "main"], cwd=root, env=env, check=True, timeout=15)
+        saved = report("pause", "accent-note", cwd=root)["session"]
+        for typed in forms:
+            query = unicodedata.normalize(typed, name)
+            for selector in (query, "accents/" + query,
+                             unicodedata.normalize(typed, saved["root"])):
+                assert report("resume", "--project", selector)["session"] == saved
+                path = run("resume", f"--project={selector}", "--path")
+                assert path == os.fsencode(saved["root"]) + b"\n"
+            checks = report("departure", "--project", query, code=2)["checks"]
+            assert not any(c["id"] == "project" for c in checks), checks
+        run("resume", "--project", f"ete {number}", code=1)
+        run("resume", "--project", unicodedata.normalize(form, f"Été {number}"), code=1)
+        run("forget", "--project", unicodedata.normalize(forms[1 - number], name))
+        assert saved["root"] not in [s["root"] for s in report("recent")["sessions"]]
+    twins = [home / "twins" / unicodedata.normalize(form, "été") for form in forms]
+    twins[0].mkdir(parents=True)
+    try:
+        twins[1].mkdir()
+    except FileExistsError:
+        print("skip: this filesystem holds one spelling only")
+    else:
+        for root in twins:
+            sp.run(["git", "init", "-q", "-b", "main", root], env=env, check=True, timeout=15)
+            run("pause", cwd=root)
+        for root in twins:
+            assert report("resume", "--project", root.name)["session"]["root"] == str(root)
+        before = db.read_bytes()
+        mixed = twins[0].name[0] + twins[1].name[2:]
+        for args in (("resume", "--project", mixed), ("forget", "--project", mixed)):
+            run(*args, code=1)
+        assert db.read_bytes() == before
+        for root in twins:
+            run("forget", "--project", root.name)
+            assert str(root) not in [s["root"] for s in report("recent")["sessions"]]
 
     two.rename(home / "moved")
     run("resume", "--project", "api", code=1)

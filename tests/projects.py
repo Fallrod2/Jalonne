@@ -8,6 +8,7 @@ import stat
 import subprocess as sp
 import sys
 import tempfile
+import unicodedata
 
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -112,6 +113,80 @@ with tempfile.TemporaryDirectory(prefix="jarvis-bare-") as directory:
     (lab / ".git").mkdir()
     assert report("scan", root)["projects"] == [str(lab)]
     print("ok bare repository layout")
+
+
+# One accented name has two spellings that look the same. Markers are enough here.
+with tempfile.TemporaryDirectory(prefix="jarvis-accents-") as directory:
+    home = Path(directory).resolve()
+    env = dict(PATH=str(home / "no-tools"), HOME=str(home), LC_ALL="C",
+               XDG_STATE_HOME=str(home / "state"))
+
+    def spell(form, text):
+        return unicodedata.normalize(form, text)
+
+    def project(root, name):
+        (root / name / ".git").mkdir(parents=True)
+
+    forms = ("NFC", "NFD")
+    for form, other in (forms, forms[::-1]):
+        root = home / form
+        project(root, spell(form, "Projet été"))
+        project(root, spell(form, "Çà/api"))
+        project(root, "plain")
+        # A filesystem may return another form than the one it was given.
+        name = next(p for p in root.iterdir() if p.name.startswith("Projet"))
+        nested = next(p for p in root.iterdir() if p.name[0] in "CÇ") / "api"
+        run("scan", root)
+        for typed in (form, other):
+            for query, path in (("Projet été", name), ("projet ét", name), ("jété", name),
+                                ("Çà/api", nested), ("Çà/API", nested),
+                                (os.path.relpath(name, home), name), (str(name), name)):
+                query = spell(typed, query)
+                assert run("go", query) == os.fsencode(path) + b"\n", (form, query)
+                assert report("find", query)["projects"] == [str(path)], (form, query)
+            for query in ("Projet èté", "Projet ete\u0301x", "Projet été/api"):
+                assert run("go", spell(typed, query), code=1) == b""
+
+    # Both spellings can coexist on Linux. Exact bytes win, a third spelling ties.
+    twins = home / "twins"
+    names = [spell(form, "été") for form in forms]
+    mixed = names[0][0] + names[1][2:]
+    project(twins, names[0])
+    try:
+        project(twins, names[1])
+    except FileExistsError:
+        print("skip: this filesystem holds one spelling only")
+    else:
+        run("scan", twins)
+        for name in names:
+            assert run("go", name) == os.fsencode(twins / name) + b"\n"
+            assert report("find", name)["projects"] == [str(twins / name)]
+        assert run("go", mixed, code=1) == b""
+        assert report("find", mixed)["projects"] == sorted(str(twins / n) for n in names)
+
+    # Every letter of the table, and bytes that only resemble one. The index is
+    # written directly because no filesystem accepts all of these names.
+    letters = "".join(map(chr, range(0xc0, 0x180)))
+    db = home / "state" / "jarvis" / "projects.v1"
+
+    def index(*paths):
+        db.write_bytes(b"\0".join([b"JARVIS-PROJECTS-1", b"/w", *(b"/w/" + p for p in paths)]) + b"\0\0")
+
+    def found(query):
+        proc = sp.run([binary, "find", query], env=env, cwd=home, capture_output=True, timeout=10)
+        assert proc.returncode in (0, 1) and not proc.stderr, proc
+        return proc.returncode == 0
+
+    for form, other in (forms, forms[::-1]):
+        index(spell(form, letters).encode())
+        assert found(spell(other, letters).encode())
+    accented = [letter for letter in letters if len(spell("NFD", letter)) == 2]
+    for letter in accented:
+        index(*(spell("NFD", other).encode() for other in accented if other != letter))
+        assert not found(letter.encode()), letter
+    index(b"\xe9", b"\xe0\x83\xa9", b"\xc3", b"e\xcc", b"\xcc\x81", b"o\xc3\xa7")
+    assert not found("é".encode()) and not found(spell("NFD", "é").encode())
+    print("ok both spellings of accented project names")
 
 
 with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
