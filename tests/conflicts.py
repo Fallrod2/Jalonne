@@ -259,4 +259,25 @@ with tempfile.TemporaryDirectory(prefix="jarvis-conflicts-") as directory:
     assert sorted(line[:2] for line in git("status", "--porcelain").splitlines()) == \
         ["AA", "AU", "DD", "UA"]
     expect(4, 4, 4, saved)
+
+    # Expanding a sparse index would write a tree object for the staged file.
+    git("merge", "--abort")
+    (repo / "outside").mkdir()
+    (repo / "outside/file").touch()
+    git("add", ".")
+    git("commit", "-m", "outside")
+    git("push", "origin", "main")
+    git("sparse-checkout", "set", "--cone", "--sparse-index", "nested")
+    (repo / "outside").mkdir()
+    (repo / "outside/file").write_text("draft\n")
+    (repo / "nested/new").touch()
+    git("-c", "sparse.expectFilesOutsideOfPatterns=true", "add", "nested/new")
+    git("config", "filter.fixture.clean", "touch MUST_NOT_RUN")
+    before = repository_files()
+    assert checks("departure", 2)["conflicts"][0] == "PASS"
+    assert checks("receipt", 2)["conflicts"][0] == "PASS"
+    for current in (report("sweep", code=2)["projects"][0]["current"],
+                    report("dashboard")["current"], report("resume")["current"]):
+        assert current["staged"] == -1 and current["conflicts"] == 0, current
+    assert repository_files() == before
     print("ok conflicts in pause, resume, sweep, receipt and both dashboards")

@@ -74,6 +74,10 @@ bool operation_pending(const struct operation *op);
  * edits, 3 for staged changes with files outside a sparse checkout, -1 if
  * unavailable. path can be nested in the worktree at root. */
 int scan_changes(struct session *s, struct output *o, const char *path, const char *root);
+/* Count unmerged paths from the index alone, for when that scan gives no counts.
+ * No filter runs. Sets conflicts to -1 if the index is unavailable. Uses dirfd
+ * unless it is negative. */
+void index_conflicts(struct session *s, struct output *o, int dirfd, const char *path);
 /* Options for a command that reads the index only. If files exist in a collapsed
  * directory, or sparse checkout was turned off without updating the index, Git
  * would otherwise expand a sparse index and can write objects. */

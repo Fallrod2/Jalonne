@@ -310,13 +310,14 @@ bool resolve_commit_at(struct output *o, const char *path, const char *id, char 
            !read_line(o, dest, 65) && valid_oid(dest) && (!id || !strcmp(dest, id));
 }
 
-/* When the status scan is refused or fails, the index can still be read without
- * running filters. Entries are sorted by path, with one entry per stage. */
-static void index_conflicts(struct session *s, struct output *o, int dirfd, const char *path)
+/* Entries are sorted by path, with one entry per stage. */
+void index_conflicts(struct session *s, struct output *o, int dirfd, const char *path)
 {
+    s->conflicts = -1;
     char *dir = dirfd >= 0 ? "." : (char *)path;
-    char *const args[] = {"-C", dir, "--no-literal-pathspecs", "ls-files", "--unmerged",
-                          "-z", "--sparse", "--full-name", "--", ":/", NULL};
+    char *const args[] = {"-C", dir, "--no-literal-pathspecs", KEEP_SPARSE_INDEX,
+                          "ls-files", "--unmerged", "-z", "--sparse", "--full-name",
+                          "--", ":/", NULL};
     if ((dirfd >= 0 ? git_run_at(o, dirfd, args) : git_run(o, args)) ||
         (o->len && o->data[o->len - 1]))
         return;
@@ -525,8 +526,6 @@ int scan_changes(struct session *s, struct output *o, const char *path, const ch
     int filters = GIT(o, "-C", (char *)path, "config", "--name-only", "--get-regexp",
                       "^filter\\..*\\.(clean|process)$");
     s->scan = filters == 1 ? read_status(s, o, path, -1, root) : filters == 0 ? 1 : -1;
-    if (s->scan)
-        index_conflicts(s, o, -1, path);
     return s->scan;
 }
 
@@ -617,7 +616,8 @@ int snapshot_at(struct session *s, struct output *o, const char *path)
             return -1;
     } else if (rc != 1 || !*s->branch || !unborn(o, -1, path))
         return -1;
-    scan_changes(s, o, path, s->root);
+    if (scan_changes(s, o, path, s->root))
+        index_conflicts(s, o, -1, path);
     s->saved = (long long)time(NULL);
     return s->saved < 0 ? -1 : 0;
 }

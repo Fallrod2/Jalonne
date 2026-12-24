@@ -634,7 +634,8 @@ static bool same_snapshot(const struct session *before, const struct session *af
            !strcmp(before->head, after->head) &&
            before->staged == after->staged &&
            before->modified == after->modified &&
-           before->untracked == after->untracked;
+           before->untracked == after->untracked &&
+           before->conflicts == after->conflicts;
 }
 
 static void inspect(struct report *r, struct output *o, const char *path, int dirfd)
@@ -650,6 +651,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         if (!damaged)
             return;
         s.staged = s.modified = s.untracked = -1;
+        index_conflicts(&s, o, dirfd, path);
     }
     /* A saved project is always a worktree root, which Git cannot ignore. */
     if (dirfd < 0)
@@ -662,15 +664,11 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     changes(r, "staged", s.staged, reason);
     changes(r, "modified", s.modified, reason);
     changes(r, "untracked", s.untracked, reason);
-    /* From the root, Git could discover another repository. Stay in path and
-     * name the root, as ls-files is otherwise limited to a subdirectory. */
-    if (dirfd >= 0 ? GIT_AT(o, dirfd, KEEP_SPARSE_INDEX, "ls-files", "--sparse",
-                            "--unmerged", "-z") :
-                     GIT(o, "-C", (char *)path, KEEP_SPARSE_INDEX, "ls-files", "--sparse",
-                         "--unmerged", "-z", "--", s.root))
+    if (s.conflicts < 0)
         check(r, "conflicts", UNKNOWN, "index unavailable");
     else
-        check(r, "conflicts", o->len ? FAIL : PASS, o->len ? "unmerged entries" : "none");
+        check(r, "conflicts", s.conflicts ? FAIL : PASS,
+              s.conflicts ? "unmerged entries" : "none");
 
     int embedded = embedded_repositories(o, dirfd, path);
     if (embedded < 0)

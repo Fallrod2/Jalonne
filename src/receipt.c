@@ -77,14 +77,18 @@ static const char *why(const char *otherwise)
 static bool worktree(struct report *r, struct output *o, struct session *s, const char *root)
 {
     int rc = scan_changes(s, o, ".", root);
+    /* Name the cause before the next Git call replaces it. */
+    const char *cause = rc == 1 ? "external filters configured" :
+                        rc == 2 ? "index flags may hide edits" :
+                        rc == 3 ? "files outside the sparse checkout" :
+                                  why("status unavailable");
+    if (rc)
+        index_conflicts(s, o, -1, ".");
     if (s->conflicts >= 0)
         check(r, "conflicts", s->conflicts ? FAIL : PASS,
               s->conflicts ? "unmerged entries" : "none");
     if (rc) {
-        check(r, "worktree", UNKNOWN, rc == 1 ? "external filters configured" :
-                                      rc == 2 ? "index flags may hide edits" :
-                                      rc == 3 ? "files outside the sparse checkout" :
-                                              why("status unavailable"));
+        check(r, "worktree", UNKNOWN, cause);
         return false;
     }
     check(r, "staged", s->staged ? WARNING : PASS, s->staged ? "changes staged" : "none");
