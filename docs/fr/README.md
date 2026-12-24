@@ -129,6 +129,16 @@ Depuis la version 0.3.0, `j pause --keep-note` actualise les compteurs sans effa
 
 Le tableau de bord, `j sweep` et `j departure` s’appuient sur les informations locales. Le cache Git peut être obsolète. `j sweep` ne parcourt pas tous les projets de l’index. Pour automatiser ces contrôles, utilise `j sweep --json` ou `j departure --json`. Consulte les guides des [sessions](../workspace.md) et du [départ](../departure.md).
 
+`j departure` et `j sweep` laissent de côté les fichiers ignorés par Git et le contenu des sous-modules. `j sweep` ignore aussi les autres branches et les mises de côté (`git stash`). Pour les examiner, lance `j departure` dans la copie de travail concernée.
+
+| Résultat de `j sweep` | Signification |
+| --- | --- |
+| `CLEAN` | La branche et le commit correspondent à la session, la copie est propre et la référence distante en cache concorde. |
+| `REVIEW` | Un changement local, une branche ou un commit différent, ou un écart avec le cache est à examiner. |
+| `UNKNOWN` | Le dossier ou les données Git nécessaires sont indisponibles, ou l’inspection ne peut pas se faire en sécurité. |
+
+Pour le détail, consulte le [guide de sweep](../sweep.md).
+
 ## Vérifier un rendu
 
 Confirme le dépôt et la branche ou le tag attendus dans les consignes. Depuis le dépôt concerné, choisis la commande qui correspond au mode de rendu.
@@ -157,6 +167,8 @@ j receipt --remote origin --branch main --spec "$HOME/rendu.rules"
 ```
 
 Essaie `j spec check "$HOME/rendu.rules"` avant de pousser. Chaque résultat indique la ligne de la règle. Seul le dernier commit local est examiné. Si tu viens de faire `git add Makefile`, le fichier peut donc encore manquer. Pour vérifier un ancien commit hors ligne, utilise `j spec check "$HOME/rendu.rules" --commit "$COMMIT_ATTENDU" --json` avec son identifiant complet. Cette commande ne confirme aucun envoi au serveur.
+
+Dans `--require` et dans la liste de règles, les chemins partent de la racine du dépôt, même depuis un sous-dossier. Depuis `ex1/`, indique donc `ex1/Makefile` pour vérifier le Makefile de l’exercice. Écris des chemins littéraux, sans guillemets dans le fichier de règles. Le seul motif accepté est `*.suffixe` après `forbid` (par exemple `forbid *.o`), à n’importe quelle profondeur. Les motifs comme `forbid *~`, les chemins terminés par une barre comme `forbid build/` et les jokers dans `require src/*.c` sont invalides.
 
 La validation contrôle la syntaxe. Le reçu vérifie les [règles](../rules.md) sans lancer la compilation ni les tests du projet. **Seule la plateforme d’évaluation peut confirmer l’acceptation du rendu.**
 
