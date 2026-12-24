@@ -11,7 +11,8 @@ import unicodedata
 
 # A finished interactive frame ends by placing the cursor. Waiting for this keeps
 # the last bytes of one frame out of the next.
-FRAME = re.compile(rb"(?:q quit|Esc q)\r\n\x1b\[\d+;\d+H")
+# A macOS PTY can send CR CR LF at a write boundary. Both CRs return to column 0.
+FRAME = re.compile(rb"(?:q quit|Esc q)\r\r?\n\x1b\[\d+;\d+H")
 
 
 def settings(slave):
