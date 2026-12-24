@@ -121,11 +121,12 @@ static bool loose_listed(struct ref_names *b, int parent, const char *entry,
     DIR *stream = open_directory(parent, entry, depth ? O_NOFOLLOW : 0);
     if (!stream)
         return false;
+    int dir = dirfd(stream);
     if (depth)
         b->name[length++] = '/';
     else
-        b->top = dirfd(stream);
-    bool complete = true;
+        b->top = dir;
+    bool complete = dir >= 0;
     while (complete) {
         errno = 0;
         struct dirent *item = readdir(stream);
@@ -144,8 +145,7 @@ static bool loose_listed(struct ref_names *b, int parent, const char *entry,
         complete = n + 2 <= sizeof b->name - length;
         if (complete) {
             memcpy(b->name + length, item->d_name, n + 1);
-            complete = loose_listed(b, dirfd(stream), item->d_name, length + n,
-                                    depth + 1);
+            complete = loose_listed(b, dir, item->d_name, length + n, depth + 1);
         }
     }
     closedir(stream);
@@ -161,7 +161,7 @@ static int linked_entries(int common)
     DIR *stream = open_directory(common, "worktrees", 0);
     if (!stream)
         return -1;
-    int count = 0, visited = 0;
+    int dir = dirfd(stream), count = dir < 0 ? -1 : 0, visited = 0;
     while (count >= 0) {
         errno = 0;
         struct dirent *item = readdir(stream);
@@ -176,9 +176,9 @@ static int linked_entries(int common)
         }
         if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, ".."))
             continue;
-        if (!fstatat(dirfd(stream), item->d_name, &st, 0))
+        if (!fstatat(dir, item->d_name, &st, 0))
             count += S_ISDIR(st.st_mode);
-        else if (!absent(dirfd(stream), item->d_name))
+        else if (!absent(dir, item->d_name))
             count = -1;
     }
     closedir(stream);
