@@ -28,7 +28,7 @@ printf '%s\\n' "$@" >> "$HOME/arguments"
 for arg in "$@"; do
     case "$arg" in
         ls-remote) exec "$REAL_GIT" ls-remote "$HOME/origin.git" refs/heads/main ;;
-        --get-regexp) [ -z "$BROKEN" ] || exit 128 ;;
+        *sslverify*) [ -z "$BROKEN" ] || exit 128 ;;
     esac
 done
 exec "$REAL_GIT" "$@"

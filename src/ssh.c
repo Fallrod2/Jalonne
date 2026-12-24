@@ -7,7 +7,7 @@
 
 enum { LIMIT = 4096 };
 
-static bool ssh_url(const char *url)
+bool ssh_url(const char *url)
 {
     if (strstr(url, "://"))
         return !strncmp(url, "ssh://", 6) || !strncmp(url, "git+ssh://", 10) ||
