@@ -120,6 +120,11 @@
 - Say in departure when the only other worktree entries look stale, and suggest reviewing `git worktree list` before pruning.
 - Write no Git objects when inspecting a repository with a sparse index. Counts are UNKNOWN when only a write could establish them.
 - Keep background Git maintenance out of test fixtures (#293), and run the test scripts in parallel with `make -j test` (#294), also in CI.
+- Inspect worktrees again when a clean or process filter is configured but no tracked or untracked path selects it, as with a global Git LFS setup (#139). No filter program runs. Receipt, departure and sweep can then exit 0 or 1 instead of 2.
+- Set `JALONNE_GIT_TIMEOUT` from 1 to 600 seconds when a slow filesystem needs more than the ten seconds allowed for each Git call (#208). Any other value returns 64. Departure names the variable after a timeout and no longer repeats a scan that failed.
+- Do not count time spent stopped or asleep toward the Git time limit (#146).
+- Say in resume and in the saved context view that the current commit is unreadable, instead of calling an intact worktree unavailable (#226).
+- Say in sweep that local tags are not inspected, even for CLEAN projects, and that departure checks them (#227).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
