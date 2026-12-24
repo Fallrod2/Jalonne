@@ -70,7 +70,7 @@ The formula pins the digest of the source archive built beside it. Each runner's
 
 After all four runners succeed, one more job downloads their artifacts. It fails if the source archives or formulas differ, the formula does not pin that source archive, a checksum does not match, or a runner's file set is incomplete, unexpected or for another version. Otherwise it stores the source archive, the formula, the four native archives, both Debian packages and one `SHA256SUMS` covering them as `release-candidate-COMMIT` for seven days.
 
-Confirm the source revision and review the combined candidate contents. Independently validate the installation and state the minimum platform versions in the release notes. Publish checksums through a trusted channel only after a separate release decision. Artifacts are accessible to eligible repository readers. The workflow has no tag, release, signing or external upload step beyond GitHub's short-lived workflow artifact storage. See [distribution](distribution.md).
+Confirm the source revision and review the combined candidate contents. Independently validate the installation and state the minimum platform versions in the release notes. Publish only after a separate release decision, following the [release sequence](distribution.md#release-sequence). Artifacts are accessible to eligible repository readers. The workflow has no tag, release, signing or external upload step beyond GitHub's short-lived workflow artifact storage. See [distribution](distribution.md).
 
 ## Homebrew release checks
 
