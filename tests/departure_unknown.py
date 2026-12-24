@@ -85,6 +85,37 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-unknown-") as directo
         failed.unlink()
         print("ok departure reports", *sorted(unknown), "UNKNOWN when Git fails")
 
+    # Git can skip a branch it cannot read, warn and still exit 0. An empty list
+    # would then make every branch look published.
+    plain = wrapper.read_text()
+    wrapper.write_text(plain.replace("os.execv(", (
+        "if '--branches' in sys.argv:\n"
+        f"    Path({str(failed)!r}).touch()\n"
+        "    os.write(2, b'warning: ignoring broken ref refs/heads/private-work\\n')\n"
+        "    raise SystemExit(0)\n"
+        "os.execv(")))
+    git(repo, "branch", "--no-track", "private-work")
+    git(repo, "switch", "private-work")
+    git(repo, "commit", "--allow-empty", "-m", "private-only")
+    # The current branch without an upstream, beside main and its folder upstream.
+    departure(repo, 2, {"current_branch", "other_branches"})
+    assert failed.exists()
+    failed.unlink()
+    git(repo, "switch", "main")
+    departure(repo, 2, {"other_branches"})
+    assert failed.exists()
+    failed.unlink()
+    # This branch matches its upstream, so only the search for a hosted copy runs.
+    git(repo, "branch", "-D", "private-work")
+    git(repo, "branch", "--track", "private-same", "origin/main")
+    departure(repo, 2, {"other_branches"})
+    assert failed.exists()
+    failed.unlink()
+    wrapper.write_text(plain)
+    departure(repo, 0, set())
+    git(repo, "branch", "-D", "private-same")
+    print("ok a warning during a branch comparison leaves it UNKNOWN")
+
     shallow = root / "private-shallow"
     git(root, "clone", "--depth", "1", remote.as_uri(), shallow)
     assert git(shallow, "rev-parse", "--is-shallow-repository") == "true"

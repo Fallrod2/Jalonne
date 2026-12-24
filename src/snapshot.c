@@ -1342,14 +1342,12 @@ static size_t listed_url(const char *line, size_t n, bool *push)
     return 0;
 }
 
-int remote_is_local(struct output *o, const struct output *list, int dirfd,
-                    const char *root, const char *remote)
+/* The answer of remote_place. o is scratch space. */
+static int remote_is_local(struct output *o, const struct output *list, int dirfd,
+                           const char *root, const char *remote)
 {
     char url[4096], tried[4096] = "";
     int result = -1;
-    /* The remote named "." is the inspected repository itself. */
-    if (!strcmp(remote, "."))
-        return 2;
     size_t length = strlen(remote);
     const char *next;
     for (const char *p = list->data; length && *p; p = next) {
@@ -1387,7 +1385,9 @@ int combined_place(int a, int b)
     return ((a < 0 || b < 0) == (a < b)) ? a : b;
 }
 
-bool other_path_remote(const struct output *list, const char *remote)
+/* Whether git remote -v lists a path or file:// URL for any remote but this one. A
+ * missing or unreadable address may be one, wherever it is listed. */
+static bool other_path_remote(const struct output *list, const char *remote)
 {
     char url[4096];
     size_t length = strlen(remote);
@@ -1409,22 +1409,83 @@ bool other_path_remote(const struct output *list, const char *remote)
     return false;
 }
 
-bool next_refspec(struct output *config, size_t *at, char **name, char **spec, char **ref)
+/* This resolves url.*.insteadOf. The addresses are never printed. Unlike remote
+ * get-url, it accepts remotes from any configuration file and does not repeat the
+ * name of a remote without a URL. */
+static bool read_remotes(struct remotes *b, int dirfd, const char *path)
 {
-    while (*at < config->len) {
-        char *entry = config->data + *at;
-        *at += strlen(entry) + 1;
+    if (!b->listed) {
+        b->listed = true;
+        b->list = malloc(sizeof *b->list);
+        b->scratch = malloc(sizeof *b->scratch);
+        b->unlisted = !b->list || !b->scratch ||
+                      UPSTREAM_GIT(b->list, dirfd, path, "remote", "-v") ||
+                      memchr(b->list->data, 0, b->list->len);
+    }
+    return !b->unlisted;
+}
+
+int remote_place(struct remotes *b, int dirfd, const char *path, const char *root,
+                 const char *remote)
+{
+    /* The remote named "." is the inspected repository itself. */
+    if (!strcmp(remote, "."))
+        return 2;
+    if (!read_remotes(b, dirfd, path))
+        return -2;
+    for (size_t i = 0; i < b->count; i++)
+        if (!strcmp(b->items[i].name, remote))
+            return b->items[i].place;
+    struct remote_item *items = realloc(b->items, (b->count + 1) * sizeof *items);
+    if (items)
+        b->items = items;
+    char *name = items ? strdup(remote) : NULL;
+    if (!name)
+        return -2;
+    int place = remote_is_local(b->scratch, b->list, dirfd, root, remote);
+    items[b->count++] = (struct remote_item){name, place};
+    return place;
+}
+
+bool remote_refspecs(struct remotes *b, int dirfd, const char *path)
+{
+    if (b->specs_read)
+        return b->specs_known;
+    b->specs_read = true;
+    b->config = malloc(sizeof *b->config);
+    int rc = !b->config ? -1 : UPSTREAM_GIT(b->config, dirfd, path, "config", "-z",
+                                            "--get-regexp", "^remote\\..*\\.fetch$");
+    if (rc)
+        return b->specs_known = rc == 1; /* Git exits 1 when there is none. */
+    size_t entries = 1;
+    for (size_t i = 0; i < b->config->len; i++)
+        entries += !b->config->data[i];
+    b->specs = malloc(entries * sizeof *b->specs);
+    if (!b->specs)
+        return false;
+    for (size_t at = 0; at < b->config->len;) {
+        char *entry = b->config->data + at;
+        at += strlen(entry) + 1;
         char *value = strchr(entry, '\n');
         char *colon = value ? strchr(value, ':') : NULL;
         if (!colon || value[1] == '^')
             continue;
         value[-(int)(sizeof ".fetch" - 1)] = 0;
-        *name = entry + sizeof "remote." - 1;
-        *spec = value + 1;
-        *ref = colon + 1;
-        return true;
+        b->specs[b->spec_count++] =
+            (struct refspec){entry + sizeof "remote." - 1, value + 1, colon + 1};
     }
-    return false;
+    return b->specs_known = true;
+}
+
+void remotes_free(struct remotes *b)
+{
+    for (size_t i = 0; i < b->count; i++)
+        free(b->items[i].name);
+    free(b->items);
+    free(b->specs);
+    free(b->list);
+    free(b->scratch);
+    free(b->config);
 }
 
 bool refspec_caches(const char *spec, const char *ref)
@@ -1440,7 +1501,8 @@ bool refspec_caches(const char *spec, const char *ref)
                    !strncmp(ref, "remotes/", 8));
 }
 
-bool refspec_covers(const char *target, const char *ref)
+/* Whether a refspec target, possibly a pattern, covers this full ref name. */
+static bool refspec_covers(const char *target, const char *ref)
 {
     if (strncmp(target, "refs/", 5))
         ref += 5;
@@ -1452,24 +1514,30 @@ bool refspec_covers(const char *target, const char *ref)
            !strcmp(ref + n - after, star + 1);
 }
 
-/* Look only when another remote is a path, so most projects need no more Git. */
-static int other_writers(struct output *o, const struct output *list, int dirfd,
-                         const char *path, const char *root, const char *remote,
-                         const char *ref)
+/* Git also keeps the symbolic HEAD of a remote below its name. */
+static bool writes_ref(const struct refspec *spec, const char *ref)
 {
-    if (!other_path_remote(list, remote))
-        return 0;
-    struct output *config = malloc(sizeof *config);
-    int place = !config || UPSTREAM_GIT(config, dirfd, path, "config", "-z", "--get-regexp",
-                                        "^remote\\..*\\.fetch$") ? -2 : 0;
-    char *name, *spec, *target;
-    for (size_t i = 0; !place || place == 1;) {
-        if (!next_refspec(config, &i, &name, &spec, &target))
-            break;
-        if (strcmp(name, remote) && refspec_caches(spec, target) && refspec_covers(target, ref))
-            place = combined_place(place, remote_is_local(o, list, dirfd, root, name));
-    }
-    free(config);
+    size_t n = strlen(spec->name);
+    return refspec_caches(spec->source, spec->ref) &&
+           (refspec_covers(spec->ref, ref) ||
+            (!strncmp(ref, "refs/remotes/", 13) && !strncmp(ref + 13, spec->name, n) &&
+             !strcmp(ref + 13 + n, "/HEAD")));
+}
+
+int cached_ref_place(struct remotes *b, int dirfd, const char *path, const char *root,
+                     const char *remote, const char *ref)
+{
+    int place = remote_place(b, dirfd, path, root, remote);
+    /* Look only when another remote is a path, so most projects need no more Git. */
+    if (place > 1 || b->unlisted || !other_path_remote(b->list, remote))
+        return place;
+    if (!remote_refspecs(b, dirfd, path))
+        return combined_place(place, -2);
+    /* Read past a remote that cannot be judged: a later one can be this repository. */
+    for (size_t i = 0; place < 2 && i < b->spec_count; i++)
+        if (strcmp(b->specs[i].name, remote) && writes_ref(&b->specs[i], ref))
+            place = combined_place(place, remote_place(b, dirfd, path, root,
+                                                       b->specs[i].name));
     return place;
 }
 
@@ -1487,19 +1555,11 @@ int upstream_is_local(struct output *o, int dirfd, const char *path, const char 
     if (!upstream)
         return -1;
     *upstream++ = 0;
-    /* This resolves url.*.insteadOf. The addresses are never printed. Unlike
-     * remote get-url, it accepts remotes from any configuration file and does not
-     * repeat the name of a remote without a URL. */
-    if (!strcmp(remote, "."))
-        return 2;
-    struct output *list = malloc(sizeof *list);
-    int local = !list || UPSTREAM_GIT(list, dirfd, path, "remote", "-v") ||
-                memchr(list->data, 0, list->len) ? -2 :
-                remote_is_local(o, list, dirfd, root, remote);
-    if ((!local || local == 1) && !strncmp(upstream, "refs/remotes/", 13))
-        local = combined_place(local, other_writers(o, list, dirfd, path, root, remote,
-                                                    upstream));
-    free(list);
+    struct remotes remotes = {0};
+    int local = strncmp(upstream, "refs/remotes/", 13) ?
+                remote_place(&remotes, dirfd, path, root, remote) :
+                cached_ref_place(&remotes, dirfd, path, root, remote, upstream);
+    remotes_free(&remotes);
     return local;
 }
 
