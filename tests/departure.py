@@ -17,6 +17,9 @@ def git(*args):
     # Limit this setting to setup commands so the binary sees normal Git defaults.
     sp.run(["git", "-c", "maintenance.auto=false", *args], env=env, cwd=repo,
            check=True, capture_output=True, timeout=15)
+    if "--bare" in args:  # A push starts maintenance in the server too.
+        sp.run(["git", "--git-dir", args[-1], "config", "receive.autogc", "false"],
+               env=env, cwd=repo, check=True, capture_output=True, timeout=15)
 
 
 def files():
