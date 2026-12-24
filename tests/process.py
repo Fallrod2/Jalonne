@@ -46,6 +46,72 @@ def interrupt(sig, close_pipe, command=("receipt", "--json")):
                 proc.kill()
 
 
+def read_until(master, end, seconds=8):
+    data = b""
+    while end not in data:
+        assert select.select([master], [], [], seconds)[0], (end, data[-300:])
+        data += os.read(master, 8192)
+    return data
+
+
+def start_view():
+    # The first Git call stalls: the message is there before it, and Ctrl-C works.
+    message = b"Checking locally. Ctrl-C cancel"
+    marker.unlink(missing_ok=True)
+    (tmp / "stall").touch()
+    master, slave = pty.openpty()
+    before = settings(slave)
+    options = dict(env=dict(env, WAIT="", TERM="xterm"), cwd=project,
+                   stdin=slave, stdout=slave, stderr=slave)
+    try:
+        with sp.Popen([binary, "-i"], **options) as proc:
+            try:
+                assert read_until(master, message) == message
+                until = time.monotonic() + 5
+                while not marker.exists() and time.monotonic() < until:
+                    time.sleep(0.01)
+                assert marker.exists()
+                proc.send_signal(signal.SIGINT)
+                assert proc.wait(timeout=8) == -signal.SIGINT
+                try:
+                    os.kill(int(marker.read_text()), 0)
+                except ProcessLookupError:
+                    pass
+                else:
+                    raise AssertionError("Git child outlived Jalonne")
+                assert not select.select([master], [], [], 0.1)[0]
+                assert_restored(slave, before)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        (tmp / "stall").unlink()
+        with sp.Popen([binary, "-i"], **options) as proc:
+            try:
+                first = read_until(master, b"q quit")
+                cleared = b"\r" + b" " * len(message) + b"\r"
+                assert first.startswith(message + cleared + b"\x1b[?1049h"), first[:99]
+                os.write(master, b"q")
+                read_until(master, b"\x1b[?1049l")
+                assert proc.wait(timeout=8) == 0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        for args in ((), ("--plain",), ("--json",)):
+            with sp.Popen([binary, *args], **options) as proc:
+                try:
+                    data = read_until(master, b"}\r\n" if args == ("--json",) else b"RECENT")
+                    while select.select([master], [], [], 0.3)[0]:
+                        data += os.read(master, 8192)
+                    assert proc.wait(timeout=8) == 0 and b"Checking" not in data, data
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+    finally:
+        (tmp / "stall").unlink(missing_ok=True)
+        os.close(master)
+        os.close(slave)
+
+
 def cancel_view(key, stall, cancel, resize=False):
     # Stall one Git call of a dashboard action, then cancel from the keyboard.
     # "status" lets earlier calls finish, so partial results already exist.
@@ -74,11 +140,12 @@ def cancel_view(key, stall, cancel, resize=False):
                     time.sleep(0.01)
                 assert marker.exists(), (key, stall)
                 pid = int(marker.read_text())
+                # Git is still running, so the message was not held back.
+                waiting = read_until(master, b"  Checking locally. Esc cancel\r\n")
                 if resize:
                     # The wait continues, then the list uses the new size.
                     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 14, 38, 0, 0))
                     proc.send_signal(signal.SIGWINCH)
-                    waiting = b""
                     while select.select([master], [], [], 0.3)[0]:
                         waiting += os.read(master, 8192)
                     assert waiting.endswith(b"Checking locally. Esc cancel\r\n"), waiting
@@ -169,6 +236,7 @@ def interrupt_dashboard(sweep=False):
                 else:
                     # The partial reload must not be drawn while closing. An
                     # unread screen would also block the exit on macOS.
+                    read_until(master, b"Checking locally. Esc cancel\r\n")
                     proc.terminate()
                     data = b""
                     while b"\x1b[?1049l" not in data:
@@ -311,6 +379,7 @@ exec "$REAL_GIT" "$@"
     interrupt(signal.SIGTERM, False)
     del env["DIFF"]
     env["WAIT"] = ""
+    start_view()
     interrupt_dashboard(sweep=True)
     interrupt_dashboard()
     # d (departure), Enter (saved detail) and r (reload).

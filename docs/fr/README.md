@@ -238,6 +238,8 @@ j receipt --remote rendu --branch main
 
 Un tag désigne un commit précis. Crée-le en dernier, quand ta dernière correction est dans un commit. Suis les consignes pour la branche, le nom du tag et les règles en cas de nouveau rendu. Remplace aussi les noms de fichiers par les tiens. Place-toi d’abord sur la branche du rendu, ici `main`. Le tag s’appelle `rendu-final` et `~/rendu.rules` est le fichier créé plus haut. Lance les commandes une par une et arrête-toi si l’une d’elles signale un problème.
 
+Avant de lancer les commandes, adapte `~/rendu.rules` aux consignes de ton rendu. Dans l’exemple ci-dessus, la règle `executable tests/run.sh` suppose que le script fait partie du projet. Si ton rendu ne demande que `Makefile` et `main.c`, remplace cette règle par `require main.c`. Si le contrôle affiche `FAIL`, lis le numéro de la ligne et son chemin, puis corrige la règle ou le fichier suivi selon les consignes avant de pousser.
+
 ```sh
 git add Makefile main.c
 git commit -m "Dernière correction"

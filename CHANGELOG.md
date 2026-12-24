@@ -13,6 +13,7 @@
 
 - Try `make demo-receipt` from source to see how a successful push to main can leave a submission tag without a required file.
 - Press **c** in the dashboard to page through committed path changes for the highlighted pause. Try it in the [30-second demo](docs/demo/README.md).
+- Show that `j -i` is checking while it starts and while **r** reloads, instead of an empty terminal or the old list (#357).
 - Remove a single saved session with `j forget --project NAME`. Resolve the name under the writer lock so a concurrent pause cannot change the selected position.
 - Start each terminal style from a clean state, so project names use the default color instead of muted gray and dates are never bold. Plain, piped and `NO_COLOR` output is unchanged (#259).
 - Run `j departure --project NAME` from anywhere to inspect one trusted paused checkout offline.

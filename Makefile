@@ -109,6 +109,8 @@ TEST_SCRIPTS = \
 	tests/push_destination.py \
 	tests/saved_env.py \
 
+# Tests create UTF-8 paths and arguments even when the runner uses a legacy locale.
+export PYTHONUTF8 = 1
 TEST_TARGETS = $(TEST_SCRIPTS:tests/%.py=test-%)
 TEST_BINARIES = ./j
 test-state_faults: TEST_BINARIES = ./j-state-faults

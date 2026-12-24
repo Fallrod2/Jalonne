@@ -1,6 +1,6 @@
 # Testing
 
-make unit builds an alternate binary against tests/mock_git.c. Its Python driver checks 25 deterministic cases without a repository. make test also runs tests/receipt.py against the production binary. Use Python without optimization so assertions run.
+make unit builds an alternate binary against tests/mock_git.c. Its Python driver checks 25 deterministic cases without a repository. make test also runs tests/receipt.py against the production binary. Use Python without optimization so assertions run. Make exports `PYTHONUTF8=1` so Python uses UTF-8 even on a non-UTF-8 host locale. Set it when invoking scripts directly in such a locale, for example `PYTHONUTF8=1 python3 -B tests/projects.py ./j`.
 
 `make -j3 test` runs the test scripts in parallel; choose the number of jobs for your machine. Plain `make test` runs them one at a time, in the order of `TEST_SCRIPTS` in the Makefile, and stops at the first failure. Add `-k` to run every script and still exit with an error if one fails. Output from parallel scripts can interleave; GNU Make 4 and later can group it with `--output-sync`, which the GNU Make 3.81 shipped with macOS lacks. To run one script, name its target, for example `make test-receipt`.
 
