@@ -96,6 +96,7 @@ TEST_SCRIPTS = \
 	tests/shell.py \
 	tests/sweep.py \
 	tests/sweep_drift.py \
+	tests/sweep_processes.py \
 	tests/sweep_reason.py \
 	tests/sweep_guards.py \
 	tests/sweep_failure.py \

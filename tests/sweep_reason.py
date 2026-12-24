@@ -176,8 +176,17 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-reason-") as directory:
         (repo / "late").unlink()
     check("deleted", "query_failed", "0 ahead, 0 behind   operation unknown",
           **wrapped, FAIL_IN="deleted", FAIL_ON="--show-ref-format")
+    # The declarations of a recorded repository are read separately from its entry.
+    git(repo, "update-index", "--add", "--cacheinfo", f"160000,{head},inner")
+    (repo / "inner").mkdir()
+    (repo / ".gitmodules").write_text('[submodule "inner"]\n\tpath = inner\n\turl = ../inner\n')
+    git(repo, "add", ".gitmodules")
+    git(repo, "commit", "-q", "-m", "inner")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    run(repo, binary, "pause", "PRIVATE_NOTE")
+    assert set(sweep(0)[0].values()) == {("CLEAN", None)}
     check("deleted", "query_failed", "embedded repositories unknown   0 ahead, 0 behind",
-          **wrapped, FAIL_IN="deleted", FAIL_ON="%(path)")
+          **wrapped, FAIL_IN="deleted", FAIL_ON="--no-includes")
     git(repo, "reset", "-q", "--hard", head)
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     run(repo, binary, "pause", "PRIVATE_NOTE")

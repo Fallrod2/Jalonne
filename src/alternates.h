@@ -12,5 +12,9 @@
  * False also covers a chain Git ignores and any incomplete inspection. This does
  * not verify the content of a store: objects missing from it go unnoticed. */
 bool alternates_available(struct output *o, int dirfd);
+/* The same check with the replies of rev-parse --show-cdup and --git-path objects,
+ * already read from dirfd. */
+bool alternates_available_at(struct output *o, int dirfd, const char *cdup,
+                             const char *path);
 
 #endif
