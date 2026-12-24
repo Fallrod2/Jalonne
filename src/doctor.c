@@ -234,8 +234,9 @@ static bool usable_remotes(const struct output *o, const char *name,
     for (const char *line = o->data; lines; lines--) {
         const char *end = strchr(line, '\n');
         const char *url = memchr(line, '\t', (size_t)(end - line));
-        if (!url++)
+        if (!url)
             return false;
+        url++;
         size_t name_length = (size_t)(url - line) - 1;
         bool match = !name || (strlen(name) == name_length &&
                                !memcmp(line, name, name_length));
