@@ -168,11 +168,14 @@ def scan_lookups():
     names = ["notes.txt", "link"]
     (root / names[0]).write_text("file")
     (root / names[1]).symlink_to(project)
-    for kind, looked_up in (("known", []), ("unknown", sorted(names))):
-        log = [line.split(" ", 1)[1] for line in events(home, "scan", str(root), FAULT_DTYPE=kind)
-               if line.startswith("lookup ")]
-        assert sorted(set(log) & set(names)) == looked_up, (kind, log)
-        assert {"team", "project"} <= set(log), (kind, log)
+    for kind in ("native", "unknown"):
+        log = events(home, "scan", str(root), FAULT_DTYPE=kind)
+        # A file system can omit entry types even without fault injection.
+        for name in names:
+            unknown = f"unknown {name}" in log
+            assert kind != "unknown" or unknown, log
+            assert (f"lookup {name}" in log) == unknown, log
+        assert {"lookup team", "lookup project"} <= set(log), (kind, log)
         # The index does not depend on where the type came from.
         assert report(home, "find")["projects"] == [str(project)]
 

@@ -101,10 +101,15 @@ static inline int fault_unlinkat(int dir, const char *name, int flags)
 static inline struct dirent *fault_readdir(DIR *stream)
 {
     struct dirent *entry = readdir(stream);
+    if (!entry || !getenv("FAULT_DTYPE"))
+        return entry;
 #ifdef DT_UNKNOWN
-    if (entry && fault_setting("FAULT_DTYPE", "unknown"))
+    if (fault_setting("FAULT_DTYPE", "unknown"))
         entry->d_type = DT_UNKNOWN;
+    if (entry->d_type != DT_UNKNOWN)
+        return entry;
 #endif
+    fault_event("unknown", entry->d_name);
     return entry;
 }
 
