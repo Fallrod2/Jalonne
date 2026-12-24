@@ -84,7 +84,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-path-") as directory:
         assert checks(result) == checks(run(str(none), "departure", "--json")), path
         assert run(path, "pause").returncode, path
     # An unset PATH means the system's default one, never the current folder.
-    found = bool(shutil.which("git", path=os.confstr("CS_PATH")))
+    # The Git of macOS can be older than the required 2.45.
+    default = shutil.which("git", path=os.confstr("CS_PATH"))
+    found = default and not sp.run([default, "--no-lazy-fetch", "version"], env=env,
+                                   capture_output=True, timeout=30).returncode
     result = run(None, "departure", "--json")
     assert result.returncode == (0 if found else 2), result.stdout
     print("ok missing Git and unset PATH")
