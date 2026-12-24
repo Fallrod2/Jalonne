@@ -2,6 +2,7 @@
 #include "missing.h"
 #include "rules.h"
 #include "snapshot.h"
+#include <dirent.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -73,6 +74,29 @@ static int open_root(struct output *o)
     return fd;
 }
 
+/* On a file system that ignores case, opening a name proves nothing about its
+ * spelling. True when the directory holds it in different letter case only. */
+static bool respelled(int dir, const char *name)
+{
+    int fd = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    DIR *entries = fd >= 0 ? fdopendir(fd) : NULL;
+    if (!entries) {
+        if (fd >= 0)
+            close(fd);
+        return true;
+    }
+    bool other = false;
+    for (struct dirent *entry; (entry = readdir(entries));) {
+        if (!strcmp(entry->d_name, name)) {
+            other = false;
+            break;
+        }
+        other = other || same_letters(entry->d_name, name);
+    }
+    closedir(entries);
+    return other;
+}
+
 /* Follow no symlink, as Git tracks nothing below one. */
 static bool regular_at(int root, const char *path)
 {
@@ -87,10 +111,15 @@ static bool regular_at(int root, const char *path)
         memcpy(name, path, n);
         name[n] = 0;
         if (!path[n]) {
-            found = !fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode);
+            found = !fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode) &&
+                    !respelled(dir, name);
             break;
         }
         int next = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (next >= 0 && respelled(dir, name)) {
+            close(next);
+            next = -1;
+        }
         if (dir != root)
             close(dir);
         dir = next;
