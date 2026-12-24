@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-unknown-") as directo
     # gives the depth of history and the directory that lists tags and branches.
     for query, unknown in (("for-each-ref refs/heads", {"branches"}),
                            ("status", counts),
-                           ("ls-files", counts | {"conflicts", "embedded_repos"}),
+                           ("ls-files", counts | {"conflicts", "embedded_repos", "submodule_files"}),
                            ("rev-parse --is-shallow-repository",
                             {"history", "other_branches", "tags", "worktrees"}),
                            ("show-ref refs/stash", {"stash"}),
