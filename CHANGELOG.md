@@ -2,6 +2,7 @@
 
 ## 0.6.0 — Unreleased
 
+- Say that a dashboard option is unknown, or that only one can be used, instead of asking for a terminal. Exit code 64 is unchanged (#345).
 - Report an unreadable current commit separately from a missing worktree in `j sweep`. The new JSON reason is `commit_unreadable`. The row stays UNKNOWN and the command still exits 2 (#322).
 - Keep file names visible when long committed paths are clipped in the dashboard (#175).
 - Keep the documented coverage test running through the deliberate state file-size limit while checking Jalonne's own stderr (#220).
