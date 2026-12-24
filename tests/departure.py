@@ -1,4 +1,5 @@
 """Departure checks with isolated Git configuration and a disposable remote."""
+import errno
 import json
 import os
 from pathlib import Path
@@ -280,7 +281,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     env["GIT_TRACE"] = "1"
     noisy = sp.run(["git", "status", "--porcelain"], env=env, cwd=repo,
                    capture_output=True, check=True, timeout=15).stderr
-    assert b"Negative patterns" in noisy and b"symbolic links" in noisy and b"trace:" in noisy
+    assert b"Negative patterns" in noisy and os.strerror(errno.ELOOP).encode() in noisy and b"trace:" in noisy
     marker.write_text("BASE\n")
     check(1, modified="WARNING", untracked="WARNING")
     del env["GIT_TRACE"]

@@ -94,7 +94,7 @@ def overlapping_reads():
     for path, commands in ((sessions, (("recent",), ("pause",), ("forget", "1"))),
                            (index, (("find",), ("scan", first), ("scan", "--clear")))):
         extra = home / "extra-link"
-        extra.hardlink_to(path)
+        os.link(path, extra)
         before = path.read_bytes()
         for args in commands:
             run(first, binary, *args, code=2)
