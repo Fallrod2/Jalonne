@@ -416,6 +416,38 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
     assert report("resume")["session"]["note"] == "Réviser l'entrée"
     run(home, BIN, "resume", "--path", code=2)
 
+    # A path is printed raw or not at all, and j go agrees. Some file systems
+    # refuse names that are not valid UTF-8.
+    names = [(name, True) for name in ("caf\u00e9 \u5831\u544a", "\u0645\u0634\u0631\u0648\u0639")]
+    names += [(f"x{mark}y", False) for mark in "\t\x7f\x9b\u061c\u200e\u200f\u202a\u202e\u2066\u2069"]
+    names += [(os.fsdecode(b"x" + raw + b"y"), False)
+              for raw in (b"\xff", b"\xe9", b"\xc0\xaf", b"\xed\xa0\x80")]
+    for number, (name, shown) in enumerate(names):
+        folder = home / f"names-{number}"
+        folder.mkdir()
+        root = folder / name
+        try:
+            root.mkdir()
+        except OSError:
+            assert "\udc80" <= max(name) <= "\udcff", name
+            continue
+        run(root, "git", "init", "-q", "-b", "main")
+        run(root, BIN, "pause")
+        run(home, BIN, "scan", folder)
+        for args, code, message in ((("resume", "--path"), 2, b"j: Unsafe terminal path.\n"),
+                                    (("go", root), 1, b"Unsupported project name")):
+            proc = sp.run([BIN, *args], cwd=home, env=env, capture_output=True, timeout=30)
+            if shown:
+                assert (proc.returncode, proc.stderr) == (0, b""), (name, args, proc)
+                assert proc.stdout == os.fsencode(root) + b"\n", (name, args, proc)
+            else:
+                assert (proc.returncode, proc.stdout) == (code, b""), (name, args, proc)
+                assert proc.stderr.startswith(message), (name, args, proc)
+        # The report still opens. JSON holds the exact bytes of a refused name.
+        saved = report("resume")["session"]
+        exact = bytes.fromhex(saved["root_hex"]) if "root_hex" in saved else saved["root"].encode()
+        assert exact == os.fsencode(root), (name, saved)
+
     # Shared hosts often grant only search permission above a user's home.
     if os.geteuid():  # Root ignores these permission bits.
         school = home / "school"
