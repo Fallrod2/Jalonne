@@ -9,6 +9,10 @@ struct report {
     bool json;
     int code;
     int count;
+    bool show_paths;
+    /* Writes optional members (JSON) or indented lines (text) for the next row. */
+    void (*extra)(const void *data, bool json);
+    const void *extra_data;
 };
 void report_bytes(const char *s, bool json);
 void begin(struct report *r);

@@ -1,4 +1,4 @@
-"""Change only synthetic Git configuration after a real local advertisement."""
+"""Change synthetic Git configuration, HEAD or branch after a real local advertisement."""
 import json
 import os
 from pathlib import Path
@@ -11,8 +11,8 @@ binary = Path(sys.argv[1]).resolve()
 if not __debug__:
     raise RuntimeError("Run with assertions enabled")
 
-# Pass through every operation except the single advertisement. Alter origin
-# after Git has read the remote but before the receipt can finish its checks.
+# Pass through every operation except the single advertisement. Alter the
+# repository after Git has read the remote but before the receipt can finish its checks.
 shim = """#!/bin/sh
 for arg in "$@"; do
     if [ "$arg" = ls-remote ]; then
@@ -20,6 +20,9 @@ for arg in "$@"; do
         "$REAL_GIT" "$@" || exit $?
         case "$DRIFT" in
             stable) exit 0 ;;
+            commit) exec "$REAL_GIT" -c user.name=Sample -c user.email=a@example.invalid \\
+                commit -q --allow-empty -m moved ;;
+            switch) exec "$REAL_GIT" switch -q -c other ;;
             both) exec "$REAL_GIT" remote set-url origin "$OTHER" ;;
             push) exec "$REAL_GIT" config remote.origin.pushurl "$OTHER" ;;
             fetch) exec "$REAL_GIT" config remote.origin.url "$OTHER" ;;
@@ -48,6 +51,9 @@ def check(mode, plain=False):
         git("-C", repo, "config", "remote.origin.pushurl", first)
     counter.write_text("")
     args = [binary, "receipt", "--expect", head]
+    if mode == "switch":
+        # An explicit ref stays the same, leaving only the local branch to differ.
+        args += ["--branch", "main"]
     if not plain:
         args.append("--json")
     proc = sp.run(args, cwd=repo, env=dict(env, DRIFT=mode),
@@ -64,6 +70,18 @@ def check(mode, plain=False):
         checks = {c["id"]: c["status"] for c in data["checks"]}
         assert checks["remote_commit"] == checks["expected_commit"] == "PASS"
         assert checks.get("snapshot") == (None if mode == "stable" else "UNKNOWN")
+        details = {c["id"]: c["detail"] for c in data["checks"]}
+    if mode == "commit":
+        assert checks["snapshot"] == "UNKNOWN"
+        assert details["snapshot"] == "HEAD changed during inspection"
+        assert git("-C", repo, "rev-parse", "HEAD") != head
+        git("-C", repo, "reset", "-q", "--soft", head)
+    if mode == "switch":
+        assert details["snapshot"] == "branch or target changed during inspection"
+        assert git("-C", repo, "symbolic-ref", "--short", "HEAD") == "other"
+        assert git("-C", repo, "rev-parse", "HEAD") == head
+        git("-C", repo, "switch", "-q", "main")
+        git("-C", repo, "branch", "-q", "-D", "other")
     if mode == "rewrite":
         assert git("-C", repo, "config", "remote.origin.url") == str(first)
         assert git("-C", repo, "remote", "get-url", "origin") == str(other)
@@ -90,6 +108,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-drift-") as root:
     git("clone", "--bare", "work", first)
     git("init", "--bare", "-b", "main", other)
     head = git("-C", "work", "rev-parse", "HEAD")
-    for mode in ("stable", "both", "push", "fetch", "extra", "rewrite", "missing"):
+    for mode in ("stable", "both", "push", "fetch", "extra", "rewrite", "missing",
+                 "commit", "switch"):
         check(mode)
     check("both", plain=True)

@@ -231,8 +231,12 @@ static int collect(pid_t pid, int fd, struct output *out)
         ssize_t n = read(fd, out->data + out->len, CAP + 1 - out->len);
         if (n < 0 && errno == EINTR)
             continue;
-        if (n < 0 || out->len + (size_t)n > CAP)
+        if (n < 0)
             break;
+        if (out->len + (size_t)n > CAP) {
+            out->over_limit = true;
+            break;
+        }
         out->len += (size_t)n;
         eof = n == 0;
     }
@@ -271,6 +275,7 @@ static int run(struct output *out, int dirfd, const char *executable,
 
 static int git_run_from(struct output *out, int dirfd, char *const args[])
 {
+    out->over_limit = false;
     char *executable = dirfd >= 0 ? git_executable() : NULL;
     if (dirfd >= 0 && !executable) {
         out->len = 0;
