@@ -65,7 +65,7 @@ def screen(width, keys=b""):
                 text = frame(b"q quit")
                 for key in keys:
                     os.write(master, bytes([key]))
-                    text = frame(b"q quit")
+                    text = frame(b"Esc q" if width < 49 else b"q quit")
                 os.write(master, b"q")
                 frame(b"\x1b[?1049l")
                 assert proc.wait(timeout=5) == 0
