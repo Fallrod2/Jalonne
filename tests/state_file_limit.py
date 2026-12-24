@@ -38,7 +38,11 @@ def run(cwd, *args, code=0, limited=False):
         signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
         resource.setrlimit(resource.RLIMIT_FSIZE, (1, hard_limit))
 
-    proc = sp.run(args, cwd=cwd, env=env, stdin=sp.DEVNULL,
+    # GCC's coverage runtime cannot update its profile files under this
+    # deliberate limit. Keep its diagnostics separate so stderr is still
+    # checked for unexpected output from Jalonne itself.
+    child_env = dict(env, GCOV_ERROR_FILE=os.devnull) if limited else env
+    proc = sp.run(args, cwd=cwd, env=child_env, stdin=sp.DEVNULL,
                   stdout=sp.PIPE, stderr=sp.PIPE, timeout=15,
                   preexec_fn=set_limit if limited else None,
                   restore_signals=not limited)
@@ -72,6 +76,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-file-limit-") as directory:
     failed_pause = run(saved, binary, "pause", marker, "--json", code=2, limited=True)
     pause_error = json.loads(failed_pause.stdout)
     assert set(pause_error) == {"schema", "error"} and pause_error["schema"] == 1
+    assert pause_error["error"] == ("Cannot save private history. No space left, or a disk "
+                                    "quota or file size limit was reached.")
     assert not failed_pause.stderr and marker.encode() not in failed_pause.stdout
     assert sessions.read_bytes() == sessions_before
     resumed = run(home, binary, "resume", "--json")

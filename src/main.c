@@ -44,6 +44,11 @@ static const struct command commands[] = {
 
 static int dispatch(int argc, char **argv)
 {
+    /* Only expand a lone help option. Leave data such as "pause -- -h" intact. */
+    if ((argc == 1 || argc == 2 || (argc == 3 && !strcmp(argv[0], "spec"))) &&
+        !strcmp(argv[argc - 1], "-h"))
+        argv[argc - 1] = "--help";
+
     size_t count = sizeof commands / sizeof *commands;
     if (!argc || !strcmp(argv[0], "-i") || !strcmp(argv[0], "--interactive") ||
         !strcmp(argv[0], "--plain") || !strcmp(argv[0], "--json"))
@@ -58,7 +63,7 @@ static int dispatch(int argc, char **argv)
              "\n  j -i                Browse saved sessions interactively");
         for (size_t i = 0; i < count; i++)
             printf("  j %-17s %s\n", commands[i].usage, commands[i].description);
-        puts("\nUse j COMMAND --help for options and examples.");
+        puts("\nUse j COMMAND -h or j COMMAND --help for options and examples.");
         return 0;
     }
     for (size_t i = 0; i < count; i++) {
@@ -71,10 +76,6 @@ static int dispatch(int argc, char **argv)
             c->run == rules_command) {
             char *help[] = {argv[1], argv[2], "--help", NULL};
             return c->run(3, help);
-        }
-        if (argc == 4 && !strcmp(argv[0], "help") && !strcmp(argv[1], "spec") &&
-            !strcmp(argv[2], "check") && c->run == rules_command) {
-            return local_check(2, (char *[]){(char *)"check", (char *)"--help"});
         }
         if (argc == 2 && !strcmp(argv[0], "help") && !strcmp(c->name, argv[1])) {
             char *help[] = {argv[1], "--help", NULL};

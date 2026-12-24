@@ -27,10 +27,13 @@ demo: j
 j-mock: tests/mock_git.c $(COMMON) $(HEADERS) VERSION
 	$(CC) $(CPPFLAGS) $(DEFINES) $(CFLAGS) $(WARN) tests/mock_git.c $(COMMON) $(LDFLAGS) -o $@
 
+j-state-faults: tests/state_faults.h $(SRC) $(HEADERS) VERSION
+	$(CC) $(CPPFLAGS) $(DEFINES) $(CFLAGS) $(WARN) -include tests/state_faults.h $(SRC) $(LDFLAGS) -o $@
+
 unit: j-mock
 	python3 -B tests/mock.py ./j-mock
 
-test: j unit demo-receipt
+test: j j-state-faults unit demo-receipt
 	python3 -B tests/receipt.py ./j
 	python3 -B tests/advertisement_validation.py ./j
 	python3 -B tests/target_drift.py ./j
@@ -57,6 +60,7 @@ test: j unit demo-receipt
 	python3 -B tests/projects.py ./j
 	python3 -B tests/state_temp_recovery.py ./j
 	python3 -B tests/state_file_limit.py ./j
+	python3 -B tests/state_faults.py ./j-state-faults
 	python3 -B tests/doctor.py ./j
 	python3 -B tests/shell.py ./j
 	python3 -B tests/sweep.py ./j
@@ -66,7 +70,7 @@ test: j unit demo-receipt
 	python3 -B tests/saved_env.py ./j
 
 clean:
-	rm -f j j-mock
+	rm -f j j-mock j-state-faults
 
 PREFIX ?= $(HOME)/.local
 DESTDIR ?=
