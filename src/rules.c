@@ -217,20 +217,22 @@ void rules_check(const struct rules *rules, struct report *r, struct output *o,
 
 int rules_command(int argc, char **argv)
 {
+    if (argc >= 2 && !strcmp(argv[1], "validate") && !strcmp(argv[2], "--help")) {
+        puts("j spec validate FILE\nValidate a spec file. Exit 0 if valid, 64 otherwise.");
+        return 0;
+    }
+    if (argc >= 2 && !strcmp(argv[1], "template") && !strcmp(argv[2], "--help")) {
+        puts("j spec template\nPrint a template spec to stdout.");
+        return 0;
+    }
+    if (argc >= 2 && !strcmp(argv[1], "check") && !strcmp(argv[2], "--help")) {
+        char *args[] = {"check", "--help", NULL};
+        return local_check(2, args);
+    }
     if (argc == 1 || (argc == 2 && !strcmp(argv[1], "--help"))) {
         puts("j spec template          Print an example to stdout\n"
              "j spec validate FILE     Check syntax without Git or network access\n"
              "j spec check FILE [--commit OID] [--json]\n"
-             "Use j help spec COMMAND for details.");
-        return 0;
-    }
-    if (argc == 3 && !strcmp(argv[1], "--help")) {
-        if (!strcmp(argv[0], "validate")) puts("j spec validate FILE\nValidate a spec file.");
-        else if (!strcmp(argv[0], "template")) puts("j spec template\nPrint a template spec file.");
-        else goto usage;
-        return 0;
-    }
-    if (argc < 2) goto usage;
              "                         Check HEAD or an exact local commit offline\n"
              "j receipt --spec FILE    Check the advertised revision\n"
              "Use one rule per line. Paths start at the repository root.\n"

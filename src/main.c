@@ -69,12 +69,8 @@ static int dispatch(int argc, char **argv)
         }
         if (argc == 3 && !strcmp(argv[0], "help") && !strcmp(argv[1], "spec") &&
             c->run == rules_command) {
-            char *help[] = {argv[1], argv[2], "--help", NULL};
+            char *help[] = {"spec", argv[2], "--help", NULL};
             return c->run(3, help);
-        }
-        if (argc == 2 && !strcmp(argv[0], "spec") && !strcmp(argv[1], "--help")) {
-            char *help[] = {"spec", "--help", NULL};
-            return c->run(2, help);
         }
         if (argc == 2 && !strcmp(argv[0], "help") && !strcmp(c->name, argv[1])) {
             char *help[] = {argv[1], "--help", NULL};
