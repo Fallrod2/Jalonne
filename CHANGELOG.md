@@ -90,6 +90,10 @@
 - Ignore remotes without a URL in `doctor` (#196), and accept several remotes when the current upstream already selects one (#191).
 - Save state under a restrictive umask: new state directories and files always get modes 0700 and 0600 (#206).
 - Follow a symlink in the `HOME` or `XDG_STATE_HOME` path when only root can replace it, such as `/home` to `/var/home`. A symlink you created in your own directory is still refused (#207).
+- Accept in resume, sweep and `departure --project` a saved worktree whose `.git` is a symbolic link. Replacing the link or its target during the inspection makes the result unavailable or UNKNOWN (#276).
+- Show no current data in sweep for a worktree that changed during its inspection (#276).
+- Skip the working tree scan in `j resume --path`, so a slow `git status` cannot delay it (#269).
+- Match accented Latin letters in `j find`, `j go` and `--project` in both Unicode forms when no name has the same bytes (#263).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
