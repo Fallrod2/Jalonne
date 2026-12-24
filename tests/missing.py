@@ -90,6 +90,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     (repo / "alias").symlink_to("docs")
     git("init", "-q", repo / "nested")
     put("nested/inner")
+    git("init", "-q", repo / "module")  # Otherwise Git cannot see the file at all.
 
     expected = {
         "Makefile": CASE, "src/main.c": CASE, "SRC/MAIN.C": CASE,
@@ -138,7 +139,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     path = f"{wrapper}{os.pathsep}{env['PATH']}"
     only_case = [(*c[:3], c[3] if c[3] == CASE else None) for c in rules]
     broken = dict(PATH=path, REPLY="")
-    for command in ("ls-files -z -t", "--absolute-git-dir"):
+    for command in ("ls-files -z -t", "rev-parse --show-toplevel --absolute-git-dir"):
         extra = dict(broken, BROKEN=command)
         assert rows(*local, code=1, extra=extra) == only_case
         assert rows(*receipt, code=1, extra=extra) == only_case[:len(expected)]

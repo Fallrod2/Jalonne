@@ -5,6 +5,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import shlex
 import signal
 import struct
 import subprocess as sp
@@ -375,7 +376,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
 
     # Conflicting evidence stays first and counted on every page.
     git("stash", "-q")
-    git("branch", "alone")
+    git("branch", "alone", git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "unpublished"))
     git("tag", "published")
 
     def mixed(proc):
@@ -590,18 +591,46 @@ with tempfile.TemporaryDirectory(prefix="jarvis-cursor-") as tmp:
         on("p02", size, b"\x1b")
         on("p02", size, b"\x1b")
 
+    def split(size, change):
+        """Send an arrow key in pieces, as a slow SSH link can."""
+        on("p12", size)
+        # Each frame shows that the wait for the rest of the sequence was over.
+        for key in (b"\x1b", b"[", b"B", b"\x1b", b"O", b"A"):
+            on("p12", size, key)
+        on("p11", size, b"j")
+        corner("RESUME   p11", size, b"\r")
+        for key in (b"\x1b", b"[", b"B"):
+            on("p11", size, key)
+
+        # Once the prefix is complete, a missing final byte is ignored.
+        for prefix in (b"\x1b[", b"\x1bO"):
+            on("p11", size, prefix)
+            on("p11", size, b"B")
+        on("p10", size, b"\x1bOB")
+
+    # Interrupt the wait at precise offsets without racing the PTY scheduler.
+    probe = home / "terminal-wait"
+    flags = ["-std=c17"]
+    if sys.platform == "darwin":
+        flags.append("-D_DARWIN_C_SOURCE")
+    sp.run([*shlex.split(os.environ.get("CC") or "cc"), *flags,
+            Path(__file__).with_name("terminal_wait.c"), "-o", probe], check=True, timeout=60)
+    sp.run([probe], input=b"\x1b[B\x1b", check=True, timeout=5)
+
     follow(home, empty)
     for n in range(13):
         repo = home / f"p{n:02}"
         sp.run(["git", "init", "-q", "-b", "main", repo], env=env, check=True)
         sp.run([binary, "pause"], cwd=repo, env=env, capture_output=True, check=True)
     follow(home, views)
+    follow(home, split)
     # A readable worktree adds a line above the list. An unreadable one does not.
     follow(repo, moves)
     follow(repo, moves, GIT_TEST_ASSUME_DIFFERENT_OWNER="1")
     os.close(master)
     os.close(slave)
-    print("ok cursor on the selection after moving, paging and resizing the list and sweep")
+    print("ok cursor on the selection after moving, paging and resizing the list and sweep, "
+          "and arrow keys in pieces")
 
 # In a pipeline or a key binding, j -i < /dev/tty reads the controlling terminal.
 # macOS poll rejects that device although it accepts the terminal behind it.

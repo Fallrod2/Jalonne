@@ -88,11 +88,62 @@ struct declaration *submodule_declarations(struct output *o, size_t *count)
         for (; i < used && !strcmp(settings[i].name, name); i++)
             *(settings[i].url ? &url : &path) = settings[i].value;
         if (path && usable_name(name))
-            found[(*count)++] = (struct declaration){path, url && *url};
+            found[(*count)++] = (struct declaration){path, url && *url ? url : NULL};
     }
     free(settings);
     qsort(found, *count, sizeof *found, declaration_order);
     return found;
+}
+
+bool local_url(const char *url)
+{
+    const char *colon = strchr(url, ':'), *slash = strchr(url, '/');
+    return !strncmp(url, "file://", 7) || !colon || (slash && slash < colon);
+}
+
+/* Git for Windows records such a path as it is. Elsewhere Git takes the letter for
+ * a host name, which no hosted repository has. */
+static bool drive_path(const char *url)
+{
+    return ((*url >= 'a' && *url <= 'z') || (*url >= 'A' && *url <= 'Z')) &&
+           url[1] == ':' && (url[2] == '/' || url[2] == '\\');
+}
+
+/* Judge the recorded url as another clone would. url.*.insteadOf rewriting is a
+ * setting of this machine and does not travel with the submission. */
+unsigned submodule_source(const char *url)
+{
+    bool inside = false;
+    for (; !strncmp(url, "./", 2); url += 2)
+        inside = true;
+    if (!strncmp(url, "../", 3))
+        return SOURCE_BESIDE;
+    return inside || local_url(url) || drive_path(url) ? SOURCE_LOCAL : 0;
+}
+
+/* Git starts a ../ url from the address of the remote, or from the repository itself
+ * without one. However many ../ it has, it never turns a server into a local path. */
+bool local_sources(unsigned sources, const char *remote)
+{
+    return sources & SOURCE_LOCAL ||
+           (sources & SOURCE_BESIDE && (!remote || local_url(remote)));
+}
+
+int local_sources_listed(unsigned sources, struct output *remotes)
+{
+    bool here = false, elsewhere = false;
+    char *save = NULL;
+    for (char *p = strtok_r(remotes->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
+        char *url = strchr(p, '\t'), *end = url ? strstr(url, " (fetch)") : NULL;
+        if (!end) /* A push address, or a remote with settings but no address. */
+            continue;
+        *end = 0;
+        if (local_sources(sources, url + 1))
+            here = true;
+        else
+            elsewhere = true;
+    }
+    return here && elsewhere ? -1 : here || (!elsewhere && local_sources(sources, NULL));
 }
 
 /* Read the .gitmodules of a commit. Return 0 with an empty reply when the commit
@@ -113,12 +164,14 @@ static int recorded_modules(struct output *o, char *commit)
     return GIT(o, "config", blob, "--no-includes", "-z", "--list") ? -1 : 0;
 }
 
-/* Count the links of a commit at the given paths. Return false on failure. */
-static bool count_links(struct output *o, char *commit, char **paths, size_t count,
-                        size_t *links)
+/* Count the links of a commit at the declared paths and collect their sources.
+ * Return false on failure. */
+static bool count_links(struct output *o, char *commit, const struct declaration *batch,
+                        size_t count, size_t *links, unsigned *sources)
 {
     char *args[LINK_BATCH + 6] = {"ls-tree", "-z", "--full-tree", commit, "--"};
-    memcpy(args + 5, paths, count * sizeof *paths);
+    for (size_t i = 0; i < count; i++)
+        args[5 + i] = (char *)batch[i].path;
     if (git_run(o, args))
         return false;
     for (size_t pos = 0; pos < o->len;) {
@@ -128,13 +181,16 @@ static bool count_links(struct output *o, char *commit, char **paths, size_t cou
             return false;
         if (!strncmp(o->data + pos, "160000 ", 7))
             for (size_t i = 0; i < count; i++)
-                *links += !strcmp(paths[i], path);
+                if (!strcmp(batch[i].path, path)) {
+                    ++*links;
+                    *sources |= submodule_source(batch[i].url);
+                }
         pos += length + 1;
     }
     return true;
 }
 
-int undeclared_links(struct output *o, char *commit, size_t links)
+int undeclared_links(struct output *o, char *commit, size_t links, unsigned *sources)
 {
     struct output *modules = malloc(sizeof *modules);
     struct declaration *found = NULL;
@@ -142,14 +198,15 @@ int undeclared_links(struct output *o, char *commit, size_t links)
     if (modules && !recorded_modules(modules, commit))
         found = submodule_declarations(modules, &count);
     bool ok = found;
-    char *paths[LINK_BATCH];
+    struct declaration batch[LINK_BATCH];
+    *sources = 0;
     for (size_t i = 0; ok && i < count; i++) {
         bool first = !i || strcmp(found[i - 1].path, found[i].path);
         /* Only such a path can name a tree entry. Git may reject the others. */
-        if (first && found[i].usable && valid_path(found[i].path))
-            paths[used++] = (char *)found[i].path;
+        if (first && found[i].url && valid_path(found[i].path))
+            batch[used++] = found[i];
         if (used == LINK_BATCH || (used && i + 1 == count)) {
-            ok = count_links(o, commit, paths, used, &declared);
+            ok = count_links(o, commit, batch, used, &declared, sources);
             used = 0;
         }
     }

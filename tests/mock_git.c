@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 void git_set_cancel(int (*requested)(void))
 {
     (void)requested;
@@ -41,19 +42,28 @@ int git_run(struct output *o, char *const args[])
     if (!strcmp(cmd,"version")) return 0;
     if (!strcmp(cmd,"rev-parse")) {
         static int heads;
-        if (SAME("local-moved") && heads++) v=B "\n";
-        else if (!strcmp(args[1],"--show-toplevel")) v="/example/demo\n";
+        if (!strcmp(args[1],"--absolute-git-dir")) v=access(".git",F_OK)?".\n":".git\n";
+        else if (SAME("local-moved") && heads++) v=B "\n";
+        else if (!strcmp(args[1],"--is-inside-work-tree")) /* The directory must exist. */
+            v=access(".git",F_OK) ? "true\n/example/demo\n.\n" : "true\n/example/demo\n.git\n";
         else if (!strcmp(args[1],"--is-shallow-repository")) v=SAME("shallow")?"true\n":"false\n";
         else if (SAME("unborn")) return 128;
         else v=A "\n";
     } else if (!strcmp(cmd,"config")) {
-        if (!SAME("filter") || strcmp(args[1],"--name-only")) return 1;
+        if (strncmp(scenario,"filter",6) || strcmp(args[1],"--name-only")) return 1;
         v="filter.fixture.clean\n";
     } else if (!strcmp(cmd,"check-attr")) {
         static const char selected[] = "a\0filter\0fixture";
         memcpy(o->data,selected,sizeof selected);
         o->len=sizeof selected;
         return 0;
+    } else if (!strcmp(cmd,"ls-files") && !strcmp(args[1],"--unmerged")) {
+        if (SAME("filter-conflict")) {
+            const char records[] = "100644 " A " 2\tg\0" "100644 " B " 3\tg\0";
+            memcpy(o->data,records,sizeof records);
+            o->len=sizeof records-1;
+            return 0;
+        }
     } else if (!strcmp(cmd,"status")) {
         /* Each bad record follows a valid one, so partial counts would show. */
         static const struct { const char *name, *data; size_t len; } bad[] = {
@@ -78,7 +88,8 @@ int git_run(struct output *o, char *const args[])
         }
     } else if (!strcmp(cmd,"ls-files")) {
         if (SAME("no-flags")) return -1; /* For example, a timeout. */
-        if (SAME("filter")) v="a";
+        if (!strcmp(args[1],"-z") && !strcmp(args[2],"--sparse")) v=""; /* No submodule. */
+        else if (!strncmp(scenario,"filter",6)) v="a";
         else if (SAME("assumed")) v="h a";
         else if (SAME("absent-flag")) v="S a";
         else if (SAME("bad-flags")) v="H";
@@ -93,6 +104,7 @@ int git_run(struct output *o, char *const args[])
         if (SAME("detach")) return 1;
         v = SAME("switched") && calls++ ? "refs/heads/other\n" : "refs/heads/main\n";
     } else if (!strcmp(cmd,"check-ref-format") || !strcmp(cmd,"show-ref")) return 0;
+    else if (!strcmp(cmd,"check-ignore")) return SAME("ignore-unknown") ? 128 : 1;
     else if (!strcmp(cmd,"for-each-ref")) v="";
     else if (!strcmp(cmd,"remote")) {
         if (SAME("none")) return 2;

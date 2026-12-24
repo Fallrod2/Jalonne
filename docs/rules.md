@@ -69,7 +69,7 @@ A failed `require` or `executable` rule can be followed by one hint when the rea
 
 A hint never changes a result. It never names another file. No hint means that no reason was certain. `j receipt` gives the same hints for its rules and for `--require`.
 
-Results follow checklist order and show physical line numbers. Missing objects, an incomplete listing or a change to HEAD during a default check produce exit 2. An incomplete listing also adds a [`tree_listing` row](#evidence). A commit can satisfy the rules even with uncommitted changes. The command never checks remote status.
+Results follow checklist order and show physical line numbers. Missing objects, an incomplete listing or a change to HEAD during a default check produce exit 2. An incomplete listing also adds a [`tree_listing` row](#evidence). When the nearest `.git` is damaged, Git can silently use a repository in a parent directory. The command then reports UNKNOWN and exits 2 instead of checking that other project, also with `--commit`. A commit can satisfy the rules even with uncommitted changes. The command never checks remote status.
 
 Submodule contents are not inspected. When the commit contains a submodule, the report ends with `SKIPPED submodules not inspected` and the exit code is unchanged. Inside a submodule directory the command checks that submodule's repository, so run it from the project you intend to submit.
 

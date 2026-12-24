@@ -69,6 +69,8 @@
 <text x="210" y="376" fill="#e0e7f2" font-weight="normal">ahead</text>
 <text x="306" y="376" fill="#e0e7f2" font-weight="normal">0</text>
 <text x="330" y="376" fill="#e0e7f2" font-weight="normal">behind</text>
+<text x="438" y="376" fill="#e0e7f2" font-weight="normal">local</text>
+<text x="510" y="376" fill="#e0e7f2" font-weight="normal">path</text>
 <text x="66" y="404" fill="#5ce4de" font-weight="bold">REVISION</text>
 <text x="186" y="404" fill="#e0e7f2" font-weight="normal">09629d15e</text>
 <text x="306" y="404" fill="#e0e7f2" font-weight="normal">-&gt;</text>

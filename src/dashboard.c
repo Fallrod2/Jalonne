@@ -28,6 +28,11 @@ static int refresh(struct board *b)
     b->taken = (long long)time(NULL);
     b->history_error = history_load(&b->history) ? state_failure_code() : NULL;
     b->repo = !snapshot(&b->here, o);
+    /* Never present the project around a damaged submodule as the current one. */
+    if (b->repo && inside_unusable_submodule(o, b->here.root)) {
+        b->repo = false;
+        *b->here.root = 0;
+    }
     /* HEAD still resolves to an ID when its commit is missing. Exit 1 alone means unborn. */
     if (b->repo && !*b->here.head)
         b->repo = GIT(o, "rev-parse", "--verify", "--quiet", "HEAD") == 1;
@@ -42,7 +47,7 @@ static void json_board(const struct board *b)
 {
     fputs("{\"schema\":1,\"current\":", stdout);
     if (b->repo)
-        session_json(&b->here, false);
+        current_json(&b->here);
     else
         fputs("null", stdout);
     fputs(",\"cached_upstream\":", stdout);
@@ -94,15 +99,21 @@ static void current(const struct board *b, const struct screen *v)
     paint(v, NORMAL);
     field(*s->branch ? s->branch : "detached", room / 2 - 4, false);
     printf("\n            %.9s   ", *s->head ? s->head : "unborn");
+    char conflicts[32], changes[128];
+    conflict_label(s, v->width >= 72 ? "   " : "  ", conflicts);
     if (s->staged < 0) {
         paint(v, REVIEW);
-        fputs(v->width >= 42 ? "scan unavailable" : "unknown", stdout);
+        if (*conflicts) {
+            snprintf(changes, sizeof changes, "%sscan unavailable", conflicts);
+            field(changes, v->width - 25, false);
+        } else
+            fputs(v->width >= 42 ? "scan unavailable" : "unknown", stdout);
     } else if (s->staged || s->modified || s->untracked) {
         paint(v, REVIEW);
-        char changes[80];
-        snprintf(changes, sizeof changes, v->width >= 60 ?
-                 "%d staged   %d modified   %d new" : "S%d  M%d  ?%d",
-                 s->staged, s->modified, s->untracked);
+        /* A conflict count needs room taken from the long labels. */
+        snprintf(changes, sizeof changes, v->width >= (*conflicts ? 72 : 60) ?
+                 "%s%d staged   %d modified   %d new" : "%sS%d  M%d  ?%d",
+                 conflicts, s->staged, s->modified, s->untracked);
         field(changes, v->width - 25, false);
     } else {
         paint(v, GOOD);
@@ -207,6 +218,8 @@ static void draw(const struct board *b, const struct screen *v)
         puts(*b->here.root ? "j doctor   /   git fsck" : "j doctor");
     else if (!b->repo)
         puts(b->history.count ? "j resume 1" : "cd to your project");
+    else if (b->here.conflicts > 0)
+        puts("git status");
     else if (b->here.staged < 0)
         puts(v->width >= 43 ? "Review Git filters and status" : "j doctor");
     else if (b->here.staged || b->here.modified || b->here.untracked)
@@ -301,7 +314,7 @@ static int load_departure(struct page *p)
     if (p->rest && finish(p->rest))
         failed = 1;
     if (!failed)
-        fprintf(p->review, "%sCached upstream only. Push destination may differ. Try j receipt.\n",
+        fprintf(p->review, "%sCached refs only. Push destination may differ. Try j receipt.\n",
                 rest);
     if (p->review && finish(p->review))
         failed = 1;
@@ -500,7 +513,7 @@ static int browse(struct board *b, struct screen *v)
             key = terminal_key();
         } while (key >= 0 && view != LIST && key != 'q' && key != 27 &&
                  key != '\n' && key != 'w' && key != 'r' && key != 'j' && key != 'k');
-        if (key == 'q' || key < 0 || (key == 27 && view == LIST))
+        if (key == 'q' || key < 0)
             break;
         bool changes = key == 'c' && b->history.count;
         if ((key == 's' || changes) && !small && !b->history_error && view == LIST) {
@@ -529,9 +542,11 @@ static int browse(struct board *b, struct screen *v)
                 break;
             view = LIST;
         } else if (key == 27 || key == '\n') {
+            /* Escape does nothing here. On a slow link it can be the start of an
+             * arrow key whose other bytes come after the wait in terminal_key. */
             if (view != LIST)
                 view = LIST;
-            else if (b->history.count && !small)
+            else if (key == '\n' && b->history.count && !small)
                 view = DETAIL;
         } else if (view != LIST) {
             if (!small && key != 'w')
@@ -584,9 +599,14 @@ int dashboard(int argc, char **argv)
     }
     const char *term = getenv("TERM");
     bool tty = isatty(STDOUT_FILENO) && term && strcmp(term, "dumb");
-    if ((argc && !json && !plain && !interactive) ||
-        (interactive && (!tty || !isatty(STDIN_FILENO)))) {
-        fputs("Use j dashboard --help. Interactive mode needs a terminal.\n", stderr);
+    if (argc && !json && !plain && !interactive) {
+        fputs(argc == 1 ? "Invalid arguments: unknown option. See j dashboard --help.\n"
+                        : "Invalid arguments: use only one option. See j dashboard --help.\n",
+              stderr);
+        return 64;
+    }
+    if (interactive && (!tty || !isatty(STDIN_FILENO))) {
+        fputs("Interactive mode needs a terminal. See j dashboard --help.\n", stderr);
         return 64;
     }
     struct screen v = {.interactive = interactive, .color = tty && !plain && !getenv("NO_COLOR"),

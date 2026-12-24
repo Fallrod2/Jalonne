@@ -23,9 +23,11 @@ args, git = sys.argv[1:], os.environ["REAL_GIT"]
 end = 0
 while end < len(args) and args[end].startswith("-"):
     end += 2 if args[end] in ("-c", "-C") else 1
+# Ask from the project, which sets the opposite: a -C can name a missing address.
+options = [a for i, a in enumerate(args[:end]) if a != "-C" and (not i or args[i - 1] != "-C")]
 record = {"command": args[end]}
 for key in os.environ["SETTINGS"].split():
-    query = [git, *args[:end], "config", "--get", key]
+    query = [git, *options, "config", "--get", key]
     record[key] = subprocess.run(query, capture_output=True, text=True).stdout.strip()
 with open(os.environ["CALLS"], "a") as log:
     log.write(json.dumps(record) + "\\n")

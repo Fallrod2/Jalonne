@@ -126,16 +126,24 @@ static const char *reason(const struct observation *o)
 {
     if (!o->available)
         return "Path unavailable";
+    if (o->now.conflicts > 0)
+        return "Merge conflicts";
     if (o->now.staged < 0)
         return "Status unavailable";
     if (!o->tracked)
         return "No cached counts";
+    if (o->local < 0)
+        return "Address unknown";
     if (!o->operation.kind)
         return "Operation unknown";
     if (operation_pending(&o->operation))
         return "Operation pending";
+    if (o->submodules)
+        return "Submodule unusable";
     if (o->embedded)
         return o->embedded < 0 ? "Index unavailable" : "Embedded Git repo";
+    if (o->local_modules)
+        return o->local_modules < 0 ? "Submodule unknown" : "Local submodule";
     if (o->now.staged || o->now.modified || o->now.untracked)
         return "Local edits";
     if (o->ahead && o->behind)
@@ -240,18 +248,23 @@ static void details(const struct history *h, const struct review *r, const struc
         line(v, "NEXT", "Check the saved path");
         return;
     }
+    char conflicts[32];
+    conflict_label(s, v->width < 56 ? "  " : "   ", conflicts);
     if (s->staged < 0)
-        strcpy(text, "Status unavailable");
+        snprintf(text, sizeof text, "%sStatus unavailable", conflicts);
     else if (v->width < 56)
-        snprintf(text, sizeof text, "S%d  M%d  ?%d%s", s->staged, s->modified, s->untracked,
-                 o->embedded > 0 ? "  embedded" : "");
-    else
-        snprintf(text, sizeof text, "%d staged   %d modified   %d new%s",
+        snprintf(text, sizeof text, "%sS%d  M%d  ?%d%s", conflicts,
                  s->staged, s->modified, s->untracked,
-                 o->embedded > 0 ? "   embedded" : "");
+                 o->submodules ? "  submodule" : o->embedded > 0 ? "  embedded" : "");
+    else
+        snprintf(text, sizeof text, "%s%d staged   %d modified   %d new%s", conflicts,
+                 s->staged, s->modified, s->untracked,
+                 o->submodules ? "   submodule" : o->embedded > 0 ? "   embedded" : "");
     line(v, "WORKTREE", text);
     if (o->tracked)
-        snprintf(text, sizeof text, "%u ahead   %u behind", o->ahead, o->behind);
+        snprintf(text, sizeof text, "%u ahead   %u behind%s", o->ahead, o->behind,
+                 o->local < 0 ? "   address unknown" : !o->local ? "" :
+                 v->width < 56 ? "  local" : "   local path");
     else
         strcpy(text, "Upstream unknown");
     line(v, "CACHED", text);
@@ -263,10 +276,11 @@ static void details(const struct history *h, const struct review *r, const struc
     else
         snprintf(text, sizeof text, "%.9s  unchanged", *s->head ? s->head : "unborn");
     line(v, "REVISION", text);
-    line(v, "IN REPO", s->staged < 0 ? "j doctor" :
+    line(v, "IN REPO", s->conflicts > 0 ? "git status" : s->staged < 0 ? "j doctor" :
          !o->operation.kind || operation_pending(&o->operation) ? "j departure" :
          s->staged || s->modified || s->untracked ? "git status --short" :
-         !o->tracked ? "j doctor" : o->embedded ? "j departure" :
+         !o->tracked ? "j doctor" : o->embedded || o->submodules || o->local_modules ?
+             "j departure" :
          o->ahead || o->behind ? "j receipt (live)" :
          o->changed ? "Review branch and HEAD" : "j departure");
 }

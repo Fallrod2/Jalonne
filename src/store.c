@@ -460,6 +460,7 @@ static int decode(struct history *h, const char *p, size_t len)
                 return error(EINVAL);
             *counts[j] = v ? (int)(v - 1) : -1;
         }
+        s->conflicts = -1;
         if (!valid(s))
             return error(EINVAL);
         for (size_t j = 0; j < i; j++)

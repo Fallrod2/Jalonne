@@ -236,6 +236,27 @@ with tempfile.TemporaryDirectory(prefix="jalonne-filters-") as directory:
         git("config", "--global", "--unset", "filter.new.clean")
     git("checkout", "--", ".")
 
+    # The proof must see a new file that core.ignoreCase or a cache written under
+    # it hides from Git, and match attributes with the same case rule as status.
+    if not (repo / "SUB").exists():
+        git("config", "core.ignoreCase", "true")
+        git("config", "core.untrackedCache", "true")
+        (repo / "sub/F").write_text("draft\n")
+        assert not git("status", "--porcelain")
+        idle("new file hidden by core.ignoreCase", 1, untracked="WARNING")
+        with attributes(info, "F filter=lfs\n"):
+            blocked("new file hidden by core.ignoreCase")
+            blocked("new file hidden by core.ignoreCase from a sibling", cwd=nested)
+            run(repo, binary, "departure", "--json", code=2)
+        with attributes(info, "ODD* filter=lfs\n"):
+            assert b": lfs" in git("check-attr", "filter", "--", 'odd"\n-name')
+            idle("pattern that selects a path only under core.ignoreCase", 1,
+                 untracked="WARNING")
+        assert not ran.exists()
+        (repo / "sub/F").unlink()
+        git("config", "--unset", "core.ignoreCase")
+        git("config", "--unset", "core.untrackedCache")
+
     # Matching metadata: status would not read the file and could not catch this.
     os.utime(data, (1, 1))
     git("update-index", "--refresh")

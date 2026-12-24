@@ -34,7 +34,9 @@ static int inspect_local(struct report *r, const struct rules *rules, const char
     else
         printf("Jalonne | Local checklist (%s, offline)\n", id ? "explicit commit" : "HEAD");
 
-    bool known = out && resolve_commit(out, id, commit);
+    /* Look for a damaged .git after the commit, so that one damaged meanwhile is
+     * noticed. With HEAD, the second lookup below notices one repaired since. */
+    bool known = out && resolve_commit(out, id, commit) && !unusable_marker(out, ".");
     const char *detail = known ? commit : out ? unresolved(out) : "local commit unavailable";
     check(r, "commit", known ? PASS : UNKNOWN, detail);
     /* An unresolved commit leaves every rule unknown, including exclusions. */
@@ -87,6 +89,8 @@ int local_check(int argc, char **argv)
             id = argv[i];
         } else if (!strcmp(arg, "--help"))
             return usage("use --help alone");
+        else if (!strncmp(arg, "--commit=", sizeof "--commit=" - 1))
+            return usage("--commit needs a space before its value, not =");
         else if (*arg == '-')
             return usage("unknown option; write ./NAME for a FILE that starts with -");
         else if (!*arg)

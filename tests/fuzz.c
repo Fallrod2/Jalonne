@@ -3,6 +3,7 @@
  * always produces the same inputs. Git is scripted below and never runs. */
 #define _XOPEN_SOURCE 700
 #include "../src/git.h"
+#include "../src/modules.h"
 #include "../src/projects.h"
 #include "../src/receipt.h"
 #include "../src/rules.h"
@@ -166,9 +167,10 @@ static void write_file(const char *path, const struct input *in)
 }
 
 /* Scripted Git. Only the replies under test vary. */
-static const struct input *tree_reply, *advertisement_reply, *status_reply;
+static const struct input *tree_reply, *advertisement_reply, *status_reply, *branch_reply;
 /* Without configured filter keys, no attribute is queried. */
 static const struct input *filter_reply, *attribute_reply;
+static const struct input *links_reply, *raw_links_reply;
 
 void git_set_cancel(int (*requested)(void))
 {
@@ -204,7 +206,7 @@ int git_run(struct output *o, char *const args[])
     REQUIRE_THAT(args[0] && args[0][0] != '-');
     /* Receipt also lists only the modes, to look for submodules. */
     static const struct input modes = {7, "100644"};
-    static const struct input path = {2, "a"}, flagged = {4, "H a"};
+    static const struct input nothing = {0, ""}, path = {2, "a"}, flagged = {4, "H a"};
     const char *command = args[0], *text = "";
     const struct input *raw = NULL;
     int rc = 0;
@@ -212,18 +214,40 @@ int git_run(struct output *o, char *const args[])
         raw = !strcmp(args[4], "--format=%(objectmode)") ? &modes : tree_reply;
     else if (!strcmp(command, "ls-remote"))
         raw = advertisement_reply;
+    else if (!filter_reply && !strcmp(command, "ls-files") && !strcmp(args[1], "-z"))
+        raw = links_reply;
+    else if (!strcmp(command, "diff"))
+        raw = raw_links_reply;
+    else if (args[1] && !strcmp(args[1], "--resolve-git-dir"))
+        for (size_t i = 1; !rc && args[i]; i += 2)
+            rc = strcmp(args[i + 1], "links/usable/.git") ? 128 : 0;
     else if (!strcmp(command, "status"))
         raw = status_reply;
     else if (!strcmp(command, "config") && filter_reply)
         raw = filter_reply;
-    else if (!strcmp(command, "config"))
-        rc = 1;
+    else if (!strcmp(command, "config")) {
+        /* Receipt reads the upstream of every branch before it lists them. */
+        static const char upstreams[] =
+            "branch.topic.remote\norigin\0branch.topic.merge\nrefs/heads/main";
+        static struct input settings = {sizeof upstreams, {0}};
+        bool tracking = branch_reply && !strcmp(args[1], "-z") &&
+                        !strcmp(args[2], "--get-regexp");
+        memcpy(settings.data, upstreams, sizeof upstreams);
+        raw = tracking ? &settings : NULL;
+        rc = !tracking;
+    } else if (!strcmp(command, "check-ignore"))
+        rc = 1; /* Nothing is ignored. */
+    else if (!strcmp(command, "for-each-ref") && !strcmp(args[1], "--format"))
+        raw = branch_reply;
     else if (!strcmp(command, "ls-files") && filter_reply)
-        raw = !strcmp(args[1], "-v") ? &flagged : &path;
+        raw = !strcmp(args[1], "-v") ? &flagged :
+              !strcmp(args[1], "--unmerged") ? &nothing : &path;
     else if (!strcmp(command, "check-attr"))
         raw = attribute_reply;
     else if (!strcmp(command, "rev-parse"))
-        text = !strcmp(args[1], "--show-toplevel") ? "/example/demo\n" :
+        text = !strcmp(args[1], "--is-inside-work-tree") ?
+                   access(".git", F_OK) ? "true\n/example/demo\n.\n" :
+                                          "true\n/example/demo\n.git\n" :
                !strcmp(args[1], "--is-shallow-repository") ? "false\n" : A "\n";
     else if (!strcmp(command, "symbolic-ref"))
         text = "refs/heads/main\n";
@@ -489,10 +513,83 @@ static bool fuzz_advertisement(struct input *in, bool mutated)
     return rc != 2;
 }
 
+/* "AHEAD BEHIND NAME" records of local branches, read by receipt. */
+static const struct seed branch_seeds[] = {
+    SEED("0 0 main\n0 2 old\n3 0 other\n0 1 topic\n"),
+    SEED("12 0 topic\n"),
+    SEED("1 2 topic\n broken\n"),
+};
+
+static bool fuzz_branches(struct input *in, bool mutated)
+{
+    unsigned which = pick(COUNT(branch_seeds));
+    load_seed(in, &branch_seeds[which]);
+    if (mutated)
+        mutate(in);
+    static struct input ref, empty;
+    static const struct seed advertised = SEED(A "\trefs/heads/main\n");
+    load_seed(&ref, &advertised);
+    advertisement_reply = &ref;
+    tree_reply = &empty;
+    branch_reply = in;
+    char name[] = "receipt", json[] = "--json";
+    char *args[] = {name, json, NULL};
+    int rc = receipt(2, args);
+    branch_reply = NULL;
+    REQUIRE_THAT(rc >= 0 && rc <= 2);
+    REQUIRE_THAT(mutated || rc == (which ? 1 : 0));
+    REQUIRE_THAT(rc != 1 || CONTAINS(in, " topic"));
+    return rc != 2;
+}
+
+/* git config -z --list of a .gitmodules file. The same bytes stand in for a
+ * git remote -v reply, which has no use for most of them. */
+static const struct seed module_seeds[] = {
+    SEED("submodule.a.path\na\0submodule.a.url\n../a.git\0"
+         "submodule.b.url\n/srv/b\0submodule.b.path\nb\0"),
+    SEED("submodule.a.path\na\0submodule.a.url\n./a\0submodule.c.path\na\0core.bare\0"),
+    SEED("origin\t/srv/a (fetch)\norigin\t/srv/a (push)\nweb\thost:a (fetch)\nnone\t\n"),
+};
+
+static bool fuzz_modules(struct input *in, bool mutated)
+{
+    unsigned which = pick(COUNT(module_seeds));
+    load_seed(in, &module_seeds[which]);
+    if (mutated)
+        mutate(in);
+    struct output *out = malloc(sizeof *out);
+    REQUIRE_THAT(out);
+    out->len = in->len;
+    memcpy(out->data, in->data, in->len);
+    out->data[out->len] = 0;
+    ASAN_POISON_MEMORY_REGION(out->data + out->len + 1, sizeof out->data - out->len - 1);
+    int listed = local_sources_listed(SOURCE_BESIDE, out);
+    REQUIRE_THAT(listed >= -1 && listed <= 1);
+    REQUIRE_THAT(mutated || listed == (which == 2 ? -1 : 1));
+    memcpy(out->data, in->data, in->len);
+    size_t count;
+    unsigned sources = 0;
+    struct declaration *found = submodule_declarations(out, &count);
+    REQUIRE_THAT(found);
+    for (size_t i = 0; i < count; i++) {
+        REQUIRE_THAT(!i || strcmp(found[i - 1].path, found[i].path) <= 0);
+        REQUIRE_THAT(!found[i].url || *found[i].url);
+        sources |= found[i].url ? submodule_source(found[i].url) : 0;
+    }
+    REQUIRE_THAT(mutated || count == (which < 2 ? 2 : 0));
+    REQUIRE_THAT(mutated || sources == (which == 0 ? SOURCE_BESIDE | SOURCE_LOCAL :
+                                        which == 1 ? SOURCE_LOCAL : 0));
+    free(found);
+    ASAN_UNPOISON_MEMORY_REGION(out->data, sizeof out->data);
+    free(out);
+    return count || listed < 0;
+}
+
 /* Porcelain status records. */
 static const struct seed status_seeds[] = {
     SEED("?? new\0MM both\0 M work\0A  added\0"),
     SEED("?? a\nb\0"),
+    SEED("UU both\0AA added\0DD gone\0UD theirs\0"),
 };
 
 static bool fuzz_status(struct input *in, bool mutated)
@@ -504,12 +601,12 @@ static bool fuzz_status(struct input *in, bool mutated)
     struct output *out = malloc(sizeof *out);
     REQUIRE_THAT(out);
     struct session session;
-    int rc = scan_changes(&session, out, ".");
+    int rc = scan_changes(&session, out, ".", ".");
     free(out);
     status_reply = NULL;
     if (rc) {
         REQUIRE_THAT(session.staged == -1 && session.modified == -1 &&
-                     session.untracked == -1);
+                     session.untracked == -1 && session.conflicts == -1);
         return false;
     }
     REQUIRE_THAT(!in->len || !in->data[in->len - 1]);
@@ -520,6 +617,9 @@ static bool fuzz_status(struct input *in, bool mutated)
         i += n + 1;
     }
     REQUIRE_THAT(session.staged >= 0 && session.modified >= 0 && session.untracked >= 0);
+    /* An unmerged path also counts as staged, modified or both. */
+    REQUIRE_THAT(session.conflicts >= 0 &&
+                 session.conflicts <= session.staged + session.modified);
     return true;
 }
 
@@ -542,7 +642,7 @@ static bool fuzz_filters(struct input *in, bool mutated)
     struct output *out = malloc(sizeof *out);
     REQUIRE_THAT(out);
     struct session session;
-    int rc = scan_changes(&session, out, ".");
+    int rc = scan_changes(&session, out, ".", ".");
     free(out);
     filter_reply = attribute_reply = NULL;
     REQUIRE_THAT(rc == 0 || (rc == 1 && session.staged == -1));
@@ -562,14 +662,56 @@ static bool fuzz_filters(struct input *in, bool mutated)
     return true;
 }
 
+/* Index links, from both listings. Their folders are then examined on disk. */
+#define LISTED(path) "160000 " A " 0 " path "\0"
+#define RAW(path) ":000000 160000 " B " " A " A\0" path "\0"
+static const struct seed link_seeds[] = {
+    SEED("100644 " B " 0 .gitmodules\0" LISTED("links/usable") LISTED("links/empty")
+         LISTED("absent/link")),
+    SEED(LISTED("links/usable") LISTED("links/loose")),
+    SEED(RAW("links/usable") ":000000 100644 " B " " A " A\0links/loose\0" RAW("links/loose")),
+};
+
+static bool fuzz_links(struct input *in, bool mutated)
+{
+    static const struct seed folder = SEED("040000 " A " 0 links/\0");
+    static struct input collapsed;
+    unsigned which = pick(COUNT(link_seeds));
+    load_seed(in, &link_seeds[which]);
+    load_seed(&collapsed, &folder);
+    if (mutated)
+        mutate(in);
+    links_reply = which == 2 ? &collapsed : in;
+    raw_links_reply = in;
+    struct output *out = malloc(sizeof *out);
+    int fd = open(work, O_RDONLY | O_DIRECTORY);
+    REQUIRE_THAT(out && fd >= 0);
+    enum submodule_folders result = unusable_submodules(out, pick(2) ? fd : -1, work);
+    close(fd);
+    free(out);
+    links_reply = raw_links_reply = NULL;
+    REQUIRE_THAT(mutated || result == (which ? SUBMODULE_UNUSABLE : SUBMODULES_USABLE));
+    REQUIRE_THAT(!in->len || !in->data[in->len - 1] || result == SUBMODULES_UNKNOWN);
+    for (size_t i = 0; which < 2 && i < in->len;) {
+        const char *record = (const char *)in->data + i;
+        size_t n = strnlen(record, in->len - i);
+        if (n == sizeof LISTED("links/loose") - 2 && !memcmp(record, LISTED("links/loose"), n))
+            REQUIRE_THAT(result != SUBMODULES_USABLE);
+        i += n + 1;
+    }
+    return result != SUBMODULES_UNKNOWN;
+}
+
 static const struct target {
     const char *name;
     bool (*run)(struct input *in, bool mutated);
 } targets[] = {
     {"sessions", fuzz_history},   {"checklist", fuzz_spec},
     {"project-index", fuzz_index}, {"ls-tree", fuzz_tree},
-    {"ls-remote", fuzz_advertisement}, {"status", fuzz_status},
+    {"ls-remote", fuzz_advertisement}, {"branches", fuzz_branches},
+    {"modules", fuzz_modules}, {"status", fuzz_status},
     {"filters", fuzz_filters},
+    {"index-links", fuzz_links},
 };
 
 static bool number(const char *text, unsigned long long *value)
@@ -578,6 +720,11 @@ static bool number(const char *text, unsigned long long *value)
     *value = strtoull(text, &end, 10);
     return *text >= '0' && *text <= '9' && !*end;
 }
+
+static const char *const link_folders[] = {
+    "links", "links/empty", "links/loose", "links/usable", "links/usable/.git"
+};
+static const char *const link_files[] = {"links/loose/file", "links/usable/.git/HEAD"};
 
 static void setup(void)
 {
@@ -594,6 +741,16 @@ static void setup(void)
     snprintf(state, sizeof state, "%s/jarvis", base);
     snprintf(spec_path, sizeof spec_path, "%s/spec", base);
     REQUIRE_THAT(!mkdir(work, 0700) && !setenv("XDG_STATE_HOME", base, 1));
+    char path[4352];
+    static const struct input file = {0};
+    for (size_t i = 0; i < COUNT(link_folders); i++) {
+        snprintf(path, sizeof path, "%s/%s", work, link_folders[i]);
+        REQUIRE_THAT(!mkdir(path, 0700));
+    }
+    for (size_t i = 0; i < COUNT(link_files); i++) {
+        snprintf(path, sizeof path, "%s/%s", work, link_files[i]);
+        write_file(path, &file);
+    }
 }
 
 /* Remove only the names this program creates. */
@@ -607,6 +764,14 @@ static void teardown(void)
     }
     for (size_t i = 0; i <= SESSION_LIMIT; i++) {
         snprintf(path, sizeof path, "%s/%zu", work, i);
+        rmdir(path);
+    }
+    for (size_t i = 0; i < COUNT(link_files); i++) {
+        snprintf(path, sizeof path, "%s/%s", work, link_files[i]);
+        unlink(path);
+    }
+    for (size_t i = COUNT(link_folders); i--;) {
+        snprintf(path, sizeof path, "%s/%s", work, link_folders[i]);
         rmdir(path);
     }
     unlink(spec_path);

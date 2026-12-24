@@ -70,15 +70,20 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-unknown-") as directo
     env["PATH"] = str(wrapper_dir) + os.pathsep + env["PATH"]
 
     departure(repo, 0, set())
-    for query, check in (("for-each-ref refs/heads", "branches"),
-                         ("ls-files --unmerged", "conflicts"),
-                         ("rev-parse --is-shallow-repository", "history"),
-                         ("show-ref refs/stash", "stash"),
-                         ("worktree list", "worktrees")):
-        departure(repo, 2, {check}, FAIL_QUERY=query)
+    counts = {"staged", "modified", "untracked"}
+    # The index still shows conflicts when only the scan fails. The same call
+    # gives the depth of history and the directory that lists tags and branches.
+    for query, unknown in (("for-each-ref refs/heads", {"branches"}),
+                           ("status", counts),
+                           ("ls-files", counts | {"conflicts", "embedded_repos", "submodule_files"}),
+                           ("rev-parse --is-shallow-repository",
+                            {"history", "other_branches", "tags", "worktrees"}),
+                           ("show-ref refs/stash", {"stash"}),
+                           ("worktree list", {"worktrees"})):
+        departure(repo, 2, unknown, FAIL_QUERY=query)
         assert failed.exists(), query
         failed.unlink()
-        print("ok departure reports", check, "UNKNOWN when Git fails")
+        print("ok departure reports", *sorted(unknown), "UNKNOWN when Git fails")
 
     shallow = root / "private-shallow"
     git(root, "clone", "--depth", "1", remote.as_uri(), shallow)

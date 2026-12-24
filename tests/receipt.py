@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import resource
 import shutil
 import subprocess as sp
 import sys
@@ -279,8 +280,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
                (f"./{MARKER}", f"{MARKER}/", f"/{MARKER}", f"../{MARKER}", f"a//{MARKER}")]
     refused += [((f"--require={path}",), path_form) for path in
                 ("", f"./{MARKER}", f"{MARKER}/", f"/{MARKER}", f"--{MARKER}/../x", f"--{MARKER}//x")]
+    refused += [((f"{option}={value}", *rest), f"{option} needs a space before its value, not =")
+                for option in ("--remote", "--branch", "--tag", "--spec", "--expect")
+                for value in (MARKER, f"{MARKER}=x", "") for rest in ((), ("x",))]
     refused += [((f"{option}={MARKER}", "x"), "unknown option or unexpected value")
-                for option in ("--remote", "--branch", "--tag", "--spec", "--expect", "--offline", "--json")]
+                for option in ("--offline", "--json", "--bran", "--branches", "--")]
     refused += [(("--require", "Makefile") * 64 + ("--require=--x",), "--require can be used at most 64 times"),
                 (("--require=Makefile",) * 65, "--require can be used at most 64 times")]
     refused += [(("--remote", value), remote_form) for value in
@@ -371,6 +375,14 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     full = git(sha256, "rev-parse", "HEAD")
     assert len(full) == 64
     receipt(0, "--expect", full, cwd=sha256, expected_commit="PASS")
+    # The longer object ID must not change how other branches are related.
+    git(sha256, "push", "-u", "origin", "main")
+    git(sha256, "switch", "-c", "ahead", "--track", "origin/main")
+    receipt(0, cwd=sha256, revision="PASS")
+    git(sha256, "commit", "--allow-empty", "-m", "unpushed")
+    git(sha256, "switch", "main")
+    receipt(1, cwd=sha256, revision="PASS", local_branch="WARNING")
+    git(sha256, "branch", "-D", "ahead")
 
     # The tag in a clone can differ from the advertised one in either direction.
     server, author = tmp / "tags.git", tmp / "author"
@@ -537,6 +549,104 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     beside(0, None, *on_target, revision="synchronized")
     git(away, "symbolic-ref", "refs/heads/main", "refs/heads/nowhere")
     assert beside(2, "UNKNOWN", *on_target, revision="synchronized") == "local branch unreadable"
+    git(away, "symbolic-ref", "--delete", "refs/heads/main")
+
+    # Any other local branch with the same upstream can hold unpushed work too.
+    git(away, "branch", "-D", "review")
+    # Without cached refs, Git names no upstream. The advertised commit still counts.
+    git(away, "config", "remote.origin.fetch", "+refs/heads/none:refs/remotes/origin/none")
+    live = git(away, "rev-parse", "HEAD")
+    git(away, "update-ref", "-d", "refs/remotes/origin/main")
+    git(away, "switch", "-c", "topic/" + MARKER)
+
+    def upstream(name, *values, remote="origin"):
+        run(away, "git", "config", "--unset-all", f"branch.{name}.merge")
+        for value in values:
+            git(away, "config", "--add", f"branch.{name}.merge", "refs/heads/" + value)
+        git(away, "config", f"branch.{name}.remote", remote)
+
+    topic = "topic/" + MARKER
+    upstream(topic, "main")
+    beside(0, None, revision="synchronized")
+    git(away, "commit", "--allow-empty", "-m", "more work")
+    beside(1, None, revision="ahead")  # The current branch, covered by unpushed.
+    git(away, "switch", "--detach", live)
+    another = "another local branch that tracks the target has commits absent from it"
+    assert beside(1, "WARNING", *on_target, revision="synchronized", unpushed="PASS") == another
+    git(away, "switch", "-c", "clean", live)
+    upstream("clean", "main")
+    assert beside(1, "WARNING", revision="synchronized") == another
+    trace = tmp / "branch-trace"
+    trace.unlink(missing_ok=True)
+    env["GIT_TRACE2_EVENT"] = str(trace)
+    assert run(away, BIN, "receipt").returncode == 1
+    few = trace.read_text().count('"event":"start"')
+    trace.unlink()
+    del env["GIT_TRACE2_EVENT"]
+    # Another target, remote or several branches change neither rows nor Git calls.
+    for name, remote in (("other", "origin"), ("main", "."), ("main", "school")):
+        upstream(topic, name, remote=remote)
+        beside(0, None, revision="synchronized")
+    upstream(topic, "other", "main")
+    beside(1, "WARNING", revision="synchronized")
+    upstream(topic, "main")
+    for i in range(20):
+        git(away, "branch", "--no-track", f"extra-{i}", live + "~1")
+        upstream(f"extra-{i}", "main")
+    env["GIT_TRACE2_EVENT"] = str(trace)
+    assert run(away, BIN, "receipt").returncode == 1
+    assert trace.read_text().count('"event":"start"') == few
+    trace.unlink()
+    del env["GIT_TRACE2_EVENT"]
+    # Work grows with the settings, not with branches times settings.
+    many = tmp / "many-branches"
+    git(tmp, "clone", server, many)
+    base = git(many, "rev-parse", "HEAD")
+    work = git(many, "commit-tree", base + "^{tree}", "-p", base, "-m", "work")
+    names = [f"b{i:05}" for i in range(9000)]
+    (many / ".git/packed-refs").write_text("# pack-refs with: peeled fully-peeled sorted \n" + "".join(
+        f"{work if name == names[-1] else base} refs/heads/{name}\n" for name in names))
+    with (many / ".git/config").open("a") as config:
+        for name in reversed(names):
+            config.write(f'[branch "{name}"]\nremote=origin\nmerge=refs/heads/main\n')
+
+    def cpu(code, status):
+        used = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime
+        beside(code, status, cwd=many, revision="synchronized")
+        return resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime - used
+
+    tracking = cpu(1, "WARNING")
+    settings = many / ".git/config"
+    text = settings.read_text()  # The same work for Git, without any candidate.
+    settings.write_text(text.replace("merge=refs/heads/main", "merge=refs/heads/none"))
+    control = cpu(0, None)
+    assert tracking < 2 * control + 1, (tracking, control)
+    # A settings section without its branch, and older branches, hide no work.
+    tip = git(away, "rev-parse", topic)
+    git(away, "update-ref", "-d", "refs/heads/" + topic)
+    beside(0, None, revision="synchronized")
+    # Divergence counts. An unreadable tip is not an older one.
+    apart = git(away, "commit-tree", live + "^{tree}", "-p", live + "~1", "-m", "apart")
+    git(away, "branch", "--no-track", topic, apart)
+    assert beside(1, "WARNING", revision="synchronized") == another
+    loose = away / ".git/objects" / apart[:2] / apart[2:]
+    loose.rename(away / ".git/hidden")
+    assert beside(2, "UNKNOWN", revision="synchronized") == "other local branches unreadable"
+    # Proven unpushed work wins over the unreadable branch.
+    git(away, "branch", "-f", "extra-0", tip)
+    beside(1, "WARNING", revision="synchronized")
+    (away / ".git/hidden").rename(loose)
+    git(away, "branch", "-f", "extra-0", live)
+    git(away, "branch", "-f", topic, live)
+
+    # Git skips an unreadable ref. It matters only if that branch tracks the target.
+    broken = away / ".git/refs/heads/broken"
+    broken.write_text("damaged\n")
+    beside(0, None, revision="synchronized")
+    upstream("broken", "main")
+    assert beside(2, "UNKNOWN", revision="synchronized") == "other local branches unreadable"
+    broken.unlink()
+
     # Cut history cannot tell an older branch from unpushed work.
     shallow = tmp / "away-shallow"
     git(tmp, "clone", "--depth=1", server.as_uri(), shallow)
@@ -545,6 +655,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(shallow, "fetch", "--depth=1", "origin")
     git(shallow, "switch", "--detach", "origin/main")
     assert beside(2, "UNKNOWN", *on_target, cwd=shallow, revision="synchronized") == unclear
+    git(shallow, "branch", "-m", "main", "older")
+    git(shallow, "config", "branch.older.remote", "origin")
+    assert beside(2, "UNKNOWN", *on_target, cwd=shallow, revision="synchronized") == \
+        "insufficient history for another local branch"
+    # The advertised commit is not here yet, so nothing can be compared.
+    git(away, "branch", "-f", topic, tip)
+    assert beside(2, "UNKNOWN", object="UNKNOWN") == "insufficient history for another local branch"
 
     literal = tmp / "literal"
     git(tmp, "init", "-b", "main", literal)
@@ -555,6 +672,26 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(literal, "remote", "add", "origin", tmp / "literal.git")
     checks = receipt(0, "--require", "*.c", cwd=literal, required_file="PASS")
     assert checks["required_file"]["detail"] == "*.c"
+
+    # A copied checkout can keep an absolute core.worktree naming the original.
+    copy = tmp / "copy"
+    shutil.copytree(literal, copy)
+    git(copy, "config", "core.worktree", literal)
+    (copy / "*.c").write_text("/* edited */\n")
+    (copy / "sub").mkdir()
+    (copy / "sub" / "new").touch()
+    for cwd in (copy, copy / "sub"):
+        checks = receipt(2, cwd=cwd, repository="UNKNOWN")
+        assert set(checks) == {"repository"}
+        assert checks["repository"]["detail"] == "Git worktree unavailable"
+    # The original can contain the copy and ignore it.
+    shutil.copytree(copy, literal / "backup")
+    for checkout in (literal, literal / "backup"):
+        (checkout / ".git" / "info" / "exclude").write_text("/backup/\n")
+    receipt(0, cwd=literal, repository="literal", unstaged="PASS", untracked="PASS")
+    receipt(2, cwd=literal / "backup", repository="UNKNOWN")
+    git(copy, "config", "--unset", "core.worktree")
+    receipt(1, cwd=copy / "sub", repository="copy", unstaged="WARNING", untracked="WARNING")
 
     # A remote that shares the inspected refs says nothing about a submission.
     bare, own, linked = tmp / "r.git", tmp / "own", tmp / "linked"
@@ -633,12 +770,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         assert "local_remote" not in receipt(2, "--offline", cwd=own, remote="PASS")
     git(own, "config", "--unset", "url.ssh://example.invalid/.insteadOf")
 
-    # Git resolves a relative URL from the caller's directory outside the worktree.
+    # Git would resolve a relative URL from the caller's directory outside the
+    # worktree. Receipt never describes a worktree from there.
     (tmp / "elsewhere/deep").mkdir(parents=True)
     env.update(GIT_DIR=str(own / ".git"), GIT_WORK_TREE=str(own))
-    for url, code in (("../../own", 2), ("../../r.git", 1)):
+    for url, relative, code in (("../../own", "../own", 2), ("../../r.git", "../r.git", 1)):
         origin(url)
-        receipt(code, cwd=tmp / "elsewhere/deep", remote="UNKNOWN" if code == 2 else "PASS")
+        assert set(receipt(2, cwd=tmp / "elsewhere/deep", repository="UNKNOWN")) == {"repository"}
+        origin(relative)
+        receipt(code, cwd=own / "sub", remote="UNKNOWN" if code == 2 else "PASS")
     del env["GIT_DIR"], env["GIT_WORK_TREE"]
 
     # upload-pack ignores a missing work tree, so identity must ignore it too.
@@ -653,8 +793,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
 
     # A relative inherited work tree does not resolve from the remote directory.
     origin(bare)
-    env.update(GIT_DIR="../../elsewhere/../own/.git", GIT_WORK_TREE="../../elsewhere/../own")
-    receipt(1, cwd=tmp / "elsewhere/deep", remote="PASS", revision="ahead")
+    env.update(GIT_DIR="../../own/.git", GIT_WORK_TREE="../../own")
+    receipt(1, cwd=own / "sub", remote="PASS", revision="ahead")
     del env["GIT_DIR"], env["GIT_WORK_TREE"]
 
     # upload-pack also drops an inherited common directory.
@@ -738,10 +878,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         receipt(2, "--offline", cwd=bundled, remote=refused)
     plain = run(bundled, BIN, "receipt")
     assert plain.returncode == 2 and MARKER.encode() not in plain.stdout + plain.stderr
-    # Outside the worktree, Git resolves a relative bundle from the caller.
+    # Explicit variables do not change where a relative bundle starts.
     env.update(GIT_DIR=str(bundled / ".git"), GIT_WORK_TREE=str(bundled))
-    git(bundled, "remote", "set-url", "origin", "../../" + bundle.name)
-    receipt(2, cwd=tmp / "elsewhere/deep", remote=refused, revision="SKIPPED")
+    git(bundled, "remote", "set-url", "origin", "../" + bundle.name)
+    receipt(2, cwd=bundled / "sub", remote=refused, revision="SKIPPED")
+    receipt(2, cwd=tmp / "elsewhere/deep", repository="UNKNOWN")
     del env["GIT_DIR"], env["GIT_WORK_TREE"]
     # Git itself cannot read a bundle through file://.
     git(bundled, "remote", "set-url", "origin", bundle.as_uri())
@@ -802,7 +943,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         for path in paths:  # As in a clone. A missing directory is a local deletion.
             (links / path).mkdir(parents=True, exist_ok=True)
 
-    def entry(path, url="../module.git"):
+    def entry(path, url="https://example.invalid/module.git"):
         return f'[submodule "{path}"]\n\tpath = {path}\n\turl = {url}\n'
 
     def embedded(code, status):
@@ -833,6 +974,54 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
             (entry("root") + '[submodule "a"]\n\tpath = root\n', ["root"], "WARNING")):
         declare(text, *paths)
         embedded(1 if status else 0, status)
+    # A declared url can lead only to this machine. Git resolves a relative one from
+    # the remote. No push puts a repository at ./ inside this one.
+    def leads(code, status, *args):
+        checks = receipt(code, *args, cwd=links, submodule_links=present)
+        row = checks.get("local_submodules", {})
+        assert row.get("status") == status and "embedded_repos" not in checks, checks
+        assert row.get("detail") in (None, "submodule url leads to a local path or inside this repository")
+
+    inside = (f"././{MARKER}",)
+    beside_remote = (f"../{MARKER}.git", f"./../{MARKER}.git")
+    on_machine = (f"/srv/{MARKER}", f"file:///srv/{MARKER}", MARKER, f"dir/{MARKER}:lib",
+                  f"C:/{MARKER}", f"d:\\\\{MARKER}")
+    hosted = (f"https://example.invalid/{MARKER}", f"git@example.invalid:{MARKER}/lib.git", f"c:{MARKER}/lib")
+    server_url = tmp / "links.git"
+    stand_in = tmp / "network-git"
+    stand_in.mkdir()
+    (stand_in / "git").write_text(
+        "#!/bin/sh\nfor arg in \"$@\"; do\n"
+        f"[ \"$arg\" != ls-remote ] || exec '{shutil.which('git')}' ls-remote '{server_url}' refs/heads/main\n"
+        f"done\nexec '{shutil.which('git')}' \"$@\"\n")
+    (stand_in / "git").chmod(0o700)
+    plain_path = env["PATH"]
+    networks = f"https://example.invalid/me/{MARKER}.git", f"git@example.invalid:{MARKER}.git"
+    for urls, on_disk_status, network_status in (
+            (inside, "WARNING", "WARNING"), (beside_remote, "WARNING", None),
+            (on_machine, "WARNING", "WARNING"), (hosted, None, None)):
+        for url in urls:
+            declare(entry("root", url), "root")
+            leads(1 if on_disk_status else 0, on_disk_status)
+            env["PATH"] = f"{stand_in}{os.pathsep}{plain_path}"
+            for network in networks if url in beside_remote else networks[:1]:
+                git(links, "config", "remote.origin.url", network)
+                leads(1 if network_status else 0, network_status)
+            env["PATH"] = plain_path
+            git(links, "config", "remote.origin.url", server_url)
+    # Rewriting on this machine does not travel with the submission.
+    key = f"url.{tmp}/.insteadOf"
+    declare(entry("root", "https://example.invalid/lib"), "root")
+    git(links, "config", key, "https://example.invalid/")
+    leads(0, None)
+    git(links, "config", "--unset", key)
+    # Only recorded links count, and one local url among many is enough.
+    declare(module + entry("absent", "/srv/lib"), "dir/module")
+    leads(0, None)
+    declare("".join(map(entry, many[:-1])) + entry(many[-1], "/srv/lib"), *many)
+    leads(1, "WARNING")
+    declare(entry("root", "/srv/lib"), "root", "undeclared")
+    receipt(1, cwd=links, embedded_repos="WARNING", local_submodules="WARNING")
     # Local edits to .gitmodules cannot declare what the commit does not.
     (links / ".gitmodules").write_text(entry("root"))
     assert receipt(1, cwd=links, embedded_repos="WARNING")["unstaged"]["status"] == "WARNING"
@@ -985,7 +1174,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     parent, module, ran = tmp / "parent", tmp / "parent/module", tmp / "SUBMODULE_RAN"
     git(tmp, "init", "-b", "main", parent)
     (parent / ".gitmodules").write_text(
-        '[submodule "module"]\n\tpath = module\n\turl = ./module\n\tignore = all\n')
+        '[submodule "module"]\n\tpath = module\n\turl = https://example.invalid/module\n\tignore = all\n')
     git(parent, "add", ".gitmodules")
     git(parent, "commit", "-m", "base")
     git(tmp, "clone", "--bare", parent, tmp / "parent.git")

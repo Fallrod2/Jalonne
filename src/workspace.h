@@ -15,6 +15,10 @@ void write_note(FILE *out, const char *note);
  * invalid UTF-8, characters that are not printable and bidirectional controls. */
 bool printable_path(const char *path);
 void session_json(const struct session *s, bool note);
+/* A session observed now, without its note. Adds the unsaved conflict count. */
+void current_json(const struct session *s);
+/* "1 conflict" followed by gap, or empty when none are known. */
+void conflict_label(const struct session *s, const char *gap, char text[32]);
 void recent_json(const struct history *h);
 void local_date(long long saved, char date[32]);
 const char *project_name(const struct session *s);

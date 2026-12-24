@@ -100,14 +100,21 @@ static const char *head_problem(struct output *o)
     return unborn ? "no local commit" : why("current commit unreadable");
 }
 
-static bool worktree(struct report *r, struct output *o, struct session *s)
+static bool worktree(struct report *r, struct output *o, struct session *s, const char *root)
 {
-    int rc = scan_changes(s, o, ".");
+    int rc = scan_changes(s, o, ".", root);
+    /* Name the cause before the next Git call replaces it. */
+    const char *cause = rc == 1 ? "external filters configured" :
+                        rc == 2 ? "index flags may hide edits" :
+                        rc == 3 ? "files outside the sparse checkout" :
+                                  why("status unavailable");
+    if (rc)
+        index_conflicts(s, o, -1, ".");
+    if (s->conflicts >= 0)
+        check(r, "conflicts", s->conflicts ? FAIL : PASS,
+              s->conflicts ? "unmerged entries" : "none");
     if (rc) {
-        check(r, "worktree", UNKNOWN, rc == 1 ? "external filters configured" :
-                                      rc == 2 ? "index flags may hide edits" :
-                                      rc == 3 ? "files outside the sparse checkout" :
-                                              why("status unavailable"));
+        check(r, "worktree", UNKNOWN, cause);
         return false;
     }
     check(r, "staged", s->staged ? WARNING : PASS, s->staged ? "changes staged" : "none");
@@ -267,18 +274,9 @@ static int hex(char c)
     return p ? (int)(p - digits) % 16 : -1;
 }
 
-/* Git resolves a relative URL from the top level unless started outside the
- * worktree. Return NULL when that directory cannot be determined. */
-static const char *relative_base(struct output *o, const char *root)
-{
-    if (GIT(o, "rev-parse", "--is-inside-work-tree"))
-        return NULL;
-    return !strcmp(o->data, "true\n") ? root : !strcmp(o->data, "false\n") ? "." : NULL;
-}
-
 /* Turn a URL into the path that Git opens on this machine. Return 0 for any
  * other transport and -1 when the path cannot be determined. */
-static int local_path(struct output *o, const char *root, const char *url, char *path)
+static int local_path(const char *root, const char *url, char *path)
 {
     const char *colon = strchr(url, ':'), *slash = strchr(url, '/');
     const char *base = "", *separator = "";
@@ -312,10 +310,10 @@ static int local_path(struct output *o, const char *root, const char *url, char 
             return -1;
         url += n;
     } else if (*url != '/') {
-        base = relative_base(o, root);
+        /* Git resolves a relative URL from the top level. Receipt never runs
+         * outside the worktree, where the current directory would count. */
+        base = root;
         separator = "/";
-        if (!base)
-            return -1;
     }
     int n = snprintf(path, LOCAL_PATH, "%s%s%s", base, separator, url);
     return n < 0 || n >= LOCAL_PATH ? -1 : 1;
@@ -395,7 +393,7 @@ static enum identity identify(struct output *o, const char *root, const char *ur
     static const char *const suffixes[] = {"/.git", "", ".git/.git", ".git"};
     char path[LOCAL_PATH], candidate[LOCAL_PATH + 16];
     struct stat st, own;
-    int local = local_path(o, root, url, path);
+    int local = local_path(root, url, path);
     if (local <= 0)
         return local ? UNVERIFIED : DISTINCT;
     for (size_t n = strlen(path); n > 1 && path[n - 1] == '/';)
@@ -458,30 +456,17 @@ static bool destination_url(struct report *r, struct output *o, const char *root
     return true;
 }
 
-/* Git reads a URL as a path unless a scheme or host precedes the first slash. */
-static bool local_url(const char *url)
-{
-    const char *colon = strchr(url, ':'), *slash = strchr(url, '/');
-    return !strncmp(url, "file://", 7) || !colon || (slash && slash < colon);
-}
-
 /* Git reads a bundle named by a local path like a repository, but nothing can
  * be pushed to it. Git does not expand a leading tilde here. A gitfile is
  * also a regular file, but it leads to a repository. */
-static bool receivable(struct report *r, struct output *o, const char *root,
-                       const char *url)
+static bool receivable(struct report *r, const char *root, const char *url)
 {
     const char *colon = strchr(url, ':'), *slash = strchr(url, '/');
     if (colon && (!slash || colon < slash))
         return true; /* A URL or host:path, not a local path to Git. */
     char path[2 * WIDTH], head[8];
     bool absolute = *url == '/';
-    const char *base = absolute ? "" : relative_base(o, root);
-    if (!base) {
-        check(r, "remote", UNKNOWN, "local remote unverified");
-        return false;
-    }
-    snprintf(path, sizeof path, "%s%s%s", base, absolute ? "" : "/", url);
+    snprintf(path, sizeof path, "%s%s%s", absolute ? "" : root, absolute ? "" : "/", url);
     struct stat st;
     if (stat(path, &st) || !S_ISREG(st.st_mode))
         return true;
@@ -623,20 +608,183 @@ static enum relation relate(struct output *o, char *local, char *live)
            !strcmp(o->data, "false\n") ? DIVERGENT : UNCLEAR;
 }
 
+struct upstream {
+    const char *branch, *value;
+    bool merge;
+};
+
+static int upstream_order(const void *left, const void *right)
+{
+    const struct upstream *a = left, *b = right;
+    int order = strcmp(a->branch, b->branch);
+    /* Names point into one reply, so their addresses keep the file order. */
+    return order ? order : (a->branch > b->branch) - (a->branch < b->branch);
+}
+
+static int upstream_name(const void *name, const void *item)
+{
+    return strcmp(name, ((const struct upstream *)item)->branch);
+}
+
+/* List the branches that have the target as their upstream, sorted by name, from a
+ * git config -z reply with the remote and merge settings of all branches. The last
+ * remote counts. The result points into the modified reply. NULL without memory. */
+static struct upstream *tracking(struct output *config, const struct destination *dst,
+                                 size_t *count)
+{
+    size_t lines = 1, used = 0;
+    for (size_t i = 0; i < config->len; i += strlen(config->data + i) + 1)
+        lines++;
+    struct upstream *found = malloc(lines * sizeof *found);
+    *count = 0;
+    if (!found)
+        return NULL;
+    for (size_t i = 0; i < config->len;) {
+        char *key = config->data + i, *value = strchr(key, '\n');
+        i += strlen(key) + 1;
+        if (!value || strncmp(key, "branch.", 7))
+            continue;
+        *value++ = 0;
+        char *item = strrchr(key, '.');
+        if (item < key + 7)
+            continue;
+        *item++ = 0;
+        found[used++] = (struct upstream){key + 7, value, !strcmp(item, "merge")};
+    }
+    qsort(found, used, sizeof *found, upstream_order);
+    for (size_t i = 0; i < used;) {
+        const char *branch = found[i].branch;
+        bool merge = false, remote = false;
+        for (; i < used && !strcmp(found[i].branch, branch); i++)
+            if (found[i].merge)
+                merge |= !strcmp(found[i].value, dst->ref);
+            else
+                remote = !strcmp(found[i].value, dst->remote);
+        if (merge && remote)
+            found[(*count)++].branch = branch;
+    }
+    return found;
+}
+
+/* The branches that other rows cover: the current one and the one named by the
+ * target. */
+static bool covered(const char *branch, const struct destination *dst)
+{
+    const char *const names[] = {dst->branch, dst->ref};
+    for (size_t i = 0; i < 2; i++)
+        if (!strncmp(names[i], "refs/heads/", 11) && !strcmp(names[i] + 11, branch))
+            return true;
+    return false;
+}
+
+/* Relate the other local branches that track the target to the advertised commit.
+ * Read their configuration, because Git reports no upstream for a branch without
+ * a cached ref. At most three Git calls, whatever the number of branches. Return
+ * the fixed text of a problem, or NULL. */
+static const char *other_branches(struct output *o, const struct destination *dst,
+                                  const char *live, enum state *state)
+{
+    static const char unread[] = "other local branches unreadable";
+    static const char unclear[] = "insufficient history for another local branch";
+    char format[128];
+    const char *problem = NULL;
+    size_t count, expected = 0, seen = 0;
+    bool diverged = false;
+    struct output *config = malloc(sizeof *config);
+    *state = UNKNOWN;
+    if (!config)
+        return "out of memory";
+    int rc = GIT(config, "config", "-z", "--get-regexp", "^branch\\..*\\.(remote|merge)$");
+    if (rc) {
+        free(config);
+        return rc == 1 ? NULL : why("branch settings unreadable");
+    }
+    struct upstream *branches = tracking(config, dst, &count);
+    if (!branches) {
+        free(config);
+        return "out of memory";
+    }
+    for (size_t i = 0; i < count; i++)
+        expected += !covered(branches[i].branch, dst);
+    if (!expected)
+        goto done;
+    /* "AHEAD BEHIND" of the advertised commit, empty for an unreadable tip. */
+    snprintf(format, sizeof format, "%%(ahead-behind:%s) %%(refname:lstrip=2)", live);
+    if (GIT(o, "for-each-ref", "--format", format, "refs/heads/")) {
+        problem = why(unclear);
+        goto done;
+    }
+    bool warned = o->warned;
+    for (size_t i = 0; i < o->len;) {
+        char *record = o->data + i, *end = strchr(record, '\n');
+        char *behind = strchr(record, ' ');
+        char *name = behind && behind != record ? strchr(behind + 1, ' ') : behind;
+        if (!end || !name || name > end) {
+            problem = unread;
+            break;
+        }
+        *end = 0;
+        i += (size_t)(end - record) + 1;
+        name++;
+        if (covered(name, dst) ||
+            !bsearch(name, branches, count, sizeof *branches, upstream_name))
+            continue;
+        seen++;
+        if (*record == '0')
+            continue;
+        if (behind == record)
+            problem = unread;
+        else if (behind[1] != '0') /* Cut history can make an older tip look divergent. */
+            diverged = true;
+        else {
+            *state = WARNING;
+            break;
+        }
+    }
+    /* Git skips a ref that it cannot read. Another branch is no concern here. */
+    if (warned && seen < expected)
+        problem = unread;
+    if (*state != WARNING && diverged) {
+        if (!GIT(o, "rev-parse", "--is-shallow-repository") && !strcmp(o->data, "false\n"))
+            *state = WARNING;
+        else if (!problem)
+            problem = unclear;
+    }
+    if (*state == WARNING)
+        problem = "another local branch that tracks the target has commits absent from it";
+done:
+    free(branches);
+    free(config);
+    return problem;
+}
+
 /* While HEAD is elsewhere, as in a paused rebase, unpushed work can sit on the
- * local branch named by the target. A branch that is only older is no problem. */
-static void local_branch(struct report *r, struct output *o, const char *ref, char *live)
+ * local branch named by the target, or on any other branch that tracks it. A
+ * branch that is only older is no problem. One row covers them all. */
+static void local_branch(struct report *r, struct output *o, const struct destination *dst,
+                         char *live)
 {
     char local[65];
-    int rc = local_ref(o, ref, local);
-    if (rc == 2 || (!rc && !strcmp(local, live)))
-        return;
-    enum relation relation = rc ? UNCLEAR : relate(o, local, live);
-    if (relation == UNCLEAR)
-        check(r, "local_branch", UNKNOWN, rc ? why("local branch unreadable") :
-                                               "insufficient history for the local branch");
-    else if (relation != BEHIND)
-        check(r, "local_branch", WARNING, "local branch has commits absent from the target");
+    const char *problem = NULL;
+    enum state state = UNKNOWN, other;
+    int rc = strcmp(dst->branch, dst->ref) ? local_ref(o, dst->ref, local) : 2;
+    if (rc != 2 && (rc || strcmp(local, live))) {
+        enum relation relation = rc ? UNCLEAR : relate(o, local, live);
+        if (relation == UNCLEAR)
+            problem = rc ? why("local branch unreadable") :
+                           "insufficient history for the local branch";
+        else if (relation != BEHIND) {
+            check(r, "local_branch", WARNING, "local branch has commits absent from the target");
+            return;
+        }
+    }
+    const char *found = other_branches(o, dst, live, &other);
+    if (found && (!problem || other == WARNING)) {
+        problem = found;
+        state = other;
+    }
+    if (problem)
+        check(r, "local_branch", state, problem);
 }
 
 /* A plain git push sends no tag, so a tagged hand-in can be missing while its
@@ -747,8 +895,9 @@ static void required(struct report *r, struct output *o, char *live, struct opti
 }
 
 /* Report gitlinks in the advertised tree without entering them. Listing only the
- * modes keeps large trees within the reply limit: six octal digits and a NUL. */
-static void submodule_links(struct report *r, struct output *o, char *live)
+ * modes keeps large trees within the reply limit: six octal digits and a NUL.
+ * remote is the address that advertised the commit. */
+static void submodule_links(struct report *r, struct output *o, char *live, const char *remote)
 {
     enum { RECORD = 7 };
     static const char unknown[] = "target tree not listed";
@@ -772,13 +921,17 @@ static void submodule_links(struct report *r, struct output *o, char *live)
     check(r, "submodule_links", SKIPPED, detail);
     if (!live) /* Another check already says why. */
         return;
-    int embedded = detail == unknown ? -1 : links ? undeclared_links(o, live, links) : 0;
+    unsigned sources = 0;
+    int embedded = detail == unknown ? -1 : links ? undeclared_links(o, live, links, &sources) : 0;
     if (embedded < 0)
         check(r, "embedded_repos", UNKNOWN, why(detail == unknown ? unknown :
               ".gitmodules of the target commit unreadable"));
     else if (embedded)
         check(r, "embedded_repos", WARNING,
               "embedded Git repository; files not in the submission");
+    if (embedded >= 0 && local_sources(sources, remote))
+        check(r, "local_submodules", WARNING,
+              "submodule url leads to a local path or inside this repository");
 }
 
 static void inspect(struct report *r, struct output *o, struct options *opt, bool offline)
@@ -790,17 +943,31 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "git", UNKNOWN, why("Git 2.45 or newer required"));
         return;
     }
-    if (GIT(o, "rev-parse", "--show-toplevel") || !line(o, root, sizeof root)) {
+    if (worktree_root(o, ".", root, sizeof root)) {
         check(r, "repository", UNKNOWN, why("Git worktree unavailable"));
+        return;
+    }
+    enum submodule_folders folders = unusable_submodules(o, -1, root);
+    const char *unread = folders == SUBMODULES_UNKNOWN ? why("submodule folders unavailable") :
+                         "files in a submodule folder without a usable .git";
+    if (folders == SUBMODULE_HERE) {
+        check(r, "repository", UNKNOWN, "submodule folder without a usable .git");
         return;
     }
     const char *name = strrchr(root, '/');
     check(r, "repository", PASS, name && name[1] ? name + 1 : root);
+    int ignored = directory_ignored(o, root);
+    if (ignored)
+        check(r, "directory", ignored < 0 ? UNKNOWN : WARNING, ignored < 0 ?
+              "cannot tell whether Git ignores this directory" :
+              "files here are ignored by Git, not in this receipt. Run j departure here");
     bool has_head = resolve_commit(o, NULL, local);
     check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : head_problem(o));
     struct session initial_worktree;
-    bool worktree_known = worktree(r, o, &initial_worktree);
+    bool worktree_known = worktree(r, o, &initial_worktree, root);
     check(r, "submodules", SKIPPED, "not inspected");
+    if (folders)
+        check(r, "submodule_files", UNKNOWN, unread);
     check(r, "ignored_files", SKIPPED, "not inspected");
     bool known = false, typed = false, commit = false, queried = false;
     bool absent = false; /* The remote answered without the requested ref. */
@@ -809,7 +976,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "target", UNKNOWN, why(initial.problem));
     } else {
         check(r, "target", PASS, ref);
-        if (destination_url(r, o, root, remote, fetch) && receivable(r, o, root, fetch)) {
+        if (destination_url(r, o, root, remote, fetch) && receivable(r, root, fetch)) {
             check(r, "remote", PASS, remote);
             if (local_url(fetch)) /* It can be a network share, so do not warn. */
                 check(r, "local_remote", SKIPPED,
@@ -844,8 +1011,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     }
     if (known && opt->tag)
         local_tag(r, o, ref, live);
-    else if (known && strcmp(initial.branch, ref))
-        local_branch(r, o, ref, live);
+    else if (known)
+        local_branch(r, o, &initial, live);
     if (has_head && !opt->tag)
         head_tag(r, o, local);
     if (opt->expect) {
@@ -870,7 +1037,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
               known && has_head && strcmp(local, live) ? "different" : "no comparison");
         check(r, "unpushed", known && has_head ? UNKNOWN : SKIPPED, "no comparison");
     }
-    submodule_links(r, o, commit ? live : NULL);
+    submodule_links(r, o, commit ? live : NULL, fetch);
     if (absent) {
         /* That failure is definitive and leaves no revision to inspect. */
         for (size_t i = 0; i < opt->count; i++)
@@ -896,14 +1063,21 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         snapshot_error = "remote destination changed or unavailable";
     if (worktree_known) {
         struct session final_worktree;
-        if (scan_changes(&final_worktree, o, ".") ||
+        if (scan_changes(&final_worktree, o, ".", root) ||
             initial_worktree.staged != final_worktree.staged ||
             initial_worktree.modified != final_worktree.modified ||
-            initial_worktree.untracked != final_worktree.untracked) {
+            initial_worktree.untracked != final_worktree.untracked ||
+            initial_worktree.conflicts != final_worktree.conflicts ||
+            (!folders && unusable_submodules(o, -1, root))) {
             if (!snapshot_error)
                 snapshot_error = "worktree changed or unavailable during inspection";
         }
     }
+    /* Last, to cover every answer above. If .git was damaged meanwhile, Git gave
+     * them from a repository above it. */
+    char final_root[WIDTH];
+    if (worktree_root(o, ".", final_root, sizeof final_root) || strcmp(root, final_root))
+        snapshot_error = "repository changed or unavailable during inspection";
     if (snapshot_error)
         check(r, "snapshot", UNKNOWN, snapshot_error);
 }
@@ -922,6 +1096,15 @@ static bool set_option(struct options *opt, const char *arg, char *value, bool a
         if (!strcmp(arg, names[i]))
             slot = slots[i];
     if (!slot && !path) {
+        size_t length = strcspn(arg, "=");
+        for (size_t i = 0; arg[length] && i < sizeof names / sizeof *names; i++)
+            if (strlen(names[i]) == length && !strncmp(arg, names[i], length)) {
+                fprintf(stderr,
+                        "Invalid arguments: %s needs a space before its value, not =. "
+                        "See j receipt --help.\n",
+                        names[i]);
+                return false;
+            }
         fprintf(stderr, "Invalid arguments: %s. See j receipt --help.\n",
                 strcmp(arg, "--help") ? "unknown option or unexpected value" : "use --help alone");
         return false;

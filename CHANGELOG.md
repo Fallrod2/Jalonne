@@ -2,12 +2,14 @@
 
 ## 0.6.0 — Unreleased
 
+- Say that a dashboard option is unknown, or that only one can be used, instead of asking for a terminal. Exit code 64 is unchanged (#345).
 - Report an unreadable current commit separately from a missing worktree in `j sweep`. The new JSON reason is `commit_unreadable`. The row stays UNKNOWN and the command still exits 2 (#322).
 - Keep file names visible when long committed paths are clipped in the dashboard (#175).
 - Keep the documented coverage test running through the deliberate state file-size limit while checking Jalonne's own stderr (#220).
 
 - Use `-h` wherever `--help` is accepted (#250). Use `j spec validate ./-h` for a checklist named `-h` and `j pause -- -h` for a literal note. Reload the `j init` function to use `j go -h` in an existing shell.
 - Show help for all `spec` subcommands with `--help` or `j help spec SUBCOMMAND`; use `./--help` to validate a checklist with that name.
+- Say to use a space when `receipt` or `spec check` gets an option as `--branch=main` or `--commit=ID`. The value is not repeated and the exit code stays 64 (#346).
 
 - Try `make demo-receipt` from source to see how a successful push to main can leave a submission tag without a required file.
 - Press **c** in the dashboard to page through committed path changes for the highlighted pause. Try it in the [30-second demo](docs/demo/README.md).
@@ -112,6 +114,7 @@
 - Accept a `--require` path with decomposed accents when Git finds the file (#264).
 - Add a hint to a missing required file when the reason is certain: different letter case, ignored, or not in the inspected revision (#243).
 - Name the refused option and its expected form in `receipt` and `spec check` usage errors, without repeating the value (#249).
+- Keep `j -i` open when an arrow key arrives in pieces over a slow connection. Escape no longer quits the main list, use **q**. It still cancels a check or closes a view (#176).
 - Place the text cursor on the selected project in the interactive list and sweep, for Braille displays, speech tools and magnifiers (#260).
 - Name the **f**, **Enter** and **r** keys in the interactive sweep below 66 columns, and show ALERTS in the title when the filter is on below 54 columns (#262).
 - Keep `j -i < /dev/tty` open on macOS (#266).
@@ -147,6 +150,21 @@
 - Say in receipt that the current commit is unreadable, instead of "no local commit" (#226).
 - Say in sweep that local tags are not inspected, even for CLEAN projects, and that departure checks them (#227).
 - Look for Git and SSH in absolute PATH entries only. Relative and empty entries, such as `.` or one left by an unset variable, are skipped (#299).
+- Report new files whose names differ from tracked files only by case when `core.ignoreCase` contradicts the filesystem.
+- Refuse a checkout whose `core.worktree` or `GIT_WORK_TREE` names a directory elsewhere, or a parent that is another repository's checkout. Departure and receipt report UNKNOWN; `j pause` saves nothing and returns 2.
+- Warn and return at least 1 in departure and receipt when the surrounding repository ignores the current directory. `j pause` prints a warning. Run receipt from the project root if you start it in an ignored build directory.
+- Stop alerting in departure for branch commits that a cached branch of any configured remote already contains, and for the bare repository behind linked worktrees.
+- Agree on shallow clones across commands. Equal commits match in departure, sweep and the dashboard; departure no longer claims ahead, behind or diverged from cut history. Doctor names a shallow clone and returns 1.
+- Say in departure and sweep when the cached upstream is a local path or `file://` remote, without printing it or changing the exit code. Sweep JSON gains `upstream_local_path`.
+- Show unmerged paths as conflicts in receipt, sweep, pause, resume and the dashboard, even when the worktree scan is unavailable. JSON gains a receipt `conflicts` check and a `conflicts` field on current snapshots; existing counts are unchanged.
+- Report UNKNOWN in departure, doctor and sweep when an object store the clone borrows from, as with `git clone --reference` or `--shared`, is unavailable.
+- Refuse in departure, receipt, pause, resume, sweep, the dashboard and `j spec check` to describe an outer repository when a nearer `.git` is damaged (#231, #297).
+- Confirm in departure, receipt and sweep, after the last scan, that Git still uses the same repository (#231).
+- Detect in doctor and the dashboard a damaged clone below a bare repository, and follow Git's `GIT_CEILING_DIRECTORIES` rules in the dashboard.
+- Report UNKNOWN in departure, receipt and sweep when a submodule folder holds files but no usable `.git`, because Git never compares them. Sweep JSON gains `submodule_files` (#306).
+- Refuse to describe or save the outer project from inside such a folder: departure, receipt, `j pause` and the dashboard exit 2 (#306).
+- Warn in receipt when any local branch that tracks the target has commits the server lacks (#304).
+- Warn in receipt, departure and sweep when a declared submodule url leads to a local path or inside the repository (#305). Sweep JSON gains `local_submodules`.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
