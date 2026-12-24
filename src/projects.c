@@ -253,6 +253,14 @@ static int save(int dir, struct catalog *c)
     return 0;
 }
 
+/* Path completion can add slashes. Keep the first so that "/" stays a root. */
+static void trim_slashes(char *path)
+{
+    size_t n = strlen(path);
+    while (n > 1 && path[n - 1] == '/')
+        path[--n] = 0;
+}
+
 static int scan(struct catalog *c, const char *root)
 {
     char path[PATH_CAP];
@@ -261,8 +269,7 @@ static int scan(struct catalog *c, const char *root)
     if (!n || n >= sizeof path)
         return stop(c, BAD_ROOT);
     memcpy(path, root, n + 1);
-    while (n > 1 && path[n - 1] == '/')
-        path[--n] = 0;
+    trim_slashes(path);
     if (lstat(path, &st))
         return stop(c, errno == EACCES ? UNREADABLE : BAD_ROOT);
     if (!S_ISDIR(st.st_mode))
@@ -527,7 +534,7 @@ int projects(int argc, char **argv)
 {
     bool scanning = !strcmp(argv[0], "scan"), go = !strcmp(argv[0], "go");
     bool clear = false, json = false;
-    const char *arg = NULL;
+    char *arg = NULL;
     if (argc == 2 && !strcmp(argv[1], "--help")) {
         puts(help);
         return 0;
@@ -544,6 +551,8 @@ int projects(int argc, char **argv)
     }
     if ((clear && (arg || json)) || (!arg && !clear && (scanning || go)))
         goto usage;
+    if (arg && !scanning)
+        trim_slashes(arg);
     struct catalog *c = calloc(1, sizeof *c);
     if (!c)
         return 2;

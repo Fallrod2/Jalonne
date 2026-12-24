@@ -240,6 +240,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
     run("scan", str(root / "alias") + "/", code=2)
     assert run("go", "team/api") == os.fsencode(primary) + b"\n"
     assert run("go", str(duplicate)) == os.fsencode(duplicate) + b"\n"
+    # Shell completion adds a slash to a directory name.
+    for slashes in ("/", "//", "///"):
+        assert run("go", f"team/api{slashes}") == os.fsencode(primary) + b"\n"
+        assert run("go", f"{duplicate}{slashes}") == os.fsencode(duplicate) + b"\n"
+        assert run("go", f"{linked.name}{slashes}") == os.fsencode(linked) + b"\n"
+        assert (report("find", f"api{slashes}")["projects"] ==
+                sorted(map(str, [primary, duplicate])))
+        assert run("go", slashes, code=1) == b""
+        assert report("find", slashes, code=1)["projects"] == []
     assert run("go", "Cftsk") == os.fsencode(linked) + b"\n"
     assert report("find", "API")["projects"] == sorted(map(str, [primary, duplicate]))
     assert report("find", "missing", code=1)["projects"] == []

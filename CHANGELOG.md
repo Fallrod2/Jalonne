@@ -22,6 +22,7 @@
 - Mark a live receipt incomplete if the resolved Git destination changes or disappears during inspection.
 - Refuse saved-project inspections when inherited Git settings could select the wrong metadata. Keep Git configuration probes consistent with worktree checks.
 - Refuse inline Git configuration overrides (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*` and `GIT_CONFIG_PARAMETERS`) before inspecting a saved worktree. Saved state, privacy behavior and JSON schemas are unchanged.
+- Ignore trailing slashes in `j find` and `j go` queries, so a directory name or path completed by the shell matches (#164).
 - Clarify in sweep and departure that the cached upstream may differ from the push destination.
 - Preserve non-printable Unicode scalars above U+FFFF in JSON output by escaping them as UTF-16 surrogate pairs.
 - Return exit 2 when standard output cannot be written, including when a pipe closes early, so `pipefail` can detect truncated output.
