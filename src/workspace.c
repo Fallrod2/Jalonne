@@ -608,7 +608,7 @@ int workspace(int argc, char **argv)
                    removed.leftovers, removed.leftovers == 1 ? "file" : "files");
         if (rc == HISTORY_LEFTOVERS)
             puts("Warning  Left unsafe entries with temporary names in the state directory. "
-                 "They may hold saved notes.");
+                 "They may hold saved notes. Inspect and remove them yourself.");
         return 0;
     }
     struct history *h = malloc(sizeof *h);

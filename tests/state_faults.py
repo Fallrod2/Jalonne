@@ -2,6 +2,7 @@
 import fcntl
 import json
 import os
+import signal
 from pathlib import Path
 import subprocess as sp
 import sys
@@ -205,6 +206,51 @@ def missing_locks():
     run(first, binary, "forget", "--all")
 
 
+def interrupted_saves():
+    sessions = state / "sessions.v1"
+
+    def forget(*args, code=0, **faults):
+        proc = sp.run((binary, "forget", *args), cwd=home, env=dict(env, **faults),
+                      stdin=sp.DEVNULL, capture_output=True, timeout=15)
+        assert proc.returncode == code, (args, proc)
+        output = proc.stdout + proc.stderr
+        assert b"PRIVATE" not in output and b".sessions" not in output
+        assert os.fsencode(home) not in output
+        return output
+
+    def interrupt(call):
+        """Leave the complete copy of a pause killed before this call."""
+        before = set(state.iterdir())
+        run(first, binary, "pause", "PRIVATE_SECRET", code=-signal.SIGKILL, FAULT_KILL=call)
+        copy, = set(state.iterdir()) - before
+        assert b"PRIVATE_SECRET" in copy.read_bytes()
+        return copy
+
+    erased = b"Also erased %d leftover session file%s from interrupted saves."
+    run(second, binary, "pause", "PRIVATE_OTHER")
+    for selector in (("1",), ("--project", "first")):
+        run(first, binary, "pause", "clean")
+        copies = [interrupt("fsync"), interrupt("rename")]
+        assert report(first, "resume")["session"]["note"] == "clean"
+        assert erased % (2, b"s") in forget(*selector)
+        assert not any(copy.exists() for copy in copies)
+        assert b"PRIVATE_SECRET" not in sessions.read_bytes()
+        kept = report(home, "resume", "--project", "second")["session"]
+        assert kept["note"] == "PRIVATE_OTHER"
+
+    # A copy that cannot be removed leaves the entry listed, never a success.
+    run(first, binary, "pause", "clean")
+    copy, before = interrupt("rename"), sessions.read_bytes()
+    output = forget("1", code=2, FAULT_KEEP=copy.name)
+    assert b"Cannot remove entry." in output and b"removed" not in output
+    assert copy.exists() and sessions.read_bytes() == before
+    # Nor does a failed selection touch it.
+    forget("--project", "absent", code=1)
+    assert copy.exists()
+    assert erased % (1, b"") in forget("1") and not copy.exists()
+    forget("--all")
+
+
 def scan_lookups():
     root = home / "tree"
     project = root / "team" / "project"
@@ -244,5 +290,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-faults-") as directory:
     print("ok state directory synchronization follows each commit")
     missing_locks()
     print("ok a filesystem without locks is named and changes nothing")
+    interrupted_saves()
+    print("ok forgetting one project erases copies left by interrupted saves")
     scan_lookups()
     print("ok scan looks up only directories and entries of unknown type")

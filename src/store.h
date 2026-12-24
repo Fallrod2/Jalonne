@@ -35,7 +35,7 @@ struct save_effect {
 /* What a successful forget removed, observed under the writer lock. */
 struct removal {
     size_t count;     /* Zero if the whole history was unreadable. */
-    size_t leftovers; /* Session temporaries erased when removing all. */
+    size_t leftovers; /* Session temporaries erased with it. */
     bool unreadable;
     char root[4096];  /* The one removed entry. Empty after removing all. */
 };
@@ -43,9 +43,10 @@ struct removal {
 /* Caller owns all arguments. Unless noted, return 0 on success or -1 with errno set.
  * Most recent first. Saving a root replaces its previous entry.
  * Forget uses one-based positions. Zero explicitly removes all entries, even
- * damaged ones, and leftover session temporaries. It returns HISTORY_LEFTOVERS
- * when everything else is gone but entries with temporary names stay because
- * they are not private files of ours. */
+ * damaged ones. A successful removal also erases leftover session temporaries,
+ * which can hold a copy of any note. It returns HISTORY_LEFTOVERS when the
+ * removal is done but entries with temporary names stay because they are not
+ * private files of ours. */
 /* Return an owned handle for lookup below a directory, without following a
  * link at name. It may not support reading entries. */
 int directory_search(int parent, const char *name);

@@ -9,6 +9,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,6 +57,13 @@ static inline int fault_openat(int dir, const char *name, int flags, ...)
     return fd;
 }
 
+/* FAULT_KILL stops the process just before the first call of that name. */
+static inline void fault_kill(const char *call)
+{
+    if (fault_setting("FAULT_KILL", call))
+        raise(SIGKILL);
+}
+
 /* FAULT_LOCK names the errno returned for every request to set a record lock. */
 static inline int fault_fcntl(int fd, int command, ...)
 {
@@ -83,6 +91,7 @@ static inline int fault_fcntl(int fd, int command, ...)
 /* FAULT_SYNC names the errno returned for directories. EINTR occurs once. */
 static inline int fault_fsync(int fd)
 {
+    fault_kill("fsync");
     static int interrupted;
     struct stat st;
     if (fstat(fd, &st))
@@ -106,14 +115,20 @@ static inline int fault_fsync(int fd)
 
 static inline int fault_renameat(int from, const char *old, int to, const char *name)
 {
+    fault_kill("rename");
     int rc = renameat(from, old, to, name);
     if (!rc)
         fault_event("rename", name);
     return rc;
 }
 
+/* FAULT_KEEP names one entry that cannot be removed. */
 static inline int fault_unlinkat(int dir, const char *name, int flags)
 {
+    if (fault_setting("FAULT_KEEP", name)) {
+        errno = EACCES;
+        return -1;
+    }
     int rc = unlinkat(dir, name, flags);
     if (!rc)
         fault_event("unlink", name);

@@ -749,17 +749,22 @@ static int update(int dir, struct session *s, size_t number, bool keep_note, con
             h->items[0] = *s;
         } else if (number > h->count) {
             result = 1;
-        } else if (number) {
-            removed->count = 1;
-            strcpy(removed->root, h->items[number - 1].root);
-            memmove(h->items + number - 1, h->items + number,
-                    (h->count - number) * sizeof *h->items);
-            h->count--;
         } else {
+            /* A leftover is a copy of the whole history, so it can hold the
+             * note being removed. Erase copies first: a failure must leave the
+             * entry listed instead of reporting it as gone. */
             kept = remove_temporaries(dir, &removed->leftovers);
             result = kept < 0 ? -1 : 0;
-            removed->count = h->count;
-            h->count = 0;
+            if (number) {
+                removed->count = 1;
+                strcpy(removed->root, h->items[number - 1].root);
+                memmove(h->items + number - 1, h->items + number,
+                        (h->count - number) * sizeof *h->items);
+                h->count--;
+            } else {
+                removed->count = h->count;
+                h->count = 0;
+            }
         }
         if (!result)
             result = replace(dir, h);
