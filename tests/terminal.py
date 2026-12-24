@@ -1,4 +1,6 @@
 """Exercise the actual dashboard in a pseudo-terminal, using disposable state."""
+import contextlib
+import faulthandler
 import fcntl
 import os
 from pathlib import Path
@@ -19,6 +21,8 @@ from pty_checks import FRAME, assert_restored, screen, settings, visible
 binary = str(Path(sys.argv[1]).resolve())
 if not __debug__:
     raise RuntimeError("Run with assertions enabled")
+# A blocked wait shows where it is before the time limit of the whole suite.
+faulthandler.dump_traceback_later(600, exit=True)
 
 
 def until(needle):
@@ -29,6 +33,27 @@ def until(needle):
             raise AssertionError((needle, data[-250:]))
         data += os.read(master, 8192)
     return data
+
+
+def drain(proc, seconds):
+    """Read until the process ends. An unread screen would block it on macOS."""
+    data = b""
+    deadline = time.monotonic() + seconds
+    while proc.poll() is None and time.monotonic() < deadline:
+        try:
+            if select.select([master], [], [], 0.05)[0]:
+                data += os.read(master, 8192)
+        except OSError:
+            break
+    return data
+
+
+def stop(proc, session=False):
+    """End a process that a failed check left behind, so that the failure is shown."""
+    if proc.poll() is None:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL) if session else proc.kill()
+        drain(proc, 5)
 
 
 def styles(data, *names):
@@ -83,8 +108,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
             assert proc.wait(timeout=5) == 0
             until(b"\x1b[?1049l")
         finally:
-            if proc.poll() is None:
-                proc.kill()
+            stop(proc)
     for leave in ("quit", "interrupt", "signal"):
         resize(24, 80)
         with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
@@ -126,8 +150,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                 until(b"\x1b[?1049l")
                 assert_restored(slave, original)
             finally:
-                if proc.poll() is None:
-                    proc.kill()
+                stop(proc)
 
     # Redraws reuse the startup snapshot, so they must keep its time, not the clock.
     # Crossing a real minute is too slow here; the label ties the time to the data.
@@ -162,8 +185,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                 assert proc.wait(timeout=5) == 0
                 (late / "added").unlink()
             finally:
-                if proc.poll() is None:
-                    proc.kill()
+                stop(proc)
 
     # Departure stays reachable when only the current commit is unreadable.
     sp.run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
@@ -182,8 +204,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
             os.write(master, b"q")
             assert proc.wait(timeout=5) == 0
         finally:
-            if proc.poll() is None:
-                proc.kill()
+            stop(proc)
     (home / "lost-commit").rename(commit)
 
     resize(24, 80)
@@ -223,8 +244,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
             assert proc.wait(timeout=5) == 0
             until(b"\x1b[?1049l")
         finally:
-            if proc.poll() is None:
-                proc.kill()
+            stop(proc)
     os.close(master)
     os.close(slave)
 
@@ -266,8 +286,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                 os.close(master)
                 os.close(slave)
             finally:
-                if proc.poll() is None:
-                    proc.kill()
+                stop(proc)
 
     def plain(cwd):
         return sp.run([binary, "dashboard", "--plain"], cwd=cwd, env=env, check=True,
@@ -374,8 +393,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
                 until(b"\x1b[?1049l")
                 assert_restored(slave, original)
             finally:
-                if proc.poll() is None:
-                    proc.kill()
+                stop(proc)
 
     def staged(proc):
         shown = frame(size, b"d")
@@ -568,8 +586,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-cursor-") as tmp:
                 assert proc.wait(timeout=5) == 0
                 assert_restored(slave, original)
             finally:
-                if proc.poll() is None:
-                    proc.kill()
+                stop(proc)
 
     def empty(size, change):
         corner("No saved projects yet", size)
@@ -661,18 +678,6 @@ with tempfile.TemporaryDirectory(prefix="jarvis-tty-") as tmp:
         sp.run(["git", "init", "-q", "-b", "main", repo], env=env, check=True)
         sp.run([binary, "pause"], cwd=repo, env=env, capture_output=True, check=True)
 
-    def drain(proc, seconds):
-        """Read until the process ends. An unread screen would block it on macOS."""
-        data = b""
-        deadline = time.monotonic() + seconds
-        while proc.poll() is None and time.monotonic() < deadline:
-            if select.select([master], [], [], 0.05)[0]:
-                try:
-                    data += os.read(master, 8192)
-                except OSError:
-                    break
-        return data
-
     for closed in (False, True):
         master, slave = pty.openpty()
         size = 24, 80
@@ -708,8 +713,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-tty-") as tmp:
                 sys.stderr.write(errors.read().decode(errors="replace"))
                 raise
             finally:
-                if proc.poll() is None:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                stop(proc, session=True)
         os.close(master)
         os.close(slave)
     print("ok /dev/tty as standard input: waiting, keys, resize, cancellation and closed terminal")
@@ -803,8 +807,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-paste-") as tmp:
                 # A complete line would be ready to read for the next program.
                 assert not select.select([slave], [], [], 0)[0], os.read(slave, 8192)
             finally:
-                if proc.poll() is None:
-                    proc.kill()
+                stop(proc)
         os.close(master)
         os.close(slave)
 
@@ -827,10 +830,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-paste-") as tmp:
                 shown = until(b"shell-42\r\nready> ")
                 assert b"uestion" not in shown and not (home / "MARK").exists(), shown
                 os.write(master, b"exit\n")
-                proc.wait(timeout=5)
+                # The shell writes once more, and macOS ends it only after a read.
+                drain(proc, 5)
+                assert proc.poll() == 0, proc.poll()
             finally:
-                if proc.poll() is None:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                stop(proc, session=True)
         os.close(master)
         os.close(slave)
     print("ok pasted text is neither a key nor a command for the shell, even without its end marker")
