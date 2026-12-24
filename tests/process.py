@@ -14,7 +14,7 @@ import tempfile
 import termios
 import time
 
-from pty_checks import assert_restored
+from pty_checks import assert_restored, settings
 
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -52,7 +52,7 @@ def cancel_view(key, stall, cancel, resize=False):
     marker.unlink(missing_ok=True)
     (tmp / "stall").unlink(missing_ok=True)
     master, slave = pty.openpty()
-    before = termios.tcgetattr(slave)
+    before = settings(slave)
 
     def frame(end=b"q quit"):
         data = b""
@@ -129,7 +129,7 @@ def interrupt_dashboard(sweep=False):
     marker.unlink(missing_ok=True)
     (tmp / "stall").unlink(missing_ok=True)
     master, slave = pty.openpty()
-    before = termios.tcgetattr(slave)
+    before = settings(slave)
     try:
         with sp.Popen([binary, "-i"], env=dict(env, WAIT="", TERM="xterm"),
                       cwd=project, stdin=slave, stdout=slave, stderr=slave) as proc:

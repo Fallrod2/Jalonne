@@ -127,7 +127,7 @@ jobs:
             cp -R /checkout /home/tester/jalonne
             chown -R tester /home/tester/jalonne
             # Root would bypass the permission failures that the tests provoke.
-            su tester -c "cd ~/jalonne && make -j3 CC=gcc CFLAGS=\"-O2 -g -Werror\" test"
+            su tester -c "cd ~/jalonne && make -k -j3 CC=gcc CFLAGS=\"-O2 -g -Werror\" test"
           '
 
   stage:

@@ -7,11 +7,10 @@ import select
 import shutil
 import subprocess as sp
 import sys
-import termios
 import tempfile
 import time
 
-from pty_checks import assert_restored
+from pty_checks import assert_restored, settings
 
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -118,7 +117,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-env-") as tmp:
     assert len(json.loads(run(home, binary, "recent", "--json", extra=override).stdout)["sessions"]) == 1
 
     master, slave = pty.openpty()
-    original = termios.tcgetattr(slave)
+    original = settings(slave)
     try:
         with sp.Popen([binary, "-i"], cwd=saved, env={**env, **override},
                       stdin=slave, stdout=slave, stderr=slave) as proc:

@@ -10,10 +10,9 @@ import signal
 import subprocess as sp
 import sys
 import tempfile
-import termios
 import time
 
-from pty_checks import assert_restored
+from pty_checks import assert_restored, settings
 
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -125,13 +124,13 @@ def dashboard_leaves(sig=None, key=None):
     """An idle dashboard must exit on this signal or byte and restore the terminal."""
     master, slave = pty.openpty()
     try:
-        before = termios.tcgetattr(slave)
+        before = settings(slave)
         with sp.Popen([binary, "-i"], env=dict(env, TERM="xterm"), cwd=project,
                       stdin=slave, stdout=slave, stderr=slave,
                       preexec_fn=default_signals) as proc:
             try:
                 read_until(master, b"q quit")
-                assert termios.tcgetattr(slave) != before
+                assert settings(slave) != before
                 if sig:
                     proc.send_signal(sig)
                 else:
