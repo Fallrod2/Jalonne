@@ -585,50 +585,92 @@ static bool selected_repository(struct output *o, const char *path, struct stat 
     return !stat(o->data, selected);
 }
 
-/* Git passes over a .git it cannot use and selects a repository above it. Follow
- * its search from path upwards: the first marker must be the selected repository.
- * Return 0 if it is, 1 if Git passed over it, -1 if unknown. Git stops with an
- * error at an invalid .git file, so a regular file here is the one it selected. */
-static int passed_over(const char *path, const struct stat *selected)
+/* Git never searches a ceiling directory or its parents. Length of the closest
+ * GIT_CEILING_DIRECTORIES entry above cwd, plus one, or zero without one. As in
+ * Git, entries are resolved until an empty one, cwd itself is no ceiling, and
+ * relative or unresolvable entries are ignored. */
+static size_t discovery_ceiling(const char *cwd)
+{
+    size_t closest = 0, n;
+    bool literal = false;
+    for (const char *entry = getenv("GIT_CEILING_DIRECTORIES"); entry;
+         entry = entry[n] ? entry + n + 1 : NULL) {
+        n = strcspn(entry, ":");
+        if (!n)
+            literal = true;
+        if (*entry != '/')
+            continue;
+        char *copy = strndup(entry, n);
+        char *resolved = copy && !literal ? realpath(copy, NULL) : NULL;
+        const char *ceiling = literal ? copy : resolved;
+        if (ceiling) {
+            size_t length = strlen(ceiling);
+            if (ceiling[length - 1] == '/')
+                length--;
+            if (!strncmp(cwd, ceiling, length) && cwd[length] == '/' &&
+                cwd[length + 1] && length + 1 > closest)
+                closest = length + 1;
+        }
+        free(resolved);
+        free(copy);
+    }
+    return closest;
+}
+
+/* Look for a repository where Git does, from path upwards. The first .git that is
+ * not an empty directory must be the selected repository. Git stops with an error
+ * at an invalid .git file, so a regular file is the one it selected. Without a
+ * selection, the search ends at a ceiling or filesystem boundary, as in Git.
+ * Return 0 if the selected repository comes first, or if there is no candidate and
+ * no selection, 1 for any other candidate, -1 if unknown. */
+static int search_upwards(const char *path, const struct stat *selected)
 {
     static const char marker[] = "/.git";
     char entry[4096 + sizeof marker];
-    struct stat st;
+    struct stat start, here, st;
     char *dir = realpath(path, NULL);
     size_t n = dir ? strlen(dir) : 4096;
     if (n < 4096)
-        memcpy(entry, dir, n);
+        memcpy(entry, dir, n + 1);
     free(dir);
-    if (n >= 4096)
+    if (n >= 4096 || stat(entry, &start))
         return -1;
+    size_t ceiling = selected ? 0 : discovery_ceiling(entry);
+    /* Any value lifts the boundary: at worst this inspects more parents. */
+    bool across = selected || getenv("GIT_DISCOVERY_ACROSS_FILESYSTEM");
     if (n == 1)
         n = 0;
     for (;;) {
+        entry[n ? n : 1] = 0;
+        if (stat(entry, &here))
+            return -1;
+        if (!across && here.st_dev != start.st_dev)
+            return 0;
         memcpy(entry + n, marker, sizeof marker);
         if (marker_present(entry)) {
             bool usable = !stat(entry, &st);
-            if (usable && (S_ISREG(st.st_mode) || same_file(&st, selected)))
+            if (selected && usable && (S_ISREG(st.st_mode) || same_file(&st, selected)))
                 return 0;
             return usable || !lstat(entry, &st) ? 1 : -1;
         }
         /* Git also accepts the directory itself, as from inside .git. */
-        entry[n ? n : 1] = 0;
-        if (stat(entry, &st))
-            return -1;
-        if (same_file(&st, selected))
+        if (selected && same_file(&here, selected))
             return 0;
         if (!n)
-            return -1;
+            return selected ? -1 : 0;
         while (entry[--n] != '/') {}
+        if (n < ceiling)
+            return 0;
     }
 }
 
+/* Git passes over a .git it cannot use and selects a repository above it. */
 int unusable_marker(struct output *o, const char *path)
 {
     struct stat selected;
     if (getenv("GIT_DIR"))
         return 0; /* An explicit choice, not a search. */
-    return selected_repository(o, path, &selected) ? passed_over(path, &selected) : -1;
+    return selected_repository(o, path, &selected) ? search_upwards(path, &selected) : -1;
 }
 
 static bool owned_root(struct output *o, const char *path, const char *root,
@@ -673,7 +715,7 @@ int worktree_root(struct output *o, const char *path, char *root, size_t size)
     *dir++ = *end = 0;
     strcpy(root, top);
     struct stat selected;
-    if (getenv("GIT_DIR") || (!stat(dir, &selected) && !passed_over(path, &selected) &&
+    if (getenv("GIT_DIR") || (!stat(dir, &selected) && !search_upwards(path, &selected) &&
                               owned_root(o, path, root, &selected)))
         return 0;
     /* Callers take a root left after a failure for a damaged repository here. */
@@ -767,70 +809,21 @@ int snapshot(struct session *s, struct output *o)
     return snapshot_at(s, o, ".");
 }
 
-/* Git never searches a ceiling directory or its parents. */
-static bool search_ceiling(const char *dir)
+bool repository_possible(void)
 {
-    const char *p = getenv("GIT_CEILING_DIRECTORIES");
-    bool match = false;
-    while (p && *p && !match) {
-        size_t n = strcspn(p, ":");
-        char *entry = *p == '/' ? strndup(p, n) : NULL;
-        char *actual = entry ? realpath(entry, NULL) : NULL;
-        match = actual && !strcmp(actual, dir);
-        free(actual);
-        free(entry);
-        p += n + (p[n] == ':');
-    }
-    return match;
-}
-
-/* Look for .git where Git does: from the current directory upwards, on one
- * filesystem by default. Any lookup error counts as a possible repository.
- * path has room for a "/.git" suffix. */
-static bool search_marker(char *path)
-{
-    struct stat start, parent;
-    if (stat(path, &start))
-        return true;
-    for (size_t n = strlen(path);;) {
-        strcpy(path + (n > 1 ? n : 0), "/.git");
-        if (marker_present(path))
-            return true;
-        if (n == 1)
-            return false;
-        while (path[n - 1] != '/')
-            n--;
-        n -= n > 1;
-        path[n] = 0;
-        if (search_ceiling(path))
-            return false;
-        if (stat(path, &parent))
-            return true;
-        if (parent.st_dev != start.st_dev && !getenv("GIT_DISCOVERY_ACROSS_FILESYSTEM"))
-            return false;
-    }
-}
-
-static bool repository_possible(void)
-{
-    if (getenv("GIT_DIR"))
-        return true;
-    char *dir = realpath(".", NULL);
-    char *path = dir ? malloc(strlen(dir) + sizeof "/.git") : NULL;
-    bool possible = !path || search_marker(strcpy(path, dir));
-    free(path);
-    free(dir);
-    return possible;
+    return getenv("GIT_DIR") || search_upwards(".", NULL);
 }
 
 bool worktree_absent(struct output *o)
 {
     /* Bare repositories and Git directories are readable without a worktree. In
-     * any other repository, the configured worktree is elsewhere. */
+     * any other repository, the configured worktree is elsewhere. A bare one can
+     * also be what Git selected above a damaged .git. */
     return !repository_possible() ||
            (!GIT(o, "rev-parse", "--is-inside-work-tree", "--is-bare-repository",
                  "--is-inside-git-dir") &&
-            !strncmp(o->data, "false\n", 6) && strstr(o->data + 6, "true\n"));
+            !strncmp(o->data, "false\n", 6) && strstr(o->data + 6, "true\n") &&
+            !unusable_marker(o, "."));
 }
 
 /* One listed path is enough, so stop Git there. */

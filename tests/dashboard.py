@@ -171,6 +171,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
         assert b"No active Git worktree" in text and b"unavailable" not in text, (cwd, text)
         data = dashboard(cwd, "--json", **extra)
         assert data["current"] is None and data["repository_unreadable"] is False, (cwd, data)
+    # Git resolves no link after an empty entry, so this ceiling does not stop it.
+    alias = home / "alias"
+    alias.symlink_to(repo)
+    dashboard(nested, "--json", GIT_CEILING_DIRECTORIES=str(alias))
+    data = dashboard(nested, "--json", code=2, GIT_CEILING_DIRECTORIES=f":{alias}")
+    assert data["repository_unreadable"] is True, data
+    alias.unlink()
     ref.write_text(head + "\n")
 
     # A saved status is history: head its column, without opening the saved project.

@@ -29,7 +29,7 @@ def checks(cwd, command, code, **extra):
     return {item["id"]: item["status"] for item in report["checks"]}
 
 
-def refused(cwd, **extra):
+def refused(cwd, doctor=True, **extra):
     """Nothing about the outer repository is reported or saved."""
     before = history.read_bytes() if history.exists() else None
     found = checks(cwd, "departure", 2, **extra)
@@ -38,6 +38,9 @@ def refused(cwd, **extra):
     for args in (("pause", "note"), ("pause", "--keep-note")):
         assert not run(cwd, *args, code=2, **extra)
     assert (history.read_bytes() if history.exists() else None) == before
+    if doctor:
+        found = checks(cwd, "doctor", 1, **extra)
+        assert found["worktree"] == "FAIL" and "remotes" not in found, found
     proc = sp.run([binary, "--json"], cwd=cwd, env={**env, **extra}, capture_output=True, timeout=15)
     board = json.loads(proc.stdout)
     assert board["current"] is None and board["cached_upstream"] is None, board
@@ -160,7 +163,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-nested-") as home:
     accepted(dotfiles, "home", code=2)
     parent.rmdir()
     parent.symlink_to("absent")
-    refused(dotfiles)
+    refused(dotfiles, doctor=False)  # Its own .git is fine.
     parent.unlink()
     # Its Git directory can have any name. The search ends there, not at the one above.
     git(root, "init", "-b", "main", root / "above")
@@ -169,6 +172,16 @@ with tempfile.TemporaryDirectory(prefix="jarvis-nested-") as home:
     git(store, "config", "core.bare", "false")
     git(store, "config", "core.worktree", "..")
     accepted(store / "refs", "files", code=2)
+
+    # The repository above can also be bare, and then has no worktree to report.
+    hub = root / "hub.git"
+    git(root, "init", "--bare", "-b", "main", hub)
+    git(root, "clone", outer, hub / "inner")
+    assert json.loads(run(hub, "--json"))["repository_unreadable"] is False
+    assert checks(hub, "doctor", 0)["worktree"] == "SKIPPED"
+    (hub / "inner/.git/HEAD").rename(away)
+    refused(hub / "inner")
+    away.unlink()
 
     # Saved projects never fall back to the outer repository, even if it names
     # the damaged one as its worktree.
@@ -240,7 +253,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-nested-") as home:
     shim.chmod(0o700)
     path = f"{shim.parent}{os.pathsep}{env['PATH']}"
     for selected in (f"{vacant}\n", f"{plain}", f"{root}/absent\n", ""):
-        refused(plain, PATH=path, SELECTED=selected)
+        refused(plain, doctor=False, PATH=path, SELECTED=selected)
     # The same replies are accepted when they name the current directory.
     found = json.loads(run(plain, "receipt", "--json", code=2, PATH=path, SELECTED=f"{plain}\n"))
     assert found["checks"][0]["status"] == "PASS", found
