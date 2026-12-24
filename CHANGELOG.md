@@ -133,6 +133,7 @@
 - Add `state_exists` to recent, sweep and dashboard JSON to tell a missing state directory from an empty history (#258).
 - List the check IDs and statuses of `departure`, `receipt` and `doctor`, and the JSON errors of every command (#126, #127).
 - Cover `--project`, refused Git variables and exit codes in the README, quickstart and French guide (#123, #124, #125).
+- Write no Git object from doctor in a repository with a sparse index and Git 2.45 (#324). CI now runs the tests with musl, Git 2.45 and Python 3.9 (#145).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
