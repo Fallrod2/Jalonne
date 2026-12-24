@@ -285,8 +285,10 @@ int rules_load(struct rules *rules, const char *path)
     }
     bool header = false;
     size_t number = 0;
+    /* Some editors that write CRLF also start the file with a byte order mark. */
+    size_t start = strncmp(rules->text, "\xEF\xBB\xBF", 3) ? 0 : 3;
     /* Split only at LF. The final unterminated line uses the sentinel from read_spec. */
-    for (size_t start = 0; start < size;) {
+    while (start < size) {
         number++;
         size_t end = start;
         while (end < size && rules->text[end] != '\n') {

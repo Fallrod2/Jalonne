@@ -6,6 +6,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import signal
 import struct
 import subprocess as sp
 import sys
@@ -13,7 +14,7 @@ import tempfile
 import termios
 import time
 
-from pty_checks import assert_restored, settings
+from pty_checks import FRAME, assert_restored, settings
 
 binary = str(Path(sys.argv[1]).resolve())
 if not __debug__:
@@ -29,12 +30,12 @@ def run(cwd, *args):
     return sp.run(args, cwd=cwd, env=env, capture_output=True, check=True, timeout=15).stdout
 
 
-def read_frame(key=b"", *, secret=None, end=QUIT):
+def read_frame(key=b"", *, secret=None, end=FRAME):
     if key:
         os.write(master, key)
     data = b""
     deadline = time.monotonic() + 12
-    while end not in data:
+    while not (end.search(data) if end is FRAME else end in data):
         if not select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
             raise AssertionError((key, end, data[-350:]))
         data += os.read(master, 8192)
@@ -79,6 +80,46 @@ def paging():
                 assert "item-00" in frame
                 assert "32 of 32" in read_frame(b"f")
                 assert "32 of 32" in read_frame(b"j")
+                read_frame(b"q", end=b"\x1b[?1049l")
+                assert proc.wait(timeout=5) == 0
+                assert_restored(slave, original)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+def narrow_keys():
+    """Below 66 columns the footer names each key and a word marks the filter."""
+    global master
+    master, slave = pty.openpty()
+    original = settings(slave)
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 14, 38, 0, 0))
+    try:
+        with sp.Popen([binary, "-i"], cwd=home, env=env, stdin=slave, stdout=slave,
+                      stderr=slave) as proc:
+            try:
+                read_frame()
+                read_frame(b"s")
+                for _ in range(31):
+                    read_frame(b"j")
+                for key, action in ((b"f", "all"), (b"f", "alerts")):
+                    read_frame(key)
+                    # Both sides of each width where the layout changes, and 50.
+                    for columns in (38, 48, 49, 50, 53, 54, 58, 59, 65):
+                        fcntl.ioctl(slave, termios.TIOCSWINSZ,
+                                    struct.pack("HHHH", 14, columns, 0, 0))
+                        proc.send_signal(signal.SIGWINCH)
+                        frame = read_frame()
+                        lines = frame.splitlines()
+                        assert "32 of 32" in lines[0], frame
+                        assert len(lines) < 14 and max(map(len, lines)) < columns, frame
+                        keys = re.split(r"\s{2,}", lines[-1].strip())
+                        assert {f"f {action}", "Enter note", "r scan"} <= set(keys), (columns, frame)
+                        assert ("j/k move" in keys) == (columns >= 59), (columns, frame)
+                        assert ("ALERTS" in frame) == (action == "all"), (columns, frame)
                 read_frame(b"q", end=b"\x1b[?1049l")
                 assert proc.wait(timeout=5) == 0
                 assert_restored(slave, original)
@@ -265,5 +306,6 @@ with tempfile.TemporaryDirectory(prefix="jarvis-overview-") as directory:
         run(home / name, binary, "pause")
         (home / name).rename(home / f"moved-{number}")
     paging()
+    narrow_keys()
     duplicates()
     print("ok 32-session paging and compact interactive sweep order, navigation, filter, privacy, refresh and compact layout")

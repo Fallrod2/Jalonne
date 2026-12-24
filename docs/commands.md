@@ -2,7 +2,7 @@
 
 Run `j` for the offline dashboard or `j -h` for the command list. Every command accepts `-h` or `--help` as its only argument. For example, `j receipt -h` and `j receipt --help` print the same help and exit 0. Combining a help request with other options, as in `j receipt -h --json`, returns 64.
 
-All commands return 2 if their standard output cannot be written. This includes a pipe that closes early, allowing shells with `pipefail` enabled to detect truncated output.
+All commands return 2 if their standard output cannot be written. This includes a pipe that closes early, allowing shells with `pipefail` enabled to detect truncated output. Pause and forget then also say on standard error that [saved history was changed](workspace.md#when-storage-fails).
 
 In scripts, use `--json` and match the [stable error codes](#json-errors) instead of message text.
 
@@ -34,12 +34,13 @@ If Git cannot inspect the current repository, the text view shows `Git worktree 
 ## Receipt
 
     j receipt [--json] [--offline] [--remote NAME]
-              [--branch NAME | --tag NAME] [--require PATH]... [--spec FILE] [--expect OID]
+              [--branch NAME | --tag NAME] [--require PATH | --require=PATH]...
+              [--spec FILE] [--expect OID]
 
 - A usage error (exit 64) names the refused option and the expected form. It never repeats the value you typed.
 - --remote chooses a configured remote with a simple name. If `remote` fails with `NAME is not configured in this repository`, run `git remote -v` to list your remotes and pass one with `--remote NAME`, or add the missing remote. Without --remote and an upstream, receipt looks for `origin`. Different fetch and push URLs or multiple URLs leave the target unresolved. A remote that is the inspected repository itself, or a local remote whose identity cannot be verified, leaves remote UNKNOWN (exit 2). A remote that is a local file, such as a `.bundle`, cannot receive a push, so remote is UNKNOWN with `bundle cannot receive pushes` (exit 2). Set the remote to the repository that accepts your submission. A live receipt rechecks both URLs locally after the query. A detected change makes the snapshot UNKNOWN (exit 2).
 - --branch and --tag select an exact ref. Use one on a detached HEAD. Without either, the current branch supplies the target, subject to upstream rules in [configuration](configuration.md). If no target can be chosen, the target detail names the cause, such as a detached HEAD, a different push remote, ambiguous configuration, an unsupported remote name or an invalid ref name.
-- --require checks a literal repository-relative regular file in the advertised revision. Git for macOS composes accents in its arguments, so a decomposed name passes there when Git finds the file. The report keeps the name you typed. Repeat up to 64 times. Symlinks and directories fail. A failure can be followed by a [hint](rules.md#check-a-local-commit), such as a different letter case or an ignored file. Absolute paths, empty components, a final slash and dot segments such as `./` are invalid.
+- --require checks a literal repository-relative regular file in the advertised revision. Git for macOS composes accents in its arguments, so a decomposed name passes there when Git finds the file. The report keeps the name you typed. Repeat up to 64 times. For a name that starts with two hyphens, use `--require=PATH`, as in `--require=--x`. The value after `=` is always the path, even if it resembles an option, and both forms count toward the limit. Symlinks and directories fail. A failure can be followed by a [hint](rules.md#check-a-local-commit), such as a different letter case or an ignored file. Absolute paths, empty components, a final slash and dot segments such as `./` are invalid.
 - --spec reads one explicitly selected [assignment checklist](rules.md). Its checks follow any --require paths.
 - --expect compares the advertised revision to a full lowercase commit ID (40 or 64 hex digits). Use the commit from a previous verified receipt to detect a changed tag or branch even after updating your local copy. For an annotated tag, `git rev-parse NAME` and `git ls-remote` print the ID of the tag object first. Supply the commit ID shown in remote_commit, or `git rev-parse 'NAME^{commit}'`. The tag object ID fails with a detail that says so. Always recheck the remote and target independently.
 - Files matched by an ignore rule are not inspected, as the ignored_files line says. A broad pattern such as `core` can leave a source directory out of a submission while untracked reports none. Assert each needed file with --require.
@@ -60,7 +61,7 @@ If the remote answers but does not advertise the ref, for example after a forgot
 
 SKIPPED never means passed. Exit 1 covers this case as well as plain warnings, so a script must not continue on exit 1 as if the rules had been checked. Require exit 0, or PASS for each rule in the JSON.
 
-Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure or warning. Exit 2 takes precedence for incomplete evidence or output failure. Usage errors return 64 and print to stderr. Option values starting with two hyphens are rejected to prevent a missing argument from consuming --offline. Inspect all checks even when the exit code is 2.
+Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure or warning. Exit 2 takes precedence for incomplete evidence or output failure. Usage errors return 64 and print to stderr. Option values starting with two hyphens are rejected to prevent a missing argument from consuming --offline. Only `--require=PATH` accepts them. Inspect all checks even when the exit code is 2.
 
 If a teammate has pushed or a tag has moved since your last fetch, the object check is UNKNOWN because the advertised commit is not in your clone. Fetch the exact ref from the target line, for example `git fetch origin refs/tags/submission`, then run receipt again. A plain `git fetch` can miss a moved tag. Fetching a tag this way leaves your local tag unchanged. Receipt itself never fetches.
 

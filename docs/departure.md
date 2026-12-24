@@ -26,6 +26,12 @@ This comparison only covers individual branch files. A line missing from `packed
 
 Detached or unborn HEAD, branches without usable remote-tracking refs, shallow history and failed queries leave evidence incomplete. Ignored files, submodule contents, tag publication, reflogs, bisect sessions and machine-specific dependencies are outside scope. A clean result cannot confirm that another machine has your work.
 
+## When every text file looks modified under WSL
+
+If you cloned with Git for Windows and run `j departure` in WSL, the modified count can include every text file, even before you edit anything. Git for Windows may have written CRLF line endings with `core.autocrlf=true`. Git in WSL uses its own configuration and may see those line endings as changes. Check `git status` and run `git ls-files --eol` in WSL. A row with `i/lf` and `w/crlf` means the index uses LF and the working copy uses CRLF.
+
+Review and save any real edits first. Do not commit line-ending changes just to clear the warning. Use one Git installation per checkout. For work in WSL, make a separate clone with Git inside your Linux home directory and keep the Windows checkout for Git for Windows.
+
 ## Embedded Git repositories
 
 If you create or clone a repository inside another one, `git add` records only a link to its current commit, without its files. The outer repository then looks clean and can be pushed while that work stays on this machine. When the index holds such a link and the recorded `.gitmodules` declares no usable submodule at that path, the report adds embedded_repos WARNING. A clone needs both a path and a nonempty url, read the way Git reads them. It prints no path. Use `git ls-files --stage :/` and look for mode 160000.

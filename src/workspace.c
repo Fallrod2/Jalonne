@@ -52,6 +52,21 @@ void write_string(const char *text, bool json)
     write_text(stdout, text, json);
 }
 
+bool printable_path(const char *path)
+{
+    mbstate_t state = {0};
+    for (const char *p = path; *p;) {
+        wchar_t wc;
+        size_t n = mbrtowc(&wc, p, MB_CUR_MAX, &state);
+        if (n == (size_t)-1 || n == (size_t)-2 || !iswprint(wc) ||
+            wc == 0x061c || wc == 0x200e || wc == 0x200f ||
+            (wc >= 0x202a && wc <= 0x202e) || (wc >= 0x2066 && wc <= 0x2069))
+            return false;
+        p += n;
+    }
+    return true;
+}
+
 static const char *folder_name(const char *root)
 {
     const char *p = strrchr(root, '/');
@@ -253,9 +268,8 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
         if (!available && !*now.root)
             return error_result(false, unavailable ? 1 : 2, CODE_WORKTREE_UNAVAILABLE,
                                 "Saved worktree unavailable.");
-        for (const unsigned char *p = (const unsigned char *)s->root; *p; p++)
-            if (*p < 32 || *p == 127)
-                return error_result(false, 2, CODE_OTHER, "Unsafe terminal path.");
+        if (!printable_path(s->root))
+            return error_result(false, 2, CODE_OTHER, "Unsafe terminal path.");
         puts(s->root);
         if (!available)
             fputs("j: Cannot read the current branch or commit there. Try git fsck.\n", stderr);
@@ -421,6 +435,17 @@ static int storage_error(bool json, const char *action)
 static const char busy[] =
     "Another process is still updating saved history. Nothing changed. Try again later.";
 
+/* Without the result, the exit code looks like a failed save. A second
+ * "forget 1" would then remove another project. */
+static int changed_history(void)
+{
+    if (fflush(stdout) != EOF && !ferror(stdout))
+        return 0;
+    fputs("j: Saved history was changed, but the result could not be printed. "
+          "Check j recent before retrying.\n", stderr);
+    return 2;
+}
+
 static int pause_project(const char *note, bool json, bool keep_note)
 {
     struct session s;
@@ -467,7 +492,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
         if (effect.evicted)
             puts("Warning  Project limit reached. Dropped the oldest entry and any note it had.");
     }
-    return 0;
+    return changed_history();
 }
 
 int workspace(int argc, char **argv)
@@ -580,7 +605,7 @@ int workspace(int argc, char **argv)
         if (rc == HISTORY_LEFTOVERS)
             puts("Warning  Left unsafe entries with temporary names in the state directory. "
                  "They may hold saved notes.");
-        return 0;
+        return removed.count || removed.unreadable || removed.leftovers ? changed_history() : 0;
     }
     struct history *h = malloc(sizeof *h);
     if (!h)
