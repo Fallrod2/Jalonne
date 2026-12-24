@@ -37,6 +37,8 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     if (saved_worktree_open(&worktree, saved->root) != SAVED_WORKTREE_AVAILABLE)
         return 2;
     int result = 2;
+    const char *mixed = NULL; /* Why the observation may combine two repositories. */
+    static const char moved[] = "repository changed or unavailable during inspection";
     obs->available = !snapshot_at_fd(&obs->now, o, worktree.fd, saved->root);
     if (!obs->available)
         goto done;
@@ -67,11 +69,15 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         obs->now.staged = obs->now.modified = obs->now.untracked = -1;
         obs->now.conflicts = failed ? -1 : again.conflicts;
         obs->now.scan = failed ? -1 : again.scan;
+        if (failed && !saved_root_selected(o, worktree.fd, saved->root))
+            mixed = moved;
         goto done;
     }
+    /* A .git damaged meanwhile makes Git answer from a repository above it. */
+    if (!saved_root_selected(o, worktree.fd, saved->root))
+        mixed = moved;
     /* Never report a clean result across a branch or commit transition. */
-    if (!saved_root_selected(o, worktree.fd, saved->root) || /* .git damaged meanwhile */
-        GIT_AT(o, worktree.fd, "symbolic-ref", "--quiet", "HEAD") ||
+    else if (GIT_AT(o, worktree.fd, "symbolic-ref", "--quiet", "HEAD") ||
         o->len != strlen(s->branch) + 12 || strncmp(o->data, "refs/heads/", 11) ||
         strncmp(o->data + 11, s->branch, strlen(s->branch)) ||
         GIT_AT(o, worktree.fd, "rev-parse", "--verify", "HEAD^{commit}") ||
@@ -81,12 +87,13 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     } else
         result = 0;
 done:;
-    /* The observation may combine two repositories. Keep only the reason. */
     enum saved_worktree_state after = saved_worktree_unchanged(&worktree, saved->root);
-    if (after != SAVED_WORKTREE_AVAILABLE) {
-        memset(obs, 0, sizeof *obs);
-        obs->why = after == SAVED_WORKTREE_UNAVAILABLE ?
+    if (after != SAVED_WORKTREE_AVAILABLE)
+        mixed = after == SAVED_WORKTREE_UNAVAILABLE ?
             "worktree changed during inspection" : "cannot recheck worktree";
+    if (mixed) { /* Keep only the reason. */
+        memset(obs, 0, sizeof *obs);
+        obs->why = mixed;
         result = 2;
     }
     saved_worktree_close(&worktree);

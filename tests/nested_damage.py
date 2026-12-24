@@ -224,7 +224,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-nested-") as home:
                     "import os, subprocess, sys\n"
                     f"code = subprocess.call([{shutil.which('git')!r}, *sys.argv[1:]])\n"
                     "if os.environ['AFTER'] in sys.argv and os.path.exists('.git/HEAD'):\n"
-                    f"    os.rename('.git/HEAD', {str(away)!r})\n"
+                    "    if 'SECOND' in os.environ and not os.path.exists(os.environ['SECOND']):\n"
+                    "        open(os.environ['SECOND'], 'w').close()\n"
+                    "    else:\n"
+                    "        if 'SECOND' in os.environ:\n"
+                    "            open('new.c', 'w').close()\n"
+                    f"        os.rename('.git/HEAD', {str(away)!r})\n"
                     "sys.exit(code)\n")
     late.chmod(0o700)
     path = f"{late.parent}{os.pathsep}{env['PATH']}"
@@ -236,7 +241,20 @@ with tempfile.TemporaryDirectory(prefix="jarvis-nested-") as home:
             away.rename(saved / ".git/HEAD")
         row, = json.loads(run(root, "sweep", "--json", code=code, PATH=path, AFTER=after))["projects"]
         assert row["status"] == ("UNKNOWN" if code == 2 else "REVIEW"), row
+        # Nothing read from the outer repository is shown as this project.
+        assert (row["current"] is None) == (code == 2), row
         assert away.exists() == (code == 2)
+    away.rename(saved / ".git/HEAD")
+    text = run(root, "sweep", code=2, PATH=path, AFTER="--absolute-git-dir")
+    assert b"   repository changed or unavailable during inspection\n" in text, text
+    away.rename(saved / ".git/HEAD")
+    # An edit and the damage come just before the last scan, which then looks clean.
+    (saved / "new.c").unlink()
+    assert "snapshot" not in checks(saved, "receipt", 0, PATH=path, AFTER="never")
+    found = checks(saved, "receipt", 2, PATH=path, AFTER="symbolic-ref",
+                   SECOND=str(root / "second"))
+    assert found["untracked"] == "PASS" and found["snapshot"] == "UNKNOWN", found
+    assert away.exists() and (saved / "new.c").exists()
 
     # Without evidence of what Git selected, nothing is reported.
     plain, shim = root / "plain", root / "shim/git"
