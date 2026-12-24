@@ -45,9 +45,10 @@ enum saved_worktree_state saved_worktree_unchanged(const struct saved_worktree *
                                                     const char *root);
 void saved_worktree_close(struct saved_worktree *worktree);
 bool valid_oid(const char *s);
-/* NULL selects HEAD. Explicit IDs must resolve to that exact commit. */
+/* NULL selects HEAD. Explicit IDs must resolve to that exact commit.
+ * A negative dirfd means the current directory. */
 bool resolve_commit(struct output *o, const char *id, char dest[65]);
-bool resolve_commit_at(struct output *o, const char *path, const char *id, char dest[65]);
+bool resolve_commit_at_fd(struct output *o, int dirfd, const char *id, char dest[65]);
 /* 0 with counts, -1 without evidence. A shallow clone yields counts only when
  * HEAD equals its upstream, since any other relation needs the cut history. */
 int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned *behind);
@@ -108,6 +109,7 @@ const char *git_probe_failure(int rc);
 bool repository_refused(struct output *o, int dirfd);
 #define REFUSED_HINT "Git cannot open this repository, run j doctor"
 #define REFUSED_SENTENCE "Git cannot open this repository. Run j doctor."
+/* Returns the same values as snapshot_at_fd below. */
 int snapshot_at(struct session *s, struct output *o, const char *path);
 /* True if Git, run from the pinned saved root, reports that root and uses its own
  * .git. A repository above a damaged one can name root as its core.worktree. */

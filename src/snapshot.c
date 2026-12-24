@@ -339,19 +339,24 @@ bool valid_oid(const char *s)
     return (n == 40 || n == 64) && strspn(s, "0123456789abcdef") == n;
 }
 
+/* Use the pinned directory when dirfd is valid, or path otherwise. */
+#define SCAN_GIT(out, dirfd, path, ...) \
+    ((dirfd) >= 0 ? GIT_AT((out), (dirfd), __VA_ARGS__) : \
+                    GIT((out), "-C", (char *)(path), __VA_ARGS__))
+
 bool resolve_commit(struct output *o, const char *id, char dest[65])
 {
-    return resolve_commit_at(o, ".", id, dest);
+    return resolve_commit_at_fd(o, -1, id, dest);
 }
 
-bool resolve_commit_at(struct output *o, const char *path, const char *id, char dest[65])
+bool resolve_commit_at_fd(struct output *o, int dirfd, const char *id, char dest[65])
 {
     char ref[80];
     if (id && !valid_oid(id))
         return false;
     int n = snprintf(ref, sizeof ref, "%s^{commit}", id ? id : "HEAD");
     return n > 0 && (size_t)n < sizeof ref &&
-           !GIT(o, "-C", (char *)path, "rev-parse", "--verify", ref) &&
+           !SCAN_GIT(o, dirfd, ".", "rev-parse", "--verify", ref) &&
            !read_line(o, dest, 65) && valid_oid(dest) && (!id || !strcmp(dest, id));
 }
 
@@ -427,9 +432,6 @@ static int scan_status(void *context, const char *data, size_t len)
     return 0;
 }
 
-#define SCAN_GIT(out, dirfd, path, ...) \
-    ((dirfd) >= 0 ? GIT_AT((out), (dirfd), __VA_ARGS__) : \
-                    GIT((out), "-C", (char *)(path), __VA_ARGS__))
 /* For one command only, Git then ignores skip-worktree on files that exist. */
 #define CHECK_PRESENT_FILES "-c", "core.sparseCheckout=true", \
                             "-c", "sparse.expectFilesOutsideOfPatterns=false"
@@ -808,8 +810,7 @@ int scan_changes(struct session *s, struct output *o, const char *path, const ch
  * and an inconclusive query (-1). A missing object can still have an ID. */
 static int head_status(struct output *o, int dirfd, const char *path)
 {
-    int rc = path ? GIT(o, "-C", (char *)path, "rev-parse", "--verify", "--quiet", "HEAD") :
-                    GIT_AT(o, dirfd, "rev-parse", "--verify", "--quiet", "HEAD");
+    int rc = SCAN_GIT(o, dirfd, path, "rev-parse", "--verify", "--quiet", "HEAD");
     if (rc)
         return rc == 1 ? 1 : -1;
     char id[65];
@@ -992,35 +993,6 @@ int worktree_root(struct output *o, const char *path, char *root, size_t size)
     return -1;
 }
 
-int snapshot_at(struct session *s, struct output *o, const char *path)
-{
-    memset(s, 0, sizeof *s);
-    char *dir = (char *)path;
-    if (worktree_root(o, path, s->root, sizeof s->root))
-        return -1;
-    if (*path == '/' && strcmp(path, s->root))
-        return -1;
-    int rc = GIT(o, "-C", dir, "symbolic-ref", "--quiet", "HEAD");
-    if (rc == 0) {
-        if (read_line(o, s->branch, sizeof s->branch) ||
-            strncmp(s->branch, "refs/heads/", 11) || !s->branch[11])
-            return -1;
-        memmove(s->branch, s->branch + 11, strlen(s->branch + 11) + 1);
-    } else if (rc != 1)
-        return -1;
-    rc = GIT(o, "-C", dir, "rev-parse", "--verify", "--quiet", "HEAD^{commit}");
-    if (rc == 0) {
-        if (read_line(o, s->head, sizeof s->head) ||
-            !valid_oid(s->head))
-            return -1;
-    } else if (rc != 1 || !*s->branch || head_status(o, -1, path) != 1)
-        return -1;
-    if (scan_changes(s, o, path, s->root))
-        index_conflicts(s, o, -1, path);
-    s->saved = (long long)time(NULL);
-    return s->saved < 0 ? -1 : 0;
-}
-
 /* dir is the absolute Git directory that Git selected from dirfd. */
 static bool own_marker(int dirfd, const char *dir)
 {
@@ -1041,13 +1013,10 @@ bool saved_root_selected(struct output *o, int dirfd, const char *root)
     return !read_line(o, dir, sizeof dir) && own_marker(dirfd, dir);
 }
 
-int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *root)
+/* Read the branch and commit of a worktree whose root is already verified. */
+static int read_revision(struct session *s, struct output *o, const char *path, int dirfd)
 {
-    memset(s, 0, sizeof *s);
-    if (!saved_root_selected(o, dirfd, root))
-        return -1;
-    strcpy(s->root, root);
-    int rc = GIT_AT(o, dirfd, "symbolic-ref", "--quiet", "HEAD");
+    int rc = SCAN_GIT(o, dirfd, path, "symbolic-ref", "--quiet", "HEAD");
     if (rc == 0) {
         if (read_line(o, s->branch, sizeof s->branch) ||
             strncmp(s->branch, "refs/heads/", 11) || !s->branch[11])
@@ -1055,7 +1024,7 @@ int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *r
         memmove(s->branch, s->branch + 11, strlen(s->branch + 11) + 1);
     } else if (rc != 1)
         return -1;
-    rc = GIT_AT(o, dirfd, "rev-parse", "--verify", "--quiet", "HEAD^{commit}");
+    rc = SCAN_GIT(o, dirfd, path, "rev-parse", "--verify", "--quiet", "HEAD^{commit}");
     if (rc == 0) {
         if (read_line(o, s->head, sizeof s->head) || !valid_oid(s->head))
             return -1;
@@ -1063,7 +1032,7 @@ int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *r
         /* A missing object can return 1, a corrupt loose object 128. */
         if (rc != 1 && rc != 128)
             return -1;
-        int head = head_status(o, dirfd, NULL);
+        int head = head_status(o, dirfd, path);
         if (head == 0)
             return SNAPSHOT_COMMIT_UNREADABLE;
         if (rc != 1 || !*s->branch || head != 1)
@@ -1071,6 +1040,15 @@ int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *r
     }
     s->staged = s->modified = s->untracked = s->conflicts = -1;
     return 0;
+}
+
+int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *root)
+{
+    memset(s, 0, sizeof *s);
+    if (!saved_root_selected(o, dirfd, root))
+        return -1;
+    strcpy(s->root, root);
+    return read_revision(s, o, ".", dirfd);
 }
 
 /* Accept only one complete line per question. Any other reply, such as an extra line
@@ -1137,6 +1115,16 @@ int inspect_revision(struct session *s, struct output *o, int dirfd, const char 
     return 0;
 }
 
+/* Finish a snapshot whose root, branch and commit are known. */
+static int read_changes(struct session *s, struct output *o, const char *path, int dirfd,
+                        struct inspection *in)
+{
+    if (scan_worktree(s, o, path, dirfd, s->root, in))
+        index_conflicts(s, o, dirfd, path);
+    s->saved = (long long)time(NULL);
+    return s->saved < 0 ? -1 : 0;
+}
+
 static int observe_at_fd(struct session *s, struct output *o, int dirfd, const char *root,
                          struct inspection *in)
 {
@@ -1145,17 +1133,22 @@ static int observe_at_fd(struct session *s, struct output *o, int dirfd, const c
         return -1;
     /* The separate queries also tell an unreadable commit from other failures. */
     int rc = known ? 0 : revision_at_fd(s, o, dirfd, root);
-    if (rc)
-        return rc;
-    if (scan_worktree(s, o, ".", dirfd, root, in))
-        index_conflicts(s, o, dirfd, NULL);
-    s->saved = (long long)time(NULL);
-    return s->saved < 0 ? -1 : 0;
+    return rc ? rc : read_changes(s, o, ".", dirfd, in);
 }
 
 int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root)
 {
     return observe_at_fd(s, o, dirfd, root, NULL);
+}
+
+int snapshot_at(struct session *s, struct output *o, const char *path)
+{
+    memset(s, 0, sizeof *s);
+    if (worktree_root(o, path, s->root, sizeof s->root) ||
+        (*path == '/' && strcmp(path, s->root)))
+        return -1;
+    int rc = read_revision(s, o, path, -1);
+    return rc ? rc : read_changes(s, o, path, -1, NULL);
 }
 
 int snapshot(struct session *s, struct output *o)
