@@ -23,6 +23,7 @@
 - Skip one file lookup per regular file or symbolic link in `j scan` when the file system already reports the entry type. The index is unchanged (#270).
 - Reject malformed, duplicate or branch-peeled remote-advertisement records instead of treating ambiguous target evidence as exact.
 - Mark a live receipt incomplete if the resolved Git destination changes or disappears during inspection.
+- Suggest fetching the target ref when `receipt` cannot inspect the advertised commit because it is missing locally. Status and exit code are unchanged (#244).
 - Refuse saved-project inspections when inherited Git settings could select the wrong metadata. Keep Git configuration probes consistent with worktree checks.
 - Refuse inline Git configuration overrides (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*` and `GIT_CONFIG_PARAMETERS`) before inspecting a saved worktree. Saved state, privacy behavior and JSON schemas are unchanged.
 - Clarify in sweep and departure that the cached upstream may differ from the push destination.
