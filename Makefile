@@ -67,6 +67,7 @@ TEST_SCRIPTS = \
 	tests/submodule_folder.py \
 	tests/dashboard.py \
 	tests/dashboard_changes.py \
+	tests/compact_view.py \
 	tests/terminal.py \
 	tests/terminal_scroll.py \
 	tests/overview.py \

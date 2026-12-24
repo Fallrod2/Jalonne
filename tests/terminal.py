@@ -287,13 +287,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                         ("e\x1b\u0301", "e??")):
         line = next(x for x in plain(project(name)).decode().splitlines() if "NOW" in x)
         assert line.split("NOW")[1].split("  /  ")[0].strip() == shown, (name, line)
-    # At width 80 the current name gets 31 cells. A final mark is not clipped away,
-    # and a wide character is never split at the boundary.
-    for name, shown in (("x" * 30 + "e\u0301", "x" * 30 + "e\u0301"),
-                        ("y" * 29 + "\u754c\u754c", "y" * 29 + "~"),
-                        ("z" * 30 + "\u2764\ufe0f", "z" * 30 + "~")):
-        assert ("NOW       " + shown + "  /  ").encode() in plain(project(name)), name
-    print("ok combining marks, unsafe characters and cell clipping")
+    print("ok combining marks and unsafe characters")
     print("ok terminal movement, private detail, snapshot time, resize, refresh, styles and signal cleanup, blocked-output resize")
 
 

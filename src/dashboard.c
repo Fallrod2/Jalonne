@@ -85,6 +85,38 @@ static bool unsettled(const struct operation *op)
     return !op->kind || operation_pending(op);
 }
 
+/* Below this width the compact view puts names and counts on separate lines.
+ * Interactive frames have a fixed height and refuse such a width. */
+static bool stacked(const struct screen *v)
+{
+    return !v->interactive && v->width < 38;
+}
+
+/* Print items separated by wide gaps, starting at this column. The compact view
+ * moves what does not fit to another line instead of clipping it. */
+static void items(const struct screen *v, const char *text, int column)
+{
+    if (v->interactive) {
+        field(text, v->width - column - 1, false);
+        return;
+    }
+    int indent = stacked(v) ? 2 : 12, gap = 0;
+    while (*text) {
+        const char *end = strstr(text, "  ");
+        int size = (int)(end ? (size_t)(end - text) : strlen(text));
+        if (column > indent && column + gap + size >= v->width) {
+            printf("\n%*s", indent, "");
+            column = indent;
+            gap = 0;
+        }
+        printf("%*s%.*s", gap, "", size, text);
+        column += gap + size;
+        text += size;
+        gap = (int)strspn(text, " ");
+        text += gap;
+    }
+}
+
 static void current(const struct board *b, const struct screen *v)
 {
     const struct session *s = &b->here;
@@ -102,21 +134,25 @@ static void current(const struct board *b, const struct screen *v)
                               "            Open a trusted clone.");
         return;
     }
-    int room = v->width - 13;
+    bool stack = stacked(v);
+    int indent = stack ? 2 : 12, room = v->width - indent - 1;
+    if (stack)
+        fputs("\n  ", stdout);
     paint(v, TITLE);
-    project_field(&b->history, s->root, room / 2 - 2, false);
+    project_field(&b->history, s->root, stack ? room : room / 2 - 2, false);
     paint(v, MUTED);
-    fputs("  /  ", stdout);
+    fputs(stack ? "\n  " : "  /  ", stdout);
     paint(v, NORMAL);
-    field(*s->branch ? s->branch : "detached", room / 2 - 4, false);
-    printf("\n            %.9s   ", *s->head ? s->head : "unborn");
+    field(*s->branch ? s->branch : "detached", stack ? room : room / 2 - 4, false);
+    printf("\n%*s%.9s%s", indent, "", *s->head ? s->head : "unborn", stack ? "\n  " : "   ");
+    int column = stack ? indent : 24;
     char conflicts[32], changes[128];
     conflict_label(s, v->width >= 72 ? "   " : "  ", conflicts);
     if (s->staged < 0) {
         paint(v, REVIEW);
         if (*conflicts) {
             snprintf(changes, sizeof changes, "%sscan unavailable", conflicts);
-            field(changes, v->width - 25, false);
+            items(v, changes, column);
         } else
             fputs(v->width >= 42 ? "scan unavailable" : "unknown", stdout);
     } else if (s->staged || s->modified || s->untracked) {
@@ -125,7 +161,7 @@ static void current(const struct board *b, const struct screen *v)
         snprintf(changes, sizeof changes, v->width >= (*conflicts ? 72 : 60) ?
                  "%s%d staged   %d modified   %d new" : "%sS%d  M%d  ?%d",
                  conflicts, s->staged, s->modified, s->untracked);
-        field(changes, v->width - 25, false);
+        items(v, changes, column);
     } else {
         paint(v, unsettled(&b->operation) ? NORMAL : GOOD);
         fputs(v->width >= 39 ? "clean worktree" : "clean", stdout);
@@ -134,10 +170,10 @@ static void current(const struct board *b, const struct screen *v)
     putchar('\n');
     if (unsettled(&b->operation)) {
         char text[80];
-        operation_text(&b->operation, v->width - 13, text);
-        fputs("            ", stdout);
+        operation_text(&b->operation, room, text);
+        printf("%*s", indent, "");
         paint(v, b->operation.kind ? REVIEW : UNKNOWN_STYLE);
-        field(text, v->width - 13, false);
+        field(text, room, false);
         paint(v, NORMAL);
         putchar('\n');
     }
@@ -145,7 +181,7 @@ static void current(const struct board *b, const struct screen *v)
     if (b->tracking) {
         char counts[64];
         snprintf(counts, sizeof counts, "%u ahead   %u behind", b->ahead, b->behind);
-        field(counts, v->width - 13, false);
+        items(v, counts, 12);
         putchar('\n');
     } else
         puts("No upstream evidence");
@@ -185,11 +221,20 @@ static int projects(const struct board *b, const struct screen *v)
     size_t to = from + (size_t)capacity;
     if (to > count)
         to = count;
-    int room = v->width - (v->width >= 62 ? 36 : 21);
+    bool stack = stacked(v);
+    int name = (v->width - (v->width >= 62 ? 36 : 21)) / 2;
     paint(v, MUTED);
     /* Head the status column: these counts were recorded by j pause. */
-    int gap = 1 + 2 * (room / 2) - printf("%zu-%zu of %zu", from + 1, to, count);
-    printf("%*sat pause\n", gap > 2 ? gap : 2, "");
+    char heading[80];
+    int used = snprintf(heading, sizeof heading, "%zu-%zu of %zu", from + 1, to, count);
+    if (stack) {
+        strcat(heading, "  at pause");
+        items(v, heading, 12);
+        putchar('\n');
+    } else {
+        int gap = 1 + 2 * name - used;
+        printf("%s%*sat pause\n", heading, gap > 2 ? gap : 2, "");
+    }
     paint(v, NORMAL);
     for (size_t i = from; i < to; i++) {
         const struct session *s = &b->history.items[i];
@@ -199,10 +244,10 @@ static int projects(const struct board *b, const struct screen *v)
         paint(v, active ? SELECTED : MUTED);
         printf("  %s %2zu   ", active ? ">" : " ", i + 1);
         paint(v, active ? SELECTED : TITLE);
-        project_field(&b->history, s->root, room / 2, true);
-        fputs("  ", stdout);
+        project_field(&b->history, s->root, stack ? v->width - 10 : name, !stack);
+        fputs(stack ? "\n  " : "  ", stdout);
         paint(v, NORMAL);
-        field(*s->branch ? s->branch : "detached", room / 2, true);
+        field(*s->branch ? s->branch : "detached", stack ? v->width - 12 : name, true);
         paint(v, s->staged == 0 && !s->modified && !s->untracked ? GOOD : REVIEW);
         printf("  %-7s", status(s));
         paint(v, MUTED);

@@ -26,6 +26,7 @@ void place_cursor(int row, int column);
 /* Return the bytes of one printable character and its marks, with their width.
  * An unsafe or unattached character is one byte sequence to show as '?'. */
 size_t glyph(const char *p, int *cells, bool *unsafe);
+/* Clip to width in a terminal. A file or a pipe gets the whole text. */
 void field(const char *p, int width, bool pad);
 void tail_field(const char *p, int width);
 /* Name the project at root, saved or not, apart from saved projects in h. */
