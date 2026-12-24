@@ -865,7 +865,7 @@ static enum state accented(struct output *o, char *live, char *path)
 static void required(struct report *r, struct output *o, char *live, struct options *opt)
 {
     enum { BATCH = 16 };
-    _Static_assert(MAX_PATHS <= MISSING_LIMIT, "hints cover every path");
+    _Static_assert((int)MAX_PATHS <= (int)MISSING_LIMIT, "hints cover every path");
     enum state states[MAX_PATHS];
     const char *missing[MAX_PATHS] = {NULL}, *hints[MAX_PATHS] = {NULL};
     const char *kinds[MAX_PATHS] = {NULL};
