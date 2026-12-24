@@ -82,8 +82,16 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
     for hint in ("j/k move", "Enter open", "c committed paths", "s sweep",
                  "f filter alerts", "d departure check", "r reload", "q quit"):
         assert hint in help_text, (hint, help_text)
-    run(home, BIN, "-i", code=64)
-    run(home, BIN, "dashboard", "--interactive", code=64)
+    needs_terminal = "Interactive mode needs a terminal. See j dashboard --help.\n"
+    unknown = "Invalid arguments: unknown option. See j dashboard --help.\n"
+    one_option = "Invalid arguments: use only one option. See j dashboard --help.\n"
+    for args, message in (
+            (("-i",), needs_terminal), (("dashboard", "--interactive"), needs_terminal),
+            (("dashboard", "--jsn"), unknown), (("dashboard", ""), unknown),
+            (("--json", "--plain"), one_option), (("--plain", "--plain"), one_option),
+            (("-i", "--json"), one_option), (("dashboard", "--help", "--json"), one_option)):
+        refused = run(home, BIN, *args, code=64)
+        assert not refused.stdout and refused.stderr.decode() == message, (args, refused.stderr)
     assert not list(home.iterdir()), "dashboard initialized an empty home"
 
     repo = home / "example"

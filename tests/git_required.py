@@ -89,6 +89,19 @@ with tempfile.TemporaryDirectory(prefix="jalonne-git-required-") as directory:
                "worktree unavailable (Git query failed)")
     commands(*unknown, **fake('case " $* " in *" version "*) ;; *) exit 128 ;; esac'))
     commands(*unknown, **fake("kill -9 $$"))
+    # Git reads the user configuration even to print its version.
+    config = home / "broken.config"
+    config.write_text("[broken\n")
+    commands(*unknown, GIT_CONFIG_GLOBAL=str(config))
+    commands(*unknown, **fake("exit 69"))
+    # A stalled Git is not asked for its version: that could cost a second limit.
+    log = home / "calls"
+    stalled = dict(fake(f'echo "$*" >> {shlex.quote(str(log))}; exec sleep 30'),
+                   JALONNE_GIT_TIMEOUT="1")
+    for args in (("pause",), ("departure",), ("sweep",), ("resume",), ("resume", "--changes")):
+        log.write_text("")
+        assert "2.45" not in run(*args, **stalled), args
+        assert not any(call.endswith(" version") for call in log.read_text().splitlines()), args
     assert run("pause", cwd=plain) == "j: Run j pause in a trusted Git worktree.\n"
     assert "Git worktree unavailable" in run("departure", cwd=plain)
     # A missing directory needs no Git to explain it.

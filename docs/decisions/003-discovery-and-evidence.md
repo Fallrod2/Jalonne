@@ -22,6 +22,8 @@ Git can discover a surrounding repository that ignores the current directory. De
 
 Apply the same directory pinning to every row of standalone and interactive sweep. Snapshot, cached-upstream counts and final branch checks must use one descriptor. Revalidate the saved path and `.git` identity before accepting CLEAN; persistent drift yields UNKNOWN even when the pinned checkout itself looked clean. A second worktree scan must also find no changes before CLEAN, for the same reason as in departure. Keep the branch and commit check last so it covers that scan, and accept the extra Git processes only on otherwise clean rows.
 
+When Git cannot resolve `HEAD^{commit}`, ask for `HEAD` in the same pinned directory. A valid object ID lets sweep distinguish an unreadable commit from an unborn branch without parsing Git's diagnostics. The ID alone cannot establish a current snapshot.
+
 The `.git` identity covers the device, inode and type, and the bounded text of a gitfile. An in-place rewrite of a linked worktree's gitfile keeps its inode but redirects every later Git child. Hold the marker open during the inspection so its inode cannot be reused by a replacement.
 
 Departure and sweep share one lookup of unfinished operations. Ask Git for the root refs, since the reftable backend does not store them as files, and open the per-worktree Git directory that Git reports for rebase, am and sequencer state. An unfinished operation or a pending autostash is a warning in departure and REVIEW in sweep, where a separate operation object explains a row whose counts are all zero. Any unreadable part is UNKNOWN.

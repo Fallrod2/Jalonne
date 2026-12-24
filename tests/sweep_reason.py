@@ -119,8 +119,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-reason-") as directory:
           **wrapped, FAIL_IN="deleted", FAIL_ON="remote")
     store = repo / ".git/objects/info/alternates"
     store.write_text("/PRIVATE_STORE/absent\n")
+    # Newer Git versions fail or warn when they list the index too. A warning
+    # already makes that evidence incomplete, so more is unknown.
+    probe = sp.run([real_git, "ls-files", "--sparse", "--format=%(objectname) %(path)"],
+                   cwd=repo, env=env, capture_output=True, timeout=15)
+    listed = not probe.returncode and not probe.stderr
     check("deleted", "objects_unavailable", "changes unknown (Git scan failed)"
-          "   upstream unknown (alternate store unavailable)")
+          + ("" if listed else "   embedded repositories unknown   submodule folders unknown")
+          + "   upstream unknown (alternate store unavailable)")
     store.unlink()
 
     # Equal commits need no history. Different ones do.
@@ -201,8 +207,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-reason-") as directory:
     run(repo, binary, "pause", "PRIVATE_NOTE")
 
     # The directory is there but Git cannot describe it. Nothing says it moved.
-    check("deleted", "query_failed", "worktree unavailable (Git query failed)",
-          **wrapped, FAIL_IN="deleted", FAIL_ON="--show-toplevel")
+    for word in ("--show-toplevel", "symbolic-ref", "HEAD^{commit}"):
+        check("deleted", "query_failed", "worktree unavailable (Git query failed)",
+              **wrapped, FAIL_IN="deleted", FAIL_ON=word)
     for move in ("commit -q --allow-empty -m moved", "switch -q --detach"):
         for args in (("--json",), ()):
             out = run(home, binary, "sweep", *args, code=2, **wrapped, MOVE_IN="deleted", MOVE=move)

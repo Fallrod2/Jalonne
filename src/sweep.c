@@ -18,6 +18,7 @@ static const struct cause
     unavailable = {CODE_WORKTREE_UNAVAILABLE, "worktree unavailable"},
     unreadable = {CODE_QUERY_FAILED, "worktree unavailable (Git query failed)"},
     no_git = {CODE_QUERY_FAILED, GIT_REQUIRED},
+    commit_unreadable = {CODE_COMMIT_UNREADABLE, "current commit unreadable"},
     replaced = {CODE_CHANGED, "worktree changed during inspection"},
     unchecked = {CODE_QUERY_FAILED, "cannot recheck worktree"},
     moved = {CODE_CHANGED, "repository changed or unavailable during inspection"},
@@ -103,9 +104,13 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     int result = 2;
     struct inspection first = {0}, last = {0};
     const struct cause *mixed = NULL; /* Why the observation may combine two repositories. */
-    obs->available = !inspect_at_fd(&obs->now, o, worktree.fd, saved->root, &first);
+    int snapshot = inspect_at_fd(&obs->now, o, worktree.fd, saved->root, &first);
+    obs->available = !snapshot;
     if (!obs->available) {
-        obs->worktree = git_unsupported(o) ? &no_git : &unreadable;
+        if (snapshot == SNAPSHOT_COMMIT_UNREADABLE)
+            obs->worktree = &commit_unreadable;
+        else
+            obs->worktree = git_unsupported(o) ? &no_git : &unreadable;
         goto done;
     }
     const struct session *s = &obs->now;

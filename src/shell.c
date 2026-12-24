@@ -127,7 +127,12 @@ int shell_command(int argc, char **argv)
         puts("j init bash|zsh|fish         Print a shell function that lets j go change directory\n"
              "j completion bash|zsh|fish   Print static completions for the chosen shell\n"
              "Review the output before sourcing. No startup files are modified.\n"
-             "Bash: source <(command j init bash)\n"
+             "Bash:\n"
+             "    mkdir -p ~/.config/jalonne\n"
+             "    command j init bash > ~/.config/jalonne/init.bash\n"
+             "    command j completion bash > ~/.config/jalonne/completion.bash\n"
+             "    source ~/.config/jalonne/init.bash\n"
+             "    source ~/.config/jalonne/completion.bash\n"
              "Zsh:  source <(command j init zsh)\n"
              "      Run autoload -Uz compinit && compinit before loading Zsh completions.\n"
              "Fish: command j init fish | source");

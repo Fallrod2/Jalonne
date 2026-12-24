@@ -73,8 +73,9 @@ int snapshot(struct session *s, struct output *o);
  * cannot inspect. False for incomplete evidence. */
 bool worktree_absent(struct output *o);
 /* Call only after Git could not open a worktree. True if a version probe with the
- * flags of every Git call finds no Git or is refused. A timeout, a kill or a
- * failed fork proves nothing about the version, so it returns false. */
+ * flags of every Git call finds no Git or exits 129, as for an unknown option.
+ * Any other failure, such as a broken user configuration, a timeout or a kill,
+ * proves nothing about the version. After a timeout, Git does not run again. */
 bool git_unsupported(struct output *o);
 #define GIT_REQUIRED "Git 2.45 or newer required, run j doctor"
 #define GIT_REQUIRED_SENTENCE "Git 2.45 or newer is required. Run j doctor."
@@ -83,7 +84,10 @@ int snapshot_at(struct session *s, struct output *o, const char *path);
  * .git. A repository above a damaged one can name root as its core.worktree. */
 bool saved_root_selected(struct output *o, int dirfd, const char *root);
 /* Inspect the saved root through a directory descriptor pinned by the caller.
- * The first stops at the branch and commit: it leaves every count at -1. */
+ * The first stops at the branch and commit: it leaves every count at -1.
+ * Both return 0 on success, SNAPSHOT_COMMIT_UNREADABLE when HEAD names an ID
+ * that Git cannot read as a commit, and -1 on other failures. */
+enum { SNAPSHOT_COMMIT_UNREADABLE = -2 };
 int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
 int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
 /* Look for index links whose folder holds files although Git cannot open a

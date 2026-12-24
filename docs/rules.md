@@ -19,7 +19,7 @@ Try the [synthetic C checklist](../examples/c.rules) with `./j spec validate exa
 
 ## Format and limits
 
-Use a regular file up to 65,536 bytes. The final path component cannot be a symlink. Empty lines and lines beginning with # are ignored. Use LF or CRLF. Start with the exact version header and add 1 to 64 rules. Separate each keyword and its operand with one space. Paths are literal (with [one exception](#unseen-characters) for `forbid`), case-sensitive, repository-relative and at most 4,095 bytes. Spaces inside names are allowed. Do not quote names: quotes are matched as part of the name, and a `forbid` operand wrapped in matching single or double quotes is invalid because it would pass while the unquoted file is committed. A file really named that way cannot be listed; forbid its parent directory or a `*.` suffix instead. Leading or trailing spaces, control bytes, backslashes, glob characters, empty components and dot segments are invalid.
+Use a regular file up to 65,536 bytes. The final path component cannot be a symlink. Empty lines and lines beginning with # are ignored. Use LF or CRLF. One UTF-8 byte order mark (U+FEFF), which some editors add at the start of a file, is skipped. Anywhere else it is an ordinary character. Start with the exact version header and add 1 to 64 rules. Separate each keyword and its operand with one space. Paths are literal (with [one exception](#unseen-characters) for `forbid`), case-sensitive, repository-relative and at most 4,095 bytes. Spaces inside names are allowed. Do not quote names: quotes are matched as part of the name, and a `forbid` operand wrapped in matching single or double quotes is invalid because it would pass while the unquoted file is committed. A file really named that way cannot be listed; forbid its parent directory or a `*.` suffix instead. Leading or trailing spaces, control bytes, backslashes, glob characters, empty components and dot segments are invalid.
 
 - `require` checks for a regular file. Symlinks and directories fail.
 - `executable` also requires the tracked Git mode 100755. It never runs the file.
@@ -111,6 +111,18 @@ For `require` and `executable`, `found` is the entry that the commit has at that
 
 ## Evidence
 
-Receipt checks the advertised commit tree using local objects. It never substitutes the working copy, which can only supply a hint for a path that already failed. A missing tree or a recursive Git listing over 1 MiB makes the spec checks UNKNOWN. If the remote answers without the requested ref, they are SKIPPED: no rule was checked, and the missing ref makes the receipt exit 1. No submodule contents are inspected. Separate `--require` checks remain independent. JSON check IDs are `required_file`, `executable_file` and `forbidden_path`. Each detail is the supplied operand. A passing result means the reviewed conditions held for this revision.
+Receipt checks the advertised commit tree using local objects. The working copy can supply a hint for a path that already failed, but never replaces the commit tree. A pass means the reviewed conditions held for that revision.
 
-Receipt checks the advertised commit tree using local objects. It never substitutes the working copy. A missing tree or a recursive Git listing over 1 MiB makes the spec checks UNKNOWN. A `tree_listing` UNKNOWN row then follows them, in both receipt and spec check. Its detail is `Git tree listing incomplete`, with `: over the 1 MiB limit` appended when size is the cause. Retrying the same commit cannot succeed in that case. The listing covers the whole commit, so large tracked vendor or generated folders count toward the limit. Use `receipt --require PATH` to check that individual files are present; it does not check executable or forbidden rules. No submodule contents are inspected. A `forbid` path inside a submodule is therefore UNKNOWN and the command exits 2. Forbid the submodule path itself to reject the whole submodule. A `*.` pattern covers only entries listed in this repository and can pass while a submodule contains a match. `require` and `executable` need a file tracked by this repository, so a path inside a submodule fails. Separate `--require` checks remain independent. The JSON IDs of rule checks are `required_file`, `executable_file` and `forbidden_path`. Each of their details is the supplied operand. A passing result means the reviewed conditions held for this revision.
+If the remote answers without the requested ref, the spec checks are SKIPPED. No rule was checked, and the missing ref makes the receipt exit 1.
+
+If the tree is missing or the recursive Git listing exceeds 1 MiB, the spec checks are UNKNOWN. In both receipt and spec check, a `tree_listing` UNKNOWN row follows them. Its detail is `Git tree listing incomplete`, with `: over the 1 MiB limit` appended when size is the cause. The listing covers the whole commit, including tracked vendor and generated folders. Retrying the same commit cannot fix a size limit failure.
+
+Separate `receipt --require PATH` checks remain independent. They check that individual files are present, without checking executable or forbidden rules.
+
+Jalonne does not inspect submodule contents:
+
+- A `forbid` path inside a submodule is UNKNOWN and the command exits 2. Forbid the submodule path itself to reject the whole submodule.
+- A `*.` pattern covers only entries listed in this repository and can pass even if a submodule contains a match.
+- A path inside a submodule fails `require` and `executable` because these rules need a file tracked by this repository.
+
+The JSON rule check IDs are `required_file`, `executable_file` and `forbidden_path`. Each detail is the supplied operand.

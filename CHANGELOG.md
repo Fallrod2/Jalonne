@@ -2,11 +2,14 @@
 
 ## 0.6.0 — Unreleased
 
+- Say that a dashboard option is unknown, or that only one can be used, instead of asking for a terminal. Exit code 64 is unchanged (#345).
+- Report an unreadable current commit separately from a missing worktree in `j sweep`. The new JSON reason is `commit_unreadable`. The row stays UNKNOWN and the command still exits 2 (#322).
 - Keep file names visible when long committed paths are clipped in the dashboard (#175).
 - Keep the documented coverage test running through the deliberate state file-size limit while checking Jalonne's own stderr (#220).
 
 - Use `-h` wherever `--help` is accepted (#250). Use `j spec validate ./-h` for a checklist named `-h` and `j pause -- -h` for a literal note. Reload the `j init` function to use `j go -h` in an existing shell.
 - Show help for all `spec` subcommands with `--help` or `j help spec SUBCOMMAND`; use `./--help` to validate a checklist with that name.
+- Say to use a space when `receipt` or `spec check` gets an option as `--branch=main` or `--commit=ID`. The value is not repeated and the exit code stays 64 (#346).
 
 - Try `make demo-receipt` from source to see how a successful push to main can leave a submission tag without a required file.
 - Press **c** in the dashboard to page through committed path changes for the highlighted pause. Try it in the [30-second demo](docs/demo/README.md).
@@ -68,6 +71,7 @@
 - Report a repository that Git cannot inspect, including one with a missing HEAD commit, instead of `No active Git worktree` or `unborn`. Plain and JSON dashboard output return 2, and JSON adds `repository_unreadable`.
 - Reject trailing comments and names wrapped in quotes in `forbid` rules. Both used to pass without matching anything.
 - Reject `forbid` rules that contain an invisible character, or that start or end with a Unicode space or a joiner. Compare a `forbid` operand holding an inner Unicode space, joiner or variation selector by appearance, so it cannot pass while a name that looks the same is committed.
+- Accept a checklist that starts with a UTF-8 byte order mark, instead of reporting `expected jarvis-spec 1` for a line that looks correct (#169).
 - Report `forbid` paths inside a submodule as UNKNOWN with exit 2, and add a SKIPPED `submodules` row to `spec check` when submodule contents were not inspected.
 - Add an UNKNOWN `tree_listing` row when the Git tree listing is incomplete, and name the 1 MiB limit when it is the cause.
 - Explain why `spec check` cannot resolve a commit: Git older than 2.45 or unusable, no repository, or an unavailable commit.
@@ -89,6 +93,7 @@
 - Return exit 2 from `resume` when the current changes cannot be read, for example with a global Git LFS filter or a damaged index. The note and revision are still shown, and `--path` is unaffected (#184).
 - Give up after 10 seconds with exit 2 when another process holds the history lock, instead of waiting silently (#142).
 - Let `j forget --all` clear a damaged history (#133) and erase temporary files left by an interrupted save, which could keep notes on disk (#132).
+- Say on standard error that saved history was changed when `pause` or `forget` cannot print its result. The exit code stays 2 (#209).
 - Name the project that `j forget` removed, report how many entries `--all` removed, and name the storage failure when a removal fails (#203).
 - Suggest the next commands in `sweep` and `resume` when a branch or commit changed since the pause (#201).
 - Name the compared project in `j resume --changes` (#202).
@@ -99,15 +104,19 @@
 - Follow a symlink in the `HOME` or `XDG_STATE_HOME` path when only root can replace it, such as `/home` to `/var/home`. A symlink you created in your own directory is still refused (#207).
 - Accept in resume, sweep and `departure --project` a saved worktree whose `.git` is a symbolic link. Replacing the link or its target during the inspection makes the result unavailable or UNKNOWN (#276).
 - Show no current data in sweep for a worktree that changed during its inspection (#276).
+- Refuse in `j resume --path`, as in `j go`, a path with invalid UTF-8 or a character that is not printable or controls text direction. Both now also refuse U+061C, U+200E and U+200F (#211).
 - Skip the working tree scan in `j resume --path`, so a slow `git status` cannot delay it (#269).
 - Match accented Latin letters in `j find`, `j go` and `--project` in both Unicode forms when no name has the same bytes (#263).
 - Warn in receipt when the local branch named by the target has commits that the server lacks (#239), and when the submitted commit records an embedded repository without its files (#240).
 - Say in receipt when a local tag on HEAD was not checked (#241) and when the remote is a local path (#242). Both rows are SKIPPED and keep the exit code.
 - Say in receipt that the selected remote is not configured in this repository (#246).
+- Accept `--require=PATH` in `receipt`, also for a file whose name starts with two hyphens (#168).
 - Accept a `--require` path with decomposed accents when Git finds the file (#264).
 - Add a hint to a missing required file when the reason is certain: different letter case, ignored, or not in the inspected revision (#243).
 - Name the refused option and its expected form in `receipt` and `spec check` usage errors, without repeating the value (#249).
+- Keep `j -i` open when an arrow key arrives in pieces over a slow connection. Escape no longer quits the main list, use **q**. It still cancels a check or closes a view (#176).
 - Place the text cursor on the selected project in the interactive list and sweep, for Braille displays, speech tools and magnifiers (#260).
+- Name the **f**, **Enter** and **r** keys in the interactive sweep below 66 columns, and show ALERTS in the title when the filter is on below 54 columns (#262).
 - Keep `j -i < /dev/tty` open on macOS (#266).
 - Add byte-exact `*_hex` members to session, scan and find JSON for paths, branches and notes that are not valid UTF-8 (#134).
 - Show the lines of a multi-line note in resume and the detail view, and a break marker in the sweep preview (#141).

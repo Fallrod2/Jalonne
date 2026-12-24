@@ -782,13 +782,16 @@ int scan_changes(struct session *s, struct output *o, const char *path, const ch
     return scan_worktree(s, o, path, -1, root, NULL);
 }
 
-/* Git also returns 1 for HEAD^{commit} when the branch names a missing or
- * damaged commit. Only a HEAD without any object ID is unborn. */
-static bool unborn(struct output *o, int dirfd, const char *path)
+/* After HEAD^{commit} fails, distinguish an ID (0) from an unborn branch (1)
+ * and an inconclusive query (-1). A missing object can still have an ID. */
+static int head_status(struct output *o, int dirfd, const char *path)
 {
     int rc = path ? GIT(o, "-C", (char *)path, "rev-parse", "--verify", "--quiet", "HEAD") :
                     GIT_AT(o, dirfd, "rev-parse", "--verify", "--quiet", "HEAD");
-    return rc == 1;
+    if (rc)
+        return rc == 1 ? 1 : -1;
+    char id[65];
+    return !read_line(o, id, sizeof id) && valid_oid(id) ? 0 : -1;
 }
 
 static bool same_file(const struct stat *a, const struct stat *b)
@@ -988,7 +991,7 @@ int snapshot_at(struct session *s, struct output *o, const char *path)
         if (read_line(o, s->head, sizeof s->head) ||
             !valid_oid(s->head))
             return -1;
-    } else if (rc != 1 || !*s->branch || !unborn(o, -1, path))
+    } else if (rc != 1 || !*s->branch || head_status(o, -1, path) != 1)
         return -1;
     if (scan_changes(s, o, path, s->root))
         index_conflicts(s, o, -1, path);
@@ -1034,8 +1037,16 @@ int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *r
     if (rc == 0) {
         if (read_line(o, s->head, sizeof s->head) || !valid_oid(s->head))
             return -1;
-    } else if (rc != 1 || !*s->branch || !unborn(o, dirfd, NULL))
-        return -1;
+    } else {
+        /* A missing object can return 1, a corrupt loose object 128. */
+        if (rc != 1 && rc != 128)
+            return -1;
+        int head = head_status(o, dirfd, NULL);
+        if (head == 0)
+            return SNAPSHOT_COMMIT_UNREADABLE;
+        if (rc != 1 || !*s->branch || head != 1)
+            return -1;
+    }
     s->staged = s->modified = s->untracked = s->conflicts = -1;
     return 0;
 }
@@ -1108,8 +1119,12 @@ static int observe_at_fd(struct session *s, struct output *o, int dirfd, const c
                          struct inspection *in)
 {
     int known = in ? inspect_revision(s, o, dirfd, root, in) : 0;
-    if (known < 0 || (!known && revision_at_fd(s, o, dirfd, root)))
+    if (known < 0)
         return -1;
+    /* The separate queries also tell an unreadable commit from other failures. */
+    int rc = known ? 0 : revision_at_fd(s, o, dirfd, root);
+    if (rc)
+        return rc;
     if (scan_worktree(s, o, ".", dirfd, root, in))
         index_conflicts(s, o, dirfd, NULL);
     s->saved = (long long)time(NULL);
@@ -1145,8 +1160,10 @@ bool worktree_absent(struct output *o)
 
 bool git_unsupported(struct output *o)
 {
+    if (git_last_failure() == GIT_TIMEOUT)
+        return false;
     int rc = GIT(o, "version");
-    return rc == 127 || (rc > 0 && git_last_failure() == GIT_COMPLETED);
+    return rc == 127 || rc == 129;
 }
 
 /* One listed path is enough, so stop Git there. */
@@ -1556,7 +1573,11 @@ static int examine_folder(struct folder_scan *f, char *path, struct stat *folder
     }
     struct stat st;
     char *marker = f->markers[f->pending];
-    snprintf(marker, sizeof *f->markers, "%s/.git", path);
+    size_t length = strlen(path);
+    if (length > sizeof *f->markers - sizeof "/.git")
+        return FOLDER_UNKNOWN;
+    memcpy(marker, path, length);
+    memcpy(marker + length, "/.git", sizeof "/.git");
     if (!fstatat(f->root, marker, &st, AT_SYMLINK_NOFOLLOW)) {
         if (!S_ISDIR(st.st_mode) || holds_files(f->root, marker, 1, &f->visited))
             return FOLDER_MARKED;
