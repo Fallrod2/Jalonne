@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unicodedata
 
+from fixture_files import contents, empty_template
+
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
     raise RuntimeError("Run with Python assertions enabled")
@@ -26,8 +28,7 @@ def git(*args):
 
 
 def files():
-    return {p.relative_to(root): p.read_bytes() for p in root.rglob("*")
-            if p.is_file() and not p.is_symlink()}
+    return contents(root)
 
 
 def check(code, cwd=None, locked=None, mode=0, **expected):
@@ -44,7 +45,7 @@ def check(code, cwd=None, locked=None, mode=0, **expected):
     if after != before:
         # Distinguish metadata churn from worktree writes without logging paths or bytes.
         changed = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
-        metadata = sum(p.parts[:2] == ("repo", ".git") for p in changed)
+        metadata = sum(p.split("/")[:2] == ["repo", ".git"] for p in changed)
         raise AssertionError(f"changed files in Git metadata {metadata}, elsewhere {len(changed) - metadata}")
     assert b"private-marker" not in proc.stdout and not proc.stderr
     report = json.loads(proc.stdout)
@@ -181,6 +182,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
                GIT_CEILING_DIRECTORIES=str(root.parent),
                GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
                GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid")
+    env["GIT_TEMPLATE_DIR"] = empty_template(root)
     check(2, repository="UNKNOWN")
     git("init", "-b", "main")
     check(2, current_branch="UNKNOWN")
