@@ -11,7 +11,11 @@ struct screen {
     size_t selected;
 };
 
-enum style { NORMAL, ACCENT, TITLE, MUTED, GOOD, REVIEW, UNKNOWN_STYLE };
+enum style {
+    NORMAL, ACCENT, TITLE, MUTED, GOOD, REVIEW, UNKNOWN_STYLE, SELECTED,
+    /* Only for the sweep bar, whose counts are written above it. */
+    BAR_GOOD, BAR_REVIEW, BAR_UNKNOWN
+};
 
 void paint(const struct screen *v, enum style style);
 void dimensions(struct screen *v);

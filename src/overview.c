@@ -112,7 +112,7 @@ static void summary(const struct review *r, const struct screen *v)
     fputs("  ", stdout);
     for (int i = 0; i < 3; i++) {
         int code = order[i];
-        paint(v, tint(code));
+        paint(v, BAR_GOOD + code);
         unsigned from = columns * used / total;
         used += r->totals[code];
         for (unsigned j = from; j < columns * used / total; j++)
@@ -179,9 +179,9 @@ static int table(const struct history *h, const struct review *r, const struct s
         size_t i = r->index[k];
         const struct observation *o = &r->results[i];
         bool active = k == r->cursor;
-        paint(v, active ? ACCENT : MUTED);
+        paint(v, active ? SELECTED : MUTED);
         printf("  %c%2zu  ", active ? '>' : ' ', i + 1);
-        paint(v, active ? ACCENT : TITLE);
+        paint(v, active ? SELECTED : TITLE);
         project_field(h, h->items[i].root, name, true);
         paint(v, NORMAL);
         fputs("  ", stdout);

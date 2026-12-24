@@ -31,7 +31,8 @@ def until(needle):
 
 
 def styles(data, *names):
-    """Apply SGR codes as a terminal does. Return the bold and color of each name."""
+    """Apply SGR codes as a terminal does. Return the bold and color of each name.
+    Reverse video counts as a color."""
     bold, color, cells = False, None, []
     for i, part in enumerate(re.split(rb"\x1b\[([0-9;]*)m", data)):
         if i % 2 == 0:
@@ -89,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                       cwd=repo, env=env) as proc:
             try:
                 first = until(b"q quit")
-                assert b"note-" not in first and b"\x1b[0;1;36m" not in first
+                assert b"note-" not in first and not re.search(rb"\x1b\[[0-9;]*m", first)
                 assert b"allocator" in first and b"parser" in first
                 if leave == "quit":
                     os.write(master, b"\x1b[B")
@@ -191,16 +192,32 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
     with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
                   cwd=home, env=colored) as proc:
         try:
-            # Parser is selected and its yellow status comes before a date.
+            # Parser is selected and its bold status comes before a date.
             frame = until(FRAME)
             date = re.search(rb"\d\d-\d\d \d\d:\d\d", frame[frame.rindex(b"parser"):])[0]
             muted, bold_default = (False, 90), (True, None)
             row = frame[frame.rindex(b"parser"):frame.rindex(b"allocator")]
-            assert styles(row, b"edits", date) == [(True, 33), muted], row
+            assert styles(row, b"edits", date) == [bold_default, muted], row
+            assert styles(frame, b">  1   parser") == [(True, 7)], frame
+            assert styles(frame, b"clean") == [(False, None)], frame
             assert styles(frame, b"allocator") == [bold_default], frame
             os.write(master, b"s")
             sweep = until(FRAME).rsplit(b"\x1b[2J", 1)[-1]
             assert styles(sweep, b"allocator") == [bold_default], sweep
+            assert styles(sweep, b"> 1  parser") == [(True, 7)], sweep
+            assert styles(sweep, b"UNKNOWN", b"2 UNKNOWN") == [bold_default] * 2, sweep
+            os.write(master, b"\x1b")
+            until(FRAME)
+            os.write(master, b"j")
+            until(FRAME)
+            os.write(master, b"\r")
+            detail = until(FRAME).rsplit(b"\x1b[2J", 1)[-1]
+            assert styles(detail, b"Warning  Branch or commit changed") == [bold_default], detail
+            # No fixed color is readable on every background. Only secondary text
+            # and the bar, which repeats the counts above it, may use one.
+            for codes, text in re.findall(rb"\x1b\[([0-9;]*)m([^\x1b]*)", frame + sweep + detail):
+                if codes not in (b"0", b"0;1", b"0;1;7", b"0;90"):
+                    assert set(text.decode()) <= {"\u2501", "-", "!", "?"}, (codes, text)
             os.write(master, b"q")
             assert proc.wait(timeout=5) == 0
             until(b"\x1b[?1049l")
@@ -239,7 +256,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                 assert proc.wait(timeout=5) == 0
                 assert_restored(slave, original)
                 frames = data.split(b"\x1b[?1049l")[0].split(b"\x1b[H\x1b[2J")[1:]
-                frames[-1] = frames[-1].split(b"\x1b[?25h")[0]
+                frames[-1] = frames[-1].split(b"\x1b[?2004l")[0]
                 assert len(frames) > 100
                 # macOS can repeat a carriage return when it resumes blocked output.
                 whole = re.compile(FRAME.pattern.replace(rb"\r\n", rb"\r+\n") + rb"\Z")
@@ -546,7 +563,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-cursor-") as tmp:
                 check((24, 80), change)
                 os.write(master, b"q")
                 # A terminal without an alternate screen keeps its prompt below the frame.
-                assert until(b"\x1b[?1049l").endswith(b"\x1b[?25h\x1b[999H\x1b[?1049l")
+                assert until(b"\x1b[?1049l").endswith(b"\x1b[?2004l\x1b[?25h\x1b[999H\x1b[?1049l")
                 assert proc.wait(timeout=5) == 0
                 assert_restored(slave, original)
             finally:
@@ -667,3 +684,124 @@ with tempfile.TemporaryDirectory(prefix="jarvis-tty-") as tmp:
         os.close(master)
         os.close(slave)
     print("ok /dev/tty as standard input: waiting, keys, resize, cancellation and closed terminal")
+
+# The terminal marks a paste once the view asks for it. No pasted byte is a key,
+# and none is left for the shell that runs next.
+PASTE, END = b"\x1b[200~", b"\x1b[201~"
+CLOSED = b"\x1b[?2004l\x1b[?25h\x1b[999H\x1b[?1049l"
+with tempfile.TemporaryDirectory(prefix="jarvis-paste-") as tmp:
+    home = Path(tmp).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), TERM="xterm-256color", PS1="ready> ",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", NO_COLOR="1",
+               GIT_ALLOW_PROTOCOL="file", GIT_CEILING_DIRECTORIES=str(home), VIEW=binary)
+    for name in ("shell", "parser", "allocator"):
+        repo = home / name
+        sp.run(["git", "init", "-q", "-b", "main", repo], env=env, check=True)
+        sp.run([binary, "pause"], cwd=repo, env=env, capture_output=True, check=True)
+    size = 24, 80
+    text = b"question 1\r\x1b[Bq\x1b\n" + b"touch MARK\n"
+
+    def quiet(proc, seconds=0.3):
+        assert not select.select([master], [], [], seconds)[0], os.read(master, 8192)
+        assert proc.poll() is None
+
+    def selected(n, key):
+        assert any(line.startswith(f"  >  {n}") for line in frame(size, key)), (n, key)
+
+    def pastes(proc):
+        for pieces in ([PASTE + text + END], [PASTE, text, END], [PASTE + text * 3000 + END],
+                       [b"\x1b[", b"200~" + text + b"\x1b[20", b"1~"],
+                       # Neither control bytes nor a nested marker end a paste.
+                       [PASTE + b"\x03\x04\x1a\x1c\x1b\x1b[201" + text + PASTE + END],
+                       [b"\x1b[" + PASTE + text + END]):
+            for piece in pieces:
+                while piece:
+                    piece = piece[os.write(master, piece):]
+                quiet(proc, 0.1)
+            # The first real key acts at once.
+            selected(2, b"\x1b[B")
+            selected(1, b"k")
+        # Arrows still work in pieces, and other sequences leave no stray key.
+        for piece in (b"\x1b[", b"B"):
+            os.write(master, piece)
+            time.sleep(0.1)
+        selected(2, b"")
+        frame(size, b"\x1b[1;5A")
+        selected(1, b"\x1bOA")
+        for view in (b"d", b"\r", b"c", b"s"):
+            opened = frame(size, view)
+            os.write(master, PASTE + text + END)
+            quiet(proc)
+            if view == b"s":
+                assert "SWEEP" in opened[0], opened
+            frame(size, b"\x1b")
+        # An unfinished paste neither stops nor blocks a running sweep.
+        assert "SWEEP" in frame(size, b"s" + PASTE + b"q\x1b")[0]
+        os.write(master, b"q" + END)
+        quiet(proc)
+        assert "RECENT" in "\n".join(frame(size, b"\x1b"))
+        # A resize is still drawn during a paste.
+        os.write(master, PASTE + b"q")
+        quiet(proc)
+        proc.send_signal(signal.SIGWINCH)
+        frame(size)
+        os.write(master, END + b"\x1b")
+
+    def unfinished(leave):
+        def check(proc):
+            os.write(master, PASTE + text)
+            quiet(proc)
+            if isinstance(leave, bytes):
+                os.write(master, leave)
+            else:
+                os.write(master, text)
+                proc.send_signal(leave)
+        return check
+
+    for check in (pastes, *map(unfinished, (b"\x03", b"\x1a", signal.SIGTERM, signal.SIGINT,
+                                            signal.SIGHUP, signal.SIGQUIT, signal.SIGTSTP))):
+        master, slave = pty.openpty()
+        original = termios.tcgetattr(slave)
+        resize(*size)
+        with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
+                      cwd=repo, env=env) as proc:
+            try:
+                assert b"\x1b[?2004h" in until(FRAME)
+                check(proc)
+                assert until(b"\x1b[?1049l").endswith(CLOSED)
+                assert proc.wait(timeout=5) == 0
+                assert_restored(slave, original)
+                # A complete line would be ready to read for the next program.
+                assert not select.select([slave], [], [], 0)[0], os.read(slave, 8192)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        os.close(master)
+        os.close(slave)
+
+    # The same from an interactive shell, which would run the pasted command.
+    for paste, leave in ((PASTE + text + END, b"q"), (PASTE + text, b"\x03")):
+        master, slave = pty.openpty()
+        resize(*size)
+        with sp.Popen(["/bin/sh", "-i"], stdin=slave, stdout=slave, stderr=slave, cwd=home,
+                      env=env, start_new_session=True,
+                      preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) as proc:
+            try:
+                until(b"ready> ")
+                os.write(master, b'"$VIEW" -i\n')
+                until(FRAME)
+                os.write(master, paste)
+                time.sleep(0.5)
+                os.write(master, leave)
+                until(b"ready> ")
+                os.write(master, b"echo shell-$((40 + 2))\n")
+                shown = until(b"shell-42\r\nready> ")
+                assert b"uestion" not in shown and not (home / "MARK").exists(), shown
+                os.write(master, b"exit\n")
+                proc.wait(timeout=5)
+            finally:
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
+        os.close(master)
+        os.close(slave)
+    print("ok pasted text is neither a key nor a command for the shell, even without its end marker")

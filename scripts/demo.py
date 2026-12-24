@@ -24,7 +24,7 @@ SGR = re.compile(r"\x1b\[([0-9;]*)m")
 CURSOR = r"\x1b\[\d+;\d+H"
 FRAME = re.compile(rb"q quit\r\n" + CURSOR.encode())
 # Every code starts with a reset, so each one is a complete style.
-COLORS = {"0": "#e0e7f2", "0;1;36": "#5ce4de", "0;1": "#fcfdff",
+COLORS = {"0": "#e0e7f2", "0;1": "#fcfdff", "0;1;7": "#101825",
           "0;90": "#a7b6ce", "0;32": "#90e5ad", "0;1;33": "#ffc674", "0;1;35": "#e6a3ff"}
 
 
@@ -165,14 +165,15 @@ def preview(frame, command, summary):
         if plain.startswith("─"):
             svg.append(f'<path d="M42 {y-6}h912" stroke="#34475f"/>')
             continue
-        if plain.lstrip().startswith(">"):
-            svg.append(f'<rect x="42" y="{y-21}" width="912" height="28" rx="5" fill="#193742"/>')
         column = 0
         for i, span in enumerate(SGR.split(line)):
             if i % 2:
                 style = span
                 continue
             weight = "bold" if style.startswith("0;1") else "normal"
+            if style.endswith(";7") and span:
+                svg.append(f'<rect x="{42 + column * 12}" y="{y-21}" '
+                           f'width="{len(span) * 12}" height="28" fill="{COLORS["0;1"]}"/>')
             for word in re.finditer(r"\S+", span):
                 x = 42 + (column + word.start()) * 12
                 if word[0].startswith("━"):

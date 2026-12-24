@@ -44,10 +44,10 @@ def repository_files():
     return {p.relative_to(repo): p.read_bytes() for p in repo.rglob("*") if p.is_file()}
 
 
-def screen(width, keys=b""):
+def screen(width, keys=b"", rows=24):
     """Return the last interactive frame after the dashboard and each key."""
     master, slave = pty.openpty()
-    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, width, 0, 0))
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, width, 0, 0))
 
     def frame(end):
         data = b""
@@ -76,6 +76,16 @@ def screen(width, keys=b""):
     finally:
         os.close(slave)
         os.close(master)
+
+
+def saved_context(current):
+    """The saved context names conflicts first, and only for the current worktree."""
+    for rows, width in ((14, 38), (24, 80)):
+        shown = screen(width, b"\r", rows)
+        assert max(map(len, shown.splitlines())) < width, shown
+        text = " ".join(shown.split())
+        assert f" Current {current}" in text, (width, shown)
+        assert "conflict" not in text[:text.index(" Current ")], (width, shown)
 
 
 def expect(conflicts, staged, modified, saved):
@@ -126,6 +136,7 @@ def expect(conflicts, staged, modified, saved):
         assert label in overview and "git status" in overview, overview
         assert max(map(len, overview.splitlines())) < width, overview
     assert "Merge conflicts" in screen(80, b"s")
+    saved_context(f"{label} {staged} staged {modified} modified 0 untracked")
     assert repository_files() == before
 
 
@@ -206,6 +217,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-conflicts-") as directory:
     assert "3 conflicts  changes unknown" in run(repo, binary, "resume", code=2)
     assert "3 conflicts" in screen(38)
     assert "3 conflicts   Status unavailable" in screen(80, b"s")
+    saved_context("3 conflicts changes unknown")
     assert repository_files() == before and not (repo / "MUST_NOT_RUN").exists()
     # The same conflicts and counts are available when no path selects the filter.
     attributes.unlink()

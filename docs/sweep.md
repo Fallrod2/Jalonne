@@ -44,7 +44,7 @@ From the main list in `j -i`, press **s** when you trust the saved worktrees. Ja
 
 ![Offline review of a project with local edits, a matching cached branch and a project without tracking](demo/sweep.svg)
 
-The colored bar shows the distribution of review, unknown and clean states. Counts include all checked sessions even while filtering. With color disabled the bar uses ! for review, ? for unknown and a dash for clean. The list retains original session numbers. Projects with the same folder name show a distinguishing path suffix, as on the dashboard. The counter at the top follows the visible selection. The observation column highlights one reason. Inspect the panel below it for additional evidence.
+The colored bar shows the distribution of review, unknown and clean states, in the order of the counts above it. Counts include all checked sessions even while filtering. With color disabled the bar uses ! for review, ? for unknown and a dash for clean. The list retains original session numbers. Projects with the same folder name show a distinguishing path suffix, as on the dashboard. The counter at the top follows the visible selection. The observation column highlights one reason. Inspect the panel below it for additional evidence.
 
 | Key | Action |
 | --- | --- |

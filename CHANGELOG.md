@@ -172,6 +172,9 @@
 - Say in receipt when the server advertises no `HEAD` (`server_head`), so a plain clone would check out no files (#326).
 - Say in receipt when a required file is only a Git LFS pointer (`lfs_content`) (#325).
 - Inspect each paused project in `j sweep` with about half as many Git processes, 12 for a clean one. A row is now also UNKNOWN when the upstream name, the shallow state or the submodules in the index change during the inspection (#268).
+- Name merge conflicts in the interactive saved context, also when other counts are unknown (#358).
+- Keep text pasted into `j -i` away from the keys and the shell, on terminals with bracketed paste (#359).
+- Draw alerts and the selected row in the terminal's own text colors, so they stay readable on light backgrounds (#360).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
