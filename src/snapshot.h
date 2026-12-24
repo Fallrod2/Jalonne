@@ -74,7 +74,8 @@ int remote_is_local(struct output *o, const struct output *list, int dirfd,
 /* Merge the results of two remotes that can write the same cached ref. This
  * repository outweighs missing evidence, which outweighs a path. */
 int combined_place(int a, int b);
-/* Whether git remote -v lists a path or file:// URL for any remote but this one. */
+/* Whether git remote -v lists a path or file:// URL for any remote but this one. A
+ * missing or unreadable address may be one, wherever it is listed. */
 bool other_path_remote(const struct output *list, const char *remote);
 /* Step through git config -z --get-regexp '^remote\..*\.fetch$' from *at. Splits
  * each refspec that names a target: spec starts at its source, ref after the colon. */
