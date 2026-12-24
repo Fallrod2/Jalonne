@@ -209,6 +209,10 @@ for arg in "$@"; do
         mv "$HOME/starting" "$HOME/ready"
         exec yes '?? x'
     fi
+    if [ "$arg" = version ] && [ -n "$BRIEF" ]; then
+        : > "$HOME/ready"
+        sleep 1
+    fi
     if [ "$arg" = status ] && [ -n "$SLOW_STATUS" ]; then
         echo status >> "$HOME/status_calls"
         if [ "$SLOW_STATUS" = move ]; then
@@ -350,4 +354,23 @@ exec "$REAL_GIT" "$@"
     (tmp / "stall---exclude-standard").unlink()
     sp.run([git, "-C", project, "config", "--remove-section", "filter.unused"],
            env=env, check=True, timeout=10)
+    # Time spent stopped, as with Ctrl-Z, does not count toward the limit.
+    marker.unlink(missing_ok=True)
+    with sp.Popen([binary, "receipt", "--json"],
+                  env=dict(env, JALONNE_GIT_TIMEOUT="3", BRIEF="1"), cwd=project,
+                  stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE) as proc:
+        try:
+            until = time.monotonic() + 5
+            while not marker.exists() and proc.poll() is None and time.monotonic() < until:
+                time.sleep(0.01)
+            assert marker.exists(), "Git stand-in did not start"
+            proc.send_signal(signal.SIGSTOP)
+            time.sleep(4)
+            proc.send_signal(signal.SIGCONT)
+            out, err = proc.communicate(timeout=10)
+            checks = {c["id"]: c["status"] for c in json.loads(out)["checks"]}
+            assert not err and checks.get("repository") == "PASS", checks
+        finally:
+            if proc.poll() is None:
+                proc.kill()
     print("ok disabled prompts, local protocol limits, closed descriptors, signals and child reaping")

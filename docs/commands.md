@@ -10,7 +10,7 @@ Each Git call is stopped after ten seconds and the evidence it would have suppli
 
     JALONNE_GIT_TIMEOUT=60 j departure
 
-The limit applies to each Git call, not to the whole command, so a command that makes several calls can take several times as long on a stalled filesystem. An unset or empty variable keeps ten seconds. Any other value returns 64 with a message on stderr and nothing on stdout. Help, `--version`, `init` and `completion` ignore the variable. In the interactive view, Escape, q and Ctrl-C still interrupt a check before its limit.
+The limit applies to each Git call, not to the whole command, so a command that makes several calls can take several times as long on a stalled filesystem. Time during which `j` is stopped, for instance with Ctrl-Z, or the machine is asleep does not count, apart from at most 0.2 seconds per interruption. An unset or empty variable keeps ten seconds. Any other value returns 64 with a message on stderr and nothing on stdout. Help, `--version`, `init` and `completion` ignore the variable. In the interactive view, Escape, q and Ctrl-C still interrupt a check before its limit.
 
 ## Dashboard
 
