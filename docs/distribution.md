@@ -14,7 +14,7 @@ If you cloned the repository before the move, check `git remote -v` privately. O
 
 ## Install from source
 
-Use a C17 compiler and Make. Tests require Python 3.9+. CI [does not test](ci.md#floors-not-tested-in-ci) these minimum versions or musl. Verify the chosen commit with the maintainer, then run these commands from its checkout.
+Use a C17 compiler and GNU Make on Linux or macOS. The Makefile uses GNU syntax. Run `make --version` and check for “GNU Make”. If your platform installs GNU Make as `gmake`, check `gmake --version` and use `gmake` for the documented make commands. Tests require Python 3.9+. CI [does not test](ci.md#floors-not-tested-in-ci) these minimum versions or musl. Verify the chosen commit with the maintainer, then run these commands from its checkout.
 
     make
     make test
