@@ -385,7 +385,7 @@ static int unusable_marker(struct output *o)
         else if (!S_ISDIR(st.st_mode) || !empty_directory(path))
             return 1;
         if (!length)
-            return 0;
+            return -1; /* never met the selected repository */
         while (path[--length] != '/') {}
         path[length ? length : 1] = '\0';
     }

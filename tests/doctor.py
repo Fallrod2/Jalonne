@@ -175,6 +175,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "        reply = b'refs/heads/main\\n'\n"
         "    elif variant == 'empty_remote_ref':\n"
         "        reply = b'refs/remotes/\\n'\n"
+        "    elif variant == 'elsewhere':\n"
+        "        reply = os.fsencode(os.path.dirname(os.path.abspath(__file__))) + b'\\n'\n"
         "    elif variant == 'absent':\n"
         "        raise SystemExit(128)\n"
         "os.write(1, reply)\n"
@@ -192,6 +194,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         for variant in ("no_lf", "multiline", "nul", "empty"):
             env["DOCTOR_VARIANT"] = variant
             check(2, order=order, **{name: "UNKNOWN"})
+    # The selected repository must be found on the way up.
+    env["DOCTOR_TARGET"] = "selected"
+    env["DOCTOR_VARIANT"] = "elsewhere"
+    check(2, order=worktree_short, worktree="UNKNOWN")
     env["DOCTOR_TARGET"] = "remote"
     for variant in ("no_lf", "multiline", "nul", "blank_line"):
         env["DOCTOR_VARIANT"] = variant
