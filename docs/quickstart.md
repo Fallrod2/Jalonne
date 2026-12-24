@@ -1,6 +1,6 @@
 # From checkout to first receipt
 
-Use a trusted checkout. On Linux or macOS, check for a C17 compiler, Make, Python 3.9+ for tests and Git 2.45+. This walkthrough uses a POSIX shell and a throwaway Git project. It needs no network.
+Use a trusted checkout. On Linux or macOS, check for a C17 compiler, [GNU Make](distribution.md#install-from-source), Python 3.9+ for tests and Git 2.45+. This walkthrough uses a POSIX shell and a throwaway Git project. It needs no network.
 
     git --version
     make
