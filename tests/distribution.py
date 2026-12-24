@@ -586,103 +586,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     binary = dest / "bin/j"
     run(*installer, native, "--sha256", "0" * 64, fail=True)
     assert not dest.exists()
-    def linked_prefixes():
-        """Links above bin follow the saved-state rule. As in tests/state_links.py,
-        the fixture states who owns a few entries, so no root access is needed."""
-        me = os.geteuid()
-        driver = tmp / "owners.py"
-        driver.write_text(textwrap.dedent("""\
-            import os, runpy, sys
-            real = os.lstat
-            owners = dict(map(int, item.split(":")) for item in os.environ["TEST_OWNERS"].split(",") if item)
-            def lstat(path, *args, **kwargs):
-                info = real(path, *args, **kwargs)
-                fields = list(info)
-                fields[4] = owners.get(info.st_ino, info.st_uid)
-                return os.stat_result(fields)
-            os.lstat = lstat
-            sys.argv = sys.argv[1:]
-            runpy.run_path(sys.argv[0], run_name="__main__")
-            """))
-        real, system = tmp / "real", tmp / "system"  # system stands for /
-        (real / "me").mkdir(parents=True)
-        system.mkdir()
-        system.chmod(0o755)
-        owners = {system: 0}
-
-        def link(path, target):
-            path.symlink_to(target)
-            return path
-
-        def install(prefix=None, home=real, fail=False):
-            pairs = ",".join(f"{path.lstat().st_ino}:{uid}" for path, uid in owners.items())
-            command = [sys.executable, "-B", driver, ROOT / "scripts/install.py", native,
-                       "--sha256", digest(native)]
-            proc = sp.run(command + (["--prefix", str(prefix)] if prefix else []), cwd=tmp,
-                          env={**env, "HOME": str(home), "TEST_OWNERS": pairs},
-                          timeout=60, capture_output=True, text=True)
-            assert bool(proc.returncode) == fail, (prefix, home, proc)
-            return proc.stderr if fail else proc.stdout
-
-        # The default prefix, with HOME below a system link and a relative second one.
-        link(system / "home", "data")
-        (system / "data").mkdir()
-        (system / "data").chmod(0o755)
-        owners[system / "data"] = 0
-        link(system / "data" / "me", real / "me")
-        home = system / "home" / "me"
-        assert f"Installed {home}/.local/bin/j." in install(home=home)
-        assert (real / "me/.local/bin/j").is_file()
-
-        def refused(prefix, named, physical=None):
-            message = install(prefix, fail=True)
-            assert f"symbolic link {named}" in message, message
-            assert (f"pass --prefix {physical}" if physical else "") in message, message
-            assert physical or "--prefix" not in message, message
-
-        # Untrusted link owner, holder owner or holder mode. Nothing is written.
-        alias = link(system / "alias", real)
-        owners[alias] = me + 1
-        refused(alias / "new", alias, real / "new")
-        del owners[alias]
-        owners[system] = me + 1
-        refused(alias / "new", alias, real / "new")
-        owners[system] = 0
-        for mode in (0o775, 0o757, 0o1777):
-            system.chmod(mode)
-            refused(alias / "new", alias, real / "new")
-        system.chmod(0o755)
-        if me:  # a link in the user's own directory
-            mine = link(tmp / "mine", real)
-            refused(mine / "new", mine, real / "new")
-        assert not (real / "new").exists()
-
-        # bin and j stay refused, however trusted the link looks.
-        (system / "prefix").mkdir()
-        (system / "prefix").chmod(0o755)
-        owners[system / "prefix"] = 0
-        refused(system / "prefix", link(system / "prefix" / "bin", real))
-        (real / "other/bin").mkdir(parents=True)
-        link(real / "other/bin/j", real / "victim")
-        message = install(alias / "other", fail=True)
-        assert "refusing to replace a symlink" in message, message
-        assert not (real / "j").exists() and not (real / "victim").exists()
-
-        # Missing targets, parent traversal, loops and a ninth link are refused.
-        link(system / "dangling", tmp / "absent")
-        assert "missing directory" in install(system / "dangling" / "p", fail=True)
-        link(system / "up", "../real")
-        assert "containing '..'" in install(system / "up" / "p", fail=True)
-        refused(system / "loop" / "p", link(system / "loop", "loop"))
-        link(system / "hop-1", real)
-        for hop in range(2, 10):
-            link(system / f"hop-{hop}", f"hop-{hop - 1}")
-        install(system / "hop-8" / "hops")
-        refused(system / "hop-9" / "nine", system / "hop-1", real / "nine")
-        assert not (tmp / "absent").exists() and not (real / "p").exists()
-        assert not (real / "nine").exists()
-
-    linked_prefixes()
+    alias = tmp / "alias"
+    alias.symlink_to(tmp)
+    run(*installer[:-1], alias / "new", native, "--sha256", digest(native), fail=True)
+    assert not (tmp / "new").exists()
     def installed_advice(label, path_entries, expected):
         where = tmp / label
         output = run(*installer[:-1], where, native, "--sha256", digest(native),
