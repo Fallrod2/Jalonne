@@ -600,13 +600,14 @@ int dashboard(int argc, char **argv)
     dimensions(&v);
     struct board *b = calloc(1, sizeof *b);
     /* The terminal is still in its normal mode, so Ctrl-C needs no cleanup. */
+    static const char starting[] = "Checking locally. Ctrl-C cancel";
     if (interactive) {
-        fputs("Checking locally. Ctrl-C cancel", stdout);
+        fputs(starting, stdout);
         fflush(stdout);
     }
     bool failed = !b || refresh(b);
     if (interactive)
-        fputs("\r\033[K", stdout);
+        printf("\r%*s\r", (int)(sizeof starting - 1), "");
     if (failed) {
         free(b);
         return 2;

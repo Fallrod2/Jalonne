@@ -88,7 +88,8 @@ def start_view():
         with sp.Popen([binary, "-i"], **options) as proc:
             try:
                 first = read_until(master, b"q quit")
-                assert first.startswith(message + b"\r\x1b[K\x1b[?1049h"), first[:80]
+                cleared = b"\r" + b" " * len(message) + b"\r"
+                assert first.startswith(message + cleared + b"\x1b[?1049h"), first[:99]
                 os.write(master, b"q")
                 read_until(master, b"\x1b[?1049l")
                 assert proc.wait(timeout=8) == 0
