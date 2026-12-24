@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "snapshot.h"
+#include "codes.h"
 #include "modules.h"
 #include "receipt.h"
 #include <dirent.h>
@@ -440,6 +441,7 @@ struct flag_scan {
     int directory;
     bool absent, assumed;
     bool outside; /* A collapsed directory of a sparse index exists on disk. */
+    bool present; /* A skip-worktree file exists on disk. */
     unsigned position;
     char tag;
     size_t length;
@@ -454,8 +456,10 @@ static void scan_skipped(struct flag_scan *scan)
     if (scan->length >= sizeof scan->path ||
         fstatat(scan->directory, scan->path, &st, AT_SYMLINK_NOFOLLOW))
         scan->absent = true;
+    else if (scan->path[scan->length - 1] == '/')
+        scan->outside = true;
     else
-        scan->outside |= scan->path[scan->length - 1] == '/';
+        scan->present = true;
 }
 
 static int scan_flags(void *context, const char *data, size_t len)
@@ -778,6 +782,10 @@ static int read_status(struct session *s, struct output *o, const char *path, in
     s->modified = scan.modified;
     s->untracked = scan.untracked;
     s->conflicts = scan.conflicts;
+    /* Only with sparse checkout does a plain git status compare such a file. */
+    s->hidden = flags.present && scan.modified &&
+        (SCAN_GIT(o, dirfd, path, "config", "--type=bool", "--get", "core.sparseCheckout") ||
+         strcmp(o->data, "true\n"));
     return 0;
 }
 
@@ -786,6 +794,7 @@ static int scan_worktree(struct session *s, struct output *o, const char *path, 
 {
     struct idle_filters idle = {0};
     s->staged = s->modified = s->untracked = s->conflicts = -1;
+    s->hidden = false;
     if (!scan_enabled)
         return s->scan = -1;
     int filters = SCAN_GIT(o, dirfd, path, FILTER_KEYS);
@@ -802,6 +811,44 @@ static int scan_worktree(struct session *s, struct output *o, const char *path, 
 int scan_changes(struct session *s, struct output *o, const char *path, const char *root)
 {
     return scan_worktree(s, o, path, -1, root, NULL);
+}
+
+const struct scan_cause *scan_cause(const struct session *s)
+{
+    static const struct scan_cause
+        filtered = {{CODE_GIT_FILTERS,
+                     "Git filters block the scan, run git status if you trust the filter"},
+                    "Git filters", "git status   /   if you trust the filter",
+                    "git status  (if trusted)"},
+        flagged = {{CODE_INDEX_FLAGS, "index flags may hide edits, check git ls-files -v :/"},
+                   "index flags", "git ls-files -v :/", "git ls-files -v :/"},
+        sparse = {{CODE_SPARSE_FILES, "files outside the sparse checkout, run git status"},
+                  "sparse files", "git status", "git status"},
+        stalled = {{CODE_CHANGES_UNKNOWN, "Git scan timed out, see JALONNE_GIT_TIMEOUT"},
+                   "Git timed out", "git status   /   see JALONNE_GIT_TIMEOUT", "git status"},
+        failed = {{CODE_CHANGES_UNKNOWN, "Git scan failed, check git status"},
+                  "scan failed", "git status", "git status"},
+        edited = {{CODE_CHANGED, "files changed during inspection"},
+                  "files changed", "git status", "git status"};
+    if (s->staged >= 0)
+        return NULL;
+    switch (s->scan) {
+    case 0: return &edited; /* A later scan gave other counts. */
+    case 1: return &filtered;
+    case 2: return &flagged;
+    case 3: return &sparse;
+    case -2: return &stalled;
+    default: return &failed;
+    }
+}
+
+void scan_text(const struct session *s, int room, char text[48])
+{
+    const struct scan_cause *cause = scan_cause(s);
+    const char *brief = cause ? cause->brief : "";
+    if (snprintf(text, 48, "changes unknown (%s)", brief) > room &&
+        snprintf(text, 48, "unknown, %s", brief) > room)
+        snprintf(text, 48, "%s", brief);
 }
 
 /* After HEAD^{commit} fails, distinguish an ID (0) from an unborn branch (1)

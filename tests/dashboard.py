@@ -157,7 +157,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
         intact = path.read_bytes()
         path.write_bytes(content)
         text = dashboard(repo, "--plain")
-        assert b"scan unavailable" in text and b"clean worktree" not in text, text
+        assert b"changes unknown (" in text and b"clean worktree" not in text, text
         data = dashboard(repo, "--json")
         assert data["repository_unreadable"] is False and data["current"]["head"] == head
         assert all(data["current"][key] == -1 for key in ("staged", "modified", "untracked"))

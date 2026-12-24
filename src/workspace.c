@@ -178,6 +178,13 @@ static void operation_warning(const struct operation *op)
     printf("Warning  %s\n", text);
 }
 
+static void scan_warning(const struct session *s)
+{
+    const struct scan_cause *cause = scan_cause(s);
+    if (cause)
+        printf("Warning  %s\n", cause->why.text);
+}
+
 void conflict_label(const struct session *s, const char *gap, char text[32])
 {
     *text = 0;
@@ -349,6 +356,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
             fputs("   ", stdout);
             counts(&now);
             putchar('\n');
+            scan_warning(&now);
             operation_warning(&op);
             if (changed) {
                 fputs("Warning  Branch or commit changed since pause.", stdout);
@@ -556,6 +564,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
         fputs("\n         ", stdout);
         counts(&s);
         puts("\nContext saved locally. Files stay here. Run j resume to return.");
+        scan_warning(&s);
         operation_warning(&op);
         if (effect.note_cleared)
             puts("Warning  Previous note cleared. Use --keep-note to retain a note.");

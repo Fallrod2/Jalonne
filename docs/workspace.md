@@ -16,6 +16,8 @@ When Git is missing or older than 2.45, pause, resume, `resume --path` and `resu
 
 If the surrounding repository [ignores the current directory](departure.md#ignored-directory), the saved entry is that repository, not your directory. Plain output then adds a warning. JSON keeps the same shape and shows the saved root.
 
+If pause or resume cannot count the changes, the line shows `changes unknown` and a `Warning` line gives the [cause and next step](departure.md#when-changes-are-unknown). For resume, run the suggested command in that project.
+
 ## Unfinished Git operations
 
 A worktree can look clean while a merge, cherry-pick, revert, am or rebase is unfinished, and Git can still hold your earlier edits in an autostash. Pause and resume then add a warning with the same words as the [departure check](departure.md):

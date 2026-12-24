@@ -114,11 +114,10 @@ static void current(const struct board *b, const struct screen *v)
     conflict_label(s, v->width >= 72 ? "   " : "  ", conflicts);
     if (s->staged < 0) {
         paint(v, REVIEW);
-        if (*conflicts) {
-            snprintf(changes, sizeof changes, "%sscan unavailable", conflicts);
-            field(changes, v->width - 25, false);
-        } else
-            fputs(v->width >= 42 ? "scan unavailable" : "unknown", stdout);
+        char cause[48];
+        scan_text(s, v->width - 25 - (int)strlen(conflicts), cause);
+        snprintf(changes, sizeof changes, "%s%s", conflicts, cause);
+        field(changes, v->width - 25, false);
     } else if (s->staged || s->modified || s->untracked) {
         paint(v, REVIEW);
         /* A conflict count needs room taken from the long labels. */
@@ -259,9 +258,11 @@ static void draw(const struct board *b, const struct screen *v)
     else if (b->here.conflicts > 0 || operation_pending(&b->operation))
         puts("git status");
     else if (b->here.staged < 0)
-        puts(v->width >= 43 ? "Review Git filters and status" : "j doctor");
+        puts(v->width > 53 ? scan_cause(&b->here)->next : scan_cause(&b->here)->narrow);
     else if (!b->operation.kind)
         puts("j departure");
+    else if (b->here.hidden)
+        puts("git ls-files -v :/");
     else if (b->here.staged || b->here.modified || b->here.untracked)
         puts("git status --short");
     else if (b->tracking && (b->ahead || b->behind))
@@ -398,6 +399,9 @@ static int load_detail(struct page *p, const struct session *s)
     if (p->state == SAVED_WORKTREE_AVAILABLE) {
         fputs("Current  ", out);
         write_counts(out, &p->now);
+        const struct scan_cause *cause = scan_cause(&p->now);
+        if (cause)
+            fprintf(out, "Warning  %s\n", cause->why.text);
     }
     if (*s->note) {
         fputs("Note     ", out);

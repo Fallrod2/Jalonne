@@ -472,7 +472,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     selected.write_text("* filter=example\n")
     detail = check(2, modified="UNKNOWN")
     for key in ("staged", "modified", "untracked"):
-        assert detail[key] == "Git filters block the scan, run j doctor"
+        assert detail[key] == "Git filters block the scan, run git status if you trust the filter"
     selected.unlink()
     git("config", "--unset", "filter.example.clean")
     # A failing status is not a filter problem.
@@ -649,7 +649,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     nested.mkdir()
     git("update-index", "--assume-unchanged", "private-marker")
     detail = check(2, modified="UNKNOWN")
-    assert detail["modified"] == "index flags may hide edits, check git ls-files -v"
+    assert detail["modified"] == "index flags may hide edits, check git ls-files -v :/"
     marker.write_text("draft\n")
     check(2, cwd=nested, staged="UNKNOWN", modified="UNKNOWN", untracked="UNKNOWN")
     git("update-index", "--no-assume-unchanged", "private-marker")

@@ -920,11 +920,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     if (dirfd < 0)
         directory(r, o, s.root);
     const char *reason = damaged ? "not scanned, current commit unreadable" :
-                         s.scan == -2 ? "Git scan timed out, see JALONNE_GIT_TIMEOUT" :
-                         s.scan == 1 ? "Git filters block the scan, run j doctor" :
-                         s.scan == 2 ? "index flags may hide edits, check git ls-files -v" :
-                         s.scan == 3 ? "files outside the sparse checkout, run git status" :
-                                       "Git scan failed, check git status";
+                         s.staged < 0 ? scan_cause(&s)->why.text : NULL;
     changes(r, "staged", s.staged, reason);
     changes(r, "modified", s.modified, reason);
     changes(r, "untracked", s.untracked, reason);

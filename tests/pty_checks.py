@@ -1,12 +1,15 @@
 """Check the complete terminal state after the child has restored it."""
 import fcntl
 import os
+import pty
 import re
+import select
 import signal
 import struct
 import subprocess as sp
 import sys
 import termios
+import time
 import unicodedata
 
 # A finished interactive frame ends by placing the cursor. Waiting for this keeps
@@ -91,6 +94,33 @@ def screen(data, rows, columns):
 
 def visible(data, rows, columns):
     return screen(data, rows, columns)[0]
+
+
+def browse(command, cwd, env, rows, columns, keys):
+    """Return the lines and cursor of the first frame and of the one after each key."""
+    frames = []
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
+    proc = sp.Popen(command, cwd=cwd, env=env, stdin=slave, stdout=slave, stderr=slave)
+    try:
+        for key in (b"", *keys):
+            if key:
+                os.write(master, key)
+            data, deadline = b"", time.monotonic() + 20
+            while not FRAME.search(data):
+                assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], data
+                data += os.read(master, 8192)
+            frames.append(screen(data, rows, columns))
+            assert max(map(len, frames[-1][0])) <= columns, frames[-1]
+        os.write(master, b"q")
+        assert proc.wait(timeout=10) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        os.close(slave)
+        os.close(master)
+    return frames
 
 
 if __name__ == "__main__":

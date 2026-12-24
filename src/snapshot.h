@@ -196,6 +196,23 @@ void snapshot_set_scan(bool enabled);
  * sparse checkout, -2 after a timeout, -1 if unavailable for another reason.
  * path can be nested in the worktree at root. */
 int scan_changes(struct session *s, struct output *o, const char *path, const char *root);
+/* Why evidence is missing: a value from codes.h for JSON and the same cause in
+ * words for the plain report, NULL when there is nothing to add. */
+struct cause {
+    const char *code, *text;
+};
+/* The words of every command for changes that could not be counted. */
+struct scan_cause {
+    struct cause why;   /* The text includes the next step. */
+    const char *brief;  /* At most 13 columns, without the next step. */
+    const char *next;   /* Works in any directory of the worktree. At most 40 columns. */
+    const char *narrow; /* The same in at most 25 columns. */
+};
+/* NULL when they were counted. Only for a session that a scan has filled. */
+const struct scan_cause *scan_cause(const struct session *s);
+/* Name the cause without the next step, in shorter words if the full text needs
+ * more than room columns. The shortest can still exceed it. */
+void scan_text(const struct session *s, int room, char text[48]);
 /* Count unmerged paths from the index alone, for when that scan gives no counts.
  * No filter runs. Sets conflicts to -1 if the index is unavailable. Uses dirfd
  * unless it is negative. */

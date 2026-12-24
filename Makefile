@@ -82,6 +82,7 @@ TEST_SCRIPTS = \
 	tests/same_remote.py \
 	tests/same_remote_tags.py \
 	tests/conflicts.py \
+	tests/scan_advice.py \
 	tests/alternates.py \
 	tests/rules.py \
 	tests/local_check.py \

@@ -18,6 +18,7 @@ struct session {
     int staged, modified, untracked;
     int conflicts; /* Unmerged paths. Observed only, never stored. -1 if unknown. */
     int scan; /* Not stored: why the counts are unknown. See scan_changes. */
+    bool hidden; /* Not stored: git status can omit a counted edit behind an index flag. */
 };
 
 struct history {

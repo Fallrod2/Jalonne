@@ -244,7 +244,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     (peer / ".git/shallow").unlink()
     (peer / ".git/info/attributes").write_text("* filter=PRIVATE\n")
     run(peer, "git", "config", "filter.PRIVATE.clean", "false")
-    plain(b"changes unknown (Git filters, run j doctor)")
+    plain(b"changes unknown (Git filters block the scan, run git status if you trust the filter)")
     assert sweep(2)[0]["current"]["staged"] == -1
     run(peer, "git", "config", "--unset", "filter.PRIVATE.clean")
 
@@ -395,7 +395,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     before = fixture_files()
     row = sweep(2)[0]
     assert row["current"]["staged"] == -1 and row["reason"] == "sparse_files", row
-    assert b"changes unknown (files outside the sparse checkout)" in run(
+    assert b"changes unknown (files outside the sparse checkout, run git status)" in run(
         tmp, binary, "sweep", code=2)
     run(tmp, binary, "resume", "--changes")
     assert fixture_files() == before

@@ -138,7 +138,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-resume-inspection-") as directo
     # report still carries the note and revision; path lookup needs neither count.
     def unknown_counts():
         plain = run(caller, binary, "resume", code=2)
-        assert b"changes unknown\nNote     synthetic note" in plain.stdout and not plain.stderr
+        assert (b"changes unknown\nWarning  Git " in plain.stdout and
+                b"\nNote     synthetic note" in plain.stdout and not plain.stderr), plain
         proc = run(caller, binary, "resume", "--json", code=2)
         report = json.loads(proc.stdout)
         assert report["session"]["note"] == "synthetic note" and not proc.stderr

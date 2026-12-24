@@ -80,7 +80,7 @@ static bool line(struct output *o, char *dest, size_t size)
 static const char *why(const char *otherwise)
 {
     switch (git_last_failure()) {
-    case GIT_TIMEOUT: return "Git check timed out";
+    case GIT_TIMEOUT: return "Git check timed out, see JALONNE_GIT_TIMEOUT";
     case GIT_OUTPUT_LIMIT: return "Git output limit exceeded";
     case GIT_NOT_STARTED: return "Git could not start";
     case GIT_KILLED: return "Git process was killed";
@@ -107,10 +107,8 @@ static bool worktree(struct report *r, struct output *o, struct session *s, cons
 {
     int rc = scan_changes(s, o, ".", root);
     /* Name the cause before the next Git call replaces it. */
-    const char *cause = rc == 1 ? "external filters configured" :
-                        rc == 2 ? "index flags may hide edits" :
-                        rc == 3 ? "files outside the sparse checkout" :
-                                  why("status unavailable");
+    const char *cause = !rc ? NULL : rc == -1 ? why(scan_cause(s)->why.text) :
+                                                scan_cause(s)->why.text;
     if (rc)
         index_conflicts(s, o, -1, ".");
     if (s->conflicts >= 0)
