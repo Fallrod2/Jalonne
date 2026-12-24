@@ -11,6 +11,7 @@
 #define CODE_STATE_UNSAFE "state_unsafe"
 #define CODE_STATE_LOCATION "state_location"
 #define CODE_NO_SPACE "no_space"
+#define CODE_NO_LOCKS "no_locks"
 #define CODE_GIT_OVERRIDE "git_override"
 #define CODE_NO_UNIQUE_PROJECT "no_unique_project"
 #define CODE_WORKTREE_UNAVAILABLE "worktree_unavailable"

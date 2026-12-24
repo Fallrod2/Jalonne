@@ -16,6 +16,7 @@ Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNO
 | --- | --- | --- |
 | `saved_unconfirmed` | The new entry replaced the old one, but may not survive a power loss. | Do not treat the pause as lost. Check `j recent` before retrying. |
 | `no_space` | No space left, or a disk quota or file size limit was reached. | Free space or raise the limit, then retry. |
+| `no_locks` | The filesystem of the state directory does not support file locks, so Jalonne writes nothing there. | [Set `XDG_STATE_HOME`](../workspace.md#when-storage-fails) to a directory on a local disk. |
 | `history_busy` | Another process kept the history lock for 10 seconds. | [Retry later](../workspace.md#waiting-for-another-writer). |
 | `history_damaged` | The saved history is damaged or in an unknown format. | [Recover it](../workspace.md#recover-damaged-history). |
 | `index_damaged` | The project index is damaged. | Run `j scan --clear`, then scan again. |

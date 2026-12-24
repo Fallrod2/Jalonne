@@ -55,12 +55,14 @@ int state_directory(const char *worktree);
 /* Return 1 if the state path lies at or below this directory, 0 if not, or -1 if
  * the directory cannot be inspected. Never creates anything. */
 int state_inside(const char *worktree);
-/* Read-only probes for conditions that make a save fail. Neither creates or
- * opens anything. state_writable checks the deepest existing component of the
+/* Read-only probe for conditions that make a save fail. It neither creates nor
+ * opens anything. It checks the deepest existing component of the
  * state path. Call it only after state_directory(NULL) succeeded or failed with
- * ENOENT, which means that it trusts every link on the way. state_lock_usable
- * accepts an absent writer lock. */
+ * ENOENT, which means that it trusts every link on the way. */
 int state_writable(void);
+/* Probe the writer lock without creating it or waiting for its holder. Accept an
+ * absent one. Fail with ENOLCK if the filesystem refuses locks. An existing file
+ * is briefly locked for reading, so call this only while holding no lock. */
 int state_lock_usable(int dir);
 /* Create one private temporary without disturbing an existing collision.
  * name receives the relative name owned by the caller on success. */

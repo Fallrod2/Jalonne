@@ -30,7 +30,7 @@ static int error(int code)
 }
 
 /* Causes that errno alone cannot tell apart. */
-static enum { BY_ERRNO, IN_WORKTREE, NO_LOCATION, DAMAGED, UNCONFIRMED } failure;
+static enum { BY_ERRNO, IN_WORKTREE, NO_LOCATION, DAMAGED, UNCONFIRMED, NO_LOCKS } failure;
 
 /* Name the Jalonne state directory without touching the filesystem. */
 static int state_path(char full[STATE_PATH_CAP])
@@ -123,6 +123,8 @@ const char *state_failure_code(void)
         return CODE_HISTORY_DAMAGED;
     case UNCONFIRMED:
         return CODE_SAVED_UNCONFIRMED;
+    case NO_LOCKS:
+        return CODE_NO_LOCKS;
     case BY_ERRNO:
         break;
     }
@@ -157,6 +159,9 @@ const char *state_failure(void)
     if (failure == UNCONFIRMED)
         return "The change is visible but may not survive a power loss. Check j recent "
                "before retrying.";
+    if (failure == NO_LOCKS)
+        return "The state filesystem does not support file locks. Set XDG_STATE_HOME to "
+               "a directory on a local disk.";
     switch (errno) {
     case ENOSPC:
     case EDQUOT:
@@ -346,12 +351,11 @@ static bool private_status(const struct stat *st, bool unlinked)
            (st->st_mode & 0777) == 0600;
 }
 
-int state_lock_usable(int dir)
+/* How fcntl reports a filesystem or server without working record locks. POSIX
+ * uses EINVAL for a file that does not support locking. */
+static bool locks_unsupported(int code)
 {
-    struct stat st;
-    if (fstatat(dir, ".lock", &st, AT_SYMLINK_NOFOLLOW))
-        return errno == ENOENT ? 0 : -1;
-    return private_status(&st, false) ? 0 : error(EACCES);
+    return code == ENOLCK || code == ENOTSUP || code == EOPNOTSUPP || code == EINVAL;
 }
 
 static int private_file(int dir, const char *name, int flags)
@@ -367,6 +371,28 @@ static int private_file(int dir, const char *name, int flags)
     if (!private_status(&st, flags == O_RDONLY))
         return finish(fd, error(EACCES));
     return fd;
+}
+
+int state_lock_usable(int dir)
+{
+    struct stat st;
+    if (fstatat(dir, ".lock", &st, AT_SYMLINK_NOFOLLOW))
+        return errno == ENOENT ? 0 : -1;
+    if (!private_status(&st, false))
+        return error(EACCES);
+    int fd = private_file(dir, ".lock", O_RDONLY);
+    if (fd < 0)
+        return errno == ENOENT ? 0 : -1;
+    struct flock lock = {.l_type = F_RDLCK, .l_whence = SEEK_SET};
+    int rc;
+    do {
+        rc = fcntl(fd, F_SETLK, &lock);
+    } while (rc && errno == EINTR);
+    if (rc && (errno == EACCES || errno == EAGAIN)) /* Held by a writer, so it works. */
+        rc = 0;
+    else if (rc && locks_unsupported(errno))
+        errno = ENOLCK;
+    return finish(fd, rc);
 }
 
 int state_temporary_file(int dir, const char *prefix, char name[STATE_TEMP_NAME])
@@ -753,8 +779,11 @@ static int lock_writer(int fd)
     if (clock_gettime(CLOCK_MONOTONIC, &start))
         return -1;
     while (fcntl(fd, F_SETLK, &lock)) {
-        if (errno != EACCES && errno != EAGAIN && errno != EINTR)
+        if (errno != EACCES && errno != EAGAIN && errno != EINTR) {
+            if (locks_unsupported(errno))
+                failure = NO_LOCKS;
             return -1;
+        }
         if (clock_gettime(CLOCK_MONOTONIC, &now))
             return -1;
         time_t elapsed = now.tv_sec - start.tv_sec;

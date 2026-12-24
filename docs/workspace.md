@@ -101,6 +101,7 @@ Pause, recent, resume and forget exit 2 and name the cause when Jalonne can iden
 | Cause | What to do |
 | --- | --- |
 | No space, quota or file size limit | Free space or raise the limit, then retry. |
+| Filesystem without file locks | Some network homes offer no working locks. Pause and forget then change nothing, because a write without a lock could lose another update. Set `XDG_STATE_HOME` to an absolute directory on a local disk, and keep the same value for later commands. Entries saved earlier stay in the old directory. |
 | State directory inside the worktree or scan root | Common when your home directory is itself a Git repository. `j doctor` reports it from that worktree. Set `XDG_STATE_HOME` to an absolute directory outside it, and keep the same value for later commands. |
 | Symbolic link in the state path | Jalonne follows no links, including a linked home directory. Point `XDG_STATE_HOME`, or `HOME` if you use the default location, to the physical path. |
 | Unsafe or unwritable state | Check ownership, directory mode 0700, file mode 0600, file types, hard links and that the filesystem is writable. |
