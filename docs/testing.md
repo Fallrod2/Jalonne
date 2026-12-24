@@ -24,6 +24,8 @@ Project tests include duplicate names, unusual Unicode paths, control bytes, git
 
 `make test` also builds `j-state-faults`, the production sources with [wrappers](../tests/state_faults.h) around four file calls. Its driver, `python3 -B tests/state_faults.py ./j-state-faults`, commits a replacement or removal between a reader's open and its checks, records the order of sync calls and makes directory sync fail. It simulates no power loss.
 
+`python3 -B tests/stored_formats.py ./j` protects saved state across versions. It reads `sessions.v1` and `projects.v1` from fixed synthetic bytes that 0.2.0 to 0.5.0 also accept, then decodes the files written by pause and scan without using j. If it fails, a format changed: do not edit the bytes to make it pass.
+
 For an optional Linux Memcheck pass, run `make -B CFLAGS="-O2 -g" j` then `python3 -B tests/memcheck.py ./j` with Valgrind and matching system debug symbols. Additional arguments after the binary are passed to Valgrind. The fixture uses a bare local remote and checks the exit code of every command, including an incomplete offline receipt.
 
 Run `python3 -B tests/changes.py ./j` to compare paused and current commits offline. It covers both Git object formats, detached HEAD, rename pairs, type changes, terminal controls and missing objects. The process suite checks malformed or oversized replies, HEAD movement and interruption during the comparison.
