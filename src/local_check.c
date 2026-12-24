@@ -34,7 +34,9 @@ static int inspect_local(struct report *r, const struct rules *rules, const char
     else
         printf("Jalonne | Local checklist (%s, offline)\n", id ? "explicit commit" : "HEAD");
 
-    bool known = out && resolve_commit(out, id, commit);
+    /* Look for a damaged .git after the commit, so that one damaged meanwhile is
+     * noticed. With HEAD, the second lookup below notices one repaired since. */
+    bool known = out && resolve_commit(out, id, commit) && !unusable_marker(out, ".");
     const char *detail = known ? commit : out ? unresolved(out) : "local commit unavailable";
     check(r, "commit", known ? PASS : UNKNOWN, detail);
     /* An unresolved commit leaves every rule unknown, including exclusions. */

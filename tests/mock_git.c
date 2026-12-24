@@ -36,7 +36,8 @@ int git_run(struct output *o, char *const args[])
     if (!strcmp(cmd,"version")) return 0;
     if (!strcmp(cmd,"rev-parse")) {
         static int heads;
-        if (SAME("local-moved") && heads++) v=B "\n";
+        if (!strcmp(args[1],"--absolute-git-dir")) v=access(".git",F_OK)?".\n":".git\n";
+        else if (SAME("local-moved") && heads++) v=B "\n";
         else if (!strcmp(args[1],"--is-inside-work-tree")) /* The directory must exist. */
             v=access(".git",F_OK) ? "true\n/example/demo\n.\n" : "true\n/example/demo\n.git\n";
         else if (!strcmp(args[1],"--is-shallow-repository")) v=SAME("shallow")?"true\n":"false\n";

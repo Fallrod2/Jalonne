@@ -574,6 +574,17 @@ static bool marker_present(const char *path)
     return present;
 }
 
+/* Identity of the Git directory that Git selects from path. The reply is one
+ * path, which can itself contain a newline. */
+static bool selected_repository(struct output *o, const char *path, struct stat *selected)
+{
+    if (GIT(o, "-C", (char *)path, "rev-parse", "--absolute-git-dir") ||
+        o->len < 2 || o->data[o->len - 1] != '\n' || memchr(o->data, 0, o->len))
+        return false;
+    o->data[o->len - 1] = 0;
+    return !stat(o->data, selected);
+}
+
 /* Git passes over a .git it cannot use and selects a repository above it. Follow
  * its search from path upwards: the first marker must be the selected repository.
  * Return 0 if it is, 1 if Git passed over it, -1 if unknown. Git stops with an
@@ -610,6 +621,14 @@ static int passed_over(const char *path, const struct stat *selected)
             return -1;
         while (entry[--n] != '/') {}
     }
+}
+
+int unusable_marker(struct output *o, const char *path)
+{
+    struct stat selected;
+    if (getenv("GIT_DIR"))
+        return 0; /* An explicit choice, not a search. */
+    return selected_repository(o, path, &selected) ? passed_over(path, &selected) : -1;
 }
 
 static bool owned_root(struct output *o, const char *path, const char *root,

@@ -345,54 +345,6 @@ static bool repository_marker(void)
     }
 }
 
-static bool same_file(const struct stat *a, const struct stat *b)
-{
-    return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
-}
-
-/* Git passes over a .git entry it cannot use and selects a repository above
- * it. Return 1 if there is one between the current directory and the selected
- * repository, 0 if not and -1 when that is unknown. Git stops with an error at
- * an invalid .git file, so a regular file here is the one it selected. An empty
- * directory is no repository. */
-static int unusable_marker(struct output *o)
-{
-    static const char marker[] = "/.git";
-    char path[4096 + sizeof marker];
-    struct stat selected, st;
-    size_t length;
-    /* An explicit choice, not a search. */
-    if (getenv("GIT_DIR"))
-        return 0;
-    if (GIT(o, "rev-parse", "--absolute-git-dir") || !complete_line(o, &length))
-        return -1;
-    o->data[length] = '\0';
-    if (stat(o->data, &selected) || !getcwd(path, 4096) || path[0] != '/')
-        return -1;
-    length = path[1] ? strlen(path) : 0;
-    for (;;) {
-        /* The current directory can be inside the selected Git directory. */
-        if (stat(path, &st))
-            return -1;
-        if (same_file(&st, &selected))
-            return 0;
-        memcpy(path + length, marker, sizeof marker);
-        if (lstat(path, &st)) {
-            if (errno != ENOENT)
-                return -1;
-        } else if (stat(path, &st))
-            return 1; /* dangling or looping link */
-        else if (S_ISREG(st.st_mode) || same_file(&st, &selected))
-            return 0;
-        else if (!S_ISDIR(st.st_mode) || !empty_directory(path))
-            return 1;
-        if (!length)
-            return -1; /* never met the selected repository */
-        while (path[--length] != '/') {}
-        path[length ? length : 1] = '\0';
-    }
-}
-
 /* Return whether Git confirmed that the current directory is in a worktree of
  * the nearest repository. */
 static bool worktree_checks(struct report *r, struct output *o)
@@ -415,7 +367,7 @@ static bool worktree_checks(struct report *r, struct output *o)
         return false;
     }
     /* Later checks would describe the wrong project. */
-    int unusable = unusable_marker(o);
+    int unusable = unusable_marker(o, ".");
     if (unusable) {
         check(r, "worktree", unusable > 0 ? FAIL : UNKNOWN, unusable > 0 ?
               "nearest .git is unusable, Git selects a repository above it" :

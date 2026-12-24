@@ -52,6 +52,9 @@ bool resolve_commit_at(struct output *o, const char *path, const char *id, char 
  * HEAD equals its upstream, since any other relation needs the cut history. */
 int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned *behind);
 int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *behind);
+/* Return 1 if Git passed over an unusable .git and selected a repository above it,
+ * 0 if not or if GIT_DIR chose the repository, -1 if unknown. */
+int unusable_marker(struct output *o, const char *path);
 /* Absolute top level of the worktree containing path. -1 if unavailable or if
  * Git is configured to inspect a directory that does not contain path, or a
  * parent that is the checkout of another repository, or if it passed over an
