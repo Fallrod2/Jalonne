@@ -22,6 +22,6 @@ After cleanup the adapter restores the previous dispositions and re-raises a pen
 
 ## Verification
 
-Run `python3 -B tests/process.py ./j` to exercise descriptor reuse, inherited signal dispositions, protocol restrictions, noninteractive Git and signal delivery both before and after the output pipe closes. The pseudo-terminal test sends SIGTERM while an interactive refresh is blocked in Git and checks restoration of terminal attributes. Run `python3 -B tests/safety.py ./j --slow` for overflow, partial clone and deliberate timeout checks. The fixtures use disposable local repositories.
+Run `python3 -B tests/process.py ./j` to exercise descriptor reuse, inherited signal dispositions, protocol restrictions, noninteractive Git and signal delivery both before and after the output pipe closes. The pseudo-terminal test sends SIGTERM while an interactive refresh is blocked in Git and checks restoration of terminal attributes. Run `python3 -B tests/safety.py ./j --slow` for overflow, partial clone, deliberate timeout checks and configured fsmonitor, hook and filter programs that must not start. Run `python3 -B tests/ssh_command.py ./j` for the SSH command and its options. The fixtures use disposable local repositories.
 
 GCC 14.2 `-fanalyzer` reported three possible descriptor leaks at the child-side dup2 calls. Those descriptors are 0, 1 and 2, intentionally retained through exec. Every failed setup path exits the child. The parent closes its own pipe ends after fork and collection. Recheck these findings after any future redirection changes.
