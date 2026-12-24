@@ -54,8 +54,10 @@ test: j j-state-faults j-link-owners unit demo-receipt
 	python3 -B tests/terminal.py ./j
 	python3 -B tests/overview.py ./j
 	python3 -B tests/departure.py ./j
+	python3 -B tests/departure_unknown.py ./j
 	python3 -B tests/named_departure.py ./j
 	python3 -B tests/departure_transition.py ./j
+	python3 -B tests/departure_drift.py ./j
 	python3 -B tests/rules.py ./j
 	python3 -B tests/local_check.py ./j
 	python3 -B tests/missing.py ./j
@@ -75,6 +77,7 @@ test: j j-state-faults j-link-owners unit demo-receipt
 	python3 -B tests/shell.py ./j
 	python3 -B tests/sweep.py ./j
 	python3 -B tests/sweep_drift.py ./j
+	python3 -B tests/sweep_guards.py ./j
 	python3 -B tests/sweep_failure.py ./j
 	python3 -B tests/push_destination.py ./j
 	python3 -B tests/saved_env.py ./j

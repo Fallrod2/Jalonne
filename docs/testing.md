@@ -16,6 +16,8 @@ The dashboard tests use temporary Git traces to check offline behavior. A separa
 
 Departure tests cover conflicts, isolated stashes, linked worktrees, multiple branches and stale tracking refs with the remote disconnected. Rules tests inspect literal paths, modes, forbidden suffixes and invalid files. The safety suite exercises a tree-filtered partial clone and an oversized Git reply. Run `python3 -B tests/safety.py ./j --slow` to include a deliberate ten-second Git timeout.
 
+Run `python3 -B tests/departure_unknown.py ./j` to fail each departure query in turn and to inspect a shallow clone. Run `python3 -B tests/departure_drift.py ./j` for behind-only branches and for changes made while departure is inspecting. Run `python3 -B tests/sweep_guards.py ./j` for the conditions that must keep a paused project from reading CLEAN.
+
 The process suite exercises closed descriptors, inherited signal policies, interrupted subprocess groups and keyboard cancellation of stalled dashboard actions. Receipt tests also verify 64 required paths in order, including duplicates, absent paths and symlinks.
 
 Run `python3 -B tests/ssh_command.py ./j` to check which SSH command a live receipt runs. A local stand-in records its arguments and serves a disposable bare repository, without network access.
