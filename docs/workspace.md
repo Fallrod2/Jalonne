@@ -6,7 +6,7 @@ Run these commands from a trusted clone. A plain pause replaces the previous not
     j recent
     j resume 1
 
-In the 0.6.0 development build, text output adds a `Warning` line when a pause clears a non-empty note or drops the oldest entry to stay within the [32-project limit](#resume-by-project). The line repeats neither the lost note nor the dropped path. `--json` output carries no such notice.
+In the 0.6.0 development build, text output adds a `Warning` line when a pause clears a non-empty note or drops the oldest entry to stay within the [32-project limit](#resume-by-project). The line repeats neither the lost note nor the dropped path. `--json` reports the same losses as [`note_cleared` and `project_dropped`](#automation).
 
 Pause stores one entry per absolute worktree root. Each entry contains the local time of observation as Unix seconds, branch, revision, counts of staged, unstaged and untracked paths, and an optional note up to 1024 bytes. Renames count as delete and add. Pass a note beginning with a dash after `--`. Never include secrets. Arguments may be visible to local processes or saved in shell history.
 
@@ -110,6 +110,15 @@ Other failures keep the general advice to check state permissions and format. Wi
 ## Automation
 
 Pause, ordinary resume and recent accept `--json`. Their version 1 objects contain respectively `session`, `session` with `current` and `changed`, or `sessions`. The current snapshot and recent list omit notes. An empty branch means detached HEAD. An empty head means no commit. Counts are -1 when unavailable, including when an [index flag](privacy.md) could hide an edit. Changed concerns the branch and commit only. When the saved root is unavailable, current and changed are null. A failure object has `schema`, `error` and `error_code`. Match the [code](specifications/codes.md), not the message, and accept codes you do not know.
+
+A successful `pause --json` also has two booleans beside `session`. Neither repeats what was lost.
+
+| Member | True when this pause |
+| --- | --- |
+| `note_cleared` | Replaced a non-empty note with an empty one. A new note in its place gives false. |
+| `project_dropped` | Dropped the oldest entry, and any note it had, to stay within 32 projects. |
+
+Both are always present. If they are missing, an older version saved the entry and did not check. A failure object has neither, even when its code is `saved_unconfirmed`.
 
 JSON strings keep printable UTF-8 characters as-is. Non-printable Unicode scalars above U+FFFF are escaped as UTF-16 surrogate pairs, so a conforming JSON decoder reconstructs the original scalar. This changes only the escaped representation; the version 1 objects and their fields are unchanged.
 

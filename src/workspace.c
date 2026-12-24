@@ -451,7 +451,8 @@ static int pause_project(const char *note, bool json, bool keep_note)
     if (json) {
         fputs("{\"schema\":1,\"session\":", stdout);
         session_json(&s, true);
-        puts("}");
+        printf(",\"note_cleared\":%s,\"project_dropped\":%s}\n",
+               effect.note_cleared ? "true" : "false", effect.evicted ? "true" : "false");
     } else {
         fputs("Paused   ", stdout);
         write_string(project_name(&s), false);

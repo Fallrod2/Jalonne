@@ -147,10 +147,27 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
         assert cleared in result and dropped not in result
         assert b"PRIVATE" not in result
         assert b"Warning" not in run(*args, cwd=one, data=data)
-    run("pause", "PRIVATE_SECOND", cwd=one)
-    assert set(report("pause", cwd=one)) == {"schema", "session"}
+    # JSON reports the same two losses as booleans that are always present.
+    def losses(*args, **kwargs):
+        raw = run("pause", *args, "--json", **kwargs)
+        assert b"PRIVATE" not in raw
+        obj = json.loads(raw)
+        assert set(obj) == {"schema", "session", "note_cleared", "project_dropped"}
+        assert type(obj["note_cleared"]) is type(obj["project_dropped"]) is bool
+        return obj["note_cleared"], obj["project_dropped"]
 
+    run("pause", "PRIVATE_NOTE", cwd=one)
+    assert losses(cwd=one) == (True, False)
+    assert losses(cwd=one) == (False, False)
+    run("pause", "PRIVATE_NOTE", cwd=one)
+    assert losses("replaced", cwd=one) == (False, False)
+    assert losses("--keep-note", cwd=one) == (False, False)
+    assert losses("--stdin", cwd=one, data=b"piped") == (False, False)
     run("forget", "--all")
+    for args in ((), ("--keep-note",), ("first",)):
+        assert losses(*args, cwd=one) == (False, False)
+        run("forget", "--all")
+
     oldest = home / "PRIVATE_OLDEST"
     fill = [oldest, *(home / f"fill-{i}" for i in range(32))]
     for root in fill:
@@ -168,7 +185,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
     assert dropped not in result and cleared in result
     for root in fill[:32]:
         run("pause", "PRIVATE_NOTE", cwd=root)
-    assert set(report("pause", cwd=fill[32])) == {"schema", "session"}
+    assert losses(cwd=fill[32]) == (False, True)
+    assert str(oldest) not in [s["root"] for s in report("recent")["sessions"]]
+    assert losses(cwd=fill[1]) == (True, False)
+    # The note of a dropped project is already gone when that project returns.
+    returned = report("pause", cwd=oldest)
+    assert (returned["note_cleared"], returned["project_dropped"]) == (False, True)
     run("forget", "--all")
     run("pause", "other", cwd=third)
     run("pause", "unrelated", cwd=two)
