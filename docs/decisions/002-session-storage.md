@@ -22,6 +22,8 @@ Some systems and network homes reach `HOME` through a link, such as `/home` to `
 
 The walk opens the target one component at a time, applies the same rule to further links and stops after 8 of them. The worktree containment check therefore compares the directories actually traversed. A target containing `..` is refused. A missing target is an error instead of an empty history, and nothing is created through it.
 
+The archive installer applies the same rule to links above its `bin` directory, which, like `j`, must not be a link.
+
 A link you placed in your own directory stays refused; set `XDG_STATE_HOME` to the physical path instead. Where root ownership is not visible, as in some user namespaces, links stay refused. Access control lists that do not appear in the mode bits, as on macOS, are not inspected.
 
 ## Reading context at startup
