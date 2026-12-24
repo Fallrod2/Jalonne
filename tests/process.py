@@ -330,6 +330,7 @@ for arg in "$@"; do
             late) exec 1>&-; dd if=/dev/zero bs=1024 count=300 2>/dev/null | tr '\\000' '\\n' >&2
                 printf 'warning: diagnostic-marker' >&2; exit 0 ;;
             split) printf 'war' >&2; sleep 0.1; printf 'ning: diagnostic-marker\\n' >&2 ;;
+            error) echo 'error: diagnostic-marker' >&2 ;;
             path) echo 'diagnostic-marker: Permission denied' >&2 ;;
             long) dd if=/dev/zero bs=1024 count=9 2>/dev/null | tr '\\000' x >&2 ;;
         esac
@@ -351,7 +352,7 @@ exec "$REAL_GIT" "$@"
         assert result.returncode == 0 and json.loads(result.stdout)["exit_code"] == 0
     # Local stderr is drained and classified without being relayed or blocking Git.
     for noise, code in (("flood", 0), ("late", 2), ("split", 2), ("path", 2), ("long", 2),
-                        ("flags", 2)):
+                        ("error", 2), ("flags", 2)):
         result = sp.run([binary, "receipt", "--json"], env=dict(env, NOISE=noise), cwd=project,
                         capture_output=True, timeout=10)
         assert result.returncode == code, noise
