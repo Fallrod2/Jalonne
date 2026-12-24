@@ -176,6 +176,8 @@ git pull --ff-only
 j pause "Vérifier le cas du fichier vide"
 ```
 
+Ce travail reste sur `brouillon`. Avant le rendu, [intègre `brouillon` dans la branche demandée](#intégrer-brouillon-avant-le-rendu).
+
 ## Vérifier un rendu
 
 Confirme le dépôt et la branche ou le tag attendus dans les consignes. Depuis le dépôt concerné, choisis la commande qui correspond au mode de rendu.
@@ -234,9 +236,32 @@ git remote add rendu "$(git remote get-url --push origin)"
 j receipt --remote rendu --branch main
 ```
 
+### Intégrer `brouillon` avant le rendu
+
+Si tu as travaillé sur `brouillon`, ce travail n’est pas encore dans `main`. Vérifie d’abord que `brouillon` est bien envoyée, puis intègre-la avant de créer le tag. Sur la machine où tu as fait tes dernières modifications, place-toi sur `brouillon` :
+
+```sh
+git switch brouillon
+j receipt --remote origin --branch brouillon
+```
+
+La ligne `revision` doit afficher `synchronized`, et les lignes `staged`, `unstaged` et `untracked` doivent afficher `none`. Ensuite, sur la machine où tu prépares le rendu, lance ces commandes une par une. Remplace `main` par la branche demandée dans les consignes.
+
+```sh
+git fetch origin
+git switch main
+git pull --ff-only
+git merge origin/brouillon
+git log --oneline main..origin/brouillon
+```
+
+Si Git ouvre un éditeur pendant le `git merge`, enregistre le message proposé et ferme-le. La dernière commande ne doit rien afficher. En cas de conflit, arrête-toi et règle-le avant de continuer. Jalonne ne peut pas savoir qu’une autre branche contient la bonne version : une fois le tag créé, relis son contenu avec `git show rendu-final:main.c`. Pour un rendu par branche, envoie `main` avec `git push origin main` après la fusion.
+
 ### Rendre avec un tag, étape par étape
 
-Un tag désigne un commit précis. Crée-le en dernier, quand ta dernière correction est dans un commit. Suis les consignes pour la branche, le nom du tag et les règles en cas de nouveau rendu. Remplace aussi les noms de fichiers par les tiens. Place-toi d’abord sur la branche du rendu, ici `main`. Le tag s’appelle `rendu-final` et `~/rendu.rules` est le fichier créé plus haut. Lance les commandes une par une et arrête-toi si l’une d’elles signale un problème.
+Un tag désigne un commit précis. Crée-le en dernier, quand ta dernière correction est dans un commit. Suis les consignes pour la branche, le nom du tag et les règles en cas de nouveau rendu. Remplace aussi les noms de fichiers par les tiens. Place-toi d’abord sur la branche du rendu, ici `main`. Le tag s’appelle `rendu-final` et `~/rendu.rules` est le fichier créé plus haut. Lance les commandes une par une et arrête-toi si l’une d’elles signale un problème. Si tu as travaillé sur `brouillon`, [intègre-la d’abord](#intégrer-brouillon-avant-le-rendu).
+
+Si `git commit` répond `nothing to commit`, c’est normal seulement si ta dernière correction est déjà dans un commit de cette branche, par exemple après la fusion de `brouillon`. Dans ce cas, continue. Sinon, arrête-toi et cherche où se trouve ta correction.
 
 Avant de lancer les commandes, adapte `~/rendu.rules` aux consignes de ton rendu. Dans l’exemple ci-dessus, la règle `executable tests/run.sh` suppose que le script fait partie du projet. Si ton rendu ne demande que `Makefile` et `main.c`, remplace cette règle par `require main.c`. Si le contrôle affiche `FAIL`, lis le numéro de la ligne et son chemin, puis corrige la règle ou le fichier suivi selon les consignes avant de pousser.
 
