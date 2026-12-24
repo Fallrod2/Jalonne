@@ -58,8 +58,9 @@ static void json_board(const struct board *b)
     printf(",\"history_available\":%s,\"repository_unreadable\":%s",
            b->history_error ? "false" : "true", b->failed ? "true" : "false");
     if (b->history_error)
-        printf(",\"error_code\":\"%s\"", b->history_error);
-    puts("}");
+        printf(",\"error_code\":\"%s\"}\n", b->history_error);
+    else
+        printf(",\"state_exists\":%s}\n", b->history.state_exists ? "true" : "false");
 }
 
 static const char *status(const struct session *s)

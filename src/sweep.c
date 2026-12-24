@@ -269,7 +269,8 @@ int sweep(int argc, char **argv)
             result = code;
     }
     if (json)
-        printf("],\"exit_code\":%d}\n", result);
+        printf("],\"state_exists\":%s,\"exit_code\":%d}\n",
+               h->state_exists ? "true" : "false", result);
     else if (!h->count)
         puts("Nothing to inspect. Use j pause in each project you want to review.");
     else {

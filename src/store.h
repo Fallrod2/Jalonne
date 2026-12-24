@@ -20,6 +20,7 @@ struct session {
 };
 
 struct history {
+    bool state_exists; /* Set by a successful load: false without a state directory. */
     size_t count;
     struct session items[SESSION_LIMIT];
 };

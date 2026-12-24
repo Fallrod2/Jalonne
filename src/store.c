@@ -534,6 +534,7 @@ int history_load(struct history *h)
 {
     h->count = 0;
     int dir = state_directory(NULL);
+    h->state_exists = dir >= 0;
     if (dir < 0)
         return errno == ENOENT ? 0 : -1;
     return finish(dir, load(dir, h));

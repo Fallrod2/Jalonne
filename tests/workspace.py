@@ -427,3 +427,43 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
         finally:
             school.chmod(0o700)
     print("ok workspace snapshots, privacy, concurrent saves and unsafe state")
+
+# An absent state directory and an empty history give the same list, not the same object.
+with tempfile.TemporaryDirectory(prefix="jarvis-presence-") as directory:
+    home = Path(directory).resolve()
+    repo, state = home / "repo", home / ".local/state/jarvis"
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C",
+               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    git(home, "init", "-q", "-b", "main", repo)
+
+    def presence(expected):
+        results = {name: report(name, cwd=repo) for name in ("recent", "sweep", "dashboard")}
+        assert {name: data["state_exists"] for name, data in results.items()} == dict.fromkeys(
+            results, expected), results
+        assert results["dashboard"]["history_available"] is True
+        assert results["sweep"]["exit_code"] == 0
+        lists = [results[name][key] for name, key in
+                 (("recent", "sessions"), ("sweep", "projects"), ("dashboard", "sessions"))]
+        assert lists == [[], [], []], lists
+
+    presence(False)
+    assert not (home / ".local").exists(), "reading created the state directory"
+    report("pause", "work", cwd=repo)
+    assert report("recent")["state_exists"] is True and len(report("recent")["sessions"]) == 1
+    env["XDG_STATE_HOME"] = str(home / "unmounted/state")
+    presence(False)
+    assert not (home / "unmounted").exists(), "reading created the missing parent"
+    del env["XDG_STATE_HOME"]
+    run(repo, BIN, "forget", "--all")
+    presence(True)
+    # Only a state directory counts, with or without a session file in it.
+    assert not (state / "sessions.v1").exists()
+    for damage in ("history", "directory"):
+        if damage == "history":
+            (state / "sessions.v1").touch(mode=0o600)
+        else:
+            state.chmod(0o755)
+        for name in ("recent", "sweep", "dashboard"):
+            failed = report(name, cwd=repo, code=2)
+            assert "error_code" in failed and "state_exists" not in failed, (damage, failed)
+    print("ok JSON separates a missing state directory from an empty history")

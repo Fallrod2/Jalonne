@@ -111,6 +111,8 @@ Other failures keep the general advice to check state permissions and format. Wi
 
 Pause, ordinary resume and recent accept `--json`. Their version 1 objects contain respectively `session`, `session` with `current` and `changed`, or `sessions`. The current snapshot and recent list omit notes. An empty branch means detached HEAD. An empty head means no commit. Counts are -1 when unavailable, including when an [index flag](privacy.md) could hide an edit. Changed concerns the branch and commit only. When the saved root is unavailable, current and changed are null. A failure object has `schema`, `error` and `error_code`. Match the [code](specifications/codes.md), not the message, and accept codes you do not know.
 
+`recent --json` also has the boolean `state_exists`. It is false when there is no state directory, as before the first pause or scan. If you expect saved projects, check `HOME` and `XDG_STATE_HOME`: a script with another home or a disk that is not mounted gives the same empty list and exit 0. It is true once the directory exists, even if the list is empty, as after `j forget --all`. Reading never creates the directory. [Sweep](sweep.md) and [dashboard](commands.md#dashboard) JSON have the same member. An object with an `error_code` does not.
+
 A successful `pause --json` also has two booleans beside `session`. Neither repeats what was lost.
 
 | Member | True when this pause |

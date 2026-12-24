@@ -180,7 +180,7 @@ static void recent(const struct history *h, bool json)
     if (json) {
         fputs("{\"schema\":1,\"sessions\":", stdout);
         recent_json(h);
-        puts("}");
+        printf(",\"state_exists\":%s}\n", h->state_exists ? "true" : "false");
     } else if (!h->count)
         puts("No saved projects. Run j pause in a Git worktree.");
     else {
