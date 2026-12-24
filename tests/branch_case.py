@@ -31,6 +31,9 @@ def inspect(code, command, *args, hide=""):
     assert proc.returncode == report["exit_code"] == code and not proc.stderr, proc
     if command == "departure":
         assert b"topic" not in proc.stdout.lower(), proc
+    for c in report["checks"]:
+        if c["id"] == "remote_commit": # Never suggest pushing the wrong name.
+            assert ("hint" in c) == (c["detail"] == ABSENT), c
     return {c["id"]: (c["status"], c["detail"]) for c in report["checks"]}
 
 
