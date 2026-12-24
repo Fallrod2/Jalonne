@@ -28,6 +28,12 @@ enum git_failure git_last_failure(void)
 #define A "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #define B "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #define SAME(x) (!strcmp(scenario,x))
+int git_version(struct output *out)
+{
+    (void)out;
+    return -1;
+}
+
 int git_run(struct output *o, char *const args[])
 {
     const char *scenario = getenv("SCENARIO");

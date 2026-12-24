@@ -536,6 +536,29 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     away.rename(gone)
     git("worktree", "unlock", gone)
     git("worktree", "remove", gone)
+    # Git for Windows records C:/..., which this Git cannot find. Git 2.48 and
+    # later list it below the entry's folder, so record that form too.
+    windows = "a worktree may belong to Windows Git, it must be checked there"
+    foreign = root / "private-marker-windows"
+    git("worktree", "add", "--detach", foreign)
+    record = repo / ".git/worktrees/private-marker-windows/gitdir"
+    original = record.read_bytes()
+    for value in ("C:/Users/private-marker/linked/.git",
+                  f"{record.parent}/d:/private-marker/linked/.git"):
+        record.write_text(value + "\n")
+        assert detail() == windows  # Alone.
+        plain = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True,
+                       timeout=15)
+        assert plain.returncode == 1 and windows.encode() in plain.stdout, plain
+        assert b"prune" not in plain.stdout and b"Users" not in plain.stdout
+        assert b"/linked" not in plain.stdout
+        git("worktree", "add", "--detach", gone)
+        gone.rename(away)
+        assert detail() == windows  # Beside an ordinary stale entry.
+        away.rename(gone)
+        git("worktree", "remove", gone)
+    record.write_bytes(original)
+    git("worktree", "remove", foreign)
     git("switch", "-c", "private-marker", "--no-track")
     check(0, current_branch="PASS")
     marker.write_text("side\n")

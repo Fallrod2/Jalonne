@@ -6,6 +6,7 @@
 #include "receipt.h"
 #include "report.h"
 #include "snapshot.h"
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -872,6 +873,23 @@ static bool same_snapshot(const struct session *before, const struct session *af
            before->conflicts == after->conflicts;
 }
 
+/* Git for Windows records paths such as C:/dir, which Linux Git marks prunable
+ * although the checkout works in Windows. Git 2.48 and later take such a path as
+ * relative and list it below the entry's own folder in worktrees. */
+static bool windows_path(const char *path)
+{
+    for (const char *p = path; p;) {
+        if (isalpha((unsigned char)p[0]) && p[1] == ':')
+            return true;
+        p = strstr(p, "/worktrees/");
+        if (p)
+            p = strchr(p + sizeof "/worktrees/" - 1, '/');
+        if (p)
+            p++;
+    }
+    return false;
+}
+
 static void inspect(struct report *r, struct output *o, const char *path, int dirfd)
 {
     struct session s = {0};
@@ -887,10 +905,14 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     /* A confirmed root can still hold readable branches and stashes. */
     bool damaged = snapshot && *s.root;
     if (snapshot) {
+        bool unsupported = !damaged && git_unsupported(o);
         check(r, "repository", UNKNOWN, damaged ? "current branch or commit unreadable" :
-              git_unsupported(o) ? GIT_REQUIRED : "Git worktree unavailable");
-        if (!damaged)
+              unsupported ? GIT_REQUIRED : "Git worktree unavailable");
+        if (!damaged) {
+            if (!unsupported && repository_refused(o, dirfd))
+                hint(r, UNKNOWN, REFUSED_HINT);
             return;
+        }
         s.staged = s.modified = s.untracked = -1;
         index_conflicts(&s, o, dirfd, path);
     }
@@ -980,6 +1002,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         return;
     }
     int total = 0, bare = 0, here = 0, prunable = 0;
+    bool windows = false;
     const char *root = NULL;
     for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1) {
         const char *field = o->data + i;
@@ -988,8 +1011,10 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
             total++;
             root = field + 9;
             here |= !strcmp(root, s.root);
-        } else
-            prunable += !strncmp(field, "prunable", 8);
+        } else if (!strncmp(field, "prunable", 8)) {
+            prunable++;
+            windows |= root && windows_path(root);
+        }
     }
     /* A bare entry has no files. Then only the current checkout may be ignored. */
     bool more = bare ? total - bare - here > 0 : total > 1;
@@ -1005,6 +1030,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "worktrees", UNKNOWN, "linked worktree list incomplete");
     else
         check(r, "worktrees", more ? WARNING : PASS,
+              /* Pruning would break such a checkout, so never suggest it. */
+              windows ? "a worktree may belong to Windows Git, it must be checked there" :
               stale ? "other entries look stale, check git worktree list before git worktree prune" :
               more ? "inspect other worktrees with git worktree list" : "current only");
 

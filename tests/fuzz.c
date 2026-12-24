@@ -200,6 +200,12 @@ enum git_failure git_last_failure(void)
     return GIT_COMPLETED;
 }
 
+int git_version(struct output *out)
+{
+    (void)out;
+    return -1;
+}
+
 int git_run(struct output *o, char *const args[])
 {
     for (;; args++) { /* Global options, two of them with a value. */

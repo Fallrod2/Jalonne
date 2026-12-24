@@ -1188,6 +1188,18 @@ bool git_unsupported(struct output *o)
     return rc == 127 || rc == 129;
 }
 
+bool repository_refused(struct output *o, int dirfd)
+{
+    struct stat marker;
+    /* Asking a stalled Git again could cost a second time limit. */
+    if (git_last_failure() == GIT_TIMEOUT)
+        return false;
+    if (dirfd < 0)
+        return repository_possible() && GIT(o, "rev-parse", "--git-dir") == 128;
+    return !fstatat(dirfd, ".git", &marker, 0) &&
+           GIT_AT(o, dirfd, "rev-parse", "--git-dir") == 128;
+}
+
 /* One listed path is enough, so stop Git there. */
 static int first_path(void *context, const char *data, size_t len)
 {

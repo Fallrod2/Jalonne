@@ -105,6 +105,14 @@ Put the chosen install's `bin` directory ahead of the system directories
 on PATH. Run `command -v git` and `git --version` again in the shell
 where you will run `j`.
 
+### Git older than 2.45 on macOS
+
+Apple's command line tools can supply a Git below the 2.45 minimum. Run
+`type -a git` to list every Git in PATH order, then check the version of each
+with its full path followed by `--version`. If a newer one is listed after an
+older one, put its directory first on PATH. Run `type -a git` and `j doctor`
+again in the shell where you will use `j`.
+
 ## Build a candidate locally
 
 1. Review the complete committed tree and history for secrets, ownership and redistribution rights. Verify VERSION, LICENSE, changelog, tests and the candidate commit. Build from a clean trusted Git checkout with native tools. The packager reads the repository containing `scripts/dist.py`, not a repository selected by the caller's directory or inherited Git repository, worktree, index or object-store variables. It also ignores Git replacement refs. Packaging deliberately ignores local and staged changes.
