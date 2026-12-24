@@ -37,13 +37,28 @@ static bool complete(const struct output *listing, size_t width)
     return true;
 }
 
-/* True for an entry with the exact name, as something else: give no reason. */
+/* The modes that tree_record accepts. A regular file with the executable bit
+ * satisfies every requirement, so it explains nothing. */
+const char *entry_hint(const char *record)
+{
+    if (!strncmp(record, "040000 ", 7))
+        return "this revision has a directory with this name; require a file inside it";
+    if (!strncmp(record, "120000 ", 7))
+        return "this revision has a symbolic link with this name, not a regular file";
+    if (!strncmp(record, "160000 ", 7))
+        return "this revision has a submodule with this name, not a regular file";
+    if (!strncmp(record, "100644 ", 7))
+        return "this revision has the file without the executable bit";
+    return NULL;
+}
+
+/* True for an entry with the exact name, which failed for its kind or mode. */
 static bool listed(const struct output *listing, const char *path, const char **hint)
 {
     for (size_t pos = 0; pos < listing->len; pos += strlen(listing->data + pos) + 1) {
         const char *record = listing->data + pos, *name = strchr(record, '\t') + 1;
         if (!strcmp(name, path)) {
-            *hint = NULL;
+            *hint = entry_hint(record);
             return true;
         }
         if ((!strncmp(record, "100644 ", 7) || !strncmp(record, "100755 ", 7)) &&
@@ -141,55 +156,128 @@ static bool regular_at(int root, const char *path)
     return found;
 }
 
-/* Git must report the same bytes: a file system may ignore case or accents, and
- * a file inside another repository is not listed. False when a lookup fails. */
-static bool worktree(struct output *o, int root, const char *path, const char **hint)
+/* What one reply says about a queried path. */
+struct sighting {
+    size_t records; /* About this name or below it. */
+    bool exact;
+    char tag; /* Of the last exact record. */
+};
+
+/* Match each NUL-terminated record, "TAG NAME" or only "NAME", to the queried
+ * paths. False for a malformed reply. In the tagged one, a name that no path asked
+ * for is not an error: a file system may ignore case or accents, and Git reports
+ * a nested repository by its directory. It proves nothing about a path. The other
+ * query repeats names that Git just gave exactly, so there it is one. */
+static bool sightings(const struct output *o, bool tagged, const char *const paths[],
+                      struct sighting found[], size_t count)
 {
-    char *arg = (char *)path;
-    if (GIT_AT(o, root, "ls-files", "-z", "-t", "--cached", "--others", "--", arg))
-        return false;
-    if (o->len != strlen(path) + 3 || o->data[1] != ' ' || strcmp(o->data + 2, path))
-        return true;
-    if (o->data[0] == 'H') {
-        *hint = uncommitted;
-        return true;
+    memset(found, 0, count * sizeof *found);
+    for (size_t pos = 0; pos < o->len;) {
+        const char *record = o->data + pos;
+        size_t n = strlen(record), skip = tagged ? 2 : 0;
+        if (pos + n >= o->len || n <= skip ||
+            (tagged && (!strchr("HSMRCK?", record[0]) || record[1] != ' ')))
+            return false;
+        bool expected = tagged;
+        for (size_t i = 0; i < count; i++) {
+            size_t len = paths[i] ? strlen(paths[i]) : 0;
+            const char *name = record + skip;
+            if (!len || strncmp(name, paths[i], len) || (name[len] && name[len] != '/'))
+                continue;
+            expected = true;
+            found[i].records++;
+            if (!name[len]) {
+                found[i].exact = true;
+                found[i].tag = record[0];
+            }
+        }
+        if (!expected)
+            return false;
+        pos += n + 1;
     }
-    if (o->data[0] != '?')
-        return true;
-    if (GIT_AT(o, root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
-               "--", arg))
-        return false;
-    if (!o->len)
-        *hint = uncommitted;
-    else if (o->len == strlen(path) + 1 && !strcmp(o->data, path))
-        *hint = ignored;
     return true;
+}
+
+static int list_paths(struct output *o, int root, char *const options[],
+                      const char *const paths[], size_t count)
+{
+    char *args[MISSING_LIMIT + 8];
+    size_t n = 0;
+    while (options[n]) {
+        args[n] = options[n];
+        n++;
+    }
+    for (size_t i = 0; i < count; i++)
+        if (paths[i])
+            args[n++] = (char *)paths[i];
+    args[n] = NULL;
+    return git_run_at(o, root, args);
+}
+
+/* Two queries for all paths together. Git must report the same bytes, once. A
+ * reason that needs the second query is not guessed when that query fails. */
+static void worktree(struct output *o, int root, const char *paths[], const char *hints[],
+                     size_t count)
+{
+    static char *const listed_files[] = {
+        "ls-files", "-z", "-t", "--cached", "--others", "--", NULL};
+    static char *const ignored_files[] = {
+        "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", NULL};
+    struct sighting found[MISSING_LIMIT];
+    bool untracked = false;
+    if (list_paths(o, root, listed_files, paths, count) ||
+        !sightings(o, true, paths, found, count))
+        return;
+    for (size_t i = 0; i < count; i++) {
+        bool alone = found[i].exact && found[i].records == 1;
+        if (alone && found[i].tag == 'H')
+            hints[i] = uncommitted;
+        if (alone && found[i].tag == '?')
+            untracked = true;
+        else
+            paths[i] = NULL;
+    }
+    if (!untracked || list_paths(o, root, ignored_files, paths, count) ||
+        !sightings(o, false, paths, found, count))
+        return;
+    for (size_t i = 0; i < count; i++)
+        if (paths[i] && !found[i].records)
+            hints[i] = uncommitted;
+        else if (paths[i] && found[i].exact && found[i].records == 1)
+            hints[i] = ignored;
 }
 
 void missing_hints(const struct output *listing, size_t width, const char *const paths[],
                    const char *hints[], size_t count)
 {
-    struct output *scratch = NULL; /* The caller may still need the listing. */
-    int root = -1;
-    bool usable = listing && complete(listing, width);
+    /* A stuck Git costs one time limit in a report, even for two sets of paths. */
+    static bool stalled;
+    const char *present[MISSING_LIMIT];
+    bool usable = listing && complete(listing, width), any = false;
+    stalled = stalled || git_last_failure() == GIT_TIMEOUT;
     for (size_t i = 0; i < count; i++) {
         hints[i] = NULL;
-        if (!paths[i] || (usable && listed(listing, paths[i], &hints[i])) || hints[i])
-            continue;
-        if (!scratch) {
-            scratch = malloc(sizeof *scratch);
-            if (!scratch)
-                continue;
-            root = open_root(scratch);
-        }
-        /* Stop after a failure so that a stuck Git costs one time limit. */
-        if (root >= 0 && regular_at(root, paths[i]) &&
-            !worktree(scratch, root, paths[i], &hints[i])) {
-            close(root);
-            root = -1;
-        }
+        bool known = !paths[i] || (usable && listed(listing, paths[i], &hints[i]));
+        present[i] = known || hints[i] ? NULL : paths[i];
+        any = any || present[i];
     }
-    if (root >= 0)
+    if (!any || stalled)
+        return;
+    struct output *scratch = malloc(sizeof *scratch); /* The caller may need the listing. */
+    if (!scratch)
+        return;
+    int root = open_root(scratch);
+    if (root >= 0) {
+        any = false;
+        for (size_t i = 0; i < count; i++) {
+            if (present[i] && !regular_at(root, present[i]))
+                present[i] = NULL;
+            any = any || present[i];
+        }
+        if (any)
+            worktree(scratch, root, present, hints, count);
         close(root);
+    }
+    stalled = git_last_failure() == GIT_TIMEOUT;
     free(scratch);
 }

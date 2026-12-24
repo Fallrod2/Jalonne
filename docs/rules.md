@@ -44,7 +44,22 @@ Invalid input, duplicate operands and a required path matching a forbidden opera
 
 ## Finding a mistake
 
-A message such as `Invalid spec at line 7: duplicate path.` points to the second occurrence. Count blank lines and comments when locating it. LF and CRLF each end one line. For conflicting rules, check earlier requirements and forbidden paths, including parent directories. The parser stops at the first error.
+A message such as `Invalid spec at line 7: duplicate path, see line 4.` gives the refused line, then the earlier one. Count blank lines and comments when locating them. LF and CRLF each end one line. `conflicting rules, see line 4` means that both rules cannot pass together: line 4 can also name a parent directory. The parser stops at the first error.
+
+A refused path or pattern has one of these reasons. The message never repeats your text.
+
+| Reason | What to write |
+| --- | --- |
+| `space at edge of path` | One space after the keyword and none at the end of the line. |
+| `leading slash in path` | `Makefile`, not `/Makefile`. Paths start at the repository root. |
+| `trailing slash in path` | `forbid build`, not `forbid build/`. |
+| `backslash in path` | `src/build`, not `src\build`. |
+| `unsupported wildcard, only forbid *.SUFFIX is accepted` | One line per file. Only `forbid *.o` and similar suffixes are patterns. |
+| `empty, . or .. component in path` | `Makefile`, not `./Makefile`, and one slash between names. |
+| `path longer than 4095 bytes` | A shorter path. |
+| `missing operand` | A path after the keyword. |
+
+A `forbid` rule can also be refused for the [unseen characters](#unseen-characters), quotes and trailing comments described above.
 
 A missing header or empty rule set can have no specific offending line. Unreadable, oversized and unsuitable files share a generic diagnostic. Check the regular file requirement, permissions and size before retrying.
 
@@ -66,6 +81,12 @@ A failed `require` or `executable` rule can be followed by one hint when the rea
 - `this revision has the path with different letter case`: the commit holds `makefile` and the rule asks for `Makefile`. Only the letters A to Z are compared this way. Use `git mv` to rename the file, then commit.
 - `in the working tree, but ignored by Git and not in this revision`: an ignore rule hides the file from `git status`. Use `git add -f FILE` if it belongs in the submission.
 - `in the working tree, but not in this revision`: the file was never committed, or not in this revision. Add, commit and push as needed.
+- `this revision has a directory with this name; require a file inside it`: a rule needs a file, such as `src/main.c` instead of `src`.
+- `this revision has a symbolic link with this name, not a regular file`: commit the file itself, or name the file that the link points to.
+- `this revision has a submodule with this name, not a regular file`: files inside a submodule belong to another repository and cannot satisfy a rule.
+- `this revision has the file without the executable bit`: run `git update-index --chmod=+x FILE`, then commit. This also works with `core.fileMode=false`, where Git ignores `chmod +x`.
+
+A passing `forbid` rule can also have a hint: `this revision has a match in different letter case`. The commit has for example `Build/` or `MAIN.O` while the rules are `forbid build` and `forbid *.o`. The result stays `PASS` because names are compared exactly. If the entry should be excluded too, add a rule with its spelling. Only the letters A to Z are compared this way.
 
 A hint never changes a result. It never names another file. No hint means that no reason was certain. `j receipt` gives the same hints for its rules and for `--require`.
 
