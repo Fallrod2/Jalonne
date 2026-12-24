@@ -884,7 +884,7 @@ static void submodule_links(struct report *r, struct output *o, char *live, cons
               "embedded Git repository; files not in the submission");
     if (embedded >= 0 && local_sources(sources, remote))
         check(r, "local_submodules", WARNING,
-              "submodule url leads to a path on this machine");
+              "submodule url leads to a local path or inside this repository");
 }
 
 static void inspect(struct report *r, struct output *o, struct options *opt, bool offline)

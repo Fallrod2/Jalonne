@@ -585,7 +585,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     repo = root / "parent"
     git("init", "module")
     git("-C", "module", "commit", "--allow-empty", "-m", "base")
-    (repo / ".gitmodules").write_text('[submodule "module"]\n\tpath = module\n\turl = ../module\n')
+    (repo / ".gitmodules").write_text('[submodule "module"]\n\tpath = module\n\turl = https://example.invalid/module\n')
     git("add", ".gitmodules", "module")
     check(1, staged="WARNING", modified="PASS")
     git("commit", "-m", "module")
@@ -638,7 +638,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
 
     # Only .gitmodules itself declares the submodule, and a clone needs a url.
     path = "\tpath = " + json.dumps(inner) + "\n"
-    url = "\turl = ../inner\n"
+    url = "\turl = https://example.invalid/inner\n"
     declared = '[submodule "lib"]\n' + path + url
     (root / "included").write_text(declared)
     declare('[submodule "other"]\n\tpath = other\n\tpath\n[submodule]\n' + path +
@@ -672,8 +672,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
             ("/srv/private-marker", "WARNING", "WARNING", "WARNING"),
             ("file:///srv/private-marker", "WARNING", "WARNING", "WARNING"),
             ("private-marker", "WARNING", "WARNING", "WARNING"),
-            ("./private-marker", "WARNING", None, "WARNING"),
-            ("../private-marker", None, None, "WARNING"),
+            ("./private-marker", "WARNING", "WARNING", "WARNING"),
+            ("../private-marker", "WARNING", None, "WARNING"),
+            ("./../private-marker", "WARNING", None, "WARNING"),
             ("https://example.invalid/private-marker", None, None, None),
             ("git@example.invalid:private-marker/lib", None, None, None)):
         lead(url)
@@ -688,16 +689,16 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
         git("config", "--unset", "remote.unused.prune")
         git("config", "remote.origin.url", disk)
     # Remotes that give different answers settle nothing.
-    lead("./private-marker")
+    lead("../private-marker")
     git("remote", "add", "web", web)
     check(2, local_submodules="UNKNOWN")
-    lead("../private-marker")
-    check(0, local_submodules=None)
+    lead("./private-marker")
+    check(1, local_submodules="WARNING")
     git("remote", "remove", "web")
     lead("/srv/private-marker")
     plain = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True, timeout=15)
     assert plain.returncode == 1 and b"private-marker" not in plain.stdout
-    assert b"local_submodules submodule url leads to a path on this machine\n" \
+    assert b"local_submodules submodule url leads to a local path or inside this repository\n" \
            b"         Review the urls in .gitmodules\n" in plain.stdout
     declare(declared + "[broken\n")
     check(2, embedded_repos="UNKNOWN", local_submodules=None)

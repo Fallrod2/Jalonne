@@ -138,7 +138,7 @@ static void row(const struct session *s, const struct observation *obs,
                                   "   embedded repository without its files", stdout);
     if (obs->local && obs->embedded >= 0)
         fputs(obs->local < 0 ? "   submodule address unknown" :
-                               "   submodule on a local path", stdout);
+                               "   submodule url only works here", stdout);
     if (obs->tracked)
         printf("   %u ahead, %u behind", obs->ahead, obs->behind);
     else if (obs->why)

@@ -853,7 +853,7 @@ int embedded_repositories(struct output *o, int dirfd, const char *root, int *lo
     if (!result && scan->used)
         result = undeclared(scan, o, dirfd, root, &sources);
     free(scan);
-    /* Only a relative url depends on the remotes, which need no network here. */
+    /* Only a ../ url depends on the remotes, which need no network here. */
     *local = result < 0 ? -1 : sources & SOURCE_LOCAL ? 1 :
              !sources ? 0 : SCAN_GIT(o, dirfd, root, "remote", "-v") ? -1 :
              local_sources_listed(sources, o);

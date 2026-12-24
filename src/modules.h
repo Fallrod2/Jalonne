@@ -11,9 +11,9 @@ struct declaration {
 };
 /* Where the urls of recorded submodules lead. Combine them with |. */
 enum source {
-    SOURCE_LOCAL = 1,   /* A path or file:// url. */
-    SOURCE_INSIDE = 2,  /* ./ below the address of the remote. */
-    SOURCE_BESIDE = 4   /* ../ next to it. */
+    SOURCE_LOCAL = 1,  /* A path, a file:// url, or ./ inside the repository, where
+                        * no push puts another one. */
+    SOURCE_BESIDE = 2  /* ../ next to the address of the remote. */
 };
 
 /* Read a git config -z --list reply of a .gitmodules file. The result points into
@@ -30,7 +30,7 @@ bool local_url(const char *url);
 /* 0 for any address on another machine. */
 unsigned submodule_source(const char *url);
 /* Whether one of the sources can only be fetched from this machine. remote is the
- * address that relative urls start from, or NULL without a remote. */
+ * address that ../ urls start from, or NULL without a remote. */
 bool local_sources(unsigned sources, const char *remote);
 /* The same for a git remote -v reply, which is modified. -1 when several remotes
  * give different answers. */

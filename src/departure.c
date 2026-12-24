@@ -470,7 +470,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     if (embedded >= 0 && local) {
         check(r, "local_submodules", local < 0 ? UNKNOWN : WARNING,
               local < 0 ? "remotes leave the submodule url unclear" :
-                          "submodule url leads to a path on this machine");
+                          "submodule url leads to a local path or inside this repository");
         hint(r, local < 0 ? UNKNOWN : WARNING, "Review the urls in .gitmodules");
     }
 

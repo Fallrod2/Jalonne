@@ -38,7 +38,7 @@ This check reads the index and never runs Git in the inner repository. A submodu
 
 A declared submodule can still have a url that only works here. When the index links to a submodule whose recorded url is a path, such as `/home/me/lib`, `lib` or `file:///home/me/lib`, the report adds local_submodules WARNING without showing the url. Publish that repository and run `git submodule set-url PATH URL` with its address.
 
-Git reads a url that starts with `./` or `../` from the address of the remote. With an SSH or HTTPS remote, neither adds a line, although a `./` url rarely works on a server. With a remote that is a local path, `./` is a WARNING and `../` adds no line, because that place is as reachable as the remote itself. Without any remote, both lead to this machine and are a WARNING. If several remotes give different answers, the check is UNKNOWN. The check reads the configured remotes and contacts none.
+A url that starts with `./`, as after `git submodule add ./DIR`, is a WARNING too. It names a place inside your repository's own address, where a push puts nothing. Git resolves a url that starts with `../` from the address of the remote. It adds no line with an SSH or HTTPS remote, and is a WARNING with a remote that is a local path or without any remote. If several remotes give different answers for it, the check is UNKNOWN. The check reads the configured remotes and contacts none.
 
 ## Automation
 

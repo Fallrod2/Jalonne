@@ -105,22 +105,20 @@ bool local_url(const char *url)
  * setting of this machine and does not travel with the submission. */
 unsigned submodule_source(const char *url)
 {
-    bool relative = false;
+    bool inside = false;
     for (; !strncmp(url, "./", 2); url += 2)
-        relative = true;
+        inside = true;
     if (!strncmp(url, "../", 3))
         return SOURCE_BESIDE;
-    return relative ? SOURCE_INSIDE : local_url(url) ? SOURCE_LOCAL : 0;
+    return inside || local_url(url) ? SOURCE_LOCAL : 0;
 }
 
-/* A relative url keeps the transport of the remote, however many ../ it has. Git
- * starts from the repository itself without a remote. What lies beside a local
- * remote is as reachable as the submission, but no push puts anything inside it. */
+/* Git starts a ../ url from the address of the remote, or from the repository itself
+ * without one. However many ../ it has, it never turns a server into a local path. */
 bool local_sources(unsigned sources, const char *remote)
 {
     return sources & SOURCE_LOCAL ||
-           (remote ? sources & SOURCE_INSIDE && local_url(remote) :
-                     sources & (SOURCE_INSIDE | SOURCE_BESIDE));
+           (sources & SOURCE_BESIDE && (!remote || local_url(remote)));
 }
 
 int local_sources_listed(unsigned sources, struct output *remotes)

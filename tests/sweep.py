@@ -256,7 +256,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         (flagged / name).write_text("base\n")
     run(flagged, "git", "init", "module")
     run(flagged / "module", "git", "commit", "--allow-empty", "-m", "base")
-    (flagged / ".gitmodules").write_text('[submodule "module"]\n\tpath = module\n\turl = ../module\n')
+    (flagged / ".gitmodules").write_text('[submodule "module"]\n\tpath = module\n\turl = https://example.invalid/module\n')
     run(flagged, "git", "add", ".")
     run(flagged, "git", "commit", "-m", "files")
     run(flagged, "git", "-c", "maintenance.auto=false", "push")
@@ -306,7 +306,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     assert b"embedded repository" in plain and b"inner-marker" not in plain
     for text, code, status, embedded in (
             ("[submodule \"lib\"]\n\tpath = inner-marker\n", 1, "REVIEW", True),
-            ("[submodule \"lib\"]\n\tpath = inner-marker\n\turl = ../inner\n", 0, "CLEAN", False),
+            ("[submodule \"lib\"]\n\tpath = inner-marker\n\turl = https://example.invalid/inner\n", 0, "CLEAN", False),
             ("[broken\n", 2, "UNKNOWN", None)):
         (outer / ".gitmodules").write_text(text)
         run(outer, "git", "add", ".gitmodules")
@@ -330,8 +330,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     assert row["status"] == "REVIEW" and not row["embedded_repos"], row
     assert row["local_submodules"] is True
     plain = run(tmp, binary, "sweep", code=1)
-    assert b"   submodule on a local path   " in plain and b"url-marker" not in plain
-    lead("./url-marker")
+    assert b"   submodule url only works here   " in plain and b"url-marker" not in plain
+    lead("../url-marker")
     assert sweep(1)[0]["local_submodules"] is True
     run(outer, "git", "config", "remote.origin.url", "https://example.invalid/outer")
     row = sweep(0)[0]

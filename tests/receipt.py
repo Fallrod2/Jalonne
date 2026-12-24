@@ -848,7 +848,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         for path in paths:  # As in a clone. A missing directory is a local deletion.
             (links / path).mkdir(parents=True, exist_ok=True)
 
-    def entry(path, url="../module.git"):
+    def entry(path, url="https://example.invalid/module.git"):
         return f'[submodule "{path}"]\n\tpath = {path}\n\turl = {url}\n'
 
     def embedded(code, status):
@@ -880,14 +880,14 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         declare(text, *paths)
         embedded(1 if status else 0, status)
     # A declared url can lead only to this machine. Git resolves a relative one from
-    # the remote. A ../ url beside a local remote is as reachable as the remote.
+    # the remote. No push puts a repository at ./ inside this one.
     def leads(code, status, *args):
         checks = receipt(code, *args, cwd=links, submodule_links=present)
         row = checks.get("local_submodules", {})
         assert row.get("status") == status and "embedded_repos" not in checks, checks
-        assert row.get("detail") in (None, "submodule url leads to a path on this machine")
+        assert row.get("detail") in (None, "submodule url leads to a local path or inside this repository")
 
-    relative = (f"././{MARKER}",)
+    inside = (f"././{MARKER}",)
     beside_remote = (f"../{MARKER}.git", f"./../{MARKER}.git")
     on_machine = (f"/srv/{MARKER}", f"file:///srv/{MARKER}", MARKER, f"dir/{MARKER}:lib")
     hosted = (f"https://example.invalid/{MARKER}", f"git@example.invalid:{MARKER}/lib.git")
@@ -902,13 +902,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     plain_path = env["PATH"]
     networks = f"https://example.invalid/me/{MARKER}.git", f"git@example.invalid:{MARKER}.git"
     for urls, on_disk_status, network_status in (
-            (relative, "WARNING", None), (beside_remote, None, None),
+            (inside, "WARNING", "WARNING"), (beside_remote, "WARNING", None),
             (on_machine, "WARNING", "WARNING"), (hosted, None, None)):
         for url in urls:
             declare(entry("root", url), "root")
             leads(1 if on_disk_status else 0, on_disk_status)
             env["PATH"] = f"{stand_in}{os.pathsep}{plain_path}"
-            for network in networks if url in relative else networks[:1]:
+            for network in networks if url in beside_remote else networks[:1]:
                 git(links, "config", "remote.origin.url", network)
                 leads(1 if network_status else 0, network_status)
             env["PATH"] = plain_path
@@ -1078,7 +1078,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     parent, module, ran = tmp / "parent", tmp / "parent/module", tmp / "SUBMODULE_RAN"
     git(tmp, "init", "-b", "main", parent)
     (parent / ".gitmodules").write_text(
-        '[submodule "module"]\n\tpath = module\n\turl = ../module\n\tignore = all\n')
+        '[submodule "module"]\n\tpath = module\n\turl = https://example.invalid/module\n\tignore = all\n')
     git(parent, "add", ".gitmodules")
     git(parent, "commit", "-m", "base")
     git(tmp, "clone", "--bare", parent, tmp / "parent.git")

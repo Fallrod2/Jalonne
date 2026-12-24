@@ -535,7 +535,7 @@ static bool fuzz_modules(struct input *in, bool mutated)
     memcpy(out->data, in->data, in->len);
     out->data[out->len] = 0;
     ASAN_POISON_MEMORY_REGION(out->data + out->len + 1, sizeof out->data - out->len - 1);
-    int listed = local_sources_listed(SOURCE_INSIDE, out);
+    int listed = local_sources_listed(SOURCE_BESIDE, out);
     REQUIRE_THAT(listed >= -1 && listed <= 1);
     REQUIRE_THAT(mutated || listed == (which == 2 ? -1 : 1));
     memcpy(out->data, in->data, in->len);
@@ -550,7 +550,7 @@ static bool fuzz_modules(struct input *in, bool mutated)
     }
     REQUIRE_THAT(mutated || count == (which < 2 ? 2 : 0));
     REQUIRE_THAT(mutated || sources == (which == 0 ? SOURCE_BESIDE | SOURCE_LOCAL :
-                                        which == 1 ? SOURCE_INSIDE : 0));
+                                        which == 1 ? SOURCE_LOCAL : 0));
     free(found);
     ASAN_UNPOISON_MEMORY_REGION(out->data, sizeof out->data);
     free(out);
