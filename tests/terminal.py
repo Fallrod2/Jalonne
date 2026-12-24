@@ -30,6 +30,30 @@ def until(needle):
     return data
 
 
+def styles(data, *names):
+    """Apply SGR codes as a terminal does. Return the bold and color of each name."""
+    bold, color, cells = False, None, []
+    for i, part in enumerate(re.split(rb"\x1b\[([0-9;]*)m", data)):
+        if i % 2 == 0:
+            cells.extend((char, bold, color) for char in part)
+            continue
+        for code in (int(code or 0) for code in part.split(b";")):
+            if code == 0:
+                bold, color = False, None
+            elif code == 1:
+                bold = True
+            else:
+                color = code
+    text = bytes(cell[0] for cell in cells)
+    found = []
+    for name in names:
+        start = text.rindex(name)
+        style = {cell[1:] for cell in cells[start:start + len(name)]}
+        assert len(style) == 1, (name, style)
+        found.append(style.pop())
+    return found
+
+
 def resize(rows, columns):
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
 
@@ -65,7 +89,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                       cwd=repo, env=env) as proc:
             try:
                 first = until(b"q quit")
-                assert b"note-" not in first and b"\x1b[1;36m" not in first
+                assert b"note-" not in first and b"\x1b[0;1;36m" not in first
                 assert b"allocator" in first and b"parser" in first
                 if leave == "quit":
                     os.write(master, b"\x1b[B")
@@ -138,6 +162,30 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
             finally:
                 if proc.poll() is None:
                     proc.kill()
+
+    resize(24, 80)
+    (home / "parser" / "draft").touch()
+    sp.run([binary, "pause"], cwd=home / "parser", env=env, capture_output=True, check=True)
+    colored = {key: value for key, value in env.items() if key != "NO_COLOR"}
+    with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
+                  cwd=home, env=colored) as proc:
+        try:
+            # Parser is selected and its yellow status comes before a date.
+            frame = until(FRAME)
+            date = re.search(rb"\d\d-\d\d \d\d:\d\d", frame[frame.rindex(b"parser"):])[0]
+            muted, bold_default = (False, 90), (True, None)
+            row = frame[frame.rindex(b"parser"):frame.rindex(b"allocator")]
+            assert styles(row, b"edits", date) == [(True, 33), muted], row
+            assert styles(frame, b"allocator") == [bold_default], frame
+            os.write(master, b"s")
+            sweep = until(FRAME).rsplit(b"\x1b[2J", 1)[-1]
+            assert styles(sweep, b"allocator") == [bold_default], sweep
+            os.write(master, b"q")
+            assert proc.wait(timeout=5) == 0
+            until(b"\x1b[?1049l")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
     os.close(master)
     os.close(slave)
 
@@ -204,7 +252,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                         ("z" * 30 + "\u2764\ufe0f", "z" * 30 + "~")):
         assert ("NOW       " + shown + "  /  ").encode() in plain(project(name)), name
     print("ok combining marks, unsafe characters and cell clipping")
-    print("ok terminal movement, private detail, snapshot time, resize, refresh and signal cleanup, blocked-output resize")
+    print("ok terminal movement, private detail, snapshot time, resize, refresh, styles and signal cleanup, blocked-output resize")
 
 
 def frame(size, key=b""):
