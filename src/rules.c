@@ -223,6 +223,7 @@ int rules_command(int argc, char **argv)
              "j spec check FILE [--commit OID] [--json]\n"
              "                         Check HEAD or an exact local commit offline\n"
              "j receipt --spec FILE    Check the advertised revision\n"
+             "For command help, use j spec check --help or j help spec check.\n"
              "Use one rule per line. Paths start at the repository root.\n"
              "Use forbid *.ext for a suffix at any depth.");
     } else if (argc == 3 && !strcmp(argv[2], "--help") &&

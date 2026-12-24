@@ -32,13 +32,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
     template = run(binary, "spec", "template")
     spec.write_bytes(template)
     run(binary, "spec", "validate", spec)
-    run(binary, "spec", "--help")
+    overview = run(binary, "spec", "--help")
+    assert b"j spec check --help" in overview and b"j help spec check" in overview
     for subcommand, usage in (("template", b"j spec template"),
                               ("validate", b"j spec validate FILE"),
                               ("check", b"j spec check FILE")):
         direct = run(binary, "spec", subcommand, "--help")
         assert usage in direct, direct
         assert run(binary, "help", "spec", subcommand) == direct
+        assert not run(binary, "help", "spec", subcommand, "extra", code=64)
     for name in ("--help", "-h"):
         (tmp / name).write_bytes(template)
         assert run(binary, "spec", "validate", "./" + name).startswith(b"Valid spec v1")
