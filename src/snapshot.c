@@ -1294,7 +1294,8 @@ int embedded_repositories(struct output *o, int dirfd, const char *path, int *lo
 
 /* Folders of index links. Git needs no repository there: it compares the commit
  * of one it can open and ignores the files of any other. */
-enum { MARKER_BATCH = 8, MARKER_LIMIT = 4096 };
+/* A batch costs one Git process, and its arguments must fit in argv of git_run_from. */
+enum { MARKER_BATCH = 64, MARKER_LIMIT = 4096 };
 enum { MAX_FOLDER_DEPTH = 64, MAX_FOLDER_ENTRIES = 100000 };
 enum { FOLDER_UNKNOWN = -1, FOLDER_CLEAR, FOLDER_LOOSE, FOLDER_MARKED };
 

@@ -251,7 +251,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
 
     # Several batches of links. Only the last one is unusable, then none.
     commit = git(root / "leaf", "rev-parse", "HEAD").strip()
-    names = [f"libs/n{number:02}" for number in range(20)]
+    names = [f"libs/n{number:02}" for number in range(70)]
     with (top / ".gitmodules").open("a") as declared:
         for name in names:
             declared.write(f'[submodule "{name}"]\n\tpath = {name}\n\turl = https://example.invalid/leaf\n')
@@ -267,6 +267,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     checks(top, "departure", code=0, GIT_TRACE2_EVENT=str(trace))
     checks(top, "receipt", "--offline", code=2, GIT_TRACE2_EVENT=str(trace))
     events = trace.read_text()
+    # One process checks up to 64 folders. Departure and receipt each look twice.
+    asked = [line for line in events.splitlines()
+             if '"event":"start"' in line and "--resolve-git-dir" in line]
+    assert len(asked) == 8, len(asked)
     assert '"event":"start"' in events and '"event":"child_start"' not in events
     last = top / names[-1]
     (last / ".git").write_text("gitdir: absent\n")
@@ -296,7 +300,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
                     f"exec '{shutil.which('git')}' \"$@\"\n")
     shim.chmod(0o700)
     path = f"{shim.parent}{os.pathsep}{env['PATH']}"
-    for mode, most in (("fail", 1), ("many", 512)):
+    for mode, most in (("fail", 1), ("many", 64)):
         calls.write_text("")
         found = checks(top, "receipt", code=2, PATH=path, MODE=mode)
         assert found["submodule_files"] == ("UNKNOWN", unread), found
