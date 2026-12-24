@@ -597,7 +597,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     none = "no Git found on PATH, install Git 2.45 or newer"
     general = "install Git 2.45 or newer on PATH"
     old = "found Git {}, Git 2.45 or newer must come first on PATH"
-    env["PATH"] = str(root)
+    path, env["PATH"] = env["PATH"], str(root)
     git_detail(none)
     helper = root / "git"
 
@@ -616,4 +616,18 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
                   "printf 'git version 2.39.5'"):
         stand_in(rejects + reply)
         git_detail(general)
+    # Only exit 129 and 127 say anything about which Git this is.
+    broken = "Git cannot start, run git version and check your Git configuration"
+    for body in ("exit 1", "exit 69", "echo private-marker >&2; exit 128"):
+        stand_in(body)
+        git_detail(broken)
+    # The installed Git also reads the user configuration to print its version.
+    config = root / "private-marker.config"
+    config.write_text("[broken\n")
+    env["PATH"], env["GIT_CONFIG_GLOBAL"] = path, str(config)
+    git_detail(broken)
+    home_config = root / ".gitconfig"
+    home_config.write_text("[broken\n")
+    del env["GIT_CONFIG_GLOBAL"]
+    git_detail(broken)
     print("ok doctor offline diagnostics, privacy and unsafe state")

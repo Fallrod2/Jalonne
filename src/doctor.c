@@ -367,6 +367,12 @@ static void unsupported_git(struct report *r, struct output *o, int rc)
         check(r, "git", FAIL, "no Git found on PATH, install Git 2.45 or newer");
         return;
     }
+    /* Git exits 129 for an option it does not know. A broken configuration and
+     * other failures prove nothing about the version. */
+    if (rc != 129) {
+        check(r, "git", FAIL, "Git cannot start, run git version and check your Git configuration");
+        return;
+    }
     unsigned long found[3];
     if (!git_version(o) && version(o, found) == VERSION_OLD)
         old_git(r, found);
