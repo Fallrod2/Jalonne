@@ -9,6 +9,7 @@ import subprocess as sp
 import sys
 import tarfile
 import tempfile
+import textwrap
 
 ROOT = Path(__file__).resolve().parents[1]
 if not __debug__:
@@ -266,6 +267,62 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     merge(unlisted, fail=True)
     print("ok one manifest only for identical shared files and complete, matching candidates")
 
+    # Run the tap workflow's own release test while the checkout is ahead of the release.
+    blocks = re.findall(r"^        run: \|\n((?:(?:          .*)?\n)+)",
+                        (ROOT / ".github/workflows/homebrew.yml").read_text(), re.M)
+    step, = (textwrap.dedent(block) for block in blocks if "tests/changes.py" in block)
+    tap = tmp / "tap"
+    released = tap / "release/jalonne-9.9.9"
+    checkout_main = tap / "checkout"
+    for root, script, rules in (
+            (released, "import subprocess, sys\n"
+                       "assert subprocess.check_output([sys.argv[1], '--version']) == "
+                       "b'Jalonne 9.9.9\\n'\n", "release rules\n"),
+            (checkout_main, "raise SystemExit('this test expects a newer j')\n",
+             "main rules\n")):
+        for name, text in (("tests/changes.py", script), ("examples/jalonne.rules", rules)):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+    # The workflow checkout is a repository, unlike an extracted release.
+    run("git", "init", "-q", checkout_main)
+    run("git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+        "commit", "-q", "--allow-empty", "-m", "main", cwd=checkout_main)
+    archive = tap / "jalonne-9.9.9-source.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(released, released.name)
+    brew_bin = tap / "prefix/bin"
+    brew_bin.mkdir(parents=True)
+    (brew_bin / "brew").write_text(
+        '#!/bin/sh\ncase "$1" in\n'
+        '  --cache) test "$2 $3" = "--build-from-source $FORMULA" && echo "$ARCHIVE" ;;\n'
+        '  --prefix) echo "$BREW_PREFIX" ;;\n  test) ;;\n  *) exit 1 ;;\nesac\n')
+    (brew_bin / "j").write_text(
+        '#!/bin/sh\ncase "$1" in\n  --version) echo "Jalonne $INSTALLED" ;;\n'
+        '  spec) git rev-parse -q --verify HEAD >/dev/null || exit 1\n'
+        '    grep -qx "release rules" "$3" || { echo "not the released checklist" >&2; exit 1; } ;;\n'
+        '  *) exit 1 ;;\nesac\n')
+    for stub in brew_bin.iterdir():
+        stub.chmod(0o755)
+
+    def tap_test(label, sha=None, installed="9.9.9", fail=False):
+        url = f"https://github.com/Fallrod2/Jalonne/releases/download/v9.9.9/{archive.name}"
+        (checkout_main / "Formula").mkdir(exist_ok=True)
+        (checkout_main / "Formula/jalonne.rb").write_text(
+            f'  url "{url}"\n  sha256 "{sha or digest(archive)}"\n')
+        scratch = tap / label
+        scratch.mkdir()
+        run("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step, fail=fail,
+            cwd=checkout_main, extra_env={
+                "PATH": f"{brew_bin}{os.pathsep}{env['PATH']}", "ARCHIVE": str(archive),
+                "BREW_PREFIX": str(brew_bin.parent), "INSTALLED": installed,
+                "RUNNER_TEMP": str(scratch), "FORMULA": "fixture/formula"})
+
+    tap_test("matching")
+    tap_test("wrong digest", sha="0" * 64, fail=True)
+    tap_test("unreadable digest", sha="unknown", fail=True)
+    tap_test("wrong command", installed="9.9.8", fail=True)
+    print("ok the tap check tests a release with its own verified source")
+
     dist = [sys.executable, "-B", "scripts/dist.py", "--formula"]
     deb = all(shutil.which(x) for x in ("dpkg", "dpkg-deb", "dpkg-shlibdeps"))
     if deb:
@@ -409,6 +466,65 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     assert installed.is_symlink()
     print("ok source rebuild, staged install, removal and command collisions")
 
+    # Advice about PATH, with only the tools the script needs so no real j interferes.
+    tools_only = tmp / "path tools"
+    tools_only.mkdir()
+    for tool in ("chmod", "cp", "ln", "mkdir", "mktemp", "unlink"):
+        (tools_only / tool).symlink_to(shutil.which(tool))
+    other = tmp / "other commands"
+    other.mkdir()
+    (other / "j").write_text("#!/bin/sh\necho other\n")
+    (other / "j").chmod(0o755)
+    startup = tmp / "startup home"
+    profiles = {startup / name: f"# {name}\n".encode() for name in
+                (".profile", ".bashrc", ".zshrc", ".config/fish/config.fish")}
+    for path, data in profiles.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    missing = "is not on your PATH."
+    shadowed = f"j currently runs {other / 'j'}, not the file just installed."
+
+    def check_advice(output, expected):
+        lines = output.decode().splitlines()[1:]
+        assert len(lines) == len(expected) + bool(expected), lines
+        assert all(want in line for want, line in zip(expected, lines)), lines
+        if expected:
+            assert "aliases and functions are not checked" in lines[-1], lines
+            assert "docs/distribution.md" in lines[-1], lines
+
+    def advice(label, path_entries, expected, destdir=""):
+        prefix_dir = startup / label
+        bindir = prefix_dir / "bin"
+        entries = [str(bindir) + "/" if entry == "installed" else str(entry)
+                   for entry in path_entries]
+        output = run("/bin/sh", "scripts/local-install.sh", "install", cwd=checkout,
+                     extra_env={"HOME": str(startup), "PREFIX": str(prefix_dir),
+                                "DESTDIR": destdir,
+                                "PATH": os.pathsep.join([*entries, str(tools_only)])})
+        assert Path(f"{destdir}{bindir}/j").read_bytes() == (checkout / "j").read_bytes()
+        check_advice(output, expected)
+
+    advice("absent", [], [missing])
+    advice("shadowed", [other, "installed"], [shadowed])
+    advice("both", [other], [missing, shadowed])
+    advice("ready", ["installed", other], [])
+    advice("staged", [other], [], destdir=str(tmp / "advice root"))
+    assert {path: path.read_bytes() for path in startup.rglob("*")
+            if path.is_file() and path.name != "j"} == profiles
+    print("ok install reports a missing or shadowed PATH entry and edits no startup file")
+
+    # The documented Bash command must make the installed file the one that runs.
+    section = (ROOT / "docs/distribution.md").read_text().split(
+        "### Put j on your PATH\n")[1].split("\n### ")[0]
+    command = section.split("```sh\n")[1].split("```")[0]
+    documented_home = startup / "documented"
+    (documented_home / ".local/bin").mkdir(parents=True)
+    shutil.copy(checkout / "j", documented_home / ".local/bin/j")
+    found = run("bash", "--noprofile", "--norc", "-c", command + "command -v j", cwd=checkout,
+                extra_env={"HOME": str(documented_home), "PATH": f"{other}:{env['PATH']}"})
+    assert found.decode().strip() == str(documented_home / ".local/bin/j")
+    print("ok documented PATH command selects the installed file")
+
     # Run the documented upgrade commands against an older, different binary.
     section = (ROOT / "docs/distribution.md").read_text().split(
         "### Upgrade a 0.5.0 source install to 0.6.0\n")[1].split("\n## ")[0]
@@ -474,6 +590,18 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     alias.symlink_to(tmp)
     run(*installer[:-1], alias / "new", native, "--sha256", digest(native), fail=True)
     assert not (tmp / "new").exists()
+    def installed_advice(label, path_entries, expected):
+        where = tmp / label
+        output = run(*installer[:-1], where, native, "--sha256", digest(native),
+                     extra_env={"PATH": os.pathsep.join(
+                         str(where / "bin") if entry == "installed" else str(entry)
+                         for entry in path_entries)})
+        check_advice(output, expected)
+
+    installed_advice("native absent", [tools_only], [missing])
+    installed_advice("native shadowed", [other, "installed"], [shadowed])
+    installed_advice("native both", [other], [missing, shadowed])
+    installed_advice("native ready", ["installed", other], [])
     run(*installer, native, "--sha256", digest(native))
     assert version.encode() in run(binary, "--version")
     assert binary.stat().st_mode & 0o777 == 0o755

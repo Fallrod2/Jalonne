@@ -105,7 +105,7 @@ Chaque scan remplace l’index précédent. Pour essayer cet exemple sans touche
 
 `j find api` liste les deux projets. `j go api` est ambigu et refuse de choisir à ta place (code 1). Précise le dossier parent avec `j go team/api`. Ici, `command j` appelle directement l’exécutable, qui affiche le chemin absolu sans changer ton dossier courant. L’[intégration au shell](../shell.md) permet à `j go` de changer de dossier. Les fichiers de l’exemple sont supprimés à la fin du bloc.
 
-## Reprendre le fil avant de changer de machine
+## Reprendre le fil sur la même machine
 
 Dans ton dépôt, note la prochaine action à effectuer.
 
@@ -115,7 +115,7 @@ j recent
 j resume 1
 ```
 
-Une nouvelle pause remplace la note du même projet. Les 32 projets les plus récents sont conservés. `j resume` compare la branche et le commit avec ceux de la pause. Tes fichiers restent sur la machine d’origine et ta branche ne change pas.
+Une nouvelle pause remplace la note du même projet. Les 32 projets les plus récents sont conservés. `j resume` compare la branche et le commit avec ceux de la pause. Ta branche et tes fichiers ne changent pas. La session et sa note restent sur cette machine et ne sont envoyées nulle part. Pour continuer sur un autre ordinateur, suis les étapes de [Changer de machine](#changer-de-machine).
 
 `j resume --changes` affiche les chemins qui diffèrent entre le commit de la pause et le commit local actuel. Pour choisir une session depuis un autre dossier, utilise `j resume --project api --changes`. Les fichiers ajoutés, supprimés, modifiés ou ayant changé de type apparaissent sans le contenu ni la note. Les changements en attente restent hors du calcul. Chaque nouvelle pause remplace le point de comparaison.
 
@@ -139,6 +139,41 @@ Le tableau de bord, `j sweep` et `j departure` s’appuient sur les informations
 
 Pour le détail, consulte le [guide de sweep](../sweep.md).
 
+### Changer de machine
+
+Ta pause ne te suit pas. Sur l’autre machine, `j resume 1` répond `No such saved project`. C’est Git qui transporte ton travail, avec un commit et un push.
+
+Avant de partir, cherche dans les consignes sur quelle branche tu peux envoyer un travail non terminé. Remplace `brouillon` par son nom et `main.c` par tes fichiers. Si la branche existe déjà, enlève `-c`.
+
+```sh
+j departure
+git switch -c brouillon
+git add main.c
+git commit -m "Travail en cours"
+git push -u origin brouillon
+j receipt --remote origin --branch brouillon
+```
+
+`j departure` montre ce qu’il te reste à enregistrer ou à envoyer. Dans le reçu, `revision` doit afficher `synchronized`. Si `staged`, `unstaged` ou `untracked` n’affiche pas `none`, des changements restent sur cette machine. Ce push n’envoie pas non plus ce que tu as mis de côté avec `git stash`.
+
+Sur l’autre machine, clone le dépôt avec son adresse, puis crée une nouvelle pause. Réécris toi-même la note utile.
+
+```sh
+git clone "$ADRESSE_DU_DEPOT" projet
+cd projet
+git switch brouillon
+j pause "Vérifier le cas du fichier vide"
+```
+
+Si le dépôt est déjà sur cette machine, entre dans son dossier et récupère la branche avant la pause.
+
+```sh
+git fetch origin
+git switch brouillon
+git pull --ff-only
+j pause "Vérifier le cas du fichier vide"
+```
+
 ## Vérifier un rendu
 
 Confirme le dépôt et la branche ou le tag attendus dans les consignes. Depuis le dépôt concerné, choisis la commande qui correspond au mode de rendu.
@@ -150,7 +185,7 @@ j receipt --remote origin --tag rendu-final --require Makefile --json
 
 Jalonne vérifie les fichiers demandés dans la révision annoncée par le serveur. Sans `--require` ni `--spec`, aucun fichier n’est vérifié. Un code de sortie 0 concerne alors les contrôles de la révision et de l’état local. Un fichier présent uniquement sur ta machine ne suffit pas. Si la révision manque localement, certains contrôles peuvent rester indéterminés. `j receipt --offline` évite la connexion au serveur et laisse la comparaison distante incomplète.
 
-Pour retrouver un changement de cible, conserve en privé l’identifiant complet du commit annoncé lors du premier contrôle et la destination vérifiée. Passe cet identifiant en minuscules à `j receipt --remote origin --tag rendu-final --expect "$COMMIT_ATTENDU"`. Une différence est signalée même si ta copie locale a suivi le changement. Le contrôle porte sur le commit visé, sans vérifier le texte d’un tag annoté.
+Pour retrouver un changement de cible, conserve en privé la destination vérifiée et l’identifiant complet affiché sur la ligne `remote_commit` du premier contrôle. Passe cet identifiant en minuscules à `j receipt --remote origin --tag rendu-final --expect "$COMMIT_ATTENDU"`. Une différence est signalée même si ta copie locale a suivi le changement. Le contrôle porte sur le commit visé, sans vérifier le texte d’un tag annoté.
 
 Pour réutiliser des contraintes, affiche un modèle avec `j spec template`. Crée ton propre fichier hors du dépôt, par exemple `~/rendu.rules`, après avoir relu les consignes. Voici un exemple fictif.
 
@@ -175,6 +210,35 @@ La validation contrôle la syntaxe. Le reçu vérifie les [règles](../rules.md)
 Pour `j receipt`, le code de sortie **0** indique qu’aucun problème n’a été relevé parmi les contrôles effectués. **1** signale un échec ou un avertissement. **2** indique un résultat incomplet et peut aussi accompagner un échec. **64** signale des arguments invalides. Lis chaque ligne, en particulier `UNKNOWN` (information manquante) et `SKIPPED` (contrôle ignoré).
 
 Dans la version de développement 0.6.0, `j forget --project api` efface la session et la note du projet sélectionné. Les fichiers restent en place. Si le nom est absent ou désigne plusieurs sessions, aucune entrée n’est supprimée.
+
+### Rendre avec un tag, étape par étape
+
+Un tag désigne un commit précis. Crée-le en dernier, quand ta dernière correction est dans un commit. Suis les consignes pour la branche, le nom du tag et les règles en cas de nouveau rendu. Remplace aussi les noms de fichiers par les tiens. Place-toi d’abord sur la branche du rendu, ici `main`. Le tag s’appelle `rendu-final` et `~/rendu.rules` est le fichier créé plus haut. Lance les commandes une par une et arrête-toi si l’une d’elles signale un problème.
+
+```sh
+git add Makefile main.c
+git commit -m "Dernière correction"
+j spec check "$HOME/rendu.rules"
+git push origin main
+git tag -a rendu-final -m "Rendu final"
+git push origin rendu-final
+j receipt --remote origin --tag rendu-final --require Makefile
+```
+
+`git push origin main` envoie la branche, mais pas le tag. Il faut donc envoyer aussi le tag, par son nom. Voici trois lignes d’un reçu réussi.
+
+```text
+PASS     remote_commit    970a2479298c822d187968606a1eb3b4e0713c72
+PASS     revision         synchronized
+PASS     required_file    Makefile
+```
+
+L’identifiant de la ligne `remote_commit` est celui du commit rendu. C’est lui qu’il faut garder pour `--expect`. Deux échecs sont fréquents.
+
+- **`ref not advertised`** sur la ligne `remote_commit` signifie que le serveur n’a pas ce tag. Vérifie son nom, puis envoie-le avec `git push origin rendu-final`.
+- **`ahead`** sur la ligne `revision` signifie que tu as fait de nouveaux commits après celui du tag. Le tag ne les suit pas.
+
+Avec `ahead`, la ligne `unpushed` est aussi en `FAIL`, même si ta branche est déjà sur le serveur. C’est normal si tu as continué à travailler après le rendu. S’il manque une correction dans le tag, applique les règles de nouveau rendu des consignes.
 
 ## Protéger tes données
 

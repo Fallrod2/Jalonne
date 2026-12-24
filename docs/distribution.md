@@ -21,7 +21,25 @@ Use a C17 compiler and GNU Make on Linux or macOS. The Makefile uses GNU syntax.
     make install
     "$HOME/.local/bin/j" --version
 
-Add `$HOME/.local/bin` to PATH if needed. Check `command -v j` for name conflicts. Use an absolute, trusted `PREFIX` for installation and removal. `DESTDIR` stages the installation for packaging. Installation refuses any existing j. Removal requires the identical local binary and rejects symlinks. To update an installed copy, follow the upgrade steps below. A rebuild changes `./j`, so `make uninstall` can refuse the older copy. To erase the path index run `j scan --clear` before uninstalling. Remove session state separately with `j forget --all` only if you intend to delete that history.
+If `j` is not found or another program answers, see [PATH](#put-j-on-your-path). Use an absolute, trusted `PREFIX` for installation and removal. `DESTDIR` stages the installation for packaging. Installation refuses any existing j. Removal requires the identical local binary and rejects symlinks. To update an installed copy, follow the upgrade steps below. A rebuild changes `./j`, so `make uninstall` can refuse the older copy. To erase the path index run `j scan --clear` before uninstalling. Remove session state separately with `j forget --all` only if you intend to delete that history.
+
+### Put j on your PATH
+
+After an install without `DESTDIR`, `make install` and `scripts/install.py` add a note when the installed directory is not on PATH or when `j` resolves to another file. The install still succeeds. No shell startup file is changed. Aliases and shell functions are not visible to these scripts, so check them with `type j`.
+
+For the current Bash or Zsh session, run this command.
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+For the current Fish session, run this one.
+
+```fish
+set -gx PATH "$HOME/.local/bin" $PATH
+```
+
+Then `command -v j` should print `~/.local/bin/j` as a full path. These commands put that directory first, ahead of any other `j`. With another prefix, use its `bin` directory. To keep the setting, add the line to your shell startup file yourself.
 
 ### Upgrade a 0.5.0 source install to 0.6.0
 
@@ -93,7 +111,7 @@ where you will run `j`.
 2. Run `make dist` for the default dist directory. The [staging job](ci.md#manual-staging-only) also builds the formula and, on Linux, the Debian package. For Debian and a Homebrew formula use `python3 scripts/dist.py --deb --formula --output candidate` instead. Use an empty, separate directory for each build. No tool here uploads, tags or publishes.
 3. Run `python3 -B tests/distribution.py` from Git. It compares two builds, checks the source inventory, verifies the formula pin, extracts a Debian package when supported and exercises installation in temporary prefixes. Check the actual candidate with `(cd candidate && shasum -a 256 -c SHA256SUMS)`. On Linux, sha256sum can replace shasum -a 256.
 4. Test the extracted executable on the actual target. Confirm CLI behavior, Git version and binary dependencies. Preserve the digest and toolchain details. The [manual staging run](ci.md#manual-staging-only) compares the four source archives and formulas and writes one checksum list covering every staged download. If the shared files differ, it fails. Find the cause before combining any artifacts. If you publish only some of the files, recompute the checksum list over that selection.
-5. Before any future publication, obtain owner authorization, verify the release tag matches VERSION and the reviewed commit, and sign or attest the final manifest via an independent authenticated channel. Never claim these local build results are published assets.
+5. Publication needs owner authorization and follows the [release sequence](#release-sequence), which publishes the staged files. Never claim these local build results are published assets.
 
 The native build uses the compiler named by `CC`, or `cc`, with `-O2` and the [hardening options](#binary-hardening). The packager ignores inherited compiler, linker and Make settings such as `CFLAGS`, `CPPFLAGS`, `LDFLAGS`, `MAKEFLAGS`, `CPATH`, `LIBRARY_PATH` and `LD_RUN_PATH`, and names the ones it dropped on standard error, except `MAKEFLAGS` and `MFLAGS`, which `make dist` sets itself. It prints the compiler, its first version line and the exact `CFLAGS` and `LDFLAGS` it passes, but stores no record in the artifacts, so keep the output with a candidate. `PATH`, the content of `CC` and the macOS SDK selection (`SDKROOT`, `DEVELOPER_DIR`) still choose the toolchain. Put an option that a custom or cross toolchain needs in `CC`, where it is printed.
 
@@ -104,6 +122,36 @@ The source tarball contains regular Git blobs from the committed HEAD of the pac
 The packager builds the native binary, which the Debian package also contains, with `-O2`, a strong stack protector and FORTIFY. On Linux it also requests PIE and full RELRO with immediate binding (`BIND_NOW`). macOS uses its default position independent linking and receives no ELF linker options. Each option is first tried with the selected `CC`. If one is unsupported, packaging fails and writes no candidate. Only for an old compiler, `python3 scripts/dist.py --allow-missing-hardening` omits the unsupported options and reports each one with a `hardening omitted` warning on standard error. Do not publish such a build without reviewing that list. The staging job never passes this option. The check proves that the options link, not that they take effect. `python3 -B tests/distribution.py` checks the Linux properties with `readelf` (binutils) on glibc. A musl toolchain may not provide FORTIFY.
 
 These options apply to packaged binaries only. `make`, `make install` and the Homebrew source build keep their own `CFLAGS` and `LDFLAGS`. The packager sets both itself and ignores your `CFLAGS`, `CPPFLAGS` and `LDFLAGS`. The `Native build` line shows the values it used, without any omitted option.
+
+## Release sequence
+
+Follow these steps in order. They keep the method used to publish 0.5.0. Complete the roadmap checks [before each release](../ROADMAP.md#before-each-release) first. In this list, "owner" means someone signed in to GitHub with write access who is allowed to release. `X.Y.Z` is the new version and `SHA` is the full ID of the staged commit. The manifest `docs/releases/vX.Y.Z/SHA256SUMS` and the updated formula are not part of the tagged tree. The manifest records the digest of the source archive, which holds that whole tree, so it can only be written afterwards.
+
+1. **Release docs (developer, owner merges).** Open a pull request with VERSION, the version text in the READMEs and guides, the dated changelog and the roadmap. Name the new `SHA256SUMS` in plain text. A link to the new manifest can only be added in the follow-up of step 9, because `make check-format` fails while the file is missing. Leave `Formula/jalonne.rb` on the previous release. The pull request checks are automated.
+2. **Fix the commit (owner).** Set `SHA` to the merge commit. Check its VERSION and that its push run of Verify Jalonne passed. Merge nothing else before step 3, because a manual run takes the head of main.
+3. **Staging on main (owner starts, then automated).** Run the [manual staging](ci.md#manual-staging-only) and check that the commit of the run is `SHA`. It tests, builds twice, checks the platform minimums and writes one manifest. Starting a second manual run cancels the first.
+4. **Review the files (owner).** Within seven days, download `release-candidate-SHA` into an empty directory. Expect eight files and `SHA256SUMS`. Run `shasum -a 256 -c SHA256SUMS` there and test the files on their targets.
+5. **Draft with the tag on the staged commit (owner).** Check that `git ls-remote --tags https://github.com/Fallrod2/Jalonne.git vX.Y.Z` prints nothing. An existing tag would be used instead of `SHA`. Write the release notes to `../notes.md`, with the [minimum platform versions](#minimum-platform-versions), then run this from the candidate directory. The draft holds exactly the reviewed files.
+
+        gh release create vX.Y.Z -R Fallrod2/Jalonne --draft --target "$SHA" --title "Jalonne vX.Y.Z" --notes-file ../notes.md ./*
+
+6. **Signed manifest commit (owner).** In the GitHub web interface, add `docs/releases/vX.Y.Z/SHA256SUMS` on a new branch, with the exact content of the candidate's `SHA256SUMS`. GitHub signs the commits it creates. A commit made locally and pushed can be unsigned, so do not use one. Set `COMMIT` to the full ID of the new commit. From the candidate directory, the first command must print `true` and the second must print nothing.
+
+        gh api "repos/Fallrod2/Jalonne/commits/$COMMIT" --jq .commit.verification.verified
+        gh api -H "Accept: application/vnd.github.raw+json" "repos/Fallrod2/Jalonne/contents/docs/releases/vX.Y.Z/SHA256SUMS?ref=$COMMIT" | diff - SHA256SUMS
+
+    Put `COMMIT` in the draft notes. Do not rebase or squash this branch, which would replace the signed commit.
+7. **Publication (owner).** Run `gh release edit vX.Y.Z -R Fallrod2/Jalonne --draft=false`. This creates the tag. The `git ls-remote` command of step 5 must now show `SHA`.
+8. **Download check (owner).** From the candidate directory, this command must print nothing.
+
+        gh api repos/Fallrod2/Jalonne/releases/tags/vX.Y.Z --jq '.assets[]|select(.name!="SHA256SUMS")|(.digest|ltrimstr("sha256:"))+"  "+.name' | LC_ALL=C sort -k2 | diff - SHA256SUMS
+
+    Then download the published files without signing in into another empty directory and run `shasum -a 256 -c SHA256SUMS` on them.
+9. **Formula follow-up (developer or owner).** On the branch of step 6, copy the staged `jalonne.rb` to `Formula/jalonne.rb` and link the new manifest from this guide. Open the pull request only now, because its checks download the published source.
+10. **Merge (automated checks, owner merges).** Wait for [Verify Homebrew tap](ci.md#homebrew-release-checks) on both macOS runners and for the other checks. Merge with a merge commit, so `COMMIT` stays on main. The tap workflow then runs again against the public tap.
+11. **Announce (owner).** Announce the release and close the fixed issues.
+
+This method needs no maintainer signing key. The signature covers the manifest commit only. The tag is unsigned. If the staged commit, the tag and the manifest disagree, stop and stage again. A draft can be deleted before publication. After publication, release a new patch version instead of replacing a file.
 
 ## Platform checklist
 
@@ -128,4 +176,4 @@ If you already use this tap, run `brew update` and `brew upgrade fallrod2/jalonn
 
 To remove the package and then the tap, run `brew uninstall fallrod2/jalonne/jalonne` and `brew untap fallrod2/jalonne`. Saved sessions and the search index remain on disk.
 
-For each release, generate the candidate from the final source, verify the published manifest, then update the stable formula in a follow-up PR. Check the [macOS jobs](ci.md#homebrew-release-checks) before announcing availability. This project maintains its own tap outside Homebrew core.
+For each release, generate the candidate from the final source, verify the published manifest, then update the stable formula in a follow-up PR, as in the [release sequence](#release-sequence). Check the [macOS jobs](ci.md#homebrew-release-checks) before announcing availability. This project maintains its own tap outside Homebrew core.

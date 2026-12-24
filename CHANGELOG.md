@@ -34,6 +34,10 @@
 - Require macOS 13.0 or glibc 2.34 for packaged binaries, and stage one verified manifest with an additional ARM64 Debian package (#114, #115).
 - Document a safe `make install` upgrade from 0.5.0 (#112).
 - Make sanitizer findings fatal and require Zsh and Fish in CI (#86, #110, #111).
+- Say after `make install` or `scripts/install.py` when the directory is not on `PATH` or `j` resolves to another file (#248).
+- Test the Homebrew release with the tests and checklist it shipped with, and document the full release sequence (#251, #252).
+- French guide: walk through a tagged submission, and explain that a pause stays on one machine (#234, #236).
+- Document that a checkout replaced at the same path after a pause is accepted, and that a live receipt never asks for credentials (#272, #273).
 - State that CI does not test musl or the Git 2.45 and Python 3.9 minimums (#145).
 - Keep `j` completions in Fish 4, which bundles its own completion for a command named `j` (#230).
 - Build distribution snapshots from the repository containing the packager, ignoring replacement refs and inherited Git repository selectors while continuing to exclude staged and local changes. Disable lazy fetching and fail if a committed HEAD blob is missing locally.

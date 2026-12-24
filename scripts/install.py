@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import stat
 import sys
 import tarfile
@@ -49,6 +50,26 @@ def payload(archive, expected):
         return tar.extractfile(prefix + "j").read()
 
 
+def advise(target):
+    """Say when a PATH search would not run the installed file. Change nothing."""
+    def same(first, second):
+        try:
+            return os.path.samefile(first, second)
+        except OSError:
+            return False
+
+    found = shutil.which("j")
+    if found and same(found, target):
+        return
+    entries = os.environ.get("PATH", "").split(os.pathsep)
+    if not any(entry and same(entry, target.parent) for entry in entries):
+        print(f"Note: {target.parent} is not on your PATH.")
+    if found:
+        print(f"Note: j currently runs {found}, not the file just installed.")
+    print("Shell aliases and functions are not checked. "
+          'See "Put j on your PATH" in docs/distribution.md.')
+
+
 def install(binary, prefix, replace):
     folder = prefix.expanduser().absolute() / "bin"
     if ".." in folder.parts:
@@ -78,6 +99,7 @@ def install(binary, prefix, replace):
         else:
             os.link(tmp, target)
     print(f"Installed {target}. Run it with --version to check the installation.")
+    advise(target)
 
 
 def main():

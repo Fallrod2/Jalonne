@@ -33,7 +33,7 @@ Help someone return to work and decide what needs attention before leaving a mac
 ## Before each release
 
 1. Recheck ownership, history, private reporting and hosting controls. Review [security boundaries](docs/audit/security.md) and [distribution](docs/distribution.md).
-2. Run the [CI matrix](docs/ci.md), verify native installations, sign the selected checksums and disclose precisely which targets passed. Verify the formula after the exact source archive is available.
+2. Run the [CI matrix](docs/ci.md), verify native installations and disclose precisely which targets passed. Publish with the [release sequence](docs/distribution.md#release-sequence), which records the selected checksums in a commit signed by GitHub. Verify the formula after the exact source archive is available.
 3. Rehearse the [quickstart](docs/quickstart.md) in a clean environment. Check screen restoration, small SSH terminals and ambiguous project names. Resolve any false indications of safe work before wider use.
 
 ## First four weeks after launch

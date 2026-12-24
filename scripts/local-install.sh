@@ -11,6 +11,27 @@ case "$PREFIX" in /*) ;; *) fail "Use an absolute PREFIX" ;; esac
 case "$DESTDIR" in ""|/*) ;; *) fail "Use an absolute DESTDIR" ;; esac
 dir="$DESTDIR$PREFIX/bin"
 target="$dir/j"
+
+# Advice only, after a successful install. Never edit a shell startup file.
+# POSIX.1-2024 defines -ef, and dash and bash both support it.
+# shellcheck disable=SC3013
+advise() {
+    found=$(command -v j) || found=
+    if [ -n "$found" ] && [ "$found" -ef "$target" ]; then return 0; fi
+    listed=
+    set -f
+    IFS=:
+    for entry in ${PATH-}; do
+        if [ "$entry" -ef "$dir" ]; then listed=yes; fi
+    done
+    if [ -z "$listed" ]; then printf 'Note: %s is not on your PATH.\n' "$dir"; fi
+    if [ -n "$found" ]; then
+        printf 'Note: j currently runs %s, not the file just installed.\n' "$found"
+    fi
+    printf '%s %s\n' 'Shell aliases and functions are not checked.' \
+        'See "Put j on your PATH" in docs/distribution.md.'
+}
+
 case "$1" in
     install)
         mkdir -p "$dir"
@@ -24,6 +45,7 @@ case "$1" in
         chmod 755 "$temporary"
         ln "$temporary" "$target"
         printf 'Installed %s\n' "$target"
+        if [ -z "$DESTDIR" ]; then advise; fi
         ;;
     uninstall)
         if [ -L "$target" ] || [ ! -f "$target" ] || ! cmp -s ./j "$target"; then

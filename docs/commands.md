@@ -44,6 +44,8 @@ SKIPPED never means passed. Exit 1 covers this case as well as plain warnings, s
 
 Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure or warning. Exit 2 takes precedence for incomplete evidence or output failure. Usage errors return 64 and print to stderr. Option values starting with two hyphens are rejected to prevent a missing argument from consuming --offline. Inspect all checks even when the exit code is 2.
 
+A live receipt never prompts for a password, passphrase or new SSH host key. If `remote_commit` says `remote unavailable` while Git works after a question, [make your credentials available first](privacy.md#credentials-for-a-live-receipt).
+
 ## [Workspace](workspace.md)
 
     j pause [NOTE | --stdin | --keep-note] [--json]
@@ -62,7 +64,7 @@ Pause and forget wait up to 10 seconds for another process that is updating hist
 
 Run resume and sweep from a regular shell outside Git hooks. Inherited [repository overrides](privacy.md#saved-sessions) make saved worktree inspections unavailable (exit 2), including path lookup. You can still list or forget sessions.
 
-Ordinary resume returns 1 for a missing selection or an absent or replaced saved worktree. Inspection, process and I/O failures return 2 without changing its text or JSON shape. So do unavailable current counts, after the report is printed; `--path` is not affected.
+Ordinary resume returns 1 for a missing selection, or when the saved worktree is absent or is found moved or replaced while the command runs. A checkout [replaced between the pause and the command](workspace.md#checkout-replaced-after-a-pause) is not detected and does not cause exit 1. Inspection, process and I/O failures return 2 without changing its text or JSON shape. So do unavailable current counts, after the report is printed; `--path` is not affected.
 
 Use [`j resume --changes`](workspace.md#compare-committed-paths) to inspect net path changes between the saved commit and local HEAD. The report excludes notes, working files and staged edits. A complete comparison returns 0 even if paths differ. Missing or ambiguous selection returns 1, an unavailable comparison returns 2, and invalid arguments including `--path` with `--changes` return 64.
 
