@@ -75,6 +75,19 @@ Resume without a selector opens the most recent session. Resume compares the sav
 
 `--path` prints the exact bytes of the saved path or nothing. As with [`j go`](projects.md), it refuses a path with invalid UTF-8, a character that is not printable or a bidirectional control such as U+202E or U+200F. It then prints `j: Unsafe terminal path.` on standard error and returns 2. Other non-ASCII names are printed unchanged. Plain `j resume` still shows the note of such a project, and `j resume --json` gives [the exact path](#automation).
 
+### When the saved commit is gone
+
+If the current commit is not the saved one, resume asks Git whether the current commit, a local branch, a remote-tracking branch or a tag still contains the saved commit. If so, as after a pull, a merge or a branch switch, nothing is added. Otherwise a second warning follows.
+
+| Warning | What it means | What to do |
+| --- | --- | --- |
+| No branch or tag in this checkout contains the saved commit | An amend or a rebase of your own does this. So does `git pull --rebase` after a teammate force-pushed the branch without your commit, and your work is then no longer in it. | Review `j resume N --changes` and the saved commit before you record a new pause. To keep the commit, give it a branch with `git branch NEW_NAME COMMIT`. |
+| Cannot tell whether a branch or tag still contains the saved commit | The commit cannot be read, a Git query failed or the history is shallow. | Check the commit before you record a new pause. |
+
+These warnings matter because departure and receipt only look at commits that are still in the checkout, and a new pause replaces the saved commit ID. Stashes and the reflog are not searched. Git removes a commit that no name contains after some time. The interactive detail shows the same warning, and [sweep](sweep.md) a short form. Exit codes do not change.
+
+In JSON, ordinary `resume` and each `sweep` row have `saved_commit`: `contained`, `unreferenced` or `unknown`. It is null when no commit was saved or the worktree could not be compared. Treat a value you do not know like `unknown`. The check uses local objects and refs only.
+
 ### Checkout replaced after a pause
 
 The path alone identifies a saved project. If you move or delete a checkout after a pause and clone again at the same path, resume, `resume --changes`, sweep and `departure --project` inspect the new checkout as the saved project. They can return 0, and sweep can report CLEAN. Jalonne does not look for stashes, local branches or edits that existed only in the earlier checkout, and does not mention them.

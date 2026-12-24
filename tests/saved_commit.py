@@ -1,0 +1,241 @@
+"""Say where the commit saved at pause is before a new pause replaces it."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import shutil
+import struct
+import subprocess as sp
+import sys
+import tempfile
+import termios
+import time
+
+from pty_checks import FRAME, visible
+
+binary = str(Path(sys.argv[1]).resolve())
+if not __debug__:
+    raise RuntimeError("Run with assertions enabled")
+
+LOST = "No branch or tag in this checkout contains the saved commit."
+UNSURE = "Cannot tell whether a branch or tag still contains the saved commit."
+ROW_LOST = "   saved commit in no branch or tag"
+ROW_UNSURE = "   saved commit unknown"
+# Logs each call. FAIL_ON is one argument whose call fails.
+WRAPPER = """#!/bin/sh
+printf '%s\\n' "$*" >>"$LOG"
+case " $* " in *" $FAIL_ON "*) exit 77 ;; esac
+exec "$REAL_GIT" "$@"
+"""
+
+
+def run(cwd, *args, code=0, **extra):
+    proc = sp.run(args, cwd=cwd, env={**env, **extra}, stdin=sp.DEVNULL,
+                  capture_output=True, timeout=30)
+    assert proc.returncode == code, (args, code, proc)
+    return proc.stdout.decode()
+
+
+def git(cwd, *args):
+    return run(cwd, real_git, "-c", "maintenance.auto=false", *args).strip()
+
+
+def commit(repo, name, *options):
+    (repo / name).write_text(name)
+    git(repo, "add", name)
+    git(repo, "commit", "-q", "-m", name, *options)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def reports(repo, state, **extra):
+    """Return plain resume and sweep after checking the additive JSON member of both."""
+    report = json.loads(run(repo, binary, "resume", "--json", **extra))
+    assert report["saved_commit"] == state, report
+    raw = sp.run([binary, "sweep", "--json"], cwd=home, env={**env, **extra},
+                 capture_output=True, timeout=30)
+    row, = json.loads(raw.stdout)["projects"]
+    assert row["saved_commit"] == state and row["status"] != "CLEAN", row
+    assert raw.returncode == {"REVIEW": 1, "UNKNOWN": 2}[row["status"]]
+    return (run(repo, binary, "resume", **extra),
+            run(home, binary, "sweep", code=raw.returncode, **extra))
+
+
+def calm(repo, state="contained", **extra):
+    resumed, swept = reports(repo, state, **extra)
+    assert "Branch or commit changed since pause." in resumed, resumed
+    assert resumed.count("Warning") == 1 and "saved commit in" not in swept, (resumed, swept)
+    assert "saved commit unknown" not in swept and "not in this checkout" not in swept, swept
+    return resumed, swept
+
+
+def browse(*screens, rows=24, columns=80):
+    """Return the visible lines after each key of the interactive view."""
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
+    frames = []
+    with sp.Popen([binary, "-i"], cwd=home, env=env, stdin=slave, stdout=slave,
+                  stderr=slave) as proc:
+        try:
+            for key in (b"", *screens):
+                if key:
+                    os.write(master, key)
+                data, deadline = b"", time.monotonic() + 15
+                while not FRAME.search(data):
+                    assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], data
+                    data += os.read(master, 8192)
+                frames.append(visible(data, rows, columns))
+            os.write(master, b"q")
+            assert proc.wait(timeout=15) == 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    os.close(master)
+    os.close(slave)
+    return frames[1:]
+
+
+def fresh(name, *options):
+    """Clone the server and pause there. Only this project stays in the history."""
+    repo = home / name
+    git(home, "clone", "-q", *options, server.as_uri(), repo)
+    return repo
+
+
+def pause(repo):
+    run(home, binary, "forget", "--all")
+    run(repo, binary, "pause", "private note")
+    return git(repo, "rev-parse", "HEAD")
+
+
+def unreferenced():
+    repo, peer = fresh("alice"), fresh("bob")
+    saved = commit(repo, "alice.c")
+    git(repo, "push", "-q")
+    pause(repo)
+    log.write_text("")
+    run(repo, binary, "resume", **wrapped)
+    assert "rev-list" not in log.read_text() # Same commit, no question.
+
+    commit(peer, "bob.c")
+    git(peer, "push", "-q", "--force")
+    git(repo, "pull", "-q", "--rebase")
+    assert not (repo / "alice.c").exists()
+    run(repo, binary, "departure")
+    log.write_text("")
+    resumed = run(repo, binary, "resume", **wrapped)
+    calls = log.read_text().splitlines()
+    assert sum(saved in call or "is-shallow" in call for call in calls) == 3, calls
+    resumed, swept = reports(repo, "unreferenced")
+    assert f"Warning  {LOST}\n" in resumed and "An amend or a rebase also causes this." in resumed
+    assert "Inspect  j resume 1 --changes\n" in resumed and f"git show {saved}" in resumed, resumed
+    assert "revision changed" + ROW_LOST in swept and saved not in swept, swept
+    assert "Saved commit in no branch or tag: an amend or a rebase also causes this." in swept
+    assert "D  alice.c" in run(repo, binary, "resume", "--changes")
+    detail = " ".join(line.strip() for line in browse(b"\n")[0])
+    assert LOST in detail and "before you record a new pause" in detail, detail
+    for rows, columns in ((24, 80), (14, 38)):
+        frame = "\n".join(browse(b"s", rows=rows, columns=columns)[0])
+        assert "Saved in no branch or tag" in frame and "~" not in frame.split("REVISION")[1], frame
+    detail = "\n".join(browse(b"\n", rows=14, columns=38)[0])
+    assert "No branch or tag" in detail, detail
+
+    # Every failed question leaves the answer open. Nothing reads as safe.
+    for word in ("rev-list", "for-each-ref", "--is-shallow-repository"):
+        extra = {**wrapped, "FAIL_ON": word}
+        report = json.loads(run(repo, binary, "resume", "--json", **extra))
+        assert report["saved_commit"] == "unknown" and report["changed"] is True, (word, report)
+        resumed = run(repo, binary, "resume", **extra)
+        assert UNSURE in resumed and LOST not in resumed, (word, resumed)
+    swept = reports(repo, "unknown", **{**wrapped, "FAIL_ON": "--contains"})[1]
+    assert ROW_UNSURE in swept and "Saved commit unknown: " in swept, swept
+
+    # Any one of these names keeps the commit.
+    for ref in ("refs/heads/kept", "refs/remotes/origin/kept", "refs/tags/kept"):
+        git(repo, "update-ref", ref, saved)
+        calm(repo)
+        git(repo, "update-ref", "-d", ref)
+    git(repo, "tag", "-a", "-m", "kept", "kept", saved)
+    calm(repo)
+    git(repo, "tag", "-d", "kept")
+    # So does a detached HEAD, without any name. A stash or the reflog does not.
+    git(repo, "switch", "-q", "--detach", saved)
+    commit(repo, "later.c")
+    calm(repo)
+    git(repo, "switch", "-q", "main")
+    reports(repo, "unreferenced")
+    # The dates of these commits put the only path to the saved commit last.
+    env.update(GIT_COMMITTER_DATE="2001-01-01T00:00:00Z")
+    git(repo, "branch", "skewed", saved)
+    git(repo, "switch", "-q", "skewed")
+    for number in range(12):
+        commit(repo, f"skewed-{number}")
+    del env["GIT_COMMITTER_DATE"]
+    git(repo, "switch", "-q", "main")
+    calm(repo)
+    # The old commit is still here, but its history is cut.
+    git(repo, "branch", "-q", "-D", "skewed")
+    (repo / ".git/shallow").write_text(git(repo, "rev-parse", "HEAD") + "\n")
+    assert UNSURE in reports(repo, "unknown")[0]
+    print("ok a saved commit outside every branch and tag is reported, not judged")
+
+
+def ordinary():
+    repo, peer = fresh("carol"), fresh("dave")
+    pause(repo)
+    commit(peer, "pulled.c")
+    git(peer, "push", "-q")
+    git(repo, "pull", "-q", "--ff-only")
+    log.write_text("")
+    calm(repo, LOG=str(log))
+    run(repo, binary, "resume", **wrapped)
+    assert sum("rev-list" in call for call in log.read_text().splitlines()) == 1
+    saved = commit(repo, "mine.c")
+    pause(repo)
+    git(repo, "switch", "-q", "-c", "topic", "HEAD^")
+    commit(repo, "topic.c")
+    calm(repo)
+    git(repo, "merge", "-q", "-m", "merge", "main")
+    calm(repo)
+    git(repo, "switch", "-q", "main")
+    git(repo, "branch", "-q", "-D", "topic")
+    commit(repo, "amended.c", "--amend")
+    resumed = reports(repo, "unreferenced")[0]
+    assert LOST in resumed and f"git show {saved}" in resumed, resumed
+    # An orphan branch has no commit to compare with.
+    git(repo, "branch", "kept", saved)
+    git(repo, "switch", "-q", "--orphan", "empty")
+    assert json.loads(run(repo, binary, "resume", "--json"))["saved_commit"] == "contained"
+
+    empty = home / "empty"
+    git(home, "init", "-q", "-b", "main", empty)
+    run(home, binary, "forget", "--all")
+    run(empty, binary, "pause")
+    commit(empty, "first.c")
+    calm(empty, None)
+    empty.rename(home / "gone")
+    report = json.loads(run(home, binary, "resume", "--json", code=1))
+    assert report["saved_commit"] is None and report["changed"] is None, report
+    print("ok a pull, a merge and a branch switch add no warning")
+
+
+with tempfile.TemporaryDirectory(prefix="jalonne-saved-commit-") as directory:
+    home = Path(directory).resolve()
+    real_git = shutil.which("git")
+    tools, log, server = home / "bin", home / "log", home / "server"
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C.UTF-8", TERM="xterm",
+               NO_COLOR="1", REAL_GIT=real_git, GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file",
+               GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="test@example.invalid",
+               GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
+    tools.mkdir()
+    (tools / "git").write_text(WRAPPER)
+    (tools / "git").chmod(0o700)
+    wrapped = {"PATH": f"{tools}{os.pathsep}{env['PATH']}", "LOG": str(log), "FAIL_ON": "-"}
+    seed = home / "seed"
+    git(home, "init", "-q", "-b", "main", seed)
+    commit(seed, "base.c")
+    git(home, "clone", "-q", "--bare", seed, server)
+    unreferenced()
+    ordinary()

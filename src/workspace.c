@@ -270,17 +270,22 @@ static int error_result(bool json, int result, const char *code, const char *mes
 }
 
 enum saved_worktree_state session_now(const struct session *s, struct session *now,
-                                     struct output *o, struct operation *op)
+                                     struct output *o, struct operation *op,
+                                     enum saved_commit *commit)
 {
     struct saved_worktree worktree;
     enum saved_worktree_state state = saved_worktree_open(&worktree, s->root);
     *now->root = 0;
     if (op)
         *op = (struct operation){0};
+    if (commit)
+        *commit = SAVED_COMMIT_NONE;
     if (state == SAVED_WORKTREE_AVAILABLE) {
         int inspected = (op ? snapshot_at_fd : revision_at_fd)(now, o, worktree.fd, s->root);
         if (op && !inspected)
             pending_operation(op, o, worktree.fd);
+        if (commit && !inspected)
+            *commit = saved_commit_at_fd(o, worktree.fd, s->head, now->head);
         enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
         state = after != SAVED_WORKTREE_AVAILABLE ? after :
                 inspected ? SAVED_WORKTREE_ERROR : SAVED_WORKTREE_AVAILABLE;
@@ -288,6 +293,8 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
             *now->root = 0;
             if (op)
                 *op = (struct operation){0};
+            if (commit)
+                *commit = SAVED_COMMIT_NONE;
         }
         saved_worktree_close(&worktree);
     }
@@ -304,10 +311,12 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
     }
     struct session now = {0};
     struct operation op = {0};
+    enum saved_commit commit = SAVED_COMMIT_NONE;
     struct output *o = malloc(sizeof *o);
     if (!o)
         return error_result(json, 2, CODE_OTHER, "Out of memory.");
-    enum saved_worktree_state state = session_now(s, &now, o, path_only ? NULL : &op);
+    enum saved_worktree_state state = session_now(s, &now, o, path_only ? NULL : &op,
+                                                  path_only ? NULL : &commit);
     const char *cause = state == SAVED_WORKTREE_ERROR && !*now.root && git_unsupported(o) ?
                         GIT_REQUIRED_SENTENCE : "Saved worktree unavailable.";
     free(o);
@@ -332,6 +341,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
         else
             fputs("null", stdout);
         printf(",\"changed\":%s", !available ? "null" : changed ? "true" : "false");
+        saved_commit_json(commit);
         operation_json(&op);
         puts("}");
     } else {
@@ -351,11 +361,16 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
             putchar('\n');
             operation_warning(&op);
             if (changed) {
-                fputs("Warning  Branch or commit changed since pause.", stdout);
+                puts("Warning  Branch or commit changed since pause.");
+                const char *fact, *advice;
+                if (saved_commit_text(commit, &fact, &advice))
+                    printf("Warning  %s\n         %s\n", fact, advice);
                 /* A comparison needs a commit at both ends. */
                 if (*s->head && *now.head)
-                    printf("\nInspect  j resume %zu --changes", number);
-                puts("\nRecord   j pause --keep-note from that checkout (keeps the note)");
+                    printf("Inspect  j resume %zu --changes\n", number);
+                if (commit == SAVED_COMMIT_UNREFERENCED)
+                    printf("         git show %s   in that checkout\n", s->head);
+                puts("Record   j pause --keep-note from that checkout (keeps the note)");
             }
         } else
             printf("\nWarning  %s\n", *now.root ?

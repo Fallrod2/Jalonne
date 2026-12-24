@@ -2,6 +2,7 @@
 #define JARVIS_SWEEP_H
 
 #include "snapshot.h"
+#include "workspace.h"
 #include <stdbool.h>
 
 /* Why evidence is missing: a value from codes.h for JSON and the same cause in
@@ -19,6 +20,7 @@ struct observation {
     int embedded; /* See embedded_repositories. */
     int local_modules; /* Submodule urls that only work here. Set by the same call. */
     enum submodule_folders submodules;
+    enum saved_commit commit;
     const struct cause *worktree, *changes, *upstream; /* NULL when known. */
 };
 

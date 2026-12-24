@@ -37,6 +37,64 @@ static bool current_head(struct output *o, int dirfd, const char *root, char hea
            resolve_commit_at_fd(o, dirfd, NULL, head);
 }
 
+enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *saved,
+                                     const char *head)
+{
+    if (!*saved)
+        return SAVED_COMMIT_NONE;
+    if (!strcmp(saved, head))
+        return SAVED_COMMIT_CONTAINED;
+    char id[65], tip[65];
+    if (!valid_oid(saved) || (*head && !valid_oid(head)))
+        return SAVED_COMMIT_UNKNOWN;
+    strcpy(id, saved);
+    strcpy(tip, head);
+    /* An empty reply proves that something listed after --not contains the commit. */
+    int rc = *tip ? GIT_AT(o, dirfd, "rev-list", "--max-count=1", id, "--not", tip,
+                           "--branches", "--remotes", "--tags", "--") :
+                    GIT_AT(o, dirfd, "rev-list", "--max-count=1", id, "--not",
+                           "--branches", "--remotes", "--tags", "--");
+    if (rc < 0 || o->warned)
+        return SAVED_COMMIT_UNKNOWN;
+    if (rc)
+        return SAVED_COMMIT_UNKNOWN;
+    if (!o->len)
+        return SAVED_COMMIT_CONTAINED;
+    char found[65];
+    if (!read_line(o, found, sizeof found) || strcmp(found, id) ||
+        GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository") || strcmp(o->data, "false\n"))
+        return SAVED_COMMIT_UNKNOWN;
+    /* That walk goes by commit date, so wrong clocks can hide a path. This one cannot. */
+    if (GIT_AT(o, dirfd, "for-each-ref", "--count=1", "--format=%(objectname)", "--contains", id,
+               "refs/heads", "refs/remotes", "refs/tags") || o->warned)
+        return SAVED_COMMIT_UNKNOWN;
+    return o->len ? SAVED_COMMIT_CONTAINED : SAVED_COMMIT_UNREFERENCED;
+}
+
+void saved_commit_json(enum saved_commit commit)
+{
+    static const char *const names[] = {
+        "null", "\"contained\"", "\"unreferenced\"", "\"unknown\""
+    };
+    printf(",\"saved_commit\":%s", names[commit]);
+}
+
+bool saved_commit_text(enum saved_commit commit, const char **fact, const char **advice)
+{
+    switch (commit) {
+    case SAVED_COMMIT_UNREFERENCED:
+        *fact = "No branch or tag in this checkout contains the saved commit.";
+        *advice = "An amend or a rebase also causes this. Review it before you record a new pause.";
+        return true;
+    case SAVED_COMMIT_UNKNOWN:
+        *fact = "Cannot tell whether a branch or tag still contains the saved commit.";
+        *advice = "Check it before you record a new pause.";
+        return true;
+    default:
+        return false;
+    }
+}
+
 /* With rename detection off, each record is one status byte, NUL, path, NUL.
  * Validate the entire reply before emitting even the first path. */
 static bool complete(const struct output *o, int rc, size_t *count)
