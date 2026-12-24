@@ -39,6 +39,7 @@ unit: j-mock
 test: j j-state-faults j-link-owners unit demo-receipt
 	python3 -B tests/receipt.py ./j
 	python3 -B tests/advertisement_validation.py ./j
+	python3 -B tests/reply_faults.py ./j
 	python3 -B tests/target_drift.py ./j
 	python3 -B tests/receipt_worktree_drift.py ./j
 	python3 -B tests/workspace.py ./j
