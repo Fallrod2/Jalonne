@@ -181,6 +181,14 @@ static bool hidden_inside(struct rule *rule)
     return false;
 }ule->len; i += n) {
         enum glyph kind = glyph_at(s + i, &n);
+        if (kind == HIDDEN || (kind == JOINER && (i == 0 || i + n == rule->len || blank_at(s + i - 1) || blank_at(s + i + n))))
+            return true;
+        if (kind != PLAIN)
+            rule->loose = true;
+    }
+    return false;
+}ule->len; i += n) {
+        enum glyph kind = glyph_at(s + i, &n);
         if (kind == HIDDEN)
             return true;
         if (kind == JOINER || kind == SELECTOR) {
