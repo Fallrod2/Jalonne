@@ -183,14 +183,16 @@ with tempfile.TemporaryDirectory(prefix="jalonne-same-remote-") as directory:
     wrapper.write_text(f"#!/bin/sh\necho >> '{log}'\nexec '{shutil.which('git')}' \"$@\"\n")
     wrapper.chmod(0o700)
 
-    def calls():
+    def calls(address, code):
+        git("config", "remote.origin.url", address)
         log.write_text("")
         saved, env["PATH"] = env["PATH"], f"{wrapper.parent}{os.pathsep}{env['PATH']}"
-        rows = departure(1)
+        rows = departure(code)
         env["PATH"] = saved
         return log.read_text().count("\n"), rows
 
-    before, _ = calls()
+    own, folder = (repo, 1), (root / "old", 0)
+    before = [calls(*case)[0] for case in (own, folder)]
     dev = git("rev-parse", "dev").decode().strip()
     refs = "".join(f"create refs/heads/n{i} {dev}\n" for i in range(200))
     sp.run(["git", "update-ref", "--stdin"], input=refs.encode(), cwd=repo, env=env,
@@ -198,7 +200,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-same-remote-") as directory:
     with (repo / ".git" / "config").open("a") as config:
         for i in range(200):
             config.write(f'[branch "n{i}"]\n\tremote = origin\n\tmerge = refs/heads/dev\n')
-    after, rows = calls()
+    after, rows = calls(*own)
     assert rows["other_branches"][1].endswith(", 201 matching only this same repository"), rows
-    assert before == after > 0, (before, after)
+    assert before[0] == after > 0, (before, after)
+    after, rows = calls(*folder)
+    assert rows["other_remotes"][1].startswith("201 only on a local path"), rows
+    assert before[1] == after > 0, (before, after)
     print("ok 200 more branches need no more Git processes")

@@ -145,3 +145,74 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-upstream-") as directory:
     report = json.loads(run(repo, binary, "departure", "--json", code=2))
     assert "upstream_remote" not in {c["id"] for c in report["checks"]}
     print("ok local upstream paths, hosted remotes, rewrites and unknown addresses")
+
+    # The notice must not depend on which branch is checked out.
+    def rows(code=0):
+        """The two notices, None when absent. The verdict stays the same."""
+        found = []
+        for extra in ((), ("--project", "repo")):
+            text = run(root if extra else repo, binary, "departure", *extra, "--json", code=code)
+            checks = {c["id"]: (c["status"], c["detail"]) for c in json.loads(text)["checks"]}
+            if not code:
+                assert checks["current_branch"][0] == checks["other_branches"][0] == "PASS"
+            found.append((checks.get("upstream_remote"), checks.get("other_remotes")))
+        assert found[0] == found[1], found
+        return found[0]
+
+    folder = ("SKIPPED", "local path, commits may exist only on this machine")
+
+    def only(count):
+        return "SKIPPED", f"{count} only on a local path, commits may exist only on this machine"
+
+    hosted = "https://example.invalid/private-marker.git"
+    git("update-ref", "refs/remotes/origin/main", "main")
+    git("branch", "--set-upstream-to=origin/main")
+    git("switch", "-c", "private-marker-dev")
+    git("commit", "--allow-empty", "-m", "dev")
+    git("remote", "add", "backup", remote)
+    git("push", "-u", "backup", "private-marker-dev")
+    assert rows() == (folder, None)
+    git("switch", "main")
+    assert rows() == (None, only(1))
+    assert only(1)[1].encode() in run(repo, binary, "departure")
+    # The same holds without an upstream, when the backup alone has the commit.
+    git("branch", "--no-track", "copy", "private-marker-dev")
+    assert rows() == (None, only(2))
+    # A hosted cache with the commits makes the folder irrelevant.
+    git("update-ref", "refs/remotes/origin/dev", "private-marker-dev")
+    assert rows() == (None, None)
+    git("update-ref", "-d", "refs/remotes/origin/dev")
+    git("branch", "-D", "copy")
+
+    for url, expected in ((remote.as_uri(), only(1)), ("../private-marker.git", only(1)),
+                          (hosted, None), ("git@example.invalid:private-marker.git", None)):
+        git("remote", "set-url", "backup", url)
+        assert rows() == (None, expected), url
+    git("remote", "set-url", "backup", hosted + "/x")
+    git("config", f"url.{remote}.insteadOf", hosted + "/x")
+    assert rows() == (None, only(1))
+    git("config", "--unset", f"url.{remote}.insteadOf")
+
+    # Without an address the branch is not called local, and not called hosted.
+    git("config", "--unset", "remote.backup.url")
+    unread = "SKIPPED", "1 with an unreadable upstream address"
+    assert rows() == (None, unread)
+    git("remote", "add", "disk", remote)
+    git("switch", "-c", "third")
+    git("commit", "--allow-empty", "-m", "third")
+    git("push", "-u", "disk", "third")
+    git("switch", "main")
+    assert rows() == (None, (unread[0], f"{only(1)[1]}, {unread[1]}"))
+
+    # A branch with an alert of its own needs no notice.
+    git("branch", "-D", "private-marker-dev")
+    git("branch", "-f", "third", "main")
+    assert rows(code=1) == (None, None)
+
+    # Cut history hides whether a hosted cache has the commits.
+    git("branch", "-f", "third", "disk/third")
+    head = git("rev-parse", "disk/third").decode()
+    assert rows() == (None, only(1))
+    (repo / ".git" / "shallow").write_text(head)
+    assert rows(code=2) == (None, only(1))
+    print("ok other branches published only to a folder on this machine")
