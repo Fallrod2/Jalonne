@@ -10,7 +10,10 @@
 
 void paint(const struct screen *v, enum style style)
 {
-    static const char *const codes[] = {"0", "1;36", "1", "90", "32", "1;33", "1;35"};
+    /* Reset first. Otherwise the previous color or weight carries over. */
+    static const char *const codes[] = {
+        "0", "0;1;36", "0;1", "0;90", "0;32", "0;1;33", "0;1;35"
+    };
     if (v->color)
         printf("\033[%sm", codes[style]);
 }
