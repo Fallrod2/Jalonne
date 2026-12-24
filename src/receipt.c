@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "snapshot.h"
+#include "missing.h"
 #include "modules.h"
 #include "receipt.h"
 #include "report.h"
@@ -663,11 +664,14 @@ static enum state accented(struct output *o, char *live, char *path)
 static void required(struct report *r, struct output *o, char *live, struct options *opt)
 {
     enum { BATCH = 16 };
+    enum state states[MAX_PATHS];
+    const char *missing[MAX_PATHS] = {NULL}, *hints[MAX_PATHS] = {NULL};
+    bool any = false;
     for (size_t first = 0; first < opt->count; first += BATCH) {
         size_t count = opt->count - first;
         if (count > BATCH)
             count = BATCH;
-        bool present[BATCH] = {false};
+        bool present[BATCH] = {false}, other[BATCH] = {false};
         char **paths = opt->paths + first;
         char *args[BATCH + 6] = {"ls-tree", "-z", "--full-tree", live, "--"};
         for (size_t j = 0; j < count; j++)
@@ -681,15 +685,29 @@ static void required(struct report *r, struct output *o, char *live, struct opti
                 ok = false;
                 break;
             }
-            if (!strncmp(entry, "100644 blob ", 12) || !strncmp(entry, "100755 blob ", 12))
-                for (size_t j = 0; j < count; j++)
-                    if (!strcmp(paths[j], path))
-                        present[j] = true;
+            bool regular = !strncmp(entry, "100644 blob ", 12) ||
+                           !strncmp(entry, "100755 blob ", 12);
+            for (size_t j = 0; j < count; j++)
+                if (!strcmp(paths[j], path))
+                    *(regular ? &present[j] : &other[j]) = true;
             pos += length + 1;
         }
-        for (size_t j = 0; j < count; j++)
-            check(r, "required_file", !ok ? UNKNOWN : present[j] ? PASS :
-                  accented(o, live, paths[j]), paths[j]);
+        for (size_t j = 0; j < count; j++) {
+            states[first + j] = !ok ? UNKNOWN : present[j] ? PASS :
+                                accented(o, live, paths[j]);
+            if (states[first + j] == FAIL && !other[j]) {
+                missing[first + j] = paths[j];
+                any = true;
+            }
+        }
+    }
+    if (any) {
+        bool listed = !GIT(o, "ls-tree", "-r", "-t", "-z", "--full-tree", live);
+        missing_hints(listed ? o : NULL, strlen(live), missing, hints, opt->count);
+    }
+    for (size_t i = 0; i < opt->count; i++) {
+        r->hint = hints[i];
+        check(r, "required_file", states[i], opt->paths[i]);
     }
 }
 

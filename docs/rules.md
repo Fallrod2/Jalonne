@@ -61,6 +61,14 @@ The first command reads the last commit (HEAD). The second requires a full lower
 
 For example, if line 3 requires `Makefile` and you have only staged the file, the result stays `FAIL` at line 3. Check what you intend to commit and run the command again after committing. Use `j receipt --spec "$HOME/handin.rules"` separately to verify the intended server target.
 
+A failed `require` or `executable` rule can be followed by one hint when the reason is certain:
+
+- `this revision has the path with different letter case`: the commit holds `makefile` and the rule asks for `Makefile`. Only the letters A to Z are compared this way. Use `git mv` to rename the file, then commit.
+- `in the working tree, but ignored by Git and not in this revision`: an ignore rule hides the file from `git status`. Use `git add -f FILE` if it belongs in the submission.
+- `in the working tree, but not in this revision`: the file was never committed, or not in this revision. Add, commit and push as needed.
+
+A hint never changes a result. It never names another file. No hint means that no reason was certain. `j receipt` gives the same hints for its rules and for `--require`.
+
 Results follow checklist order and show physical line numbers. Missing objects, an incomplete listing or a change to HEAD during a default check produce exit 2. An incomplete listing also adds a [`tree_listing` row](#evidence). A commit can satisfy the rules even with uncommitted changes. The command never checks remote status.
 
 Submodule contents are not inspected. When the commit contains a submodule, the report ends with `SKIPPED submodules not inspected` and the exit code is unchanged. Inside a submodule directory the command checks that submodule's repository, so run it from the project you intend to submit.
@@ -82,6 +90,6 @@ For `require` and `executable`, `found` is the entry that the commit has at that
 
 ## Evidence
 
-Receipt checks the advertised commit tree using local objects. It never substitutes the working copy. A missing tree or a recursive Git listing over 1 MiB makes the spec checks UNKNOWN. If the remote answers without the requested ref, they are SKIPPED: no rule was checked, and the missing ref makes the receipt exit 1. No submodule contents are inspected. Separate `--require` checks remain independent. JSON check IDs are `required_file`, `executable_file` and `forbidden_path`. Each detail is the supplied operand. A passing result means the reviewed conditions held for this revision.
+Receipt checks the advertised commit tree using local objects. It never substitutes the working copy, which can only supply a hint for a path that already failed. A missing tree or a recursive Git listing over 1 MiB makes the spec checks UNKNOWN. If the remote answers without the requested ref, they are SKIPPED: no rule was checked, and the missing ref makes the receipt exit 1. No submodule contents are inspected. Separate `--require` checks remain independent. JSON check IDs are `required_file`, `executable_file` and `forbidden_path`. Each detail is the supplied operand. A passing result means the reviewed conditions held for this revision.
 
 Receipt checks the advertised commit tree using local objects. It never substitutes the working copy. A missing tree or a recursive Git listing over 1 MiB makes the spec checks UNKNOWN. A `tree_listing` UNKNOWN row then follows them, in both receipt and spec check. Its detail is `Git tree listing incomplete`, with `: over the 1 MiB limit` appended when size is the cause. Retrying the same commit cannot succeed in that case. The listing covers the whole commit, so large tracked vendor or generated folders count toward the limit. Use `receipt --require PATH` to check that individual files are present; it does not check executable or forbidden rules. No submodule contents are inspected. A `forbid` path inside a submodule is therefore UNKNOWN and the command exits 2. Forbid the submodule path itself to reject the whole submodule. A `*.` pattern covers only entries listed in this repository and can pass while a submodule contains a match. `require` and `executable` need a file tracked by this repository, so a path inside a submodule fails. Separate `--require` checks remain independent. The JSON IDs of rule checks are `required_file`, `executable_file` and `forbidden_path`. Each of their details is the supplied operand. A passing result means the reviewed conditions held for this revision.
