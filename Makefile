@@ -95,6 +95,7 @@ TEST_SCRIPTS = \
 	tests/signals.py \
 	tests/ssh_command.py \
 	tests/https_certificate.py \
+	tests/https_replies.py \
 	tests/broken_pipe.py \
 	tests/projects.py \
 	tests/stored_formats.py \

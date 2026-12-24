@@ -189,6 +189,16 @@ void git_set_ssh_command(const char *command)
     (void)command;
 }
 
+void git_watch_packets(bool wanted)
+{
+    (void)wanted;
+}
+
+bool git_answered(void)
+{
+    return true;
+}
+
 int git_set_limit(const char *seconds)
 {
     (void)seconds;

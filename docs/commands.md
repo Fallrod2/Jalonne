@@ -68,6 +68,8 @@ If `remote_commit` or `revision` fails, a hint names the [next step](#next-step-
 
 If the remote answers but does not advertise the ref, for example after a forgotten tag push, `remote_commit` is FAIL, the path and checklist checks are SKIPPED and the exit code is 1. These checks stay UNKNOWN (exit 2) with `--offline`, an unreachable remote or an advertised commit missing from your clone.
 
+If an HTTPS address answers with an empty reply or a web page, such as a sign-in or maintenance page, `remote_commit` is UNKNOWN (exit 2), often with `no proof that a Git server answered`. This says nothing about your push. Check the address with `git remote -v`, open it in a browser if needed, and run receipt again. A server that only offers the repository as static files gives the same result for a missing ref. So does any HTTPS server while your `GIT_TRACE_PACKET` names a file: unset it for a definite answer.
+
 If the server's default branch does not exist, receipt adds `server_head` SKIPPED. This happens when a server repository was created with `master` as its default and you push `main`. Your push is there, but a plain `git clone` gives an empty folder until someone names the branch. Compare the branch name with the instructions, and ask the person who runs the server which one they collect. Receipt does not guess: a default branch that exists adds no line, even if it is not the one you pushed. The exit code does not change.
 
 SKIPPED never means passed. Exit 1 covers this case as well as plain warnings, so a script must not continue on exit 1 as if the rules had been checked. Require exit 0, or PASS for each rule in the JSON.

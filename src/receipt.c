@@ -598,10 +598,13 @@ static bool advertised(struct report *r, struct output *o, char *remote, const c
     int rc = GIT(o, "ls-remote", "--exit-code", "--", remote, ref, peeled,
                  tag_ref ? NULL : "HEAD");
     if (rc) {
-        *absent = rc == 2;
-        if (*absent)
+        *absent = rc == 2 && git_answered();
+        if (*absent) {
             unadvertised(r, o, ref, branch, tag_ref);
-        else
+        } else if (rc == 2) { /* A page or an empty reply holds no ref either. */
+            r->hint = "check the address with git remote -v, then run receipt again";
+            check(r, "remote_commit", UNKNOWN, "no proof that a Git server answered");
+        } else
             check(r, "remote_commit", UNKNOWN, why("remote unavailable"));
         return false;
     }
@@ -1174,8 +1177,10 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
                           unverified < 0 ? "certificate check settings unclear" :
                           "certificate checks off; server identity not verified");
                 git_set_ssh_command(*ssh ? ssh : NULL);
+                git_watch_packets(https_url(fetch));
                 known = advertised(r, o, remote, initial.branch, ref, live, tag_object,
                                    &absent);
+                git_watch_packets(false);
                 git_set_ssh_command(NULL);
             }
         }
