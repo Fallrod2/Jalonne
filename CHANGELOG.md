@@ -119,6 +119,7 @@
 - Warn in departure about local tags whose commit is missing from every cached remote branch, and about tags on a file or a tree. Tags are counted, not named.
 - Say in departure when the only other worktree entries look stale, and suggest reviewing `git worktree list` before pruning.
 - Write no Git objects when inspecting a repository with a sparse index. Counts are UNKNOWN when only a write could establish them.
+- Keep background Git maintenance out of test fixtures (#293), and run the test scripts in parallel with `make -j test` (#294), also in CI.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
