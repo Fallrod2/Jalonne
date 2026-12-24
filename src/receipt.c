@@ -128,6 +128,19 @@ static bool worktree(struct report *r, struct output *o, struct session *s, cons
     return true;
 }
 
+/* A finished resolution can look clean while Git still holds other edits. Silent
+ * without such work, unlike departure, so that other reports stay as they are. */
+static void unfinished(struct report *r, struct output *o)
+{
+    struct operation op;
+    char detail[80];
+    int rc = pending_operation(&op, o, -1);
+    if (!rc && !operation_pending(&op))
+        return;
+    operation_text(&op, sizeof detail, detail);
+    check(r, "operation", rc ? UNKNOWN : WARNING, detail);
+}
+
 /* Like Git, take the last value of a single-valued key. Git keeps every
  * branch.NAME.merge, so several of those remain ambiguous. */
 static bool setting(struct output *o, char *branch, const char *suffix, char *dest)
@@ -1130,6 +1143,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : head_problem(o));
     struct session initial_worktree;
     bool worktree_known = worktree(r, o, &initial_worktree, root);
+    unfinished(r, o);
     check(r, "submodules", SKIPPED, "not inspected");
     if (folders)
         check(r, "submodule_files", UNKNOWN, unread);
