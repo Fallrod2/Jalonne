@@ -105,6 +105,31 @@ jobs:
       - name: Mutate parser inputs with a fixed seed
         run: make fuzz CFLAGS="-O1 -g -Werror"
 
+  minimum:
+    name: musl, Git 2.45, Python 3.9
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # python:3.9-alpine3.20
+      IMAGE: python@sha256:0b88ab5c3c60b9c2c74269275a2447bb9b81298585efbf39061dfd7bf8e0b0a3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test with the documented minimum versions
+        run: |
+          docker run --rm --init --volume "$PWD:/checkout:ro" "$IMAGE" sh -euc '
+            apk add --no-cache bash gcc git make musl-dev openssh-client-default openssl
+            ldd 2>&1 | grep "musl libc"
+            git version | grep "^git version 2\.45\."
+            python3 --version | grep "^Python 3\.9\."
+            adduser -D tester
+            cp -R /checkout /home/tester/jalonne
+            chown -R tester /home/tester/jalonne
+            # Root would bypass the permission failures that the tests provoke.
+            su tester -c "cd ~/jalonne && make -j3 CC=gcc CFLAGS=\"-O2 -g -Werror\" test"
+          '
+
   stage:
     name: Stage for review / ${{ matrix.os }}
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
