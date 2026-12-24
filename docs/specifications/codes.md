@@ -33,6 +33,7 @@ Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNO
 | `submodule_unusable` | A [submodule folder](../departure.md#submodule-folders-without-a-usable-git) holds files but no usable `.git`, so Git never compares them. For `pause`, the command started inside it. | Copy the folder before any repair. |
 | `submodule_address` | A `../` submodule url leads to this machine or elsewhere depending on the remote, or the remotes cannot be read. | Review the url with `git remote -v` and `.gitmodules`. |
 | `no_commit` | The current branch has no commit yet, or had none at pause. | Commit, then pause again. |
+| `commit_unreadable` | During `sweep`, HEAD resolves to an object ID but Git cannot read it as a commit. | Run `git fsck` in that checkout. |
 | `detached_head` | HEAD names no branch, so there is no upstream to compare. | Switch to a branch. |
 | `shallow_history` | The clone is shallow, so ahead and behind counts would be unreliable. | Run `git fetch --unshallow`. |
 | `objects_unavailable` | The clone [borrows history](../departure.md#borrowed-history) from an object store that is unavailable, so its commits may be unreadable. | Run `j doctor` there. Restore the store before you copy or delete the clone. |

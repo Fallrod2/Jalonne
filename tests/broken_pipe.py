@@ -22,7 +22,7 @@ def git(cwd, *args):
     proc.check_returncode()
 
 
-def broken_pipe(cwd, *args):
+def broken_pipe(cwd, *args, message=b""):
     reader, writer = os.pipe()
     os.close(reader)
     try:
@@ -31,8 +31,18 @@ def broken_pipe(cwd, *args):
     finally:
         os.close(writer)
     assert proc.returncode == 2, (args, proc.returncode, proc.stderr)
-    assert not proc.stderr and MARKER.encode() not in proc.stderr
+    assert proc.stderr == message and MARKER.encode() not in proc.stderr
 
+
+def unprinted(stdout, cwd, *args, message=b""):
+    if stdout == "pipe":
+        return broken_pipe(cwd, BIN, *args, message=message)
+    proc = run(cwd, "sh", "-c", f'exec "$@" >{stdout}', "sh", BIN, *args)
+    assert (proc.returncode, proc.stderr) == (2, message), (stdout, args, proc)
+
+
+# A closed reader, a closed descriptor and, where the system has it, a full disk.
+STDOUTS = ["pipe", "&-"] + ["/dev/full"] * os.path.exists("/dev/full")
 
 with tempfile.TemporaryDirectory(prefix="jalonne-broken-pipe-") as directory:
     tmp = Path(directory).resolve()
@@ -61,4 +71,37 @@ with tempfile.TemporaryDirectory(prefix="jalonne-broken-pipe-") as directory:
     assert MARKER.encode() not in baseline.stdout + baseline.stderr
     broken_pipe(repo, BIN, "receipt", "--offline", "--json")
 
-    print("ok static and receipt JSON broken pipes")
+    # The history is written first, so a caller must not take exit 2 for a failed save.
+    changed = (b"j: Saved history was changed, but the result could not be printed. "
+               b"Check j recent before retrying.\n")
+
+    def saved():
+        proc = run(tmp, BIN, "recent", "--json")
+        assert proc.returncode == 0, proc
+        return [Path(session["root"]).name for session in json.loads(proc.stdout)["sessions"]]
+
+    def paused():
+        run(tmp, BIN, "forget", "--all").check_returncode()
+        for name in ("alpha", "beta"):
+            if not (tmp / name).exists():
+                git(tmp, "init", "-b", "main", tmp / name)
+            run(tmp / name, BIN, "pause", MARKER).check_returncode()
+        assert saved() == ["beta", "alpha"]
+
+    for args, left in ((("pause", MARKER), ["work", "beta", "alpha"]),
+                       (("pause", MARKER, "--json"), ["work", "beta", "alpha"]),
+                       (("forget", "1"), ["alpha"]),
+                       (("forget", "--project", "alpha"), ["beta"]),
+                       (("forget", "--all"), [])):
+        for stdout in STDOUTS:
+            paused()
+            unprinted(stdout, repo, *args, message=changed)
+            assert saved() == left, args
+
+    # Nothing changed here, so the exit code alone reports the failure.
+    for args in (("forget", "--all"), ("recent",), ("pause", "--help")):
+        for stdout in STDOUTS:
+            unprinted(stdout, repo, *args)
+            assert saved() == [], args
+
+    print("ok static and receipt JSON broken pipes, and history changes without output")

@@ -4,10 +4,12 @@
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/select.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 static struct termios original;
@@ -114,18 +116,32 @@ static int wait_input(int milliseconds)
 
 static int next_byte(int escape)
 {
+    int64_t deadline = 0;
     while (!stopped) {
         if (resized && !escape) {
             resized = 0;
             return RESIZE;
         }
         /* A bounded wait also handles signals delivered just before it. */
-        int ready = wait_input(escape ? 60 : 200);
-        if (!ready || (ready < 0 && errno == EINTR)) {
-            if (escape)
-                return stopped ? -1 : TIMEOUT;
-            continue;
+        int wait = 200;
+        if (escape) {
+            /* Keep one deadline per continuation byte across interrupted waits. */
+            struct timespec ts;
+            if (clock_gettime(CLOCK_MONOTONIC, &ts) < 0)
+                return -1;
+            int64_t now = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+            if (!deadline)
+                deadline = now + 60;
+            if (now >= deadline)
+                return TIMEOUT;
+            wait = (int)(deadline - now);
         }
+        int ready = wait_input(wait);
+        if (!ready && escape)
+            return stopped ? -1 : TIMEOUT;
+        /* A resize must not end an unfinished key sequence. */
+        if (!ready || (ready < 0 && errno == EINTR))
+            continue;
         if (ready < 0)
             return -1;
         unsigned char c;

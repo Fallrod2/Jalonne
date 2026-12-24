@@ -84,7 +84,10 @@ int snapshot_at(struct session *s, struct output *o, const char *path);
  * .git. A repository above a damaged one can name root as its core.worktree. */
 bool saved_root_selected(struct output *o, int dirfd, const char *root);
 /* Inspect the saved root through a directory descriptor pinned by the caller.
- * The first stops at the branch and commit: it leaves every count at -1. */
+ * The first stops at the branch and commit: it leaves every count at -1.
+ * Both return 0 on success, SNAPSHOT_COMMIT_UNREADABLE when HEAD names an ID
+ * that Git cannot read as a commit, and -1 on other failures. */
+enum { SNAPSHOT_COMMIT_UNREADABLE = -2 };
 int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
 int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
 /* Look for index links whose folder holds files although Git cannot open a

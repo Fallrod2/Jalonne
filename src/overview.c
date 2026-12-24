@@ -296,12 +296,15 @@ static void draw(const struct history *h, const struct review *r, const struct s
     paint(v, ACCENT);
     fputs("  JALONNE", stdout);
     paint(v, MUTED);
-    printf("   /   SWEEP    %zu of %zu", r->count ? r->cursor + 1 : 0, r->count);
+    /* Below 54 columns the counts leave no room for the filter, so the title names it. */
+    bool compact = v->width < 54;
+    printf(compact ? "  /  SWEEP  %zu of %zu" : "   /   SWEEP    %zu of %zu",
+           r->count ? r->cursor + 1 : 0, r->count);
     if (v->width >= 64) {
         int extra = (r->cursor + 1 >= 10) + (r->count >= 10);
         printf("%*s", v->width - 32 - extra, "OFFLINE   /   CACHED REFS");
-    } else if (r->alerts)
-        fputs("  !", stdout);
+    } else if (compact && r->alerts)
+        fputs("  ALERTS", stdout);
     paint(v, NORMAL);
     putchar('\n');
     rule(v);
@@ -318,7 +321,8 @@ static void draw(const struct history *h, const struct review *r, const struct s
         printf("  j/k move   f %-6s   Enter note   r rescan   Esc back   q quit\n",
                r->alerts ? "all" : "alerts");
     else
-        puts("  j/k  f  Enter  r  Esc back  q quit");
+        printf("%s  f %-6s  Enter note  r scan  Esc%s\n", v->width >= 59 ? "  j/k move" : "",
+               r->alerts ? "all" : "alerts", v->width >= 49 ? " back  q quit" : " q");
     /* The header, a rule and the counts come first, then the bar when it fits. */
     if (marker)
         place_cursor(3 + (v->rows >= 17) + marker, 3);

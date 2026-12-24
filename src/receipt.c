@@ -27,14 +27,16 @@ struct options {
 
 static const char help[] =
     "j receipt [--json] [--remote NAME] [--branch NAME | --tag NAME]\n"
-    "          [--require PATH]... [--spec FILE] [--expect OID] [--offline]\n"
+    "          [--require PATH | --require=PATH]... [--spec FILE]\n"
+    "          [--expect OID] [--offline]\n"
     "Defaults to the configured upstream or origin and the current branch.\n"
     "An explicit remote uses the current branch unless a target is given.\n"
     "If a remote is not configured, list yours with git remote -v and pass\n"
     "--remote NAME.\n"
     "Detached HEAD needs a branch or tag. Use only in trusted Git clones.\n"
     "Paths are literal, relative to the repository root, without ./ or a\n"
-    "final /. No builds or pushes.\n"
+    "final /. Use --require=PATH for a name that starts with --.\n"
+    "No builds or pushes.\n"
     "--expect compares the advertised commit to a full lowercase commit ID.\n"
     "  j receipt --require Makefile\n"
     "  j receipt --spec ~/handin.rules   (see j spec template)\n"
@@ -1112,8 +1114,9 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
 }
 
 /* Store the value of one option. On failure, name the option and the expected
- * form. Never repeat the input, which can hold a private URL or path. */
-static bool set_option(struct options *opt, const char *arg, char *value)
+ * form. Never repeat the input, which can hold a private URL or path. A value
+ * attached with = cannot be a following option, so it can start with --. */
+static bool set_option(struct options *opt, const char *arg, char *value, bool attached)
 {
     static const char *const names[] = {"--remote", "--branch", "--tag", "--spec", "--expect"};
     char **const slots[] = {&opt->remote, &opt->branch, &opt->tag, &opt->spec, &opt->expect};
@@ -1124,11 +1127,20 @@ static bool set_option(struct options *opt, const char *arg, char *value)
         if (!strcmp(arg, names[i]))
             slot = slots[i];
     if (!slot && !path) {
+        size_t length = strcspn(arg, "=");
+        for (size_t i = 0; arg[length] && i < sizeof names / sizeof *names; i++)
+            if (strlen(names[i]) == length && !strncmp(arg, names[i], length)) {
+                fprintf(stderr,
+                        "Invalid arguments: %s needs a space before its value, not =. "
+                        "See j receipt --help.\n",
+                        names[i]);
+                return false;
+            }
         fprintf(stderr, "Invalid arguments: %s. See j receipt --help.\n",
                 strcmp(arg, "--help") ? "unknown option or unexpected value" : "use --help alone");
         return false;
     }
-    if (!value || !*value || !strncmp(value, "--", 2))
+    if (!attached && (!value || !*value || !strncmp(value, "--", 2)))
         problem = "needs a value that does not start with --";
     else if (path && opt->count == MAX_PATHS)
         problem = "can be used at most 64 times";
@@ -1169,9 +1181,12 @@ int receipt(int argc, char **argv)
             r.json = true;
         else if (!strcmp(arg, "--offline"))
             offline = true;
-        else {
+        else if (!strncmp(arg, "--require=", sizeof "--require=" - 1)) {
+            if (!set_option(&opt, "--require", arg + sizeof "--require=" - 1, true))
+                return 64;
+        } else {
             i++;
-            if (!set_option(&opt, arg, i < argc ? argv[i] : NULL))
+            if (!set_option(&opt, arg, i < argc ? argv[i] : NULL, false))
                 return 64;
         }
     }
