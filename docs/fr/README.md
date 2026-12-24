@@ -240,6 +240,40 @@ L’identifiant de la ligne `remote_commit` est celui du commit rendu. C’est l
 
 Avec `ahead`, la ligne `unpushed` est aussi en `FAIL`, même si ta branche est déjà sur le serveur. C’est normal si tu as continué à travailler après le rendu. S’il manque une correction dans le tag, applique les règles de nouveau rendu des consignes.
 
+## Noms, variables Git et codes de sortie
+
+Cette partie décrit la version de développement 0.6.0, qui n’est pas encore publiée.
+
+### Un nom qui commence par un tiret
+
+Colle le nom à l’option avec `=`. Cette forme marche avec `resume`, `departure` et `forget`.
+
+```sh
+j resume --project=-lab
+```
+
+### Un refus à cause d’une variable Git
+
+`j resume`, `j sweep` et `j departure --project` refusent d’inspecter un projet enregistré si une de ces variables d’environnement existe, même vide. Le code de sortie est 2. Dans `j -i`, les vues qui ouvrent un projet enregistré refusent aussi.
+
+- `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE` et `GIT_IMPLICIT_WORK_TREE`
+- `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_SHALLOW_FILE` et `GIT_GRAFT_FILE`
+- `GIT_CONFIG`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`, et toutes les variables `GIT_CONFIG_KEY_*` et `GIT_CONFIG_VALUE_*`
+
+Git donne souvent ces variables aux hooks. Elles peuvent désigner un autre dépôt que le tien. Relance la commande dans un terminal ordinaire, hors du hook. `j doctor` signale ces variables sur la ligne `environment`. `j recent` et `j forget` marchent toujours. `j pause` suit une [règle à part](../workspace.md#pause-from-a-git-hook). Voir aussi la [confidentialité](../privacy.md#saved-sessions).
+
+### Codes de sortie
+
+| Commande | 0 | 1 | 2 |
+| --- | --- | --- | --- |
+| `j resume` | La session est affichée, même si la branche ou le commit a changé. | La session n’existe pas, le nom est ambigu, ou le dossier est absent ou remplacé pendant la commande. | L’historique ou le projet est illisible, les changements ne peuvent pas être comptés, ou une variable Git est refusée. |
+| `j resume --changes` | La comparaison est complète, même si des fichiers diffèrent. | La session n’existe pas ou le nom est ambigu. | La comparaison est impossible. |
+| `j forget` | La session est effacée. | La session n’existe pas ou le nom est ambigu. Rien n’est effacé. | Erreur de stockage. Vérifie `j recent` avant de recommencer, car la session peut déjà être effacée. |
+| `j departure` | Aucune alerte locale. | Quelque chose est à examiner, ou le nom du projet est absent ou ambigu. | Il manque des informations. D’autres alertes sont possibles. |
+| `j sweep` | Aucune alerte, ou aucun projet en pause. | Au moins un projet est à examiner. | Au moins un contrôle est incomplet. |
+
+Pour toutes ces commandes, **64** signale des arguments invalides. Si le résultat ne peut pas être écrit sur la sortie standard, le code est 2. Les détails sont dans la [référence des commandes](../commands.md).
+
 ## Protéger tes données
 
 Utilise uniquement tes propres copies de confiance. La configuration de Git et ses outils d’authentification peuvent exécuter des programmes. Ne mets aucun secret dans une note. Elle peut aussi rester dans l’historique de ton shell. Relis les rapports avant de les partager, car ils peuvent révéler des chemins, des références et des identifiants de commit.

@@ -200,7 +200,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
         assert git(damaged, "rev-parse", "--verify", "--quiet", "HEAD") == head
         for args in (("pause",), ("pause", "replacement"), ("pause", "--keep-note")):
             error = report(*args, cwd=damaged, code=2)
-            assert set(error) == {"schema", "error"} and "unchanged" in error["error"]
+            assert set(error) == {"schema", "error", "error_code"} and "unchanged" in error["error"]
+            assert error["error_code"] == "worktree_unavailable"
             assert not run(damaged, BIN, *args, code=2)
             assert db.read_bytes() == original
         resumed = report("resume", code=2)
@@ -315,10 +316,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
     assert (home / ".local/state/jarvis/sessions.v1").is_file()
     assert report("resume")["session"]["note"] == "fallback"
     # Each storage cause has its own fixed message, without paths or notes.
-    def refusal(command, cwd, expected, *args):
+    def refusal(command, cwd, expected, error_code, *args):
         verb = "save" if command == "pause" else "read"
         obj = report(command, *args, cwd=cwd, code=2)
-        assert set(obj) == {"schema", "error"}
+        assert set(obj) == {"schema", "error", "error_code"}
+        assert obj["error_code"] == error_code, obj
         message = obj["error"]
         assert message.startswith(f"Cannot {verb} private history. "), message
         assert expected in message, message
@@ -327,11 +329,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
         assert proc.returncode == 2 and not proc.stdout
         assert proc.stderr.decode() == f"j: {message}\n"
 
-    def scan_refusal(cwd, root, expected):
+    def scan_refusal(cwd, root, expected, error_code):
         proc = sp.run([BIN, "scan", root, "--json"], cwd=cwd, env=env,
                       capture_output=True, timeout=30)
         assert proc.returncode == 2
-        assert json.loads(proc.stdout) == {"schema": 1, "error": "index unavailable"}
+        assert json.loads(proc.stdout) == {
+            "schema": 1, "error": "index unavailable", "error_code": error_code}
         message = proc.stderr.decode()
         assert expected in message and str(home) not in message, message
 
@@ -340,45 +343,45 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
     linked_home = home / "linked-home"
     linked_home.symlink_to(real_home, target_is_directory=True)
     env["HOME"] = str(linked_home)
-    refusal("pause", roots[0], "symbolic link", "PRIVATE_NOTE")
-    scan_refusal(home, roots[0], "symbolic link")
+    refusal("pause", roots[0], "symbolic link", "state_unsafe", "PRIVATE_NOTE")
+    scan_refusal(home, roots[0], "symbolic link", "state_unsafe")
     assert not list(real_home.iterdir())
     (real_home / ".local/state").mkdir(parents=True)
     (real_home / ".local/state/jarvis").mkdir(mode=0o700)
-    refusal("recent", home, "symbolic link")
+    refusal("recent", home, "symbolic link", "state_unsafe")
 
     # A home directory tracked by Git contains the default state directory.
     dotfiles = home / "dotfiles"
     git(home, "init", "-b", "main", dotfiles)
     env["HOME"] = str(dotfiles)
-    refusal("pause", dotfiles, "inside the worktree", "PRIVATE_NOTE")
-    scan_refusal(home, dotfiles, "state is inside the root")
+    refusal("pause", dotfiles, "inside the worktree", "state_location", "PRIVATE_NOTE")
+    scan_refusal(home, dotfiles, "state is inside the root", "state_location")
     report("pause", cwd=roots[0])
-    refusal("pause", dotfiles, "inside the worktree", "PRIVATE_NOTE")
+    refusal("pause", dotfiles, "inside the worktree", "state_location", "PRIVATE_NOTE")
 
     env["HOME"] = str(home)
     fallback_state = home / ".local/state/jarvis"
     fallback_db = fallback_state / "sessions.v1"
     fallback_state.chmod(0o755)
-    refusal("pause", roots[0], "directory mode 0700", "PRIVATE_NOTE")
-    refusal("recent", home, "directory mode 0700")
-    scan_refusal(home, roots[0], "directory mode 0700")
+    refusal("pause", roots[0], "directory mode 0700", "state_unsafe", "PRIVATE_NOTE")
+    refusal("recent", home, "directory mode 0700", "state_unsafe")
+    scan_refusal(home, roots[0], "directory mode 0700", "state_unsafe")
     fallback_state.chmod(0o700)
     fallback_db.chmod(0o644)
-    refusal("pause", roots[0], "file mode 0600", "PRIVATE_NOTE")
+    refusal("pause", roots[0], "file mode 0600", "state_unsafe", "PRIVATE_NOTE")
     fallback_db.chmod(0o600)
     valid = fallback_db.read_bytes()
     fallback_db.write_bytes(valid[:-1])
-    refusal("pause", roots[0], "damaged or incompatible", "PRIVATE_NOTE")
-    refusal("resume", home, "damaged or incompatible")
+    refusal("pause", roots[0], "damaged or incompatible", "history_damaged", "PRIVATE_NOTE")
+    refusal("resume", home, "damaged or incompatible", "history_damaged")
     assert fallback_db.read_bytes() == valid[:-1]
     fallback_db.write_bytes(valid)
 
     env["XDG_STATE_HOME"] = f"{home}/absent/../state"
-    refusal("pause", roots[0], "No usable state location", "PRIVATE_NOTE")
+    refusal("pause", roots[0], "No usable state location", "state_location", "PRIVATE_NOTE")
     del env["XDG_STATE_HOME"]
     del env["HOME"]
-    refusal("recent", home, "No usable state location")
+    refusal("recent", home, "No usable state location", "state_location")
     env["HOME"] = str(home)
 
     unsafe = home / "tab\tname"
@@ -424,3 +427,43 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
         finally:
             school.chmod(0o700)
     print("ok workspace snapshots, privacy, concurrent saves and unsafe state")
+
+# An absent state directory and an empty history give the same list, not the same object.
+with tempfile.TemporaryDirectory(prefix="jarvis-presence-") as directory:
+    home = Path(directory).resolve()
+    repo, state = home / "repo", home / ".local/state/jarvis"
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C",
+               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    git(home, "init", "-q", "-b", "main", repo)
+
+    def presence(expected):
+        results = {name: report(name, cwd=repo) for name in ("recent", "sweep", "dashboard")}
+        assert {name: data["state_exists"] for name, data in results.items()} == dict.fromkeys(
+            results, expected), results
+        assert results["dashboard"]["history_available"] is True
+        assert results["sweep"]["exit_code"] == 0
+        lists = [results[name][key] for name, key in
+                 (("recent", "sessions"), ("sweep", "projects"), ("dashboard", "sessions"))]
+        assert lists == [[], [], []], lists
+
+    presence(False)
+    assert not (home / ".local").exists(), "reading created the state directory"
+    report("pause", "work", cwd=repo)
+    assert report("recent")["state_exists"] is True and len(report("recent")["sessions"]) == 1
+    env["XDG_STATE_HOME"] = str(home / "unmounted/state")
+    presence(False)
+    assert not (home / "unmounted").exists(), "reading created the missing parent"
+    del env["XDG_STATE_HOME"]
+    run(repo, BIN, "forget", "--all")
+    presence(True)
+    # Only a state directory counts, with or without a session file in it.
+    assert not (state / "sessions.v1").exists()
+    for damage in ("history", "directory"):
+        if damage == "history":
+            (state / "sessions.v1").touch(mode=0o600)
+        else:
+            state.chmod(0o755)
+        for name in ("recent", "sweep", "dashboard"):
+            failed = report(name, cwd=repo, code=2)
+            assert "error_code" in failed and "state_exists" not in failed, (damage, failed)
+    print("ok JSON separates a missing state directory from an empty history")

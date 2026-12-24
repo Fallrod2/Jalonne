@@ -15,7 +15,8 @@ struct board {
     struct history history;
     struct session here;
     long long taken;
-    bool repo, failed, history_error, tracking;
+    bool repo, failed, tracking;
+    const char *history_error; /* Code from codes.h, NULL when readable. */
     unsigned ahead, behind;
 };
 
@@ -25,7 +26,7 @@ static int refresh(struct board *b)
     if (!o)
         return -1;
     b->taken = (long long)time(NULL);
-    b->history_error = history_load(&b->history) != 0;
+    b->history_error = history_load(&b->history) ? state_failure_code() : NULL;
     b->repo = !snapshot(&b->here, o);
     /* HEAD still resolves to an ID when its commit is missing. Exit 1 alone means unborn. */
     if (b->repo && !*b->here.head)
@@ -54,8 +55,12 @@ static void json_board(const struct board *b)
         fputs("null", stdout);
     else
         recent_json(&b->history);
-    printf(",\"history_available\":%s,\"repository_unreadable\":%s}\n",
+    printf(",\"history_available\":%s,\"repository_unreadable\":%s",
            b->history_error ? "false" : "true", b->failed ? "true" : "false");
+    if (b->history_error)
+        printf(",\"error_code\":\"%s\"}\n", b->history_error);
+    else
+        printf(",\"state_exists\":%s}\n", b->history.state_exists ? "true" : "false");
 }
 
 static const char *status(const struct session *s)

@@ -344,7 +344,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     (outer / "out").mkdir()
     (outer / "out/file").write_text("draft\n")
     before = fixture_files()
-    assert sweep(2)[0]["current"]["staged"] == -1
+    row = sweep(2)[0]
+    assert row["current"]["staged"] == -1 and row["reason"] == "sparse_files", row
     assert b"changes unknown (files outside the sparse checkout)" in run(
         tmp, binary, "sweep", code=2)
     run(tmp, binary, "resume", "--changes")

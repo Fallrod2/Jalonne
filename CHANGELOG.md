@@ -127,6 +127,12 @@
 - Say in departure when the only other worktree entries look stale, and suggest reviewing `git worktree list` before pruning.
 - Write no Git objects when inspecting a repository with a sparse index. Counts are UNKNOWN when only a write could establish them.
 - Keep background Git maintenance out of test fixtures (#293), and run the test scripts in parallel with `make -j test` (#294), also in CI.
+- Add a stable `error_code` to JSON failures, from one [documented list](docs/specifications/codes.md). Scripts must accept unknown codes (#254).
+- Report a cleared note or a dropped project in `j pause --json` (#256).
+- Give the cause of each UNKNOWN row in `j sweep --json` as `reason`, and tell a failed Git query from a missing upstream in the plain report (#257).
+- Add `state_exists` to recent, sweep and dashboard JSON to tell a missing state directory from an empty history (#258).
+- List the check IDs and statuses of `departure`, `receipt` and `doctor`, and the JSON errors of every command (#126, #127).
+- Cover `--project`, refused Git variables and exit codes in the README, quickstart and French guide (#123, #124, #125).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

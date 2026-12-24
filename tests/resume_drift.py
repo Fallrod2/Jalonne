@@ -116,7 +116,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-resume-drift-") as directory:
     raw = run(caller, binary, "resume", "--changes", "--json", code=2,
               PATH=path, SWAP_TRIGGER="head")
     report = json.loads(raw)
-    assert set(report) == {"schema", "error"} and report["schema"] == 1
+    assert set(report) == {"schema", "error", "error_code"} and report["schema"] == 1
+    assert report["error_code"] == "changed_during_inspection"
     assert b"private-replacement-file" not in raw
     assert b"private-note" not in raw and os.fsencode(root) not in raw
     assert swapped.exists() and (parked / "private-original-work").is_file()

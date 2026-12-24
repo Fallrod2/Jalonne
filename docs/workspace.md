@@ -6,7 +6,7 @@ Run these commands from a trusted clone. A plain pause replaces the previous not
     j recent
     j resume 1
 
-In the 0.6.0 development build, text output adds a `Warning` line when a pause clears a non-empty note or drops the oldest entry to stay within the [32-project limit](#resume-by-project). The line repeats neither the lost note nor the dropped path. `--json` output carries no such notice.
+In the 0.6.0 development build, text output adds a `Warning` line when a pause clears a non-empty note or drops the oldest entry to stay within the [32-project limit](#resume-by-project). The line repeats neither the lost note nor the dropped path. `--json` reports the same losses as [`note_cleared` and `project_dropped`](#automation).
 
 Pause stores one entry per absolute worktree root. Each entry contains the local time of observation as Unix seconds, branch, revision, counts of staged, unstaged and untracked paths, and an optional note up to 1024 bytes. Renames count as delete and add. Pass a note beginning with a dash after `--`. Never include secrets. Arguments may be visible to local processes or saved in shell history.
 
@@ -107,14 +107,46 @@ Pause, recent, resume and forget exit 2 and name the cause when Jalonne can iden
 | Damaged or incompatible history | Back up `sessions.v1`, then follow [recover damaged history](#recover-damaged-history). |
 | Change visible but not confirmed on disk | The entry was updated. Check `j recent` before retrying. |
 
-Other failures keep the general advice to check state permissions and format. See [privacy](privacy.md#saved-sessions) for the storage rules.
+Other failures keep the general advice to check state permissions and format. With `--json`, the failure object names the same cause as a [stable code](specifications/codes.md). See [privacy](privacy.md#saved-sessions) for the storage rules.
 
 ## Automation
 
-Pause, ordinary resume and recent accept `--json`. Their version 1 objects contain respectively `session`, `session` with `current` and `changed`, or `sessions`. The current snapshot and recent list omit notes. An empty branch means detached HEAD. An empty head means no commit. Counts are -1 when unavailable, including when an [index flag](privacy.md) could hide an edit. Changed concerns the branch and commit only. When the saved root is unavailable, current and changed are null.
+Pause, ordinary resume and recent accept `--json`. Their version 1 objects contain respectively `session`, `session` with `current` and `changed`, or `sessions`. The current snapshot and recent list omit notes. An empty branch means detached HEAD. An empty head means no commit. Counts are -1 when unavailable, including when an [index flag](privacy.md) could hide an edit. Changed concerns the branch and commit only. When the saved root is unavailable, current and changed are null. When there is no result, they print an [error object](#json-errors).
+
+`recent --json` also has the boolean `state_exists`. It is false when there is no state directory, as before the first pause or scan. If you expect saved projects, check `HOME` and `XDG_STATE_HOME`: a script with another home or a disk that is not mounted gives the same empty list and exit 0. It is true once the directory exists, even if the list is empty, as after `j forget --all`. Reading never creates the directory. [Sweep](sweep.md) and [dashboard](commands.md#dashboard) JSON have the same member. An object with an `error_code` does not.
+
+A successful `pause --json` also has two booleans beside `session`. Neither repeats what was lost.
+
+| Member | True when this pause |
+| --- | --- |
+| `note_cleared` | Replaced a non-empty note with an empty one. A new note in its place gives false. |
+| `project_dropped` | Dropped the oldest entry, and any note it had, to stay within 32 projects. |
+
+Both are always present. If they are missing, an older version saved the entry and did not check. A failure object has neither, even when its code is `saved_unconfirmed`.
 
 JSON strings keep printable UTF-8 characters as-is. Non-printable Unicode scalars above U+FFFF are escaped as UTF-16 surrogate pairs, so a conforming JSON decoder reconstructs the original scalar. This changes only the escaped representation; the version 1 objects and their fields are unchanged.
 
 Paths, branch names and notes are bytes and need not be valid UTF-8. In `root`, `branch` and `note`, each invalid byte appears as `\u00NN`, which decodes like the character U+00NN. When a value is not valid UTF-8, its object also has `root_hex`, `branch_hex` or `note_hex`: the exact bytes as lowercase hexadecimal, two digits per byte. Use that member when present to open or compare a value. It is absent otherwise, and `note_hex` appears only where `note` does. Two different worktrees can share a `root` string, so identify a saved path by `root_hex` if present and `root` if not. The `changes` list of `resume --changes --json` follows [its own byte mapping](specifications/changes.md).
 
 Success returns 0 even when the branch changed. Missing history on resume or an unavailable worktree returns 1. Storage or inspection errors return 2. This includes a resume whose current counts are -1, for example with a Git filter or a damaged index: the report, note and revision are still printed. `resume --path` checks the root, branch and commit but never counts edits, so it does not wait for a scan of the files and still returns 0. Invalid usage returns 64. Use only on your own trusted clones, including previously saved directories. See [privacy](privacy.md).
+
+### JSON errors
+
+When `pause`, `recent` or `resume` cannot give a result, `--json` prints an error object instead. `resume --changes` does the same. Nothing is written to stderr.
+
+```json
+{"schema":1,"error":"No such saved project. Try j recent or j pause.","error_code":"no_unique_project"}
+```
+
+Check the exit code first, then read the [`error_code`](specifications/codes.md) and accept codes you do not know. The message is for people and can change.
+
+| Command | Exit 1 | Exit 2 |
+| --- | --- | --- |
+| `pause` | Not used | No usable worktree, a refused Git variable, a note that cannot be read, or history that cannot be saved. |
+| `recent` | Not used | History cannot be read. |
+| `resume` | No such session, or an ambiguous name. | History cannot be read, or Git variables are refused. |
+| `resume --changes` | No such session, or an ambiguous name. | The same causes as `resume`, or the comparison is unavailable. |
+
+Plain `resume --json` has two other cases. If the saved worktree is unavailable, it prints the usual object with `current` and `changed` set to null and exits 1 or 2. If changes cannot be counted, it prints the usual object with counts of -1 and exits 2.
+
+Invalid arguments or an invalid note return 64. Stdout is then empty and the message goes to stderr. `forget` and `resume --path` have no JSON output.

@@ -25,13 +25,14 @@ def git(*args):
     return run("git", *args, cwd=repo).strip().decode()
 
 
-def changes(*args, code=0):
+def changes(*args, code=0, error_code=None):
     raw = run(binary, "resume", "--changes", *args, "--json", code=code)
     assert os.fsencode(home) not in raw
     result = json.loads(raw)
     assert result["schema"] == 1
     if code:
-        assert set(result) == {"schema", "error"}
+        assert set(result) == {"schema", "error", "error_code"}
+        assert result["error_code"] == error_code, result
     else:
         assert set(result) == {"schema", "scope", "from", "to", "changes"}
         assert result["scope"] == "committed_paths"
@@ -50,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-changes-") as directory:
                  ("resume", "--path", "--changes"), ("pause", "--changes"),
                  ("forget", "--changes"), ("recent", "--changes")):
         run(binary, *args, code=64)
-    changes(code=1)
+    changes(code=1, error_code="no_unique_project")
 
     # The header names the folder only and keeps controls out of the terminal.
     repo = home / "odd\x1b[2Jname"
@@ -69,13 +70,13 @@ with tempfile.TemporaryDirectory(prefix="jalonne-changes-") as directory:
         git("init", "-q", "--object-format=" + fmt, "-b", "main")
         git("config", "maintenance.auto", "false")
         run(binary, "pause", "private note", cwd=repo)
-        changes(code=2)
+        changes(code=2, error_code="no_commit")
         for name in ("before", "edit", "kind"):
             (repo / name).touch()
         git("add", ".")
         git("commit", "-qm", "base")
         old = git("rev-parse", "HEAD")
-        changes(code=2)  # Paused before the first commit.
+        changes(code=2, error_code="no_commit")  # Paused before the first commit.
         run(binary, "pause", "private note", cwd=repo)
         saved = db.read_bytes()
         assert not changes()["changes"]
@@ -89,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-changes-") as directory:
         for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
                     "GIT_ALTERNATE_OBJECT_DIRECTORIES"):
             env[key] = str(other / ".git")
-            assert "overrides" in changes(code=2)["error"]
+            assert "overrides" in changes(code=2, error_code="git_override")["error"]
             del env[key]
         git("mv", "before", "new name")
         (repo / "edit").write_text("different")
@@ -139,17 +140,17 @@ with tempfile.TemporaryDirectory(prefix="jalonne-changes-") as directory:
         assert b"untracked" not in plain and os.fsencode(home) not in plain
         assert db.read_bytes() == saved and (repo / ".git/index").read_bytes() == index
         if fmt == "sha256":
-            changes("--project", "project", code=1)
+            changes("--project", "project", code=1, error_code="no_unique_project")
             assert result == changes("--project", "sha256/project")
         obj = repo / ".git/objects" / old[:2] / old[2:]
         obj.unlink()
-        changes(code=2)
+        changes(code=2, error_code="other")
         run(binary, "resume", "--changes", code=2)
         repo.rename(repo.parent / "moved")
-        changes(code=2)
+        changes(code=2, error_code="worktree_unavailable")
         repo.mkdir()
         run("git", "init", "-q", "-b", "main", cwd=repo.parent)
         run("git", "commit", "--allow-empty", "-qm", "parent", cwd=repo.parent)
-        changes(code=2)
+        changes(code=2, error_code="worktree_unavailable")
         assert db.read_bytes() == saved
         print("ok offline resume changes, unusual paths, missing commit and worktree", fmt)

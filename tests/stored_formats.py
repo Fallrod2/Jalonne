@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-formats-") as directory:
     assert decode_sessions(SESSIONS) == EXPECTED
     listed = [{key: value for key, value in entry.items() if key != "note"}
               for entry in EXPECTED]
-    assert report("recent") == {"sessions": listed}
+    assert report("recent") == {"sessions": listed, "state_exists": True}
     for number, entry in enumerate(EXPECTED, 1):
         assert report("resume", str(number), code=1) == {
             "session": entry, "current": None, "changed": None}

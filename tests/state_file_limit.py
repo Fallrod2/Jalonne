@@ -75,7 +75,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-file-limit-") as directory:
 
     failed_pause = run(saved, binary, "pause", marker, "--json", code=2, limited=True)
     pause_error = json.loads(failed_pause.stdout)
-    assert set(pause_error) == {"schema", "error"} and pause_error["schema"] == 1
+    assert set(pause_error) == {"schema", "error", "error_code"} and pause_error["schema"] == 1
+    assert pause_error["error_code"] == "no_space"
     assert pause_error["error"] == ("Cannot save private history. No space left, or a disk "
                                     "quota or file size limit was reached.")
     assert not failed_pause.stderr and marker.encode() not in failed_pause.stdout
@@ -93,7 +94,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-file-limit-") as directory:
     projects_before = projects.read_bytes()
 
     failed_scan = run(home, binary, "scan", new_root, "--json", code=2, limited=True)
-    assert json.loads(failed_scan.stdout) == {"schema": 1, "error": "index unavailable"}
+    assert json.loads(failed_scan.stdout) == {
+        "schema": 1, "error": "index unavailable", "error_code": "no_space"}
     assert marker.encode() not in failed_scan.stdout + failed_scan.stderr
     assert b"Cannot write projects.v1" in failed_scan.stderr
     assert projects.read_bytes() == projects_before

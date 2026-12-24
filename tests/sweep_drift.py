@@ -73,7 +73,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-drift-") as directory:
     report = json.loads(raw)
     assert report["schema"] == 1 and report["offline"] and report["exit_code"] == 2
     row, = report["projects"]
-    assert row["status"] == "UNKNOWN"
+    assert row["status"] == "UNKNOWN" and row["reason"] == "changed_during_inspection"
     # A completed observation may be retained, but it must describe the pinned
     # original (one untracked file), never the clean replacement or caller.
     if row["current"] is not None:

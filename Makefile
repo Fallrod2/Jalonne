@@ -41,6 +41,7 @@ unit: j-mock
 # it must write only to its own temporary directory. Leave out
 # tests/distribution.py, which fails if anything changes the checkout meanwhile.
 TEST_SCRIPTS = \
+	tests/check_reference.py \
 	tests/receipt.py \
 	tests/advertisement_validation.py \
 	tests/reply_faults.py \
@@ -48,6 +49,8 @@ TEST_SCRIPTS = \
 	tests/receipt_worktree_drift.py \
 	tests/workspace.py \
 	tests/json_unicode.py \
+	tests/error_codes.py \
+	tests/json_errors.py \
 	tests/named_sessions.py \
 	tests/forget_project.py \
 	tests/git_settings.py \
@@ -84,6 +87,7 @@ TEST_SCRIPTS = \
 	tests/shell.py \
 	tests/sweep.py \
 	tests/sweep_drift.py \
+	tests/sweep_reason.py \
 	tests/sweep_guards.py \
 	tests/sweep_failure.py \
 	tests/push_destination.py \

@@ -4,6 +4,8 @@ Run `j` for the offline dashboard or `j -h` for the command list. Every command 
 
 All commands return 2 if their standard output cannot be written. This includes a pipe that closes early, allowing shells with `pipefail` enabled to detect truncated output.
 
+In scripts, use `--json` and match the [stable error codes](#json-errors) instead of message text.
+
 ## Dashboard
 
     j [--plain | --json | -i]
@@ -17,7 +19,7 @@ Press **c** on the main list to compare the highlighted pause with that project'
 
 Press **s** on the main list to [review all trusted paused projects offline](sweep.md). Use **f** to filter alerts, **Enter** to toggle a saved note, **r** to rescan and **Esc** to cancel or go back. Only the main list reloads the history file on refresh.
 
-Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream (ahead and behind counts or null), sessions (all saved projects without notes), history_available and repository_unreadable. Cached counts require one complete `<ahead>\t<behind>\n` Git record; malformed or truncated output leaves cached_upstream null and is not copied into diagnostics. Unavailable history sets sessions to null and returns 2. A missing repository is normal outside a clone. Invalid options return 64. Reply validation does not change the schema.
+Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream (ahead and behind counts or null), sessions (all saved projects without notes), history_available, repository_unreadable, and [state_exists](workspace.md#automation) unless the history is unreadable. When no state directory exists, sessions is empty, history_available stays true and state_exists is false. Cached counts require one complete `<ahead>\t<behind>\n` Git record; malformed or truncated output leaves cached_upstream null and is not copied into diagnostics. Unavailable history sets sessions to null, adds an [`error_code`](specifications/codes.md) and returns 2. A missing repository is normal outside a clone. Invalid options return 64. Reply validation does not change the schema.
 
 If Git cannot inspect the current repository, the text view shows `Git worktree unavailable` and suggests `j doctor`. JSON sets repository_unreadable to true and leaves current null. Plain and JSON output then return 2. Causes include Git missing from PATH, an ownership refusal, a damaged configuration or branch ref, a missing HEAD commit, and a timeout. The interactive view shows the same message and still returns 0 when you quit. If Git finds the worktree but cannot read its branch or commit, **d** still opens the departure check. Outside any repository, in a bare repository and inside a `.git` directory, repository_unreadable is false and the exit code stays 0. When Git fails, Jalonne looks for `.git` in the current directory and its parents, within `GIT_CEILING_DIRECTORIES` and one filesystem unless `GIT_DISCOVERY_ACROSS_FILESYSTEM` is set. It ignores an empty `.git` directory, as Git does. An inaccessible parent or an unusable `GIT_DIR` counts as unreadable. If only the edit counts are unavailable, for example with a corrupt index or an external filter such as Git LFS, the text shows `scan unavailable` (`unknown` in a narrow terminal). JSON keeps current with counts of -1, repository_unreadable is false and the exit code stays 0. Check for negative counts before treating a worktree as clean.
 
@@ -122,3 +124,19 @@ On invalid checklist input, validation, local checks and receipt exit 64 with a 
 | [j doctor](doctor.md) | Check the local Git setup and private session storage. |
 | j --version | Print the build version. |
 | j help COMMAND | Display command-specific guidance. |
+
+## JSON errors
+
+Commands do not all report a failure in the same way. Check the exit code before you read the JSON.
+
+| Command with `--json` | JSON when the command fails | Exit code |
+| --- | --- | --- |
+| `j`, `j dashboard` | The usual object. `sessions` is null and `error_code` is present if history cannot be read. `repository_unreadable` is true if Git cannot inspect the repository. | 2 |
+| [`pause`, `recent`, `resume`, `resume --changes`](workspace.md#json-errors) | `{"schema":1,"error":"...","error_code":"..."}` | 1 or 2 |
+| [`scan`, `find`](projects.md#json-errors) | `{"schema":1,"error":"...","error_code":"..."}` | 2 |
+| [`sweep`](sweep.md) | The usual object with `projects` set to null and an `error_code` | 2 |
+| [`departure`](departure.md#check-reference), [`receipt`](specifications/receipt.md#check-reference), [`doctor`](doctor.md#automation), [`spec check`](specifications/local-check.md) | The usual object. Look for FAIL, WARNING and UNKNOWN in `checks`. | 1 or 2 |
+
+Error messages are for people and can change. In a script, compare the [`error_code`](specifications/codes.md) instead and treat an unknown code like `other`.
+
+Invalid arguments return 64 with an empty stdout, even with `--json`. So does an invalid checklist. If memory runs out or the output cannot be written, a command can return 2 without usable JSON.

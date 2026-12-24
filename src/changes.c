@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "codes.h"
 #include "report.h"
 #include "snapshot.h"
 #include <stdio.h>
@@ -120,33 +121,41 @@ static void display(const struct changed_paths *paths, const char *project, bool
     }
 }
 
+static const char *fail(struct changed_paths *paths, const char *code, const char *message)
+{
+    paths->code = code;
+    return message;
+}
+
 static const char *compare(struct output *o, const struct session *s,
                            const struct saved_worktree *worktree,
                            struct changed_paths *paths)
 {
     char *from = paths->from, *to = paths->to, after[65];
     if (!*s->head)
-        return "No commit was saved at pause.";
+        return fail(paths, CODE_NO_COMMIT, "No commit was saved at pause.");
     if (!current_head(o, worktree->fd, s->root, to))
-        return "Saved worktree or current commit unavailable.";
+        return fail(paths, CODE_WORKTREE_UNAVAILABLE,
+                    "Saved worktree or current commit unavailable.");
     if (!resolve_commit_at_fd(o, worktree->fd, s->head, from))
-        return "Saved commit unavailable locally.";
+        return fail(paths, CODE_OTHER, "Saved commit unavailable locally.");
 
     int rc = GIT_AT(o, worktree->fd, KEEP_SPARSE_INDEX, "diff-tree", "-r", "--name-status", "-z",
                     "--no-renames", "--no-ext-diff", "--no-textconv", "--no-relative",
                     "--ignore-submodules=none", "--no-color", "--no-commit-id", "--exit-code",
                     from, to, "--");
     if (rc < 0 || !complete(o, rc, &paths->count))
-        return "Cannot obtain a complete local comparison.";
+        return fail(paths, CODE_QUERY_FAILED, "Cannot obtain a complete local comparison.");
     size_t len = o->len;
     char *data = malloc(len ? len : 1);
     if (!data)
-        return "Out of memory.";
+        return fail(paths, CODE_OTHER, "Out of memory.");
     memcpy(data, o->data, len);
-    bool stable = current_head(o, worktree->fd, s->root, after) && !strcmp(to, after);
-    if (!stable) {
+    bool known = current_head(o, worktree->fd, s->root, after);
+    if (!known || strcmp(to, after)) {
         free(data);
-        return "Worktree or HEAD changed during comparison. Retry the same selection.";
+        return fail(paths, known ? CODE_CHANGED : CODE_QUERY_FAILED,
+                    "Worktree or HEAD changed during comparison. Retry the same selection.");
     }
     paths->data = data;
     return NULL;
@@ -159,28 +168,31 @@ const char *load_changes(const struct session *s, struct changed_paths *paths)
         static char message[96];
         snprintf(message, sizeof message, "Unset %s to compare without Git overrides.",
                  saved_git_override());
-        return message;
+        return fail(paths, CODE_GIT_OVERRIDE, message);
     }
     struct output *o = malloc(sizeof *o);
     if (!o)
-        return "Out of memory.";
+        return fail(paths, CODE_OTHER, "Out of memory.");
     struct saved_worktree worktree;
     if (saved_worktree_open(&worktree, s->root) != SAVED_WORKTREE_AVAILABLE) {
         free(o);
-        return "Saved worktree or current commit unavailable.";
+        return fail(paths, CODE_WORKTREE_UNAVAILABLE,
+                    "Saved worktree or current commit unavailable.");
     }
     const char *error = compare(o, s, &worktree, paths);
-    if (saved_worktree_unchanged(&worktree, s->root) != SAVED_WORKTREE_AVAILABLE) {
+    enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
+    if (after != SAVED_WORKTREE_AVAILABLE) {
         free(paths->data);
         *paths = (struct changed_paths){0};
-        error = "Worktree changed during comparison. Retry the same selection.";
+        error = fail(paths, after == SAVED_WORKTREE_UNAVAILABLE ? CODE_CHANGED : CODE_QUERY_FAILED,
+                     "Worktree changed during comparison. Retry the same selection.");
     }
     saved_worktree_close(&worktree);
     free(o);
     return error;
 }
 
-const char *show_changes(const struct session *s, bool json)
+const char *show_changes(const struct session *s, bool json, const char **code)
 {
     struct changed_paths paths;
     const char *error = load_changes(s, &paths);
@@ -188,5 +200,6 @@ const char *show_changes(const struct session *s, bool json)
         display(&paths, project_name(s), json);
         free(paths.data);
     }
+    *code = paths.code;
     return error;
 }

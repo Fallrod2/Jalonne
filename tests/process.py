@@ -288,7 +288,10 @@ exec "$REAL_GIT" "$@"
         result = sp.run([binary, *compare], env=dict(env, DIFF=mode), cwd=tmp,
                         capture_output=True, timeout=10)
         assert result.returncode == 2 and b"partial" not in result.stdout
-        assert set(json.loads(result.stdout)) == {"schema", "error"}
+        failed = json.loads(result.stdout)
+        assert set(failed) == {"schema", "error", "error_code"}
+        assert failed["error_code"] == ("changed_during_inspection" if mode == "moved" else
+                                        "query_failed"), (mode, failed)
     (tmp / "moved").unlink()
     env["DIFF"] = "stall"
     interrupt(signal.SIGINT, False, compare)

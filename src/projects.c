@@ -3,6 +3,7 @@
 #endif
 #define _XOPEN_SOURCE 700
 #include "projects.h"
+#include "codes.h"
 #include "names.h"
 #include "workspace.h"
 
@@ -44,7 +45,7 @@ struct match {
 struct catalog {
     char *bytes;
     size_t used, count, visited;
-    const char *root, *why;
+    const char *root, *why, *code; /* code: from codes.h */
     struct match entries[MAX_PROJECTS];
 };
 
@@ -129,10 +130,16 @@ static const char *append(struct catalog *c, const char *path)
     return dest;
 }
 
-static int stop(struct catalog *c, const char *why)
+static int stop_with(struct catalog *c, const char *code, const char *why)
 {
+    c->code = code;
     c->why = why;
     return -1;
+}
+
+static int stop(struct catalog *c, const char *why)
+{
+    return stop_with(c, CODE_OTHER, why);
 }
 
 static const char *traversal_error(int error)
@@ -147,10 +154,11 @@ static const char *traversal_error(int error)
 }
 
 /* Call right after state_directory fails. */
-static const char *state_error(void)
+static int stop_state(struct catalog *c)
 {
     const char *cause = state_failure();
-    return cause ? cause : "Cannot open the private state directory. Check its path and the disk.";
+    return stop_with(c, state_failure_code(), cause ? cause :
+                     "Cannot open the private state directory. Check its path and the disk.");
 }
 
 /* Own fd through each recursive call. Abort on incomplete traversal so
@@ -244,13 +252,13 @@ static int save(int dir, struct catalog *c)
     struct stat st;
     if (fstatat(dir, INDEX, &st, AT_SYMLINK_NOFOLLOW) == 0) {
         if (!owned(&st))
-            return stop(c, BAD_INDEX);
+            return stop_with(c, CODE_STATE_UNSAFE, BAD_INDEX);
     } else if (errno != ENOENT)
         return stop(c, INDEX_IO);
     char name[STATE_TEMP_NAME];
     int fd = state_temporary_file(dir, ".projects", name);
     if (fd < 0)
-        return stop(c, WRITE_FAILED);
+        return stop_with(c, state_failure_code(), WRITE_FAILED);
     size_t written = 0;
     while (written < c->used) {
         ssize_t n = write(fd, c->bytes + written, c->used - written);
@@ -261,9 +269,12 @@ static int save(int dir, struct catalog *c)
         written += (size_t)n;
     }
     bool ok = written == c->used && !fsync(fd);
+    const char *code = ok ? NULL : state_failure_code();
     if (close(fd) || !ok || renameat(dir, name, dir, INDEX)) {
+        if (!code)
+            code = state_failure_code();
         unlinkat(dir, name, 0);
-        return stop(c, WRITE_FAILED);
+        return stop_with(c, code, WRITE_FAILED);
     }
     return 0;
 }
@@ -304,8 +315,8 @@ static int scan(struct catalog *c, const char *root)
         return stop(c, BAD_ROOT);
     int dir = state_directory(c->root);
     if (dir < 0) {
-        const char *cause = state_error();
-        return stop(c, state_inside(c->root) == 1 ? INSIDE_ROOT : cause);
+        stop_state(c);
+        return state_inside(c->root) == 1 ? stop_with(c, c->code, INSIDE_ROOT) : -1;
     }
     int fd = open(path, DIRECTORY_FLAGS);
     if (fd < 0)
@@ -349,13 +360,14 @@ static int load(struct catalog *c, bool clear)
 {
     int dir = state_directory(NULL);
     if (dir < 0)
-        return errno == ENOENT ? 0 : stop(c, state_error());
+        return errno == ENOENT ? 0 : stop_state(c);
     int fd = openat(dir, INDEX, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) {
         int rc = 0;
-        if (errno != ENOENT)
-            rc = stop(c, errno == ELOOP || errno == EACCES || errno == EPERM ?
-                             BAD_INDEX : INDEX_IO);
+        if (errno == ELOOP || errno == EACCES || errno == EPERM)
+            rc = stop_with(c, CODE_STATE_UNSAFE, BAD_INDEX);
+        else if (errno != ENOENT)
+            rc = stop(c, INDEX_IO);
         return close(dir) ? stop(c, INDEX_IO) : rc;
     }
     int result = -1;
@@ -364,7 +376,7 @@ static int load(struct catalog *c, bool clear)
     if (fstat(fd, &st))
         result = -1;
     else if (!owned(&st))
-        c->why = BAD_INDEX;
+        stop_with(c, CODE_STATE_UNSAFE, BAD_INDEX);
     else {
         if (clear)
             result = unlinkat(dir, INDEX, 0);
@@ -378,9 +390,9 @@ static int load(struct catalog *c, bool clear)
                 c->used += (size_t)n;
             }
             if (c->used == (size_t)st.st_size && (result = decode(c)))
-                c->why = DAMAGED;
+                stop_with(c, CODE_INDEX_DAMAGED, DAMAGED);
         } else
-            c->why = DAMAGED;
+            stop_with(c, CODE_INDEX_DAMAGED, DAMAGED);
     }
     if (close(fd))
         result = stop(c, INDEX_IO);
@@ -590,7 +602,8 @@ int projects(int argc, char **argv)
     if (!c->bytes || (scanning && !clear ? scan(c, arg) : load(c, clear))) {
         fprintf(stderr, "%s\n", c->why ? c->why : "Cannot allocate memory for the project index.");
         if (json)
-            puts("{\"schema\":1,\"error\":\"index unavailable\"}");
+            printf("{\"schema\":1,\"error\":\"index unavailable\",\"error_code\":\"%s\"}\n",
+                   c->code ? c->code : CODE_OTHER);
     } else if (clear) {
         puts("Project index cleared.");
         result = 0;

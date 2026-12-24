@@ -3,6 +3,7 @@
 #define _GNU_SOURCE /* O_PATH */
 #endif
 #include "store.h"
+#include "codes.h"
 #include "names.h"
 
 #include <dirent.h>
@@ -110,6 +111,36 @@ static int sync_ancestor(int fd)
     if (readable < 0)
         return errno == EACCES ? 0 : -1;
     return finish(readable, sync_directory(readable));
+}
+
+const char *state_failure_code(void)
+{
+    switch (failure) {
+    case IN_WORKTREE:
+    case NO_LOCATION:
+        return CODE_STATE_LOCATION;
+    case DAMAGED:
+        return CODE_HISTORY_DAMAGED;
+    case UNCONFIRMED:
+        return CODE_SAVED_UNCONFIRMED;
+    case BY_ERRNO:
+        break;
+    }
+    switch (errno) {
+    case ENOSPC:
+    case EDQUOT:
+    case EFBIG:
+        return CODE_NO_SPACE;
+    case ELOOP:
+    case EACCES:
+    case EPERM:
+    case EROFS:
+    case ENOTDIR:
+    case EISDIR:
+        return CODE_STATE_UNSAFE;
+    default:
+        return CODE_OTHER;
+    }
 }
 
 const char *state_failure(void)
@@ -503,6 +534,7 @@ int history_load(struct history *h)
 {
     h->count = 0;
     int dir = state_directory(NULL);
+    h->state_exists = dir >= 0;
     if (dir < 0)
         return errno == ENOENT ? 0 : -1;
     return finish(dir, load(dir, h));
