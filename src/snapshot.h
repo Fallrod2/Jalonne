@@ -98,18 +98,29 @@ int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *r
 int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
 /* Look for index links whose folder holds files although Git cannot open a
  * repository there. Git reports nothing about those files, and a command started
- * in such a folder can describe the outer repository instead. */
+ * in such a folder can describe the outer repository instead. Git also reports
+ * nothing about a repository there whose HEAD it cannot resolve. */
 enum submodule_folders {
     SUBMODULES_UNKNOWN = -1, /* A listing or a folder could not be read. */
     SUBMODULES_USABLE,       /* None. An empty or absent folder is not reported. */
     SUBMODULE_UNUSABLE,
+    SUBMODULE_NO_COMMIT,     /* Every .git is usable, but a HEAD leads to no commit. */
     SUBMODULE_HERE           /* The current directory is in one. Never with dirfd. */
 };
 /* root is the top of the worktree that Git selects from dirfd or, when it is
- * negative, from the current directory. Git starts nothing in the folders. */
-enum submodule_folders unusable_submodules(struct output *o, int dirfd, const char *root);
-/* The SUBMODULE_HERE case alone. No Git call when started at the top. */
-bool inside_unusable_submodule(struct output *o, const char *root);
+ * negative, from the current directory. Git starts nothing in the folders. Only
+ * commits can give SUBMODULE_NO_COMMIT. It costs one Git process per submodule,
+ * so ask once per inspection. */
+enum submodule_folders unusable_submodules(struct output *o, int dirfd, const char *root,
+                                           bool commits);
+/* The SUBMODULE_HERE case alone. 1 if so, 0 if not, -1 if the links could not be
+ * listed. No Git call when started at the top. */
+int inside_unusable_submodule(struct output *o, const char *root);
+/* The same when the caller has no root. Also 0 outside any worktree. */
+int started_in_unusable_submodule(struct output *o);
+#define NO_SUBMODULE_COMMIT "submodule repository without a readable commit"
+#define OUTER_PROJECT_ONLY \
+    "submodule folder without a usable .git, Git only sees the outer project"
 
 /* Facts about one saved worktree that a single rev-parse returned, plus the index
  * links listed by its scan. Each inspected_ function below uses them, or runs the
@@ -143,9 +154,10 @@ int inspected_operation(const struct inspection *in, struct operation *op,
                         struct output *o, int dirfd);
 int inspected_embedded(const struct inspection *in, struct output *o, int dirfd,
                        const char *root, int *local);
-/* The folders are examined now, for the links that the scan of in listed. */
+/* As unusable_submodules: the folders are examined now, for the links that the scan of
+ * in listed. */
 enum submodule_folders inspected_submodules(const struct inspection *in, struct output *o,
-                                            int dirfd, const char *root);
+                                            int dirfd, const char *root, bool commits);
 /* Inspect the worktree at dirfd, or the current directory when it is negative.
  * 0 on success, -1 if any part of the state is unreadable. */
 int pending_operation(struct operation *op, struct output *o, int dirfd);

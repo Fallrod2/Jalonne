@@ -300,7 +300,15 @@ static bool worktree_checks(struct report *r, struct output *o)
         check(r, "worktree", SKIPPED, "no accessible worktree, retry in a trusted clone");
         return false;
     }
-    check(r, "worktree", PASS, "inside a Git worktree");
+    int outer = started_in_unusable_submodule(o);
+    if (outer > 0) {
+        check(r, "worktree", UNKNOWN, OUTER_PROJECT_ONLY);
+        return false;
+    }
+    /* A damaged index hides the links. Go on, as the next check names that cause. */
+    check(r, "worktree", outer ? UNKNOWN : PASS, outer ?
+          "cannot tell whether this folder is a submodule without a usable .git" :
+          "inside a Git worktree");
     metadata_check(r, o);
     rc = GIT(o, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$");
     if (rc == 0)

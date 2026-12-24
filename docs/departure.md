@@ -46,13 +46,19 @@ In a shallow clone, equal tips still count as a match. For different tips the mi
 
 A submodule folder normally holds a `.git` that leads to its own repository. If it is missing, empty or damaged, for example after a partial copy of the project or after deleting `.git/modules`, the files there belong to no repository. Git then answers for the outer project and never mentions them, even if you edited them or added new ones.
 
-Started in the outer project, departure adds submodule_files UNKNOWN and exits 2 when such a folder holds a file. The status is UNKNOWN because nothing tells an untouched copy from your only copy of the work. No path is printed. In `git submodule status`, a leading `-` marks a folder without a repository, and a damaged `.git` stops the command with an error that names the folder. Started inside the folder, departure and [receipt](commands.md#receipt) report only repository UNKNOWN, `j pause` saves nothing and the dashboard shows no current project. All four exit 2.
+Started in the outer project, departure adds submodule_files UNKNOWN and exits 2 when such a folder holds a file. The status is UNKNOWN because nothing tells an untouched copy from your only copy of the work. No path is printed. In `git submodule status`, a leading `-` marks a folder without a repository, and a damaged `.git` stops the command with an error that names the folder. Started inside the folder, departure and [receipt](commands.md#receipt) report only repository UNKNOWN, `j pause` saves nothing and the dashboard shows no current project. [Doctor](doctor.md#submodule-folders) reports worktree UNKNOWN, and `j spec check` reports commit UNKNOWN without judging any file. All of them exit 2. Above a damaged `.git`, doctor can report worktree FAIL and exit 1 instead.
 
 Copy the folder elsewhere before any repair. `git submodule update` can connect it to its repository again, but then replaces your edits to committed files without asking. Compare the result with your copy.
 
 An absent folder, an empty one and one with only empty directories keep their usual result, because a clone without `--recurse-submodules` and `git submodule deinit` leave them that way. Any file counts, even an ignored one. The rule also applies to a link that `.gitmodules` does not declare. Each repository answers for its own submodules only, so run departure in a submodule to check the ones nested in it. If `GIT_DIR` is set, a command started inside the folder describes the repository you named, with the submodule_files line.
 
 Jalonne stops reading a folder at its first file and lets Git say whether a `.git` leads to a repository. An unreadable folder, more than 4096 submodules with a `.git`, or more than 100000 entries without a file give submodule_files UNKNOWN with `submodule folders unavailable`. The folders are examined again at the end. If one became unusable meanwhile, departure and receipt add snapshot UNKNOWN and a sweep row is UNKNOWN.
+
+### Submodule repositories without a commit
+
+A submodule folder can also hold a repository whose HEAD leads to no commit that Git can read: after `git init` in the folder, on a new orphan branch, or when its objects are lost. The outer Git then has nothing to compare and reports no change. Departure and receipt add submodule_commit UNKNOWN with `submodule repository without a readable commit`, a sweep row is UNKNOWN, and all of them exit 2. No path is printed. Run `git log -1` in each submodule to find it, and copy the folder before any repair.
+
+With a readable commit the usual rules apply: a commit other than the recorded one counts as modified, while edits and new files inside the submodule stay out of scope. This check runs last, after every scan it covers, and only if every `.git` is usable. It starts one short Git process per submodule that has a `.git`, from the outer project, with the submodule's hooks and file system monitor disabled and without fetching anything. That took about 0.7 seconds of processor time for 400 submodules on a Linux laptop. It stops at the first submodule without a commit, and the limit of 4096 applies. If the check itself fails, the report shows submodule_files UNKNOWN with `submodule folders unavailable`.
 
 ## When every text file looks modified under WSL
 
@@ -66,7 +72,7 @@ If you create or clone a repository inside another one, `git add` records only a
 
 To put the files in the outer repository, run `git rm --cached DIR`, move the inner `.git` directory outside the project, then add the directory again. To keep two repositories, publish the inner one and declare it with `git submodule add`.
 
-This check reads the index and never runs Git in the inner repository. A submodule declared in `.gitmodules` with an address on another machine adds no line, and its contents and unpushed commits stay outside scope. An unreadable, unmerged or malformed recorded `.gitmodules` gives embedded_repos UNKNOWN. The size of the index does not matter as long as each Git command finishes within the Git time limit. With a sparse index, links inside collapsed directories are found too, without expanding the index.
+This check reads the index and never runs Git in the inner repository. Another one asks whether the [HEAD there leads to a commit](#submodule-repositories-without-a-commit). A submodule declared in `.gitmodules` with an address on another machine adds no line, and its contents and unpushed commits stay outside scope. An unreadable, unmerged or malformed recorded `.gitmodules` gives embedded_repos UNKNOWN. The size of the index does not matter as long as each Git command finishes within the Git time limit. With a sparse index, links inside collapsed directories are found too, without expanding the index.
 
 ## Submodules on this machine
 
@@ -143,6 +149,7 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `operation` | PASS, WARNING, UNKNOWN | The unfinished merge, rebase or similar operation, or `none`. |
 | `tags` | PASS, WARNING, UNKNOWN | Counts of local tags: total, outside cached remote branches, without a commit. |
 | `worktrees` | PASS, WARNING, UNKNOWN | Whether there are other linked worktrees. |
+| `submodule_commit` | UNKNOWN | A submodule repository has [no commit that Git can read](#submodule-repositories-without-a-commit). Absent otherwise. |
 | `snapshot` | UNKNOWN | The worktree changed during the check. Absent otherwise. |
 
 A check that cannot run is absent. `repository` can appear twice. [`j receipt`](specifications/receipt.md#check-reference) reports the same unstaged changes under the ID `unstaged`, without a count. Both names are kept so that existing scripts still work.

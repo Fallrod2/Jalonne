@@ -139,7 +139,8 @@ static const char *reason(const struct observation *o)
     if (operation_pending(&o->operation))
         return "Operation pending";
     if (o->submodules)
-        return "Submodule unusable";
+        return o->submodules == SUBMODULE_NO_COMMIT ? "Submodule no commit" :
+                                                      "Submodule unusable";
     if (o->embedded)
         return o->embedded < 0 ? "Index unavailable" : "Embedded Git repo";
     if (o->local_modules)

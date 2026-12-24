@@ -30,7 +30,7 @@ static int refresh(struct board *b)
     b->history_error = history_load(&b->history) ? state_failure_code() : NULL;
     b->repo = !snapshot(&b->here, o);
     /* Never present the project around a damaged submodule as the current one. */
-    if (b->repo && inside_unusable_submodule(o, b->here.root)) {
+    if (b->repo && inside_unusable_submodule(o, b->here.root) > 0) {
         b->repo = false;
         *b->here.root = 0;
     }

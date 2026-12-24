@@ -1107,7 +1107,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "repository", UNKNOWN, why("Git worktree unavailable"));
         return;
     }
-    enum submodule_folders folders = unusable_submodules(o, -1, root);
+    enum submodule_folders folders = unusable_submodules(o, -1, root, false);
     const char *unread = folders == SUBMODULES_UNKNOWN ? why("submodule folders unavailable") :
                          "files in a submodule folder without a usable .git";
     if (folders == SUBMODULE_HERE) {
@@ -1237,11 +1237,20 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
             initial_worktree.staged != final_worktree.staged ||
             initial_worktree.modified != final_worktree.modified ||
             initial_worktree.untracked != final_worktree.untracked ||
-            initial_worktree.conflicts != final_worktree.conflicts ||
-            (!folders && unusable_submodules(o, -1, root))) {
+            initial_worktree.conflicts != final_worktree.conflicts) {
             if (!snapshot_error)
                 snapshot_error = "worktree changed or unavailable during inspection";
         }
+    }
+    if (!folders) {
+        /* After every scan, so that one pass over the commits covers them all. */
+        folders = unusable_submodules(o, -1, root, true);
+        if (folders == SUBMODULE_NO_COMMIT)
+            check(r, "submodule_commit", UNKNOWN, NO_SUBMODULE_COMMIT);
+        else if (folders == SUBMODULES_UNKNOWN)
+            check(r, "submodule_files", UNKNOWN, why("submodule folders unavailable"));
+        else if (folders && !snapshot_error)
+            snapshot_error = "worktree changed or unavailable during inspection";
     }
     /* Last, to cover every answer above. If .git was damaged meanwhile, Git gave
      * them from a repository above it. */

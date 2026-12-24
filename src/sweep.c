@@ -29,6 +29,7 @@ static const struct cause
     edited = {CODE_CHANGED, "files changed during inspection"},
     scan_failed = {CODE_CHANGES_UNKNOWN, "Git scan failed"},
     loose = {CODE_SUBMODULE, NULL}, /* The row already names this evidence. */
+    unborn = {CODE_SUBMODULE_COMMIT, NULL},
     no_commit = {CODE_NO_COMMIT, "no local commit"},
     detached = {CODE_DETACHED, "detached HEAD"},
     shallow = {CODE_SHALLOW, "shallow history"},
@@ -127,17 +128,19 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     else
         obs->upstream = stores ? upstream_cause(s, o, worktree.fd) : &no_store;
     obs->embedded = inspected_embedded(&first, o, worktree.fd, saved->root, &obs->local_modules);
-    obs->submodules = inspected_submodules(&first, o, worktree.fd, saved->root);
-    if (inspected_operation(&first, &obs->operation, o, worktree.fd) || s->staged < 0 ||
-        !obs->tracked || obs->local < 0 || obs->embedded < 0 ||
-        obs->local_modules < 0)
-        goto done;
-    if (obs->submodules) /* Git saw no edit in files that it never compared. */
-        goto done;
+    bool blocked = inspected_operation(&first, &obs->operation, o, worktree.fd) ||
+        s->staged < 0 || !obs->tracked || obs->local < 0 || obs->embedded < 0 ||
+        obs->local_modules < 0;
     /* A match with this same repository does not show that a copy exists. */
-    if (obs->changed || obs->ahead || obs->behind || obs->local > 1 || s->staged ||
+    bool review = obs->changed || obs->ahead || obs->behind || obs->local > 1 || s->staged ||
         s->modified || s->untracked || obs->embedded || obs->local_modules ||
-        operation_pending(&obs->operation)) {
+        operation_pending(&obs->operation);
+    /* A row that can still be clean gets the slower look for commits at the end. */
+    obs->submodules = inspected_submodules(&first, o, worktree.fd, saved->root,
+                                           blocked || review);
+    if (blocked || obs->submodules) /* Git saw no edit in what it never compared. */
+        goto done;
+    if (review) {
         result = 1;
         goto done;
     }
@@ -145,6 +148,8 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
      * checks below follow it to cover this scan as well. */
     struct session again;
     int failed = inspect_at_fd(&again, o, worktree.fd, saved->root, &last);
+    /* A folder can lose its .git or commit at any time, so look again after this scan. */
+    obs->submodules = inspected_submodules(&last, o, worktree.fd, saved->root, true);
     if (failed || again.staged || again.modified || again.untracked ||
         !inspection_same_links(&first, &last)) {
         obs->now.staged = obs->now.modified = obs->now.untracked = -1;
@@ -155,8 +160,6 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
             mixed = &moved;
         goto done;
     }
-    /* A folder can lose its .git at any time, so look again after this scan. */
-    obs->submodules = inspected_submodules(&last, o, worktree.fd, saved->root);
     /* Never report a clean result across a branch or commit transition. The check of
      * the repository comes last, to cover every answer above: if .git was damaged
      * meanwhile, Git gave them from a repository above it. One reply names the
@@ -203,6 +206,7 @@ static const char *reason(const struct observation *obs)
     const struct cause *first = obs->worktree ? obs->worktree :
                                 obs->upstream == &no_store ? obs->upstream :
                                 obs->changes ? obs->changes :
+                                obs->submodules == SUBMODULE_NO_COMMIT ? &unborn :
                                 obs->submodules > 0 ? &loose : obs->upstream;
     if (!first && obs->embedded >= 0 && obs->local_modules < 0)
         first = &unresolved;
@@ -251,7 +255,11 @@ static void row(const struct session *s, const struct observation *obs,
                obs->embedded ? "true" : "false");
         printf(",\"local_submodules\":%s", !obs->available || obs->local_modules < 0 ? "null" :
                obs->local_modules ? "true" : "false");
-        printf(",\"submodule_files\":%s", !obs->available || obs->submodules < 0 ? "null" :
+        /* The search stops at the first kind of problem, so the other is unknown. */
+        bool loose = obs->submodules == SUBMODULE_UNUSABLE;
+        bool known = obs->available && obs->submodules >= 0;
+        printf(",\"submodule_files\":%s", !known ? "null" : loose ? "true" : "false");
+        printf(",\"submodule_no_commit\":%s", !known || loose ? "null" :
                obs->submodules ? "true" : "false");
         if (code == 2)
             printf(",\"reason\":\"%s\"}", reason(obs));
@@ -282,6 +290,7 @@ static void row(const struct session *s, const struct observation *obs,
                                "   submodule url only works here", stdout);
     if (obs->submodules)
         fputs(obs->submodules < 0 ? "   submodule folders unknown" :
+              obs->submodules == SUBMODULE_NO_COMMIT ? "   " NO_SUBMODULE_COMMIT :
               "   files in a submodule folder without a usable .git", stdout);
     if (obs->tracked)
         printf("   %u ahead, %u behind%s", obs->ahead, obs->behind,

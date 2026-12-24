@@ -206,7 +206,9 @@ int git_run(struct output *o, char *const args[])
         REQUIRE_THAT(args[0]);
         if (!strcmp(args[0], "-C") || !strcmp(args[0], "-c"))
             args++;
-        else if (strcmp(args[0], "--no-literal-pathspecs"))
+        else if (!strncmp(args[0], "--git-dir=", 10)) /* Only after it was found usable. */
+            REQUIRE_THAT(!strcmp(args[0] + 10, "links/usable/.git"));
+        else if (strcmp(args[0], "--no-literal-pathspecs") && strcmp(args[0], "--work-tree=."))
             break;
     }
     /* An unknown option would hide the command and leave its reply unused. */
@@ -798,7 +800,8 @@ static bool fuzz_links(struct input *in, bool mutated)
     struct output *out = malloc(sizeof *out);
     int fd = open(work, O_RDONLY | O_DIRECTORY);
     REQUIRE_THAT(out && fd >= 0);
-    enum submodule_folders result = unusable_submodules(out, pick(2) ? fd : -1, work);
+    enum submodule_folders result = unusable_submodules(out, pick(2) ? fd : -1, work,
+                                                        pick(2));
     close(fd);
     free(out);
     links_reply = raw_links_reply = NULL;

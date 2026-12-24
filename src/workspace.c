@@ -488,7 +488,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
     }
     int rc = snapshot(&s, o);
     bool ignored = !rc && !json && directory_ignored(o, s.root) == 1;
-    bool outer = !rc && inside_unusable_submodule(o, s.root);
+    bool outer = !rc && inside_unusable_submodule(o, s.root) > 0;
     bool unsupported = rc && !*s.root && git_unsupported(o);
     free(o);
     if (outer)

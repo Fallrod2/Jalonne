@@ -2,6 +2,8 @@
 
 ## 0.6.0 — Unreleased
 
+- Report UNKNOWN in `j doctor` and `j spec check` inside a submodule folder that holds files but no `.git`, instead of describing the outer project (#319).
+- Report UNKNOWN in departure, receipt and sweep when a submodule repository has no readable commit, as after `git init` in its folder. Departure and receipt gain the check `submodule_commit`, sweep JSON gains `submodule_no_commit` and a reason of the same name (#320).
 - Stop treating a match with the cached upstream as another copy when that remote's fetch or push address is this same repository or one of its worktrees. Departure reports WARNING and sweep REVIEW, exit 1. Sweep JSON rows gain `upstream_same_repository` (#347).
 - Say in `j departure` how many other branches are published only to a local path. The new `other_remotes` row is SKIPPED and leaves the exit code unchanged (#348).
 - Stop passing a tag in `j departure` when only the cached refs of this same repository hold its commit. Such refs no longer count for a hosted remote whose name is a prefix of the other. Remotes that cannot be compared leave the tags UNKNOWN (#381).

@@ -1556,10 +1556,11 @@ int embedded_repositories(struct output *o, int dirfd, const char *path, int *lo
 /* A batch costs one Git process, and its arguments must fit in argv of git_run_from. */
 enum { MARKER_BATCH = 64, MARKER_LIMIT = 4096 };
 enum { MAX_FOLDER_DEPTH = 64, MAX_FOLDER_ENTRIES = 100000 };
-enum { FOLDER_UNKNOWN = -1, FOLDER_CLEAR, FOLDER_LOOSE, FOLDER_MARKED };
+enum { FOLDER_UNKNOWN = -1, FOLDER_CLEAR, FOLDER_LOOSE, FOLDER_MARKED, FOLDER_UNBORN };
 
 struct folder_scan {
     struct link_scan *links;
+    char *marked; /* Paths whose commit is wanted, or NULL. links must not change. */
     int root, visited; /* visited counts entries of every folder. */
     struct stat top;
     size_t pending, asked; /* Markers for the next Git call, and given to any. */
@@ -1648,6 +1649,45 @@ static int check_markers(struct folder_scan *f, struct output *o, size_t first, 
     return !rc ? FOLDER_CLEAR : rc == 128 ? FOLDER_LOOSE : FOLDER_UNKNOWN;
 }
 
+/* Whether the HEAD of each repository leads to a commit that Git can read. A
+ * repository needs a process of its own. Naming its .git prevents a search that
+ * could end in the outer one, and replaces its core.worktree. */
+static int check_commits(struct folder_scan *f, struct output *o, size_t length)
+{
+    char option[sizeof "--git-dir=" + sizeof *f->markers], id[65];
+    for (size_t i = 0; i < length; i += strlen(f->marked + i) + 1) {
+        snprintf(option, sizeof option, "--git-dir=%s/.git", f->marked + i);
+        int rc = GIT_AT(o, f->root, option, "--work-tree=.", "rev-parse", "--verify",
+                        "--quiet", "HEAD^{commit}");
+        if (rc)
+            return rc == 1 || rc == 128 ? FOLDER_UNBORN : FOLDER_UNKNOWN;
+        if (read_line(o, id, sizeof id) || !valid_oid(id))
+            return FOLDER_UNKNOWN;
+    }
+    return FOLDER_CLEAR;
+}
+
+/* These would replace the refs and objects of every submodule. */
+static int check_own_commits(struct folder_scan *f, struct output *o, size_t length)
+{
+    static const char *const names[] = {"GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"};
+    enum { COUNT = sizeof names / sizeof *names };
+    char *saved[COUNT] = {NULL};
+    bool ready = true;
+    for (size_t i = 0; i < COUNT; i++) {
+        const char *value = getenv(names[i]);
+        if (value)
+            ready = (saved[i] = strdup(value)) && !unsetenv(names[i]) && ready;
+    }
+    int result = ready ? check_commits(f, o, length) : FOLDER_UNKNOWN;
+    for (size_t i = 0; i < COUNT; i++) {
+        if (saved[i] && setenv(names[i], saved[i], 1))
+            result = FOLDER_UNKNOWN;
+        free(saved[i]);
+    }
+    return result;
+}
+
 /* Whether the current directory is folder or lies below it. Stop at the top of
  * the worktree. True if this cannot be determined. */
 static bool started_inside(const struct stat *top, const struct stat *folder)
@@ -1665,22 +1705,32 @@ static bool started_inside(const struct stat *top, const struct stat *folder)
     return true;
 }
 
-/* nested: the current directory lies below the top, so a folder can contain it. */
+enum folder_question { HERE_ONLY, FOLDERS, FOLDERS_AND_COMMITS };
+
+/* nested: the current directory lies below the top, so a folder can contain it.
+ * HERE_ONLY skips every other folder. */
 static enum submodule_folders examine_folders(struct folder_scan *f, struct output *o,
-                                              bool nested)
+                                              bool nested, enum folder_question question)
 {
     int result = FOLDER_CLEAR;
+    size_t kept = 0; /* Length of the paths with a .git, copied to marked. */
     for (size_t i = 0; i < f->links->used && (!result || nested);) {
         char *path = f->links->links + i; /* Changed and restored. */
-        i += strlen(path) + 1;
+        size_t size = strlen(path) + 1;
+        i += size;
         struct stat folder;
         int state = examine_folder(f, path, &folder);
         /* This includes a folder that cannot be read. */
         bool inside = nested && state && started_inside(&f->top, &folder);
+        if (question == HERE_ONLY && !inside)
+            continue;
         if (state == FOLDER_MARKED && inside)
             state = check_markers(f, o, f->pending, 1);
         else if (state == FOLDER_MARKED) {
             state = FOLDER_CLEAR;
+            if (f->marked)
+                memcpy(f->marked + kept, path, size);
+            kept += size;
             if (!result && ++f->pending == MARKER_BATCH) {
                 state = check_markers(f, o, 0, f->pending);
                 f->pending = 0;
@@ -1693,13 +1743,17 @@ static enum submodule_folders examine_folders(struct folder_scan *f, struct outp
     }
     if (!result && f->pending)
         result = check_markers(f, o, 0, f->pending);
+    if (!result && kept && f->marked)
+        result = check_own_commits(f, o, kept);
     return result == FOLDER_LOOSE ? SUBMODULE_UNUSABLE :
+           result == FOLDER_UNBORN ? SUBMODULE_NO_COMMIT :
            result ? SUBMODULES_UNKNOWN : SUBMODULES_USABLE;
 }
 
 /* The result of unusable_submodules for a complete listing. */
 static enum submodule_folders link_folders(struct link_scan *links, struct output *o,
-                                           int dirfd, const char *root)
+                                           int dirfd, const char *root,
+                                           enum folder_question question)
 {
     if (!links->used)
         return SUBMODULES_USABLE;
@@ -1709,34 +1763,70 @@ static enum submodule_folders link_folders(struct link_scan *links, struct outpu
         return result;
     struct stat here;
     f->links = links;
+    f->marked = NULL;
+    if (question == FOLDERS_AND_COMMITS && !(f->marked = malloc(links->used))) {
+        free(f);
+        return result;
+    }
     f->pending = f->asked = 0;
     f->visited = 0;
     f->root = dirfd >= 0 ? dirfd : open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     /* GIT_DIR names the outer repository explicitly, wherever the command starts. */
     if (f->root >= 0 && !fstat(f->root, &f->top))
         result = examine_folders(f, o, dirfd < 0 && !getenv("GIT_DIR") &&
-                                       (stat(".", &here) || !same_file(&here, &f->top)));
+                                       (stat(".", &here) || !same_file(&here, &f->top)),
+                                 question);
     if (dirfd < 0 && f->root >= 0)
         close(f->root);
+    free(f->marked);
     free(f);
     return result;
 }
 
-enum submodule_folders unusable_submodules(struct output *o, int dirfd, const char *root)
+static enum submodule_folders find_unusable(struct output *o, int dirfd, const char *root,
+                                            enum folder_question question)
 {
     struct link_scan *links = malloc(sizeof *links);
     enum submodule_folders result = SUBMODULES_UNKNOWN;
     if (links && !read_links(links, o, dirfd, "."))
-        result = link_folders(links, o, dirfd, root);
+        result = link_folders(links, o, dirfd, root, question);
     free(links);
     return result;
 }
 
-bool inside_unusable_submodule(struct output *o, const char *root)
+enum submodule_folders unusable_submodules(struct output *o, int dirfd, const char *root,
+                                           bool commits)
+{
+    return find_unusable(o, dirfd, root, commits ? FOLDERS_AND_COMMITS : FOLDERS);
+}
+
+int inside_unusable_submodule(struct output *o, const char *root)
 {
     struct stat top, here;
     bool started_at_top = !stat(root, &top) && !stat(".", &here) && same_file(&here, &top);
-    return !started_at_top && unusable_submodules(o, -1, root) == SUBMODULE_HERE;
+    if (started_at_top || getenv("GIT_DIR"))
+        return 0;
+    enum submodule_folders found = find_unusable(o, -1, root, HERE_ONLY);
+    return found == SUBMODULE_HERE ? 1 : found ? -1 : 0;
+}
+
+int started_in_unusable_submodule(struct output *o)
+{
+    char up[4096];
+    /* The second line holds "../" for each level below the top. Unlike the path of
+     * the top, it cannot contain a newline. */
+    if (GIT(o, "rev-parse", "--is-inside-work-tree", "--show-cdup"))
+        return -1;
+    if (o->len >= 6 && !memcmp(o->data, "false\n", 6))
+        return 0;
+    if (o->len < 6 || memcmp(o->data, "true\n", 5))
+        return -1;
+    o->len -= 5;
+    memmove(o->data, o->data + 5, o->len + 1);
+    if (o->len == 1 && *o->data == '\n')
+        return 0;
+    return read_line(o, up, sizeof up) || strncmp(up, "../", 3) ? -1 :
+           inside_unusable_submodule(o, up);
 }
 
 int inspect_at_fd(struct session *s, struct output *o, int dirfd, const char *root,
@@ -1789,8 +1879,9 @@ int inspected_embedded(const struct inspection *in, struct output *o, int dirfd,
 }
 
 enum submodule_folders inspected_submodules(const struct inspection *in, struct output *o,
-                                            int dirfd, const char *root)
+                                            int dirfd, const char *root, bool commits)
 {
-    return in->listed ? link_folders(in->links, o, dirfd, root) :
-                        unusable_submodules(o, dirfd, root);
+    enum folder_question question = commits ? FOLDERS_AND_COMMITS : FOLDERS;
+    return in->listed ? link_folders(in->links, o, dirfd, root, question) :
+                        find_unusable(o, dirfd, root, question);
 }
