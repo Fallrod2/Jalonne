@@ -229,12 +229,15 @@ La ligne `revision` compare ton HEAD local au commit du serveur. Une ligne `hint
 
 Lance `git fetch origin` avant de lire `origin/main`. Si un push est refusé, le serveur a des commits que tu n’as pas : récupère-les et relis-les. Ne force pas le push, car tu pourrais effacer le travail d’un camarade. Ne déplace pas non plus un tag déjà publié. S’il lui manque une correction, applique les règles de nouveau rendu des consignes.
 
-Si la ligne `remote` indique `multiple or different fetch and push URLs`, tes push partent vers une autre adresse que celle de `git fetch`. Ajoute cette adresse comme second remote, puis vérifie-le :
+Si la ligne `remote` indique `multiple or different fetch and push URLs`, tes push partent vers une autre adresse que celle de `git fetch`, ou vers plusieurs adresses. La première commande les affiche toutes.
 
 ```sh
+git remote get-url --push --all origin
 git remote add rendu "$(git remote get-url --push origin)"
 j receipt --remote rendu --branch main
 ```
+
+La deuxième commande n’ajoute que la première adresse affichée. S’il y en a plusieurs, ajoute un remote pour chacune et vérifie-les toutes, en particulier celle du rendu. Pour la deuxième adresse, utilise `git remote add rendu2 ADRESSE`, puis `j receipt --remote rendu2 --branch main`. Si la branche manque à une adresse, envoie-la avec `git push rendu2 main`, puis relance le reçu. Un remote ajouté ne change que la configuration de ton clone : `git remote remove rendu` annule l’ajout.
 
 ### Intégrer `brouillon` avant le rendu
 
