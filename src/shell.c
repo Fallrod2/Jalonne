@@ -101,7 +101,11 @@ int shell_command(int argc, char **argv)
     if (argc == 1 || (argc == 2 && !strcmp(argv[1], "--help"))) {
         puts("j init bash|zsh|fish         Print a shell function that lets j go change directory\n"
              "j completion bash|zsh|fish   Print static completions for the chosen shell\n"
-             "Review the output before sourcing. No startup files are modified.");
+             "Review the output before sourcing. No startup files are modified.\n"
+             "Bash: source <(command j init bash)\n"
+             "Zsh:  source <(command j init zsh)\n"
+             "      Run autoload -Uz compinit && compinit before loading Zsh completions.\n"
+             "Fish: command j init fish | source");
         return 0;
     }
     if (argc != 2 || (strcmp(argv[1], "bash") && strcmp(argv[1], "zsh") &&

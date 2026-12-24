@@ -2,6 +2,8 @@
 
 ## 0.6.0 — Unreleased
 
+- Keep the documented coverage test running through the deliberate state file-size limit while checking Jalonne's own stderr (#220).
+
 - Show help for all `spec` subcommands with `--help` or `j help spec SUBCOMMAND`; use `./--help` to validate a checklist with that name.
 
 - Try `make demo-receipt` from source to see how a successful push to main can leave a submission tag without a required file.
