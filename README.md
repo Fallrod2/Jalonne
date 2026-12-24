@@ -38,6 +38,17 @@ In your own trusted worktrees, use the arrow keys to browse, **Enter** for a not
 
 These commands work offline. No daemon, account, AI service or telemetry. Cached upstreams can be stale. Notes and paths stay in [unencrypted private files](docs/privacy.md). Only use Git checks in trusted clones.
 
+### In development: 0.6.0
+
+Version 0.6.0 is not released yet. The v0.5.0 download and the Homebrew formula do not include these commands. Build the sources with `make` and run `./j` from the checkout. Both commands use a project saved with `j pause`. Here its folder is named `api`.
+
+```sh
+./j departure --project api
+./j forget --project api
+```
+
+The first command [checks that project](docs/departure.md) without changing directory. The second [removes its saved session and note](docs/workspace.md#forget-one-saved-session). Your files stay in place. If the name starts with a dash, write `--project=-lab`. In `./j -i`, press **c** to see the paths changed in commits since the pause.
+
 ### What’s new in 0.5.0
 
 See which paths differ between the commit saved by `j pause` and the current local HEAD. After making or pulling commits, run either command from any directory.
