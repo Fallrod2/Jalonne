@@ -72,6 +72,12 @@ int snapshot(struct session *s, struct output *o);
 /* After snapshot fails, tell a directory without a worktree from one that Git
  * cannot inspect. False for incomplete evidence. */
 bool worktree_absent(struct output *o);
+/* Call only after Git could not open a worktree. True if a version probe with the
+ * flags of every Git call finds no Git or is refused. A timeout, a kill or a
+ * failed fork proves nothing about the version, so it returns false. */
+bool git_unsupported(struct output *o);
+#define GIT_REQUIRED "Git 2.45 or newer required, run j doctor"
+#define GIT_REQUIRED_SENTENCE "Git 2.45 or newer is required. Run j doctor."
 int snapshot_at(struct session *s, struct output *o, const char *path);
 /* True if Git, run from the pinned saved root, reports that root and uses its own
  * .git. A repository above a damaged one can name root as its core.worktree. */

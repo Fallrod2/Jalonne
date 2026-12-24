@@ -52,6 +52,7 @@ TEST_SCRIPTS = \
 	tests/json_unicode.py \
 	tests/error_codes.py \
 	tests/json_errors.py \
+	tests/git_required.py \
 	tests/named_sessions.py \
 	tests/forget_project.py \
 	tests/git_settings.py \
@@ -80,6 +81,7 @@ TEST_SCRIPTS = \
 	tests/missing.py \
 	tests/safety.py \
 	tests/ignore_case.py \
+	tests/branch_case.py \
 	tests/process.py \
 	tests/program_path.py \
 	tests/signals.py \
