@@ -2,6 +2,10 @@
 
 make unit builds an alternate binary against tests/mock_git.c. Its Python driver checks 25 deterministic cases without a repository. make test also runs tests/receipt.py against the production binary. Use Python without optimization so assertions run.
 
+`make -j3 test` runs the test scripts in parallel; choose the number of jobs for your machine. Plain `make test` runs them one at a time, in the order of `TEST_SCRIPTS` in the Makefile, and stops at the first failure. Add `-k` to run every script and still exit with an error if one fails. Output from parallel scripts can interleave; GNU Make 4 and later can group it with `--output-sync`, which the GNU Make 3.81 shipped with macOS lacks. To run one script, name its target, for example `make test-receipt`.
+
+To add a script, add one `tests/NAME.py` line to `TEST_SCRIPTS`. It receives `./j` unless a target-specific `TEST_BINARIES` says otherwise. Scripts must write only to their own temporary directory, not to the checkout or to a fixed path. `tests/distribution.py` stays outside `make test`: it compares the checkout's files before and after, so do not run it while a build or another command writes in the same checkout.
+
 `make test` includes `make demo-receipt`. This keeps the first-run example tied to the production JSON checks, target IDs and exit codes. A private local bare repository lets the demo exercise actual pushes without an account or a network. The script stays in the source tree to keep the installed CLI independent of Python.
 
 `python3 -B tests/git_settings.py ./j` checks that Git receives `submodule.recurse=false` and `gc.auto=0` on every call made by the commands it runs, in a repository configured with the opposite values. Neither setting has an observable effect today: none of the Git commands Jalonne runs recurses into submodules on request or starts automatic garbage collection, so removing a setting changes no output, subprocess or repository file. The test therefore reads the effective configuration through a Git stand-in. Both settings stay as protection for a future Git command.

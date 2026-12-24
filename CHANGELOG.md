@@ -107,6 +107,7 @@
 - Warn in receipt when Git does not check the certificate of an HTTPS remote (#300), and document how to trust a school certificate.
 - Test departure, sweep and damaged Git replies that must stay UNKNOWN, stopped Git helpers, terminal signals, saved state refusals and repository programs that must not start.
 - Add `make fuzz`, which mutates parser inputs under AddressSanitizer and UndefinedBehaviorSanitizer, and run it in CI (#222).
+- Keep background Git maintenance out of test fixtures (#293), and run the test scripts in parallel with `make -j test` (#294), also in CI.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

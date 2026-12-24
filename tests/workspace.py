@@ -22,7 +22,8 @@ def run(cwd, *argv, code=0):
 
 
 def git(cwd, *args):
-    return run(cwd, "git", *args).decode().strip()
+    # Background maintenance must not outlive setup and change a later byte snapshot.
+    return run(cwd, "git", "-c", "maintenance.auto=false", *args).decode().strip()
 
 
 def report(*args, cwd=None, code=0):
