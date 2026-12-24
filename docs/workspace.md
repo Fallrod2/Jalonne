@@ -105,11 +105,11 @@ Pause, recent, resume and forget exit 2 and name the cause when Jalonne can iden
 | Damaged or incompatible history | Back up `sessions.v1`, then follow [recover damaged history](#recover-damaged-history). |
 | Change visible but not confirmed on disk | The entry was updated. Check `j recent` before retrying. |
 
-Other failures keep the general advice to check state permissions and format. See [privacy](privacy.md#saved-sessions) for the storage rules.
+Other failures keep the general advice to check state permissions and format. With `--json`, the failure object names the same cause as a [stable code](specifications/codes.md). See [privacy](privacy.md#saved-sessions) for the storage rules.
 
 ## Automation
 
-Pause, ordinary resume and recent accept `--json`. Their version 1 objects contain respectively `session`, `session` with `current` and `changed`, or `sessions`. The current snapshot and recent list omit notes. An empty branch means detached HEAD. An empty head means no commit. Counts are -1 when unavailable, including when an [index flag](privacy.md) could hide an edit. Changed concerns the branch and commit only. When the saved root is unavailable, current and changed are null.
+Pause, ordinary resume and recent accept `--json`. Their version 1 objects contain respectively `session`, `session` with `current` and `changed`, or `sessions`. The current snapshot and recent list omit notes. An empty branch means detached HEAD. An empty head means no commit. Counts are -1 when unavailable, including when an [index flag](privacy.md) could hide an edit. Changed concerns the branch and commit only. When the saved root is unavailable, current and changed are null. A failure object has `schema`, `error` and `error_code`. Match the [code](specifications/codes.md), not the message, and accept codes you do not know.
 
 JSON strings keep printable UTF-8 characters as-is. Non-printable Unicode scalars above U+FFFF are escaped as UTF-16 surrogate pairs, so a conforming JSON decoder reconstructs the original scalar. This changes only the escaped representation; the version 1 objects and their fields are unchanged.
 

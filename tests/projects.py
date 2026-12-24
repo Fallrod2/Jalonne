@@ -27,12 +27,13 @@ def report(*args, code=0):
     return result
 
 
-def fails(*args, message, program=None, **extra):
+def fails(*args, message, error_code="other", program=None, **extra):
     """Exit 2, one fixed diagnostic without private paths and the usual JSON."""
     proc = sp.run([program or binary, *args, "--json"], env={**env, **extra}, cwd=home,
                   capture_output=True, timeout=10)
     assert proc.returncode == 2, (args, proc)
-    assert json.loads(proc.stdout) == {"schema": 1, "error": "index unavailable"}
+    assert json.loads(proc.stdout) == {
+        "schema": 1, "error": "index unavailable", "error_code": error_code}, (args, proc)
     assert message.encode() in proc.stderr and proc.stderr.count(b"\n") == 1, (args, proc)
     assert os.fsencode(home) not in proc.stderr, proc
 
@@ -249,12 +250,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
 
     for path in (root / "alias", root / "absent", Path("/")):
         fails("scan", path, message="Invalid root")
-    fails("scan", home, message="state is inside the root")
-    fails("scan", root, message="No usable state location", HOME="", XDG_STATE_HOME="")
-    fails("find", message="No usable state location", HOME="", XDG_STATE_HOME="")
+    fails("scan", home, message="state is inside the root", error_code="state_location")
+    for args in (("scan", root), ("find",)):
+        fails(*args, message="No usable state location", error_code="state_location",
+              HOME="", XDG_STATE_HOME="")
     db.parent.chmod(0o755)
-    fails("scan", root, message="Unsafe or unwritable state")
-    fails("find", message="Unsafe or unwritable state")
+    fails("scan", root, message="Unsafe or unwritable state", error_code="state_unsafe")
+    fails("find", message="Unsafe or unwritable state", error_code="state_unsafe")
     db.parent.chmod(0o700)
     assert report("find") == listed
 
@@ -304,19 +306,21 @@ with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
     assert report("scan", duplicate)["projects"] == [str(duplicate)]
     db.chmod(0o644)
     for args in (("find",), ("scan", duplicate)):
-        fails(*args, message="Unsafe index permissions or type: projects.v1")
+        fails(*args, message="Unsafe index permissions or type: projects.v1",
+              error_code="state_unsafe")
     assert b"projects.v1" in sp.run([binary, "scan", "--clear"], env=env, cwd=home,
                                    capture_output=True, timeout=10).stderr
     run("scan", "--clear", code=2)
     db.chmod(0o600)
     for damaged in (b"invalid", b""):
         db.write_bytes(damaged)
-        fails("find", message="Invalid projects.v1")
+        fails("find", message="Invalid projects.v1", error_code="index_damaged")
     run("scan", "--clear")
     assert not db.exists()
     db.symlink_to(home / "test")
     for args in (("scan", duplicate), ("find",)):
-        fails(*args, message="Unsafe index permissions or type: projects.v1")
+        fails(*args, message="Unsafe index permissions or type: projects.v1",
+              error_code="state_unsafe")
     assert b"projects.v1" in sp.run([binary, "scan", "--clear"], env=env, cwd=home,
                                    capture_output=True, timeout=10).stderr
     run("scan", "--clear", code=2)

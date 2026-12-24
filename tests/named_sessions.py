@@ -84,7 +84,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
     before = db.read_bytes()
     for query in ("api", "API", "absent", "one/api"):
         obj = report("resume", "--project", query, code=1)
-        assert set(obj) == {"schema", "error"} and note not in obj["error"]
+        assert set(obj) == {"schema", "error", "error_code"} and note not in obj["error"]
+        assert obj["error_code"] == "no_unique_project"
         run("resume", "--project", query, "--path", code=1)
     assert report("resume", "--project", "lab one/api")["session"] == refreshed
     assert report("resume", "--project", one)["session"] == refreshed
@@ -124,7 +125,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
     with open(os.devnull, "wb") as write_only:
         proc = sp.run([binary, "pause", "--stdin", "--json"], cwd=one, env=env,
                       stdin=write_only, capture_output=True, timeout=5)
-        assert proc.returncode == 2 and "error" in json.loads(proc.stdout)
+        assert proc.returncode == 2 and json.loads(proc.stdout)["error_code"] == "other"
     assert db.read_bytes() == before
     for raw in (b"--stdin", b"x" * 1024, b"line 1\nline 2", "é".encode() * 512):
         for ending in (b"", b"\n", b"\r\n"):

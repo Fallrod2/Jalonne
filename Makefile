@@ -48,6 +48,7 @@ TEST_SCRIPTS = \
 	tests/receipt_worktree_drift.py \
 	tests/workspace.py \
 	tests/json_unicode.py \
+	tests/error_codes.py \
 	tests/named_sessions.py \
 	tests/forget_project.py \
 	tests/git_settings.py \

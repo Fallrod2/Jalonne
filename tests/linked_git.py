@@ -45,7 +45,11 @@ def refused(code, **overrides):
     assert not run(root, binary, "resume", "--path", code=code, **overrides)
     if overrides:
         restore()
-    assert set(report("resume", "--changes", code=2, **overrides)) == {"schema", "error"}
+    error = report("resume", "--changes", code=2, **overrides)
+    assert set(error) == {"schema", "error", "error_code"}
+    # Without overrides the worktree is unusable before the command starts.
+    assert error["error_code"] == ("changed_during_inspection" if overrides else
+                                   "worktree_unavailable"), error
     if overrides:
         restore()
     row, = report("sweep", code=2, **overrides)["projects"]

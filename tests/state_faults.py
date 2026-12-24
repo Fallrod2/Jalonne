@@ -127,7 +127,8 @@ def directory_sync():
     # The change is visible but unconfirmed, so report exit 2 and keep it.
     for code in ("EIO", "ENOSPC"):
         failed = report(first, "pause", f"unconfirmed {code}", code=2, FAULT_SYNC=code)
-        assert set(failed) == {"schema", "error"}
+        assert set(failed) == {"schema", "error", "error_code"}
+        assert failed["error_code"] == "saved_unconfirmed"
         assert "visible but may not survive a power loss" in failed["error"], failed
         assert report(first, "resume")["session"]["note"] == f"unconfirmed {code}"
     run(first, binary, "forget", "1", code=2, FAULT_SYNC="EIO")

@@ -25,10 +25,12 @@ struct changed_paths {
     char from[65], to[65];
     char *data;
     size_t count;
+    const char *code; /* From codes.h, set with every diagnostic. */
 };
 const char *load_changes(const struct session *s, struct changed_paths *paths);
-/* NULL after printing a complete comparison, otherwise a static diagnostic. */
-const char *show_changes(const struct session *s, bool json);
+/* NULL after printing a complete comparison, otherwise a static diagnostic and
+ * its code from codes.h. */
+const char *show_changes(const struct session *s, bool json, const char **code);
 /* Inspect the saved root now. The caller first checks saved_git_allowed().
  * now->root is empty unless Git reports the saved root and it stayed in place. */
 enum saved_worktree_state session_now(const struct session *s, struct session *now,

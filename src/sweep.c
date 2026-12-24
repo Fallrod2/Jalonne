@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "sweep.h"
+#include "codes.h"
 #include "snapshot.h"
 #include "workspace.h"
 #include <stdio.h>
@@ -164,14 +165,16 @@ int sweep(int argc, char **argv)
     }
     struct history *h = malloc(sizeof *h);
     struct output *o = malloc(sizeof *o);
-    bool memory = h && o;
-    bool loaded = memory && !history_load(h);
-    if (!loaded || !saved_git_allowed()) {
+    const char *error = !h || !o ? CODE_OTHER :
+                        history_load(h) ? state_failure_code() :
+                        saved_git_allowed() ? NULL : CODE_GIT_OVERRIDE;
+    if (error) {
         if (json)
-            puts("{\"schema\":1,\"offline\":true,\"projects\":null,\"exit_code\":2}");
-        if (!memory)
+            printf("{\"schema\":1,\"offline\":true,\"projects\":null,\"exit_code\":2,"
+                   "\"error_code\":\"%s\"}\n", error);
+        if (!h || !o)
             fputs("Cannot inspect sessions. Out of memory.\n", stderr);
-        else if (!loaded)
+        else if (strcmp(error, CODE_GIT_OVERRIDE))
             fputs("Cannot inspect sessions. Check private history.\n", stderr);
         else
             fprintf(stderr, "Cannot inspect sessions. Unset %s to run j sweep "

@@ -112,6 +112,7 @@ def give_up_on_held_lock(db, original, cwd):
                 if "--json" in args:
                     data = json.loads(out)
                     assert data["schema"] == 1 and data["error"] == message.decode() and not err
+                    assert data["error_code"] == "history_busy"
                 else:
                     assert not out and err == b"j: " + message + b"\n", (args, out, err)
         finally:

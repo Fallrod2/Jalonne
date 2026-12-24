@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "workspace.h"
+#include "codes.h"
 #include "snapshot.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -200,15 +201,16 @@ static void recent(const struct history *h, bool json)
     }
 }
 
-static int error_result(bool json, int code, const char *message)
+/* code comes from codes.h and appears in JSON only. */
+static int error_result(bool json, int result, const char *code, const char *message)
 {
     if (json) {
         fputs("{\"schema\":1,\"error\":", stdout);
         write_string(message, true);
-        puts("}");
+        printf(",\"error_code\":\"%s\"}\n", code);
     } else
         fprintf(stderr, "j: %s\n", message);
-    return code;
+    return result;
 }
 
 enum saved_worktree_state session_now(const struct session *s, struct session *now,
@@ -236,12 +238,12 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
         char message[96];
         snprintf(message, sizeof message, "Unset %s to run j resume without Git overrides.",
                  saved_git_override());
-        return error_result(json, 2, message);
+        return error_result(json, 2, CODE_GIT_OVERRIDE, message);
     }
     struct session now = {0};
     struct output *o = malloc(sizeof *o);
     if (!o)
-        return error_result(json, 2, "Out of memory.");
+        return error_result(json, 2, CODE_OTHER, "Out of memory.");
     enum saved_worktree_state state = session_now(s, &now, o, path_only);
     free(o);
     bool available = state == SAVED_WORKTREE_AVAILABLE;
@@ -249,10 +251,11 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
     bool changed = available && (strcmp(s->head, now.head) || strcmp(s->branch, now.branch));
     if (path_only) {
         if (!available && !*now.root)
-            return error_result(false, unavailable ? 1 : 2, "Saved worktree unavailable.");
+            return error_result(false, unavailable ? 1 : 2, CODE_WORKTREE_UNAVAILABLE,
+                                "Saved worktree unavailable.");
         for (const unsigned char *p = (const unsigned char *)s->root; *p; p++)
             if (*p < 32 || *p == 127)
-                return error_result(false, 2, "Unsafe terminal path.");
+                return error_result(false, 2, CODE_OTHER, "Unsafe terminal path.");
         puts(s->root);
         if (!available)
             fputs("j: Cannot read the current branch or commit there. Try git fsck.\n", stderr);
@@ -407,11 +410,11 @@ static int read_note(char *text, size_t capacity)
 /* Keep the general advice when the storage cause is unknown. */
 static int storage_error(bool json, const char *action)
 {
-    const char *cause = state_failure();
+    const char *cause = state_failure(), *code = state_failure_code();
     char message[256];
     snprintf(message, sizeof message, "%s %s", action,
              cause ? cause : "Check state permissions and format.");
-    return error_result(json, 2, message);
+    return error_result(json, 2, code, message);
 }
 
 static const char busy[] =
@@ -422,7 +425,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
     struct session s;
     struct output *o = malloc(sizeof *o);
     if (!o)
-        return error_result(json, 2, "Out of memory.");
+        return error_result(json, 2, CODE_OTHER, "Out of memory.");
     const char *override = pause_override(o);
     if (override) {
         char message[128];
@@ -430,19 +433,19 @@ static int pause_project(const char *note, bool json, bool keep_note)
                  "%s override does not match this worktree. Saved context is unchanged.",
                  override);
         free(o);
-        return error_result(json, 2, message);
+        return error_result(json, 2, CODE_GIT_OVERRIDE, message);
     }
     int rc = snapshot(&s, o);
     free(o);
     if (rc)
-        return error_result(json, 2, *s.root ?
+        return error_result(json, 2, CODE_WORKTREE_UNAVAILABLE, *s.root ?
             "Cannot read the current branch or commit. Saved context is unchanged." :
             "Run j pause in a trusted Git worktree.");
     strcpy(s.note, note);
     struct save_effect effect;
     int saved = history_save(&s, keep_note, &effect);
     if (saved == HISTORY_BUSY)
-        return error_result(json, 2, busy);
+        return error_result(json, 2, CODE_HISTORY_BUSY, busy);
     if (saved)
         return storage_error(json, "Cannot save private history.");
     if (json) {
@@ -522,7 +525,8 @@ int workspace(int argc, char **argv)
             }
             int rc = read_note(input, sizeof input);
             if (rc == 2)
-                return error_result(json, 2, "Cannot read note from standard input.");
+                return error_result(json, 2, CODE_OTHER,
+                                    "Cannot read note from standard input.");
             if (rc) {
                 fputs("Expected 1 to 1024 note bytes without NUL.\n", stderr);
                 return 64;
@@ -552,9 +556,9 @@ int workspace(int argc, char **argv)
         int rc = project ? history_forget_project(project, &removed) :
                            history_forget(number, &removed);
         if (rc == HISTORY_BUSY)
-            return error_result(false, 2, busy);
+            return error_result(false, 2, CODE_HISTORY_BUSY, busy);
         if (rc == 1)
-            return error_result(false, 1, project ?
+            return error_result(false, 1, CODE_NO_UNIQUE_PROJECT, project ?
                 "No unique saved project. Check j recent or use a longer path." :
                 "No such saved project. Try j recent or j pause.");
         if (rc && rc != HISTORY_LEFTOVERS)
@@ -578,7 +582,7 @@ int workspace(int argc, char **argv)
     }
     struct history *h = malloc(sizeof *h);
     if (!h)
-        return error_result(json, 2, "Out of memory.");
+        return error_result(json, 2, CODE_OTHER, "Out of memory.");
     if (history_load(h)) {
         int rc = storage_error(json, "Cannot read private history.");
         free(h);
@@ -590,13 +594,15 @@ int workspace(int argc, char **argv)
     if (!resume)
         recent(h, json);
     else if (!number)
-        result = error_result(json, 1, "No unique saved project. Check j recent or use a longer path.");
+        result = error_result(json, 1, CODE_NO_UNIQUE_PROJECT,
+                              "No unique saved project. Check j recent or use a longer path.");
     else if (number > h->count)
-        result = error_result(json, 1, "No such saved project. Try j recent or j pause.");
+        result = error_result(json, 1, CODE_NO_UNIQUE_PROJECT,
+                              "No such saved project. Try j recent or j pause.");
     else if (changes) {
-        const char *error = show_changes(&h->items[number - 1], json);
+        const char *code, *error = show_changes(&h->items[number - 1], json, &code);
         if (error)
-            result = error_result(json, 2, error);
+            result = error_result(json, 2, code, error);
     } else
         result = show_session(&h->items[number - 1], number, json, path);
     free(h);

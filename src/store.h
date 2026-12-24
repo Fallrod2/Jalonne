@@ -66,6 +66,8 @@ int state_temporary_file(int dir, const char *prefix, char name[STATE_TEMP_NAME]
 /* Call right after a failed state or history function. Return a fixed sentence
  * without paths or saved content, or NULL when the cause is unknown. */
 const char *state_failure(void);
+/* The same cause as a stable code from codes.h, under the same conditions. */
+const char *state_failure_code(void);
 int history_load(struct history *h);
 /* History writers also return HISTORY_BUSY when the lock wait expires.
  * keep_note copies a prior note for this root into s under the writer lock.

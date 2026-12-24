@@ -95,6 +95,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-env-") as tmp:
             else:
                 assert json.loads(proc.stdout)["projects"] is None
                 assert shown in proc.stderr
+            if "--json" in args:
+                assert json.loads(proc.stdout)["error_code"] == "git_override"
         proc = run(home, binary, "departure", "--project", "saved", "--json",
                    extra=overrides, code=2)
         assert shown in proc.stdout and b"private-marker" not in proc.stdout
