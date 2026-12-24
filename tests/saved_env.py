@@ -134,13 +134,16 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-env-") as tmp:
     finally:
         os.close(master)
         os.close(slave)
-    # No attributes select this filter. GIT_CONFIG must not hide it from the probe.
+    # GIT_CONFIG must not hide a selected filter from the probe.
+    (saved / ".git/info/attributes").write_text("* filter=fixture\n")
+    (saved / "selected").touch()
     run(saved, "git", "config", "filter.fixture.clean", "false")
     filtered = json.loads(run(saved, binary, "--json", extra={"GIT_CONFIG": os.devnull}).stdout)
     assert filtered["current"]["staged"] == -1
 
     assert db.read_bytes() == before
     run(saved, "git", "config", "--unset", "filter.fixture.clean")
+    (saved / "selected").unlink()
 
     # Pause refuses variables that name anything but the current worktree. Both
     # output forms leave the history, with its note and revision, untouched.

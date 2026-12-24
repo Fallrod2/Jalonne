@@ -102,6 +102,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
     git(repo, "switch", "--detach")
     assert report("pause", cwd=repo)["session"]["branch"] == ""
     git(repo, "config", "filter.fixture.clean", "false")
+    (repo / ".git/info/attributes").write_text("* filter=fixture\n")
     filtered = report("pause", cwd=repo)["session"]
     assert all(filtered[k] == -1 for k in ("staged", "modified", "untracked"))
 

@@ -167,6 +167,8 @@ static void write_file(const char *path, const struct input *in)
 
 /* Scripted Git. Only the replies under test vary. */
 static const struct input *tree_reply, *advertisement_reply, *status_reply;
+/* Without configured filter keys, no attribute is queried. */
+static const struct input *filter_reply, *attribute_reply;
 
 void git_set_cancel(int (*requested)(void))
 {
@@ -196,6 +198,7 @@ int git_run(struct output *o, char *const args[])
     REQUIRE_THAT(args[0] && args[0][0] != '-');
     /* Receipt also lists only the modes, to look for submodules. */
     static const struct input modes = {7, "100644"};
+    static const struct input path = {2, "a"}, flagged = {4, "H a"};
     const char *command = args[0], *text = "";
     const struct input *raw = NULL;
     int rc = 0;
@@ -205,8 +208,14 @@ int git_run(struct output *o, char *const args[])
         raw = advertisement_reply;
     else if (!strcmp(command, "status"))
         raw = status_reply;
+    else if (!strcmp(command, "config") && filter_reply)
+        raw = filter_reply;
     else if (!strcmp(command, "config"))
         rc = 1;
+    else if (!strcmp(command, "ls-files") && filter_reply)
+        raw = !strcmp(args[1], "-v") ? &flagged : &path;
+    else if (!strcmp(command, "check-attr"))
+        raw = attribute_reply;
     else if (!strcmp(command, "rev-parse"))
         text = !strcmp(args[1], "--show-toplevel") ? "/example/demo\n" :
                !strcmp(args[1], "--is-shallow-repository") ? "false\n" : A "\n";
@@ -508,6 +517,45 @@ static bool fuzz_status(struct input *in, bool mutated)
     return true;
 }
 
+/* Configured filter keys, and the attribute of the only path. */
+static const struct seed filter_seeds[] = {
+    SEED("filter.lfs.clean\nfilter.lfs.process\nfilter.my.tool.clean\n"),
+    SEED("a\0filter\0unspecified\0"),
+};
+
+static bool fuzz_filters(struct input *in, bool mutated)
+{
+    static struct input fixed;
+    unsigned attribute = pick(COUNT(filter_seeds));
+    load_seed(in, &filter_seeds[attribute]);
+    load_seed(&fixed, &filter_seeds[!attribute]);
+    if (mutated)
+        mutate(in);
+    filter_reply = attribute ? &fixed : in;
+    attribute_reply = attribute ? in : &fixed;
+    struct output *out = malloc(sizeof *out);
+    REQUIRE_THAT(out);
+    struct session session;
+    int rc = scan_changes(&session, out, ".");
+    free(out);
+    filter_reply = attribute_reply = NULL;
+    REQUIRE_THAT(rc == 0 || (rc == 1 && session.staged == -1));
+    if (rc)
+        return false;
+    /* An accepted reply is complete and selects no configured filter. */
+    static const char start[] = "a\0filter\0";
+    size_t n = sizeof start - 1;
+    if (!attribute)
+        REQUIRE_THAT(in->len && in->data[in->len - 1] == '\n' && !memchr(in->data, 0, in->len));
+    else {
+        REQUIRE_THAT(in->len > n && !memcmp(in->data, start, n));
+        const char *value = (const char *)in->data + n;
+        REQUIRE_THAT(memchr(value, 0, in->len - n) == in->data + in->len - 1);
+        REQUIRE_THAT(strcmp(value, "lfs") && strcmp(value, "my.tool") && !strchr(value, '\n'));
+    }
+    return true;
+}
+
 static const struct target {
     const char *name;
     bool (*run)(struct input *in, bool mutated);
@@ -515,6 +563,7 @@ static const struct target {
     {"sessions", fuzz_history},   {"checklist", fuzz_spec},
     {"project-index", fuzz_index}, {"ls-tree", fuzz_tree},
     {"ls-remote", fuzz_advertisement}, {"status", fuzz_status},
+    {"filters", fuzz_filters},
 };
 
 static bool number(const char *text, unsigned long long *value)

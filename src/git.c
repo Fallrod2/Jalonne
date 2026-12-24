@@ -457,7 +457,7 @@ static int git_run_from(struct output *out, int dirfd, char *const args[],
         failure = GIT_NOT_STARTED;
         return 127;
     }
-    char *argv[40] = {
+    char *argv[2100] = {
         "git", "--no-optional-locks", "--no-lazy-fetch", "--no-replace-objects",
         "--literal-pathspecs", "-c", "core.fsmonitor=false",
         "-c", "core.hooksPath=/dev/null", "-c", "credential.interactive=false",

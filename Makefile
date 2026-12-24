@@ -42,6 +42,7 @@ unit: j-mock
 # tests/distribution.py, which fails if anything changes the checkout meanwhile.
 TEST_SCRIPTS = \
 	tests/receipt.py \
+	tests/idle_filters.py \
 	tests/advertisement_validation.py \
 	tests/reply_faults.py \
 	tests/target_drift.py \

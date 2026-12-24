@@ -428,11 +428,145 @@ static int scan_flags(void *context, const char *data, size_t len)
     return 0;
 }
 
+enum { FILTER_LIMIT = 8, FILTER_NAME = 64, ATTR_BATCH = 2048, ATTR_BYTES = 64 * 1024 };
+#define FILTER_KEYS "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$"
+
+/* Configured drivers that no path selects, with the settings that disable them. */
+struct idle_filters {
+    size_t count;
+    char name[FILTER_LIMIT][FILTER_NAME];
+    char disable[FILTER_LIMIT][3][FILTER_NAME + sizeof "filter..required=true"];
+};
+
+/* Parse filter.NAME.clean and filter.NAME.process keys, one per line. */
+static bool read_filters(struct idle_filters *idle, const struct output *o)
+{
+    for (size_t i = 0; i < o->len;) {
+        const char *key = o->data + i;
+        const char *end = memchr(key, '\n', o->len - i);
+        if (!end || memchr(key, 0, (size_t)(end - key)) || strncmp(key, "filter.", 7))
+            return false;
+        const char *name = key + 7, *dot = end;
+        while (dot > name && *--dot != '.') {}
+        size_t n = (size_t)(dot - name);
+        /* git -c would split the key at an equals sign. */
+        if (!n || n >= FILTER_NAME || memchr(name, '=', n))
+            return false;
+        size_t k = 0;
+        while (k < idle->count &&
+               (strncmp(idle->name[k], name, n) || idle->name[k][n]))
+            k++;
+        if (k == idle->count) {
+            if (k == FILTER_LIMIT)
+                return false;
+            memcpy(idle->name[k], name, n);
+            idle->name[k][n] = 0;
+            static const char *const settings[] = {"clean=", "process=", "required=true"};
+            for (size_t j = 0; j < 3; j++)
+                snprintf(idle->disable[k][j], sizeof idle->disable[k][j], "filter.%s.%s",
+                         idle->name[k], settings[j]);
+            idle->count++;
+        }
+        i += (size_t)(end - key) + 1;
+    }
+    return idle->count;
+}
+
+/* args holds check-attr, its options and count paths. Every reply must name its
+ * path. Git exits 0 after skipping an attributes file, so a warning also fails. */
+static bool paths_unselected(const struct idle_filters *idle, struct output *o, int dirfd,
+                             char *const args[], size_t count)
+{
+    if (git_run_at(o, dirfd, args) || o->warned)
+        return false;
+    size_t i = 0;
+    for (size_t k = 0; k < count; k++) {
+        const char *field[3];
+        for (size_t j = 0; j < 3; j++) {
+            if (i >= o->len)
+                return false;
+            field[j] = o->data + i;
+            i += strlen(field[j]) + 1;
+        }
+        /* Attribute values never contain a newline. */
+        if (i > o->len || strcmp(field[0], args[4 + k]) || strcmp(field[1], "filter") ||
+            strchr(field[2], '\n'))
+            return false;
+        for (size_t j = 0; j < idle->count; j++)
+            if (!strcmp(field[2], idle->name[j]))
+                return false;
+    }
+    return i == o->len;
+}
+
+/* Ask Git for the filter attribute of every path in one list. */
+static bool list_unselected(const struct idle_filters *idle, struct output *o, int dirfd,
+                            struct output *list, bool tracked)
+{
+    /* Cover the whole worktree from a nested directory. An attr: pathspec would
+     * skip untracked files below a directory without the attribute. */
+    if ((tracked ? GIT_AT(list, dirfd, "--no-literal-pathspecs", KEEP_SPARSE_INDEX, "ls-files",
+                          "-z", "--cached", "--sparse", "--", ":/") :
+                   GIT_AT(list, dirfd, "--no-literal-pathspecs", "ls-files", "-z",
+                          "--others", "--exclude-standard", "--", ":/")) || list->warned)
+        return false;
+    /* A collapsed sparse directory hides the paths it contains. Stop before a query,
+     * which could expand the index. Untracked repositories end with a slash too. */
+    for (size_t i = 1; tracked && i < list->len; i++)
+        if (!list->data[i] && list->data[i - 1] == '/')
+            return false;
+    char *args[4 + ATTR_BATCH + 1] = {"check-attr", "-z", "filter", "--"};
+    size_t count = 0, bytes = 0;
+    for (size_t i = 0; i < list->len;) {
+        char *path = list->data + i;
+        size_t n = strlen(path);
+        if (!n || i + n >= list->len)
+            return false;
+        args[4 + count++] = path;
+        bytes += n + 1;
+        i += n + 1;
+        if (count == ATTR_BATCH || bytes >= ATTR_BYTES || i == list->len) {
+            args[4 + count] = NULL;
+            if (!paths_unselected(idle, o, dirfd, args, count))
+                return false;
+            count = bytes = 0;
+        }
+    }
+    return true;
+}
+
+/* o holds the configured filter keys. True only if Git reports that no tracked
+ * or untracked path selects any of them. Ignored files are outside the scan. */
+static bool filters_idle(struct idle_filters *idle, struct output *o, const char *path,
+                         int dirfd)
+{
+    if (!read_filters(idle, o))
+        return false;
+    int fd = dirfd >= 0 ? dirfd : open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    struct output *list = fd >= 0 ? malloc(sizeof *list) : NULL;
+    bool unselected = list && list_unselected(idle, o, fd, list, true) &&
+                      list_unselected(idle, o, fd, list, false);
+    free(list);
+    if (fd >= 0 && fd != dirfd)
+        close(fd);
+    return unselected;
+}
+
+/* The queries before status take time. Do not start it with a new, unchecked filter. */
+static bool filters_unchanged(const struct idle_filters *idle, struct output *o,
+                              const char *path, int dirfd)
+{
+    struct idle_filters now = {0};
+    return !SCAN_GIT(o, dirfd, path, FILTER_KEYS) && read_filters(&now, o) &&
+           now.count == idle->count && !memcmp(now.name, idle->name, sizeof now.name);
+}
+
 /* Publish counts only when both streams succeeded and ended on a record. Return
  * 2 if an index flag can still hide an edit, 3 if only a write could tell, -1 if
  * unavailable. Submodule pointers belong to this repository. "dirty" compares
  * them without starting Git in a submodule. */
-static int read_status(struct session *s, struct output *o, const char *path, int dirfd)
+static int read_status(struct session *s, struct output *o, const char *path, int dirfd,
+                       struct idle_filters *idle)
 {
     char *dir = dirfd >= 0 ? "." : (char *)path;
     struct flag_scan flags = {.directory = dirfd};
@@ -463,11 +597,25 @@ static int read_status(struct session *s, struct output *o, const char *path, in
         if (staged || o->warned)
             return staged == 1 ? 3 : -1;
     }
+    if (idle->count && !filters_unchanged(idle, o, path, dirfd))
+        return 1;
+    /* Disable the idle filters as well. If attributes change after the proof, Git
+     * then fails on a path that needs a required filter instead of running it. */
+    static char *const status[] = {
+        "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all",
+        "--ignore-submodules=dirty", NULL
+    };
+    char *args[6 + FILTER_LIMIT * 6 + sizeof status / sizeof *status] = {
+        "-C", dir, CHECK_PRESENT_FILES
+    };
+    size_t n = 6;
+    for (size_t i = 0; i < idle->count * 3; i++) {
+        args[n++] = "-c";
+        args[n++] = idle->disable[i / 3][i % 3];
+    }
+    memcpy(args + n, status, sizeof status);
     struct status_scan scan = {0};
-    if (git_stream(o, dirfd, (char *const[]){
-            "-C", dir, CHECK_PRESENT_FILES, "status", "--porcelain=v1", "-z", "--no-renames",
-            "--untracked-files=all", "--ignore-submodules=dirty", NULL},
-            scan_status, &scan) || o->warned || scan.position)
+    if (git_stream(o, dirfd, args, scan_status, &scan) || o->warned || scan.position)
         return -1;
     s->staged = scan.staged;
     s->modified = scan.modified;
@@ -475,13 +623,20 @@ static int read_status(struct session *s, struct output *o, const char *path, in
     return 0;
 }
 
+static int scan_worktree(struct session *s, struct output *o, const char *path, int dirfd)
+{
+    struct idle_filters idle = {0};
+    s->staged = s->modified = s->untracked = -1;
+    int filters = SCAN_GIT(o, dirfd, path, FILTER_KEYS);
+    if (filters == 0 && filters_idle(&idle, o, path, dirfd))
+        filters = 1;
+    s->scan = filters == 1 ? read_status(s, o, path, dirfd, &idle) : filters == 0 ? 1 : -1;
+    return s->scan;
+}
+
 int scan_changes(struct session *s, struct output *o, const char *path)
 {
-    s->staged = s->modified = s->untracked = -1;
-    int filters = GIT(o, "-C", (char *)path, "config", "--name-only", "--get-regexp",
-                      "^filter\\..*\\.(clean|process)$");
-    s->scan = filters == 1 ? read_status(s, o, path, -1) : filters == 0 ? 1 : -1;
-    return s->scan;
+    return scan_worktree(s, o, path, -1);
 }
 
 /* Git also returns 1 for HEAD^{commit} when the branch names a missing or
@@ -552,9 +707,7 @@ int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *r
 {
     if (revision_at_fd(s, o, dirfd, root))
         return -1;
-    int filters = GIT_AT(o, dirfd, "config", "--name-only", "--get-regexp",
-                         "^filter\\..*\\.(clean|process)$");
-    s->scan = filters == 1 ? read_status(s, o, ".", dirfd) : filters == 0 ? 1 : -1;
+    scan_worktree(s, o, ".", dirfd);
     s->saved = (long long)time(NULL);
     return s->saved < 0 ? -1 : 0;
 }

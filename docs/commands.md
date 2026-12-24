@@ -58,6 +58,15 @@ If Git's certificate checks are off for an HTTPS remote, `https_identity` is a W
 
 When a Git call itself fails, the UNKNOWN check says so: Git check timed out (ten-second limit), Git output limit exceeded, Git could not start or Git process was killed. Git 2.45 or newer required means Git exited normally but rejected the version probe. Raw Git diagnostics are never shown.
 
+### Git LFS and other filters
+
+`git lfs install` normally writes its clean and process filters to your global Git configuration, so they apply to every clone. Reading a worktree whose attributes select such a filter could start that program, which a passive check must never do. Receipt therefore looks at the `filter` attribute of every tracked and untracked file first. Git resolves it from all its sources, including nested `.gitattributes`, `.git/info/attributes` and `core.attributesFile`.
+
+- If no file selects a configured filter, the scan runs normally with those filters disabled. An unused global Git LFS setup no longer affects the exit code.
+- If a file selects one, or this cannot be proven, receipt reports `UNKNOWN worktree external filters configured` instead of staged, unstaged and untracked, and exits 2. Run `git status` yourself when you trust the filter. `git ls-files | git check-attr --stdin filter` shows which tracked files select one.
+
+Proof is unavailable when Git reports a problem while reading attributes, for sparse indexes with collapsed directories, for path lists over 1 MiB, with more than eight configured filters, and for filter names that contain an equals sign or exceed 63 bytes. Ignored files are not considered because the scan never reads them. Departure, sweep, pause, resume and the dashboard use the same rule for their counts.
+
 ## [Workspace](workspace.md)
 
     j pause [NOTE | --stdin | --keep-note] [--json]

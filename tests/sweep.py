@@ -223,6 +223,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     (peer / ".git/shallow").write_bytes(head)
     plain(b"upstream unknown (shallow history)")
     (peer / ".git/shallow").unlink()
+    (peer / ".git/info/attributes").write_text("* filter=PRIVATE\n")
     run(peer, "git", "config", "filter.PRIVATE.clean", "false")
     plain(b"changes unknown (Git filters, run j doctor)")
     assert sweep(2)[0]["current"]["staged"] == -1

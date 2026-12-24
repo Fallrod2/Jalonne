@@ -181,9 +181,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
                      required_file="SKIPPED", unpushed="SKIPPED")
     assert checks["required_file"]["detail"] == "missing"
     # Incomplete evidence elsewhere still takes precedence over the missing ref.
+    (repo/".git/info/attributes").write_text("* filter=fixture\n")
     git(repo, "config", "filter.fixture.clean", "cat")
     receipt(2, "--tag", "submission", "--require", "missing", worktree="UNKNOWN",
             remote_commit="FAIL", required_file="SKIPPED")
+    (repo/".git/info/attributes").unlink()
     git(repo, "config", "--unset", "filter.fixture.clean")
     # A server that exits 2 is unavailable. Only Git's own exit 2 means an absent ref.
     broken = tmp / "broken-upload-pack"
@@ -229,12 +231,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     receipt(2, target="detached HEAD; use --branch or --tag")
     receipt(0, "--branch", "main", revision="synchronized")
     git(repo, "switch", "main")
+    (repo/".git/info/attributes").write_text("* filter=fixture\n")
     git(repo, "config", "filter.fixture.clean", "touch MUST_NOT_RUN")
     receipt(2, worktree="UNKNOWN")
     git(repo, "config", "--unset", "filter.fixture.clean")
     env["GIT_CONFIG_GLOBAL"] = str(tmp/"global.gitconfig")
     git(repo, "config", "--global", "filter.fixture.process", "touch MUST_NOT_RUN")
     receipt(2, worktree="UNKNOWN")
+    (repo/".git/info/attributes").unlink()
+    receipt(0, staged="PASS", unstaged="PASS", untracked="PASS")
     env["GIT_CONFIG_GLOBAL"] = os.devnull
     invalid = [("--require", path) for path in ("", "../bad", "/bad", "a//b", "a/./b", "a/")]
     invalid.extend([("--branch", "b", "--tag", "t"), ("--remote", "-bad"),

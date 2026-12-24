@@ -127,7 +127,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-formats-") as directory:
     (dirty / "new").touch()
     git(detached, "commit", "-q", "--allow-empty", "-m", "base")
     git(detached, "checkout", "-q", "--detach")
-    # A clean filter would run code, so the counts stay unknown.
+    # A selected clean filter would run code, so the counts stay unknown.
+    (detached / ".git/info/attributes").write_text("* filter=fixture\n")
+    (detached / "selected").touch()
     git(detached, "config", "filter.fixture.clean", "false")
     before = int(time.time())
     for repo, note in ((unborn, ()), (detached, ("é" * 512,)), (dirty, ("next step",))):

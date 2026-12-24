@@ -48,7 +48,7 @@ def make_stale(repo):
     return (repo / ".git" / "index").read_bytes()
 
 
-def passive_checks(repo, filtered=False, refresh=False):
+def passive_checks(repo, filtered=False, refresh=False, unused=False):
     """Run each passive command. No configured program may start."""
     commands = {
         "pause": (("pause",), 0),
@@ -56,7 +56,7 @@ def passive_checks(repo, filtered=False, refresh=False):
         "departure": (("departure",), 2 if filtered else 0),
         "named departure": (("departure", "--project", repo.name), 2 if filtered else 0),
         "sweep": (("sweep",), 2 if filtered else 0),
-        "doctor": (("doctor",), 1 if filtered else 0),
+        "doctor": (("doctor",), 1 if filtered or unused else 0),
         "offline receipt": (("receipt", "--offline"), 2),
     }
     for name, (args, code) in commands.items():
@@ -159,6 +159,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-safety-") as directory:
         passive_checks(hostile, filtered=kind is not None)
         if kind:
             git("-C", hostile, "config", "--unset", f"filter.fixture.{kind}")
+
+    # A filter that no path selects does not stop the scan. Status still starts nothing.
+    for kind in ("clean", "process"):
+        git("-C", hostile, "config", f"filter.unused.{kind}", program(kind))
+    passive_checks(hostile, unused=True)
+    git("-C", hostile, "config", "--remove-section", "filter.unused")
 
     # Without an index write there is no hook to block. Drop --no-optional-locks in
     # a stand-in, so status refreshes the index, and check that hooks stay disabled.

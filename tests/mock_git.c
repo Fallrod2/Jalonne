@@ -40,9 +40,15 @@ int git_run(struct output *o, char *const args[])
         else if (!strcmp(args[1],"--is-shallow-repository")) v=SAME("shallow")?"true\n":"false\n";
         else if (SAME("unborn")) return 128;
         else v=A "\n";
-    } else if (!strcmp(cmd,"config"))
-        return SAME("filter")&&!strcmp(args[1],"--name-only") ? 0 : 1;
-    else if (!strcmp(cmd,"status")) {
+    } else if (!strcmp(cmd,"config")) {
+        if (!SAME("filter") || strcmp(args[1],"--name-only")) return 1;
+        v="filter.fixture.clean\n";
+    } else if (!strcmp(cmd,"check-attr")) {
+        static const char selected[] = "a\0filter\0fixture";
+        memcpy(o->data,selected,sizeof selected);
+        o->len=sizeof selected;
+        return 0;
+    } else if (!strcmp(cmd,"status")) {
         /* Each bad record follows a valid one, so partial counts would show. */
         static const struct { const char *name, *data; size_t len; } bad[] = {
 #define BAD(name, data) {name, "?? ok\0" data, sizeof("?? ok\0" data) - 1}
@@ -66,7 +72,8 @@ int git_run(struct output *o, char *const args[])
         }
     } else if (!strcmp(cmd,"ls-files")) {
         if (SAME("no-flags")) return -1; /* For example, a timeout. */
-        if (SAME("assumed")) v="h a";
+        if (SAME("filter")) v="a";
+        else if (SAME("assumed")) v="h a";
         else if (SAME("absent-flag")) v="S a";
         else if (SAME("bad-flags")) v="H";
         else if (SAME("cut-flags")) {
