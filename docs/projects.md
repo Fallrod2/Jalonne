@@ -53,6 +53,16 @@ The state directory is `$XDG_STATE_HOME/jarvis` when `XDG_STATE_HOME` is absolut
 
 Only the root and absolute project paths are saved. They may disclose private names. The index is an unencrypted mode 0600 file named `projects.v1` in the same private directory as [workspace state](workspace.md). Readers see a complete old or new snapshot. The last successful writer wins. Run `j scan --clear` to remove the index without affecting projects or paused sessions. Neither startup nor search triggers a fresh scan.
 
-Both scan and find accept `--json`. A successful lookup has schema 1 with `root` and `projects`. An uninitialized index has a null root and an empty array. Exit 0 means success, 1 means no match or an ambiguous or unavailable jump, 2 signals an index or scan problem and 64 indicates invalid usage. Search results are cached and need not still exist. On exit 2 the object has `schema`, `error` and a stable [`error_code`](specifications/codes.md) such as `index_damaged` or `no_space`. The table above applies to the message on standard error.
+Both scan and find accept `--json`. A successful lookup has schema 1 with `root` and `projects`. An uninitialized index has a null root and an empty array. Exit 0 means success, 1 means no match or an ambiguous or unavailable jump, 2 signals an index or scan problem and 64 indicates invalid usage. Search results are cached and need not still exist. On exit 2 they print an [error object](#json-errors).
 
 Paths need not be valid UTF-8. In `root` and `projects`, each invalid byte appears as `\u00NN`, which decodes like the character U+00NN. If the root is not valid UTF-8, the object also has `root_hex`, its exact bytes as lowercase hexadecimal. If any listed path is not valid UTF-8, it also has `projects_hex`, an array in the same order as `projects` holding the hexadecimal bytes for those paths and `null` for the others. Both members are absent otherwise. `j go` reports such a path, or one with control characters, as an unsupported name; scanning again does not change that.
+
+### JSON errors
+
+If a scan fails or the index cannot be read, `j scan ROOT --json` and `j find --json` print this object and exit 2. The [cause](#when-a-scan-or-lookup-fails) goes to stderr.
+
+```json
+{"schema":1,"error":"index unavailable","error_code":"index_damaged"}
+```
+
+Check the exit code first, then read the [`error_code`](specifications/codes.md), such as `index_damaged` or `no_space`. The message is for people and can change. A search without a match is not an error: it exits 1 with the usual object and an empty `projects` array. Invalid arguments return 64 with an empty stdout, including `j scan --clear --json`. `j go` has no JSON output.

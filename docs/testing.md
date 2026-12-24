@@ -42,6 +42,8 @@ Run `python3 -B tests/https_certificate.py ./j` to check when a receipt reports 
 
 Run `python3 -B tests/check_reference.py` after adding a check to departure, receipt or doctor. It reads the check IDs in the sources and fails when the table of that command lacks a row or has one too many. It does not check the statuses.
 
+Run `python3 -B tests/json_errors.py ./j` to check the JSON and exit code of each command when it cannot give a result. It compares the fixed objects with the examples in the documentation.
+
 Project tests include duplicate names, unusual Unicode paths, control bytes, gitfiles, stale markers, permission errors, symlinks and scan depth limits. Sweep tests inspect only paused temporary worktrees, including a disconnected remote. Doctor runs in isolated environments and rejects truncated or malformed Git records without copying their private bytes into diagnostics. Bash is required to exercise the shell wrapper. Zsh and Fish are tested when installed. Set `JALONNE_REQUIRE_SHELLS=1` to fail instead of skipping a missing shell.
 
 `make test` also builds `j-state-faults`, the production sources with [wrappers](../tests/state_faults.h) around four file calls. Its driver, `python3 -B tests/state_faults.py ./j-state-faults`, commits a replacement or removal between a reader's open and its checks, records the order of sync calls and makes directory sync fail. It simulates no power loss.

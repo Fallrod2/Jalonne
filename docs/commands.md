@@ -4,7 +4,7 @@ Run `j` for the offline dashboard or `j -h` for the command list. Every command 
 
 All commands return 2 if their standard output cannot be written. This includes a pipe that closes early, allowing shells with `pipefail` enabled to detect truncated output.
 
-In scripts, use `--json` and match the [stable error codes](specifications/codes.md) instead of message text.
+In scripts, use `--json` and match the [stable error codes](#json-errors) instead of message text.
 
 ## Dashboard
 
@@ -122,3 +122,19 @@ On invalid checklist input, validation, local checks and receipt exit 64 with a 
 | [j doctor](doctor.md) | Check the local Git setup and private session storage. |
 | j --version | Print the build version. |
 | j help COMMAND | Display command-specific guidance. |
+
+## JSON errors
+
+Commands do not all report a failure in the same way. Check the exit code before you read the JSON.
+
+| Command with `--json` | JSON when the command fails | Exit code |
+| --- | --- | --- |
+| `j`, `j dashboard` | The usual object. `sessions` is null and `error_code` is present if history cannot be read. `repository_unreadable` is true if Git cannot inspect the repository. | 2 |
+| [`pause`, `recent`, `resume`, `resume --changes`](workspace.md#json-errors) | `{"schema":1,"error":"...","error_code":"..."}` | 1 or 2 |
+| [`scan`, `find`](projects.md#json-errors) | `{"schema":1,"error":"...","error_code":"..."}` | 2 |
+| [`sweep`](sweep.md) | The usual object with `projects` set to null and an `error_code` | 2 |
+| [`departure`](departure.md#check-reference), [`receipt`](specifications/receipt.md#check-reference), [`doctor`](doctor.md#automation), [`spec check`](specifications/local-check.md) | The usual object. Look for FAIL, WARNING and UNKNOWN in `checks`. | 1 or 2 |
+
+Error messages are for people and can change. In a script, compare the [`error_code`](specifications/codes.md) instead and treat an unknown code like `other`.
+
+Invalid arguments return 64 with an empty stdout, even with `--json`. So does an invalid checklist. If memory runs out or the output cannot be written, a command can return 2 without usable JSON.
