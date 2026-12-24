@@ -9,7 +9,9 @@ struct saved_worktree {
     int fd;
     dev_t root_device;
     ino_t root_inode;
-    dev_t marker_device;
+    dev_t entry_device; /* .git itself, never followed */
+    ino_t entry_inode;
+    dev_t marker_device; /* what .git leads to, the same object unless a link */
     ino_t marker_inode;
     bool marker_directory;
 };

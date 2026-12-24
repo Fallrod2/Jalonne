@@ -42,8 +42,9 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     else
         result = 0;
 done:
+    /* The observation may combine two repositories. Keep none of it. */
     if (saved_worktree_unchanged(&worktree, saved->root) != SAVED_WORKTREE_AVAILABLE) {
-        obs->tracked = false;
+        memset(obs, 0, sizeof *obs);
         result = 2;
     }
     saved_worktree_close(&worktree);

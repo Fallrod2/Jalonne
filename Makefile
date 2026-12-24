@@ -48,6 +48,7 @@ test: j j-state-faults j-link-owners unit demo-receipt
 	python3 -B tests/changes.py ./j
 	python3 -B tests/resume_drift.py ./j
 	python3 -B tests/resume_inspection.py ./j
+	python3 -B tests/linked_git.py ./j
 	python3 -B tests/dashboard.py ./j
 	python3 -B tests/dashboard_changes.py ./j
 	python3 -B tests/terminal.py ./j

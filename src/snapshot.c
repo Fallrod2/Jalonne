@@ -51,10 +51,12 @@ static enum saved_worktree_state close_after(int fd, enum saved_worktree_state s
     return state;
 }
 
+/* Git follows a symbolic link at .git, so record both the link and the object it
+ * leads to. Replacing either one, or any link in between, changes the identity. */
 static enum saved_worktree_state worktree_identity(const char *root,
                                                     struct saved_worktree *worktree)
 {
-    struct stat root_status, marker_status;
+    struct stat root_status, entry_status, marker_status;
     char marker[sizeof ((struct session *)0)->root + 5];
     int n = snprintf(marker, sizeof marker, "%s/.git", root);
     if (n < 0 || (size_t)n >= sizeof marker) {
@@ -65,12 +67,14 @@ static enum saved_worktree_state worktree_identity(const char *root,
         return unavailable_error(errno) ? SAVED_WORKTREE_UNAVAILABLE : SAVED_WORKTREE_ERROR;
     if (!S_ISDIR(root_status.st_mode))
         return SAVED_WORKTREE_UNAVAILABLE;
-    if (lstat(marker, &marker_status))
+    if (lstat(marker, &entry_status) || stat(marker, &marker_status))
         return unavailable_error(errno) ? SAVED_WORKTREE_UNAVAILABLE : SAVED_WORKTREE_ERROR;
     if (!S_ISDIR(marker_status.st_mode) && !S_ISREG(marker_status.st_mode))
         return SAVED_WORKTREE_UNAVAILABLE;
     worktree->root_device = root_status.st_dev;
     worktree->root_inode = root_status.st_ino;
+    worktree->entry_device = entry_status.st_dev;
+    worktree->entry_inode = entry_status.st_ino;
     worktree->marker_device = marker_status.st_dev;
     worktree->marker_inode = marker_status.st_ino;
     worktree->marker_directory = S_ISDIR(marker_status.st_mode);
@@ -86,6 +90,8 @@ enum saved_worktree_state saved_worktree_unchanged(const struct saved_worktree *
         return state;
     return after.root_device == worktree->root_device &&
                    after.root_inode == worktree->root_inode &&
+                   after.entry_device == worktree->entry_device &&
+                   after.entry_inode == worktree->entry_inode &&
                    after.marker_device == worktree->marker_device &&
                    after.marker_inode == worktree->marker_inode &&
                    after.marker_directory == worktree->marker_directory ?
