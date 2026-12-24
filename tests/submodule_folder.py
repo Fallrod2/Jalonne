@@ -277,6 +277,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     shim.write_text("#!/bin/sh\n"
                     "for arg; do\n"
                     "    case $MODE$arg in\n"
+                    f"    drift--resolve-git-dir) '{shutil.which('git')}' \"$@\"; code=$?\n"
+                    f"        rm -f '{top / names[0] / '.git'}'; exit $code;;\n"
                     f"    *--resolve-git-dir) echo >> '{calls}'; [ $MODE = many ]; exit;;\n"
                     f"    many--full-name) exec cat '{listing}';;\n"
                     "    esac\n"
@@ -289,7 +291,19 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
         found = checks(top, "receipt", code=2, PATH=path, MODE=mode)
         assert found["submodule_files"] == ("UNKNOWN", unread), found
         assert calls.read_text() == "\n" * most, mode
-    print("ok many submodules and failed checks")
+    # A .git lost after the first look must not leave a clean result.
+    first = top / names[0]
+    (first / "draft").touch()
+    lost = (first / ".git").read_bytes()
+    for command in ("departure", "receipt"):
+        found = checks(top, command, code=2, PATH=path, MODE="drift")
+        assert found["snapshot"][0] == "UNKNOWN" and "submodule_files" not in found, found
+        (first / ".git").write_bytes(lost)
+    saved, = json.loads(run(root, "sweep", "--json", code=2, PATH=path, MODE="drift"))["projects"]
+    assert saved["status"] == "UNKNOWN" and saved["submodule_files"] is True, saved
+    (first / ".git").write_bytes(lost)
+    (first / "draft").unlink()
+    print("ok many submodules, failed checks and a change during inspection")
 
     # Without a declaration the same files are just as invisible.
     git(top, "rm", "--cached", ".gitmodules")

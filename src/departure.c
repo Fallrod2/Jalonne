@@ -537,7 +537,9 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     struct session after = {0};
     int final = dirfd >= 0 ? snapshot_at_fd(&after, o, dirfd, path) :
                              snapshot_at(&after, o, path);
-    if (final || !same_snapshot(&s, &after))
+    /* Git also stops comparing the files of a submodule damaged meanwhile. */
+    if (final || !same_snapshot(&s, &after) ||
+        (!folders && unusable_submodules(o, dirfd, s.root)))
         check(r, "snapshot", UNKNOWN, "worktree changed during inspection");
 }
 

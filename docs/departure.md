@@ -36,7 +36,7 @@ Copy the folder elsewhere before any repair. `git submodule update` can connect 
 
 An absent folder, an empty one and one with only empty directories keep their usual result, because a clone without `--recurse-submodules` and `git submodule deinit` leave them that way. Any file counts, even an ignored one. The rule also applies to a link that `.gitmodules` does not declare. Each repository answers for its own submodules only, so run departure in a submodule to check the ones nested in it. If `GIT_DIR` is set, a command started inside the folder describes the repository you named, with the submodule_files line.
 
-Jalonne stops reading a folder at its first file and lets Git say whether a `.git` leads to a repository. An unreadable folder, more than 4096 submodules with a `.git`, or more than 100000 entries without a file give submodule_files UNKNOWN with `submodule folders unavailable`.
+Jalonne stops reading a folder at its first file and lets Git say whether a `.git` leads to a repository. An unreadable folder, more than 4096 submodules with a `.git`, or more than 100000 entries without a file give submodule_files UNKNOWN with `submodule folders unavailable`. The folders are examined again at the end. If one became unusable meanwhile, departure and receipt add snapshot UNKNOWN and a sweep row is UNKNOWN.
 
 ## Embedded Git repositories
 

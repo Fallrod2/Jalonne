@@ -893,7 +893,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         if (scan_changes(&final_worktree, o, ".") ||
             initial_worktree.staged != final_worktree.staged ||
             initial_worktree.modified != final_worktree.modified ||
-            initial_worktree.untracked != final_worktree.untracked) {
+            initial_worktree.untracked != final_worktree.untracked ||
+            (!folders && unusable_submodules(o, -1, root))) {
             if (!snapshot_error)
                 snapshot_error = "worktree changed or unavailable during inspection";
         }

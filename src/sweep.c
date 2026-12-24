@@ -66,6 +66,9 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         obs->now.scan = failed ? -1 : again.scan;
         goto done;
     }
+    obs->submodules = unusable_submodules(o, worktree.fd, saved->root);
+    if (obs->submodules) /* Damaged since the first look. */
+        goto done;
     /* Never report a clean result across a branch or commit transition. */
     if (GIT_AT(o, worktree.fd, "symbolic-ref", "--quiet", "HEAD") ||
         o->len != strlen(s->branch) + 12 || strncmp(o->data, "refs/heads/", 11) ||
