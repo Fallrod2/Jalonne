@@ -114,6 +114,7 @@
 - Accept a `--require` path with decomposed accents when Git finds the file (#264).
 - Add a hint to a missing required file when the reason is certain: different letter case, ignored, or not in the inspected revision (#243).
 - Name the refused option and its expected form in `receipt` and `spec check` usage errors, without repeating the value (#249).
+- Keep `j -i` open when an arrow key arrives in pieces over a slow connection. Escape no longer quits the main list, use **q**. It still cancels a check or closes a view (#176).
 - Place the text cursor on the selected project in the interactive list and sweep, for Braille displays, speech tools and magnifiers (#260).
 - Name the **f**, **Enter** and **r** keys in the interactive sweep below 66 columns, and show ALERTS in the title when the filter is on below 54 columns (#262).
 - Keep `j -i < /dev/tty` open on macOS (#266).

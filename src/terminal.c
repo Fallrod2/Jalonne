@@ -121,11 +121,11 @@ static int next_byte(int escape)
         }
         /* A bounded wait also handles signals delivered just before it. */
         int ready = wait_input(escape ? 60 : 200);
-        if (!ready || (ready < 0 && errno == EINTR)) {
-            if (escape)
-                return stopped ? -1 : TIMEOUT;
+        if (!ready && escape)
+            return stopped ? -1 : TIMEOUT;
+        /* A resize must not end an unfinished key sequence. */
+        if (!ready || (ready < 0 && errno == EINTR))
             continue;
-        }
         if (ready < 0)
             return -1;
         unsigned char c;
