@@ -10,20 +10,26 @@
 - Try `make demo-receipt` from source to see how a successful push to main can leave a submission tag without a required file.
 - Press **c** in the dashboard to page through committed path changes for the highlighted pause. Try it in the [30-second demo](docs/demo/README.md).
 - Remove a single saved session with `j forget --project NAME`. Resolve the name under the writer lock so a concurrent pause cannot change the selected position.
+- Start each terminal style from a clean state, so project names use the default color instead of muted gray and dates are never bold. Plain, piped and `NO_COLOR` output is unchanged (#259).
 - Run `j departure --project NAME` from anywhere to inspect one trusted paused checkout offline.
 - Select saved project names beginning with `-` through the unambiguous `--project=NAME` form.
 - Pin named departure checks to the opened worktree and report incomplete evidence if its saved path changes during inspection.
 - Recheck the departure snapshot before reporting success so a persistent branch, commit or worktree-count transition leaves evidence incomplete.
 - Pin sweep and interactive review to each opened worktree so a path replacement cannot produce a clean result.
 - Pin resume, path lookup and committed-path comparison to the opened saved worktree so a path replacement cannot mix or disclose evidence from another checkout.
+- Show printable UTF-8 file names unchanged in plain `j resume --changes` output. Control characters, bidirectional controls and invalid bytes stay escaped, and JSON is unchanged (#261).
 - Keep `offline: true` in sweep JSON when session inspection cannot start.
 - Keep session and project-index writes available when a crashed writer left its PID-named temporary file, without deleting the collision.
+- Skip one file lookup per regular file or symbolic link in `j scan` when the file system already reports the entry type. The index is unchanged (#270).
 - Reject malformed, duplicate or branch-peeled remote-advertisement records instead of treating ambiguous target evidence as exact.
 - Mark a live receipt incomplete if the resolved Git destination changes or disappears during inspection.
+- Suggest fetching the target ref when `receipt` cannot inspect the advertised commit because it is missing locally. Status and exit code are unchanged (#244).
 - Refuse saved-project inspections when inherited Git settings could select the wrong metadata. Keep Git configuration probes consistent with worktree checks.
 - Refuse inline Git configuration overrides (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*` and `GIT_CONFIG_PARAMETERS`) before inspecting a saved worktree. Saved state, privacy behavior and JSON schemas are unchanged.
+- Ignore trailing slashes in `j find` and `j go` queries, so a directory name or path completed by the shell matches (#164).
 - Clarify in sweep and departure that the cached upstream may differ from the push destination.
 - Preserve non-printable Unicode scalars above U+FFFF in JSON output by escaping them as UTF-16 surrogate pairs.
+- Tell apart a missing project index, a scan without projects, a query without matches and an ambiguous `j go`. Exit codes and JSON are unchanged (#165).
 - Return exit 2 when standard output cannot be written, including when a pipe closes early, so `pipefail` can detect truncated output.
 - Fail state updates with exit 2 under a filesystem quota or file-size limit, preserving the previous snapshot and removing the failed write's temporary file.
 - Return exit 1 when a saved worktree selected by ordinary resume is absent or replaced, while keeping inspection, process and I/O failures at exit 2. Text, JSON and schemas are unchanged.

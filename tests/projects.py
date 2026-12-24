@@ -21,6 +21,16 @@ def run(*args, code=0):
     return proc.stdout
 
 
+def explain(*args, code):
+    """Return the only stream that explains why there is no result."""
+    proc = sp.run([binary, *args], env=env, cwd=home, capture_output=True, timeout=10)
+    assert proc.returncode == code, (args, proc)
+    explained, silent = ((proc.stderr, proc.stdout) if args[0] == "go" else
+                         (proc.stdout, proc.stderr))
+    assert not silent and explained.count(b"\n") == 1, (args, proc)
+    return explained.decode()
+
+
 def report(*args, code=0):
     result = json.loads(run(*args, "--json", code=code))
     assert result["schema"] == 1
@@ -197,6 +207,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
                GIT_ALLOW_PROTOCOL="file", XDG_STATE_HOME=str(home / "state"))
     db = home / "state" / "jarvis" / "projects.v1"
     assert report("find") == {"schema": 1, "root": None, "projects": []}
+    for args, code in ((("find",), 0), (("find", "api"), 1), (("go", "api"), 1)):
+        assert "No project index yet. Run j scan ROOT" in explain(*args, code=code)
     assert not db.parent.exists()
     for args in (("go",), ("go", "--json"), ("find", ""), ("scan",),
                  ("scan", "--clear", "--json"), ("scan", "foo", "bar")):
@@ -236,10 +248,22 @@ with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
         assert db.read_bytes() == index and db.samefile(second)
     second.unlink()
     assert run("go", "api", code=1) == b""
+    assert "Several projects match." in explain("go", "api", code=1)
+    for command in ("find", "go"):
+        assert "No project matches." in explain(command, "missing", code=1)
     assert run("go", "/api", code=1) == b""
     run("scan", str(root / "alias") + "/", code=2)
     assert run("go", "team/api") == os.fsencode(primary) + b"\n"
     assert run("go", str(duplicate)) == os.fsencode(duplicate) + b"\n"
+    # Shell completion adds a slash to a directory name.
+    for slashes in ("/", "//", "///"):
+        assert run("go", f"team/api{slashes}") == os.fsencode(primary) + b"\n"
+        assert run("go", f"{duplicate}{slashes}") == os.fsencode(duplicate) + b"\n"
+        assert run("go", f"{linked.name}{slashes}") == os.fsencode(linked) + b"\n"
+        assert (report("find", f"api{slashes}")["projects"] ==
+                sorted(map(str, [primary, duplicate])))
+        assert run("go", slashes, code=1) == b""
+        assert report("find", slashes, code=1)["projects"] == []
     assert run("go", "Cftsk") == os.fsencode(linked) + b"\n"
     assert report("find", "API")["projects"] == sorted(map(str, [primary, duplicate]))
     assert report("find", "missing", code=1)["projects"] == []
@@ -301,6 +325,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
     primary.rename(root / "moved")
     primary.symlink_to(root / "moved")
     assert run("go", "team/api", code=1) == b""
+    empty = home / "empty"
+    empty.mkdir()
+    for args, code in ((("scan", str(empty)), 0), (("find",), 0),
+                       (("find", "api"), 1), (("go", "api"), 1)):
+        assert "The last scan found no projects." in explain(*args, code=code)
     assert report("scan", duplicate)["projects"] == [str(duplicate)]
     db.chmod(0o644)
     for args in (("find",), ("scan", duplicate)):

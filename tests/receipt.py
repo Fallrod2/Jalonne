@@ -288,13 +288,28 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(peer, "add", "peer")
     git(peer, "commit", "-m", "remote")
     git(peer, "push", "origin", "main")
-    receipt(2, object="UNKNOWN")
+    advice = "fetch the target ref shown above and run receipt again"
+    checks = receipt(2, object="UNKNOWN", target="refs/heads/main")
+    assert advice in checks["object"]["detail"]
+    plain = run(repo, BIN, "receipt").stdout.decode()
+    assert advice in plain and str(remote) not in plain
     receipt(2, "--require", "Makefile", object="UNKNOWN", required_file="UNKNOWN")
     receipt(2, "--expect", pinned, object="UNKNOWN", expected_commit="FAIL")
     receipt(2, "--expect", git(peer, "rev-parse", "HEAD"), expected_commit="SKIPPED")
     receipt(1, "--expect", pinned, cwd=peer, revision="synchronized", expected_commit="FAIL")
+    # The advice works for a branch and for a tag moved to a commit on no branch.
+    git(repo, "fetch", "origin", "refs/heads/main")
+    assert "object" not in receipt(1, revision="divergent", unpushed="FAIL")
+    git(peer, "switch", "--detach")
+    git(peer, "commit", "--allow-empty", "-m", "moved")
+    git(peer, "tag", "-a", "-f", "simple", "-m", "moved")
+    git(peer, "push", "-f", "origin", "refs/tags/simple")
+    git(peer, "switch", "main")
     git(repo, "fetch", "origin")
-    receipt(1, revision="divergent", unpushed="FAIL")
+    checks = receipt(2, "--tag", "simple", object="UNKNOWN", target="refs/tags/simple")
+    assert advice in checks["object"]["detail"]
+    git(repo, "fetch", "origin", "refs/tags/simple")
+    assert "object" not in receipt(1, "--tag", "simple", revision="divergent")
     git(repo, "switch", "--detach", "submission")
     receipt(1, "--branch", "main", revision="behind", unpushed="PASS")
     assert not (repo/"MUST_NOT_RUN").exists()

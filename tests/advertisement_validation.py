@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-advertisement-") as directory:
     wrapper_dir.mkdir()
     wrapper = wrapper_dir / "git"
     wrapper.write_text(
-        "#!/usr/bin/env python3\n"
+        f"#!{sys.executable}\n"
         "import os\n"
         "import sys\n"
         f"real = {real_git!r}\n"

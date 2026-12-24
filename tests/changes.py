@@ -101,7 +101,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-changes-") as directory:
         # accept UTF-8 filenames.
         blob = git("rev-parse", "HEAD:before")
         git("add", ".")
-        git("update-index", "--add", "--cacheinfo", "100644", blob, b"raw-\xff")
+        marks = "\u061c\u200e\u200f\u202e\u2066"
+        named = ["\u00e9t\u00e9.c", "\u5831\u544a.md", f"bidi-{marks}.c", "back\\slash"]
+        for raw in [b"raw-\xff", *map(str.encode, named)]:
+            git("update-index", "--add", "--cacheinfo", "100644", blob, raw)
         git("commit", "-qm", "next")
         new = git("rev-parse", "HEAD")
         git("switch", "--detach", "-q")
@@ -117,14 +120,22 @@ with tempfile.TemporaryDirectory(prefix="jalonne-changes-") as directory:
         result = changes("--project", fmt + "/project")
         assert result == changes("1") == changes()
         assert result["from"] == old and result["to"] == new
-        assert len(result["changes"]) == 6
+        assert len(result["changes"]) == 10
         assert {c["path"]: c["status"] for c in result["changes"]} == {
-            "before": "D", "edit": "M", "kind": "T", "new name": "A", odd: "A", "raw-\xff": "A"}
+            "before": "D", "edit": "M", "kind": "T", "new name": "A", odd: "A", "raw-\xff": "A",
+            # JSON maps each byte of a path to one code point.
+            **{name.encode().decode("latin-1"): "A" for name in named}}
         plain = run(binary, "resume", "--changes")
-        assert b"6 changed paths" in plain and b"\x1b" not in plain
+        assert b"10 changed paths" in plain and b"\x1b" not in plain
         assert plain.startswith(b"COMMITTED PATHS   /   project   /   pause ")
         assert b"tab\\x09line\\x0a" in plain and b"\\x1b" in plain
         assert b"raw-\\xff" in plain
+        # Printable names stay readable. Everything else is still escaped.
+        lines = plain.decode().splitlines()
+        assert len(lines) == 13 and not any(mark in plain.decode() for mark in marks)
+        escaped = "".join(f"\\x{byte:02x}" for byte in marks.encode())
+        for shown in ("\u00e9t\u00e9.c", "\u5831\u544a.md", f"bidi-{escaped}.c", r"back\\slash"):
+            assert f"  A  {shown}" in lines, (shown, lines)
         assert b"untracked" not in plain and os.fsencode(home) not in plain
         assert db.read_bytes() == saved and (repo / ".git/index").read_bytes() == index
         if fmt == "sha256":
