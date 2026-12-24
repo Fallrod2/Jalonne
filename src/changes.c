@@ -40,8 +40,8 @@ enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *sa
                alternates_available(o, dirfd) ? SAVED_COMMIT_MISSING : SAVED_COMMIT_UNKNOWN;
     if (!o->len)
         return SAVED_COMMIT_CONTAINED;
-    char found[65];
-    if (!read_line(o, found, sizeof found) || strcmp(found, id) ||
+    size_t n = strlen(id);
+    if (o->len != n + 1 || memcmp(o->data, id, n) || o->data[n] != '\n' ||
         GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository") || strcmp(o->data, "false\n"))
         return SAVED_COMMIT_UNKNOWN;
     /* That walk goes by commit date, so wrong clocks can hide a path. This one cannot. */

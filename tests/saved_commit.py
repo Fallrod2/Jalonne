@@ -126,7 +126,7 @@ def unreferenced():
     log.write_text("")
     resumed = run(repo, binary, "resume", **wrapped)
     calls = log.read_text().splitlines()
-    assert sum(saved in call or "is-shallow" in call for call in calls) == 3, calls
+    assert sum(saved in call or call.endswith("rev-parse --is-shallow-repository") for call in calls) == 3, calls
     resumed, swept = reports(repo, "unreferenced")
     assert f"Warning  {LOST}\n" in resumed and "An amend or a rebase also causes this." in resumed
     assert "Inspect  j resume 1 --changes\n" in resumed and f"git show {saved}" in resumed, resumed
