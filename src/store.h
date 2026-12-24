@@ -26,9 +26,10 @@ struct history {
     struct session items[SESSION_LIMIT];
 };
 
-/* Losses caused by a successful save, observed under the writer lock. */
+/* What a successful save lost or did not find, observed under the writer lock. */
 struct save_effect {
     bool evicted, note_cleared;
+    bool nothing_kept; /* keep_note found no entry for this root. */
 };
 
 /* What a successful forget removed, observed under the writer lock. */

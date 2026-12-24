@@ -20,7 +20,16 @@ Pause and forget take turns through a lock on `.lock` in the state directory. If
 
 ## Refresh or pipe a note
 
-Use `j pause --keep-note` from the saved checkout to record the latest branch, commit and edit counts while retaining its note. A first pause with this option saves an empty note. The update uses the same lock as other history changes.
+Use `j pause --keep-note` from the saved checkout to record the latest branch, commit and edit counts while retaining its note. The update uses the same lock as other history changes. If no entry exists for this path, the command saves an empty note, warns that no earlier note was found and still returns 0. The warning appears in text output only.
+
+### Move a note after renaming a project
+
+A note belongs to the absolute path of its worktree, so a renamed or moved project starts without one. The old entry keeps the note until you forget it. To carry it over:
+
+1. Run `j recent` and find the old path.
+2. Run `j resume --project OLD_PATH` to read the note. It returns 1 because the old directory is gone, but still prints the note.
+3. In the moved project, run `j pause "the note"`, or use `j pause --stdin` as below to keep the text out of your shell history.
+4. Check it with `j resume`, then remove the old entry with `j forget --project OLD_PATH`.
 
 If a tool already produces your next step, send the text through a pipe or redirect a private file from outside the checkout.
 

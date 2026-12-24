@@ -738,6 +738,7 @@ static int update(int dir, struct session *s, size_t number, bool keep_note, con
             /* The matching entry may move or be evicted during insertion. */
             if (keep_note && i < h->count)
                 strcpy(s->note, h->items[i].note);
+            effect->nothing_kept = keep_note && i == h->count;
             effect->note_cleared = i < h->count && *h->items[i].note && !*s->note;
             effect->evicted = i == SESSION_LIMIT;
             if (effect->evicted)
