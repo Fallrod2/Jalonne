@@ -245,6 +245,34 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     for args in invalid:
         bad = run(repo, BIN, "receipt", "--json", *args)
         assert bad.returncode == 64 and not bad.stdout and bad.stderr, args
+    # Each message names the option and the form, never the rejected value.
+    conflict = "--{} conflicts with an earlier option; choose either --branch or --tag"
+    path_form = ("--require needs a file path from the repository root, "
+                 "without ./, .., // or a leading or final /")
+    remote_form = "--remote needs a simple remote name such as origin, not a URL or path"
+    oid_form = "--expect needs a full lowercase commit ID of 40 or 64 hexadecimal digits"
+    refused = [(("--require", path), path_form) for path in
+               (f"./{MARKER}", f"{MARKER}/", f"/{MARKER}", f"../{MARKER}", f"a//{MARKER}")]
+    refused += [(("--remote", value), remote_form) for value in
+                (f"https://{MARKER}@example.invalid/x.git", f"../{MARKER}", f"-{MARKER}")]
+    refused += [(("--expect", value), oid_form) for value in
+                (pinned[:7], pinned.upper(), "HEAD", MARKER)]
+    options = ("--remote", "--branch", "--tag", "--require", "--spec", "--expect")
+    refused += [((option, *value), f"{option} needs a value that does not start with --")
+                for option in options for value in ((), ("",), ("--json",), (f"--{MARKER}",))]
+    refused += [((option, value, option, value), f"{option} can be used only once")
+                for option in options if option != "--require"
+                for value in (pinned if option == "--expect" else "name",)]
+    refused += [(("--branch", MARKER, "--tag", MARKER), conflict.format("tag")),
+                (("--tag", MARKER, "--branch", MARKER), conflict.format("branch")),
+                (("--require", "Makefile") * 65, "--require can be used at most 64 times"),
+                (("--help",), "use --help alone")]
+    refused += [((value, "x"), "unknown option or unexpected value")
+                for value in (MARKER, f"--{MARKER}", "-h", "")]
+    for args, message in refused:
+        bad = run(repo, BIN, "receipt", "--json", *args)
+        assert bad.returncode == 64 and not bad.stdout, args
+        assert bad.stderr.decode() == f"Invalid arguments: {message}. See j receipt --help.\n", args
     (repo/'new"\nfile').write_text("local only")
     receipt(1, "--require", 'new"\nfile', untracked="WARNING", required_file="FAIL")
     (repo/"Makefile").write_text("edited\n")

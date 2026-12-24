@@ -53,6 +53,13 @@ static int inspect_local(struct report *r, const struct rules *rules, const char
     return r->code;
 }
 
+/* The problem is fixed text. Never repeat input, which can hold a private path. */
+static int usage(const char *problem)
+{
+    fprintf(stderr, "Invalid arguments: %s. See j spec check --help.\n", problem);
+    return 64;
+}
+
 int local_check(int argc, char **argv)
 {
     struct report r = {0};
@@ -63,27 +70,38 @@ int local_check(int argc, char **argv)
     }
     for (int i = 0; i < argc; i++) {
         const char *arg = argv[i];
-        if (!strcmp(arg, "--json") && !r.json)
+        if (!strcmp(arg, "--json")) {
+            if (r.json)
+                return usage("--json can be used only once");
             r.json = true;
-        else if (!strcmp(arg, "--show-paths") && !r.show_paths)
+        } else if (!strcmp(arg, "--show-paths")) {
+            if (r.show_paths)
+                return usage("--show-paths can be used only once");
             r.show_paths = true;
-        else if (!strcmp(arg, "--commit") && !id && i + 1 < argc && valid_oid(argv[i + 1]))
-            id = argv[++i];
-        else if (!file && *arg && *arg != '-')
-            file = arg;
+        } else if (!strcmp(arg, "--commit")) {
+            if (id)
+                return usage("--commit can be used only once");
+            if (++i >= argc || !valid_oid(argv[i]))
+                return usage("--commit needs a full lowercase commit ID of 40 or 64 "
+                             "hexadecimal digits");
+            id = argv[i];
+        } else if (!strcmp(arg, "--help"))
+            return usage("use --help alone");
+        else if (*arg == '-')
+            return usage("unknown option; write ./NAME for a FILE that starts with -");
+        else if (!*arg)
+            return usage("FILE is empty");
+        else if (file)
+            return usage("use only one FILE");
         else
-            goto usage;
+            file = arg;
     }
     if (!file)
-        goto usage;
+        return usage("FILE is missing");
     struct rules *rules = malloc(sizeof *rules);
     if (!rules)
         return 2;
     int code = rules_load(rules, file) ? 64 : inspect_local(&r, rules, id);
     free(rules);
     return code;
-
-usage:
-    fputs("Invalid arguments. See j spec check --help.\n", stderr);
-    return 64;
 }

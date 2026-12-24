@@ -31,7 +31,8 @@ static const char help[] =
     "If a remote is not configured, list yours with git remote -v and pass\n"
     "--remote NAME.\n"
     "Detached HEAD needs a branch or tag. Use only in trusted Git clones.\n"
-    "Paths are literal, relative to the repository root. No builds or pushes.\n"
+    "Paths are literal, relative to the repository root, without ./ or a\n"
+    "final /. No builds or pushes.\n"
     "--expect compares the advertised commit to a full lowercase commit ID.\n"
     "  j receipt --require Makefile\n"
     "  j receipt --spec ~/handin.rules   (see j spec template)\n"
@@ -867,6 +868,49 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "snapshot", UNKNOWN, snapshot_error);
 }
 
+/* Store the value of one option. On failure, name the option and the expected
+ * form. Never repeat the input, which can hold a private URL or path. */
+static bool set_option(struct options *opt, const char *arg, char *value)
+{
+    static const char *const names[] = {"--remote", "--branch", "--tag", "--spec", "--expect"};
+    char **const slots[] = {&opt->remote, &opt->branch, &opt->tag, &opt->spec, &opt->expect};
+    const char *problem = NULL;
+    char **slot = NULL;
+    bool path = !strcmp(arg, "--require");
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++)
+        if (!strcmp(arg, names[i]))
+            slot = slots[i];
+    if (!slot && !path) {
+        fprintf(stderr, "Invalid arguments: %s. See j receipt --help.\n",
+                strcmp(arg, "--help") ? "unknown option or unexpected value" : "use --help alone");
+        return false;
+    }
+    if (!value || !*value || !strncmp(value, "--", 2))
+        problem = "needs a value that does not start with --";
+    else if (path && opt->count == MAX_PATHS)
+        problem = "can be used at most 64 times";
+    else if (path && !valid_path(value))
+        problem = "needs a file path from the repository root, "
+                  "without ./, .., // or a leading or final /";
+    else if (slot && *slot)
+        problem = "can be used only once";
+    else if ((slot == &opt->branch && opt->tag) || (slot == &opt->tag && opt->branch))
+        problem = "conflicts with an earlier option; choose either --branch or --tag";
+    else if (slot == &opt->remote && !name_ok(value))
+        problem = "needs a simple remote name such as origin, not a URL or path";
+    else if (slot == &opt->expect && !valid_oid(value))
+        problem = "needs a full lowercase commit ID of 40 or 64 hexadecimal digits";
+    if (problem) { /* Here arg is a known option, not free text. */
+        fprintf(stderr, "Invalid arguments: %s %s. See j receipt --help.\n", arg, problem);
+        return false;
+    }
+    if (path)
+        opt->paths[opt->count++] = value;
+    else
+        *slot = value;
+    return true;
+}
+
 int receipt(int argc, char **argv)
 {
     struct options opt = {0};
@@ -883,22 +927,9 @@ int receipt(int argc, char **argv)
         else if (!strcmp(arg, "--offline"))
             offline = true;
         else {
-            if (++i >= argc || !*argv[i] || !strncmp(argv[i], "--", 2))
-                goto usage;
-            if (!strcmp(arg, "--remote") && !opt.remote && name_ok(argv[i]))
-                opt.remote = argv[i];
-            else if (!strcmp(arg, "--branch") && !opt.branch && !opt.tag)
-                opt.branch = argv[i];
-            else if (!strcmp(arg, "--tag") && !opt.tag && !opt.branch)
-                opt.tag = argv[i];
-            else if (!strcmp(arg, "--expect") && !opt.expect && valid_oid(argv[i]))
-                opt.expect = argv[i];
-            else if (!strcmp(arg, "--spec") && !opt.spec)
-                opt.spec = argv[i];
-            else if (!strcmp(arg, "--require") && opt.count < MAX_PATHS && valid_path(argv[i]))
-                opt.paths[opt.count++] = argv[i];
-            else
-                goto usage;
+            i++;
+            if (!set_option(&opt, arg, i < argc ? argv[i] : NULL))
+                return 64;
         }
     }
     if (opt.spec) {
@@ -919,9 +950,6 @@ int receipt(int argc, char **argv)
     free(out);
     free(opt.rules);
     return end(&r);
-usage:
-    fputs("Invalid arguments. See j receipt --help.\n", stderr);
-    return 64;
 }
 
 bool receipt_remote(struct output *o, char remote[RECEIPT_REMOTE])
