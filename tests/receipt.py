@@ -767,6 +767,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
 
     module, many = entry("dir/module"), [f"many/{i}" for i in range(20)]
     outside = "".join(entry(path) for path in ("../up", "/root", "a//b", "dir/"))
+    ignored_name = entry("root").replace('"root"', '"../root"')
     for text, paths, status in (
             (module, ["dir/module"], None),
             (outside + module, ["dir/module"], None),
@@ -779,7 +780,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
             (entry("root", ""), ["root"], "WARNING"),
             (entry("root", "-x"), ["root"], "WARNING"),
             (entry("root") + "\tpath = other\n", ["root"], "WARNING"),
-            (entry("root").replace('"root"', '"../root"'), ["root"], "WARNING")):
+            (entry("root") + "\tupdate\n", ["root"], "WARNING"),
+            (ignored_name, ["root"], "WARNING"),
+            # Of several names for one path, the last that Git accepts counts.
+            (entry("root") + ignored_name, ["root"], None),
+            ('[submodule "z"]\n\tpath = root\n' + entry("root"), ["root"], None),
+            (entry("root") + '[submodule "a"]\n\tpath = root\n', ["root"], "WARNING")):
         declare(text, *paths)
         embedded(1 if status else 0, status)
     # Local edits to .gitmodules cannot declare what the commit does not.

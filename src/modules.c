@@ -25,7 +25,8 @@ static int declaration_order(const void *left, const void *right)
 {
     const struct declaration *a = left, *b = right;
     int order = strcmp(a->path, b->path);
-    return order ? order : a->usable - b->usable;
+    /* For Git the last declaration of a path counts, so put it first. */
+    return order ? order : (a->path < b->path) - (a->path > b->path);
 }
 
 /* Git ignores a submodule without a name or with ".." as a part of it. */
@@ -43,7 +44,9 @@ static bool usable_name(const char *name)
     }
 }
 
-/* The last path and url of each name count, as when Git reads .gitmodules. */
+/* Read a git config -z --list reply as Git reads .gitmodules: the last path and
+ * url of each name count, and a clone needs both. The result points into the
+ * modified reply and is sorted by path, with the declaration that counts first. */
 struct declaration *submodule_declarations(struct output *o, size_t *count)
 {
     static const char *const text[] = {"path", "url", "update", "branch", "ignore"};
@@ -84,8 +87,8 @@ struct declaration *submodule_declarations(struct output *o, size_t *count)
         const char *name = settings[i].name, *path = NULL, *url = NULL;
         for (; i < used && !strcmp(settings[i].name, name); i++)
             *(settings[i].url ? &url : &path) = settings[i].value;
-        if (path)
-            found[(*count)++] = (struct declaration){path, url && *url && usable_name(name)};
+        if (path && usable_name(name))
+            found[(*count)++] = (struct declaration){path, url && *url};
     }
     free(settings);
     qsort(found, *count, sizeof *found, declaration_order);
