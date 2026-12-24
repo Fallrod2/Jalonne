@@ -16,7 +16,7 @@ concurrency:
 jobs:
   test:
     name: ${{ matrix.os }} / ${{ matrix.cc }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -59,7 +59,7 @@ jobs:
       - name: Build and test in disposable fixtures
         env:
           JALONNE_REQUIRE_SHELLS: ${{ matrix.shells && '1' || '' }}
-        run: make test
+        run: make -j3 test
       - name: Check packaging and installation
         run: python3 -B tests/distribution.py
 
@@ -100,7 +100,7 @@ jobs:
           LDFLAGS: tests/sanitizer_options.c
         run: |
           python3 -B tests/sanitizer.py
-          make CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" test
+          make -j3 CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" test
           python3 -B tests/safety.py ./j --slow
 
   stage:

@@ -22,6 +22,8 @@ def git(cwd, *args):
     # Setup writers must finish before the byte-for-byte snapshot begins.
     p = run(cwd, "git", "-c", "maintenance.auto=false", *args)
     p.check_returncode()
+    if "--bare" in args:  # A push starts maintenance in the server too.
+        run(cwd, "git", "-C", args[-1], "config", "receive.autogc", "false").check_returncode()
     return p.stdout.decode().strip()
 
 
@@ -69,7 +71,6 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     receipt(2, cwd=tmp, repository="UNKNOWN")
     git(tmp, "init", "--bare", "-b", "main", remote)
     # The disposable receive-pack process has its own configuration.
-    git(remote, "config", "receive.autogc", "false")
     git(tmp, "init", "-b", "main", repo)
     receipt(2, head="UNKNOWN")
     (repo/"Makefile").write_text("all:\n\t@touch MUST_NOT_RUN\n")

@@ -100,6 +100,7 @@
 - Accept a `--require` path with decomposed accents when Git finds the file (#264).
 - Add a hint to a missing required file when the reason is certain: different letter case, ignored, or not in the inspected revision (#243).
 - Name the refused option and its expected form in `receipt` and `spec check` usage errors, without repeating the value (#249).
+- Keep background Git maintenance out of test fixtures (#293), and run the test scripts in parallel with `make -j test` (#294), also in CI.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
