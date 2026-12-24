@@ -46,6 +46,7 @@ test: j j-state-faults j-link-owners unit demo-receipt
 	python3 -B tests/json_unicode.py ./j
 	python3 -B tests/named_sessions.py ./j
 	python3 -B tests/forget_project.py ./j
+	python3 -B tests/git_settings.py ./j
 	python3 -B tests/changes.py ./j
 	python3 -B tests/resume_drift.py ./j
 	python3 -B tests/resume_inspection.py ./j
