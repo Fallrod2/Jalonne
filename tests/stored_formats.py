@@ -154,4 +154,17 @@ with tempfile.TemporaryDirectory(prefix="jalonne-formats-") as directory:
     top, paths = decode_projects(projects.read_bytes())
     assert top == os.fsencode(work)
     assert sorted(paths) == sorted(map(os.fsencode, (dirty, detached, unborn)))
+    # A correct checksum does not make the content valid. The limit itself is accepted.
+    entries = [b"/nonexistent/%d\0\0\0\0" % n + bytes(20) for n in range(33)]
+    full = b"JARVIS1\0\x20" + b"".join(entries[:32])
+    sessions.write_bytes(full + checksum(full))
+    assert len(report("recent")["sessions"]) == 32
+    for body in (b"\x21" + b"".join(entries), b"\x02" + entries[0] * 2,
+                 b"\x01" + entries[0] + b"\0"):
+        body = b"JARVIS1\0" + body
+        damaged = body + checksum(body)
+        sessions.write_bytes(damaged)
+        assert report("recent", code=2)["error_code"] == "history_damaged"
+        run(unborn, binary, "pause", "replacement", code=2)
+        assert sessions.read_bytes() == damaged
     print("ok saved sessions and project index keep the released formats")
