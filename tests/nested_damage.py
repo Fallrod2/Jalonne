@@ -193,6 +193,14 @@ with tempfile.TemporaryDirectory(prefix="jarvis-nested-") as home:
     run(root, "sweep")
     run(root, "departure", "--project", "saved")
 
+    # Its own .git is not enough: Git must also report the saved root, not a clean copy.
+    git(root, "clone", root / "remote.git", root / "copy")
+    git(saved, "config", "core.worktree", root / "copy")
+    row, = json.loads(run(root, "sweep", "--json", code=2))["projects"]
+    assert row["status"] == "UNKNOWN" and row["current"] is None, row
+    assert json.loads(run(root, "resume", "--json", code=2))["current"] is None
+    git(root, "config", "--file", saved / ".git/config", "--unset", "core.worktree")
+
     # The damage can also happen during an inspection. The outer repository is at the
     # same commit and ignores the edited project, so its evidence would look clean.
     (outer / ".git/info/exclude").write_text("/saved/\n")
