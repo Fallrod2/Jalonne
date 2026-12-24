@@ -593,14 +593,16 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
         driver = tmp / "owners.py"
         driver.write_text(textwrap.dedent("""\
             import os, runpy, sys
-            real = os.lstat
             owners = dict(map(int, item.split(":")) for item in os.environ["TEST_OWNERS"].split(",") if item)
-            def lstat(path, *args, **kwargs):
-                info = real(path, *args, **kwargs)
-                fields = list(info)
-                fields[4] = owners.get(info.st_ino, info.st_uid)
-                return os.stat_result(fields)
-            os.lstat = lstat
+            def stated(real):
+                def call(*args, **kwargs):
+                    info = real(*args, **kwargs)
+                    fields = list(info)
+                    fields[4] = owners.get(info.st_ino, info.st_uid)
+                    return os.stat_result(fields)
+                return call
+            os.stat, os.fstat = stated(os.stat), stated(os.fstat)
+            os.supports_dir_fd.add(os.stat)
             sys.argv = sys.argv[1:]
             runpy.run_path(sys.argv[0], run_name="__main__")
             """))
@@ -691,6 +693,87 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
         assert not (real / "nine").exists()
 
     linked_prefixes()
+
+    def replaced_folders():
+        """Swap a checked folder just before the installer uses it. An audit hook
+        sees each call before it runs, so the moment does not depend on timing."""
+        driver = tmp / "swap.py"
+        driver.write_text(textwrap.dedent("""\
+            import os, runpy, sys
+            moment, folder, substitute = sys.argv[1:4]
+            done = False
+            def hook(event, args):
+                global done
+                if done or event not in ("open", "os.mkdir", "os.link", "os.rename"):
+                    return
+                name = os.path.basename(os.fspath(args[0])) if isinstance(args[0], (str, os.PathLike)) else ""
+                now = ("publish" if event in ("os.link", "os.rename") else
+                       "write" if name.startswith(".jalonne-") else
+                       "check" if event == "open" and name == "bin" else "")
+                if now == moment:
+                    done = True
+                    os.rename(folder, folder + " moved")
+                    if substitute == "directory":
+                        os.makedirs(folder + "/bin")
+                    elif substitute != "nothing":
+                        os.symlink(substitute, folder)
+            sys.addaudithook(hook)
+            sys.argv = sys.argv[4:]
+            runpy.run_path(sys.argv[0], run_name="__main__")
+            assert done, "the folder was never swapped"
+            """))
+        cases = [(moment, part, substitute, replace)
+                 for moment in ("check", "write", "publish") for part in ("bin", "prefix")
+                 for substitute in ("link", "directory", "nothing") for replace in (False, True)
+                 # A real folder swapped in before bin is opened is simply the one used,
+                 # and an ancestor moved then is noticed before publication.
+                 if (moment, part, substitute) != ("check", "bin", "directory")]
+        for number, (moment, part, substitute, replace) in enumerate(cases):
+            case = tmp / f"swap {number}"
+            prefix, victim = case / "prefix", case / "victim"
+            (prefix / "bin").mkdir(parents=True)
+            (victim / "bin").mkdir(parents=True)
+            if replace:
+                (prefix / "bin/j").write_text("old")
+            folder = prefix / "bin" if part == "bin" else prefix
+            proc = sp.run([sys.executable, "-B", driver, moment, folder,
+                           victim if substitute == "link" else substitute,
+                           ROOT / "scripts/install.py", native, "--sha256", digest(native),
+                           "--prefix", prefix, *(["--replace"] if replace else [])],
+                          cwd=tmp, env=env, timeout=60, capture_output=True, text=True)
+            label = (moment, part, substitute, replace, proc)
+            assert proc.returncode == 1 and not proc.stdout, label
+            assert proc.stderr.startswith("install: ") and " changed " in proc.stderr, label
+            assert [path for path in victim.rglob("*")] == [victim / "bin"], label
+            if folder.is_dir():
+                assert not [path for path in folder.rglob("*") if not path.is_dir()], label
+            held = Path(f"{folder} moved") / ("" if part == "bin" else "bin")
+            left = {path.name: path.read_bytes() for path in held.iterdir()}
+            if moment == "publish":
+                # Too late to stop. The complete file is in the checked folder.
+                assert "not to its replacement" in proc.stderr, label
+                assert list(left) == ["j"] and left["j"] != b"old", label
+            else:
+                assert "Nothing was installed" in proc.stderr, label
+                assert left == ({"j": b"old"} if replace else {}), label
+            shutil.rmtree(case)
+
+        # An unreadable but searchable parent still works, and errors keep full paths.
+        if os.geteuid():
+            closed = tmp / "closed"
+            (closed / "prefix").mkdir(parents=True)
+            # Without O_SEARCH or O_PATH the installer must read each parent.
+            closed.chmod(0o311 if hasattr(os, "O_SEARCH") or hasattr(os, "O_PATH") else 0o755)
+            run(*installer[:-1], closed / "prefix", native, "--sha256", digest(native))
+            closed.chmod(0o555)
+            proc = sp.run([*installer[:-1], closed / "new", native, "--sha256", digest(native)],
+                          cwd=tmp, env=env, timeout=60, capture_output=True, text=True)
+            assert proc.returncode == 1 and f"'{closed / 'new'}'" in proc.stderr, proc
+            closed.chmod(0o755)
+
+    replaced_folders()
+    print("ok a folder replaced after the check receives nothing")
+
     def installed_advice(label, path_entries, expected):
         where = tmp / label
         output = run(*installer[:-1], where, native, "--sha256", digest(native),
