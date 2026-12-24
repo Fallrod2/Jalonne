@@ -166,7 +166,7 @@ static void write_file(const char *path, const struct input *in)
 }
 
 /* Scripted Git. Only the replies under test vary. */
-static const struct input *tree_reply, *advertisement_reply, *status_reply;
+static const struct input *tree_reply, *advertisement_reply, *status_reply, *branch_reply;
 
 void git_set_cancel(int (*requested)(void))
 {
@@ -205,8 +205,18 @@ int git_run(struct output *o, char *const args[])
         raw = advertisement_reply;
     else if (!strcmp(command, "status"))
         raw = status_reply;
-    else if (!strcmp(command, "config"))
-        rc = 1;
+    else if (!strcmp(command, "config")) {
+        /* Receipt reads the upstream of every branch before it lists them. */
+        static const char upstreams[] =
+            "branch.topic.remote\norigin\0branch.topic.merge\nrefs/heads/main";
+        static struct input settings = {sizeof upstreams, {0}};
+        bool tracking = branch_reply && !strcmp(args[1], "-z") &&
+                        !strcmp(args[2], "--get-regexp");
+        memcpy(settings.data, upstreams, sizeof upstreams);
+        raw = tracking ? &settings : NULL;
+        rc = !tracking;
+    } else if (!strcmp(command, "for-each-ref") && !strcmp(args[1], "--format"))
+        raw = branch_reply;
     else if (!strcmp(command, "rev-parse"))
         text = !strcmp(args[1], "--show-toplevel") ? "/example/demo\n" :
                !strcmp(args[1], "--is-shallow-repository") ? "false\n" : A "\n";
@@ -474,6 +484,35 @@ static bool fuzz_advertisement(struct input *in, bool mutated)
     return rc != 2;
 }
 
+/* "AHEAD BEHIND NAME" records of local branches, read by receipt. */
+static const struct seed branch_seeds[] = {
+    SEED("0 0 main\n0 2 old\n3 0 other\n0 1 topic\n"),
+    SEED("12 0 topic\n"),
+    SEED("1 2 topic\n broken\n"),
+};
+
+static bool fuzz_branches(struct input *in, bool mutated)
+{
+    unsigned which = pick(COUNT(branch_seeds));
+    load_seed(in, &branch_seeds[which]);
+    if (mutated)
+        mutate(in);
+    static struct input ref, empty;
+    static const struct seed advertised = SEED(A "\trefs/heads/main\n");
+    load_seed(&ref, &advertised);
+    advertisement_reply = &ref;
+    tree_reply = &empty;
+    branch_reply = in;
+    char name[] = "receipt", json[] = "--json";
+    char *args[] = {name, json, NULL};
+    int rc = receipt(2, args);
+    branch_reply = NULL;
+    REQUIRE_THAT(rc >= 0 && rc <= 2);
+    REQUIRE_THAT(mutated || rc == (which ? 1 : 0));
+    REQUIRE_THAT(rc != 1 || CONTAINS(in, " topic"));
+    return rc != 2;
+}
+
 /* Porcelain status records. */
 static const struct seed status_seeds[] = {
     SEED("?? new\0MM both\0 M work\0A  added\0"),
@@ -514,7 +553,8 @@ static const struct target {
 } targets[] = {
     {"sessions", fuzz_history},   {"checklist", fuzz_spec},
     {"project-index", fuzz_index}, {"ls-tree", fuzz_tree},
-    {"ls-remote", fuzz_advertisement}, {"status", fuzz_status},
+    {"ls-remote", fuzz_advertisement}, {"branches", fuzz_branches},
+    {"status", fuzz_status},
 };
 
 static bool number(const char *text, unsigned long long *value)

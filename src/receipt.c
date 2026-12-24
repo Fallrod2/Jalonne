@@ -609,20 +609,137 @@ static enum relation relate(struct output *o, char *local, char *live)
            !strcmp(o->data, "false\n") ? DIVERGENT : UNCLEAR;
 }
 
+/* Whether a branch has the target as its upstream, in a git config -z reply with
+ * the remote and merge settings of all branches. The last remote counts. */
+static bool tracks(const struct output *config, const char *branch, size_t length,
+                   const struct destination *dst)
+{
+    bool merge = false, remote = false;
+    for (size_t i = 0; i < config->len; i += strlen(config->data + i) + 1) {
+        const char *key = config->data + i;
+        if (strncmp(key, "branch.", 7) || strncmp(key + 7, branch, length))
+            continue;
+        key += 7 + length;
+        if (!strncmp(key, ".remote\n", 8))
+            remote = !strcmp(key + 8, dst->remote);
+        else if (!strncmp(key, ".merge\n", 7))
+            merge |= !strcmp(key + 7, dst->ref);
+    }
+    return merge && remote;
+}
+
+/* The branches that other rows cover: the current one and the one named by the
+ * target. */
+static bool covered(const char *branch, size_t length, const struct destination *dst)
+{
+    const char *const names[] = {dst->branch, dst->ref};
+    for (size_t i = 0; i < 2; i++)
+        if (strlen(names[i]) == length + 11 && !strncmp(names[i] + 11, branch, length))
+            return true;
+    return false;
+}
+
+/* Relate the other local branches that track the target to the advertised commit.
+ * Read their configuration, because Git reports no upstream for a branch without
+ * a cached ref. At most three Git calls, whatever the number of branches. Return
+ * the fixed text of a problem, or NULL. */
+static const char *other_branches(struct output *o, const struct destination *dst,
+                                  const char *live, enum state *state)
+{
+    static const char unread[] = "other local branches unreadable";
+    static const char unclear[] = "insufficient history for another local branch";
+    char format[96];
+    const char *problem = NULL;
+    bool any = false, diverged = false;
+    struct output *config = malloc(sizeof *config);
+    *state = UNKNOWN;
+    if (!config)
+        return "out of memory";
+    int rc = GIT(config, "config", "-z", "--get-regexp", "^branch\\..*\\.(remote|merge)$");
+    if (rc) {
+        free(config);
+        return rc == 1 ? NULL : why("branch settings unreadable");
+    }
+    for (size_t i = 0; !any && i < config->len; i += strlen(config->data + i) + 1) {
+        const char *key = config->data + i, *end = strchr(key, '\n');
+        if (!end || end - key < 13 || strncmp(end - 6, ".merge", 6) || strcmp(end + 1, dst->ref))
+            continue;
+        size_t length = (size_t)(end - key) - 13;
+        any = !covered(key + 7, length, dst) && tracks(config, key + 7, length, dst);
+    }
+    if (!any)
+        goto done;
+    /* "AHEAD BEHIND" of the advertised commit, empty for an unreadable tip. */
+    snprintf(format, sizeof format, "%%(ahead-behind:%s) %%(refname:lstrip=2)", live);
+    if (GIT(o, "for-each-ref", "--format", format, "refs/heads/")) {
+        problem = why(unclear);
+        goto done;
+    }
+    if (o->warned)
+        problem = unread;
+    for (size_t i = 0; i < o->len;) {
+        char *record = o->data + i, *end = strchr(record, '\n');
+        char *behind = strchr(record, ' ');
+        char *name = behind && behind != record ? strchr(behind + 1, ' ') : behind;
+        if (!end || !name || name > end) {
+            problem = unread;
+            break;
+        }
+        *end = 0;
+        i += (size_t)(end - record) + 1;
+        name++;
+        if (*record == '0' || covered(name, strlen(name), dst) ||
+            !tracks(config, name, strlen(name), dst))
+            continue;
+        if (behind == record)
+            problem = unread;
+        else if (behind[1] != '0') /* Cut history can make an older tip look divergent. */
+            diverged = true;
+        else {
+            *state = WARNING;
+            break;
+        }
+    }
+    if (*state != WARNING && diverged) {
+        if (!GIT(o, "rev-parse", "--is-shallow-repository") && !strcmp(o->data, "false\n"))
+            *state = WARNING;
+        else if (!problem)
+            problem = unclear;
+    }
+    if (*state == WARNING)
+        problem = "another local branch that tracks the target has commits absent from it";
+done:
+    free(config);
+    return problem;
+}
+
 /* While HEAD is elsewhere, as in a paused rebase, unpushed work can sit on the
- * local branch named by the target. A branch that is only older is no problem. */
-static void local_branch(struct report *r, struct output *o, const char *ref, char *live)
+ * local branch named by the target, or on any other branch that tracks it. A
+ * branch that is only older is no problem. One row covers them all. */
+static void local_branch(struct report *r, struct output *o, const struct destination *dst,
+                         char *live)
 {
     char local[65];
-    int rc = local_ref(o, ref, local);
-    if (rc == 2 || (!rc && !strcmp(local, live)))
-        return;
-    enum relation relation = rc ? UNCLEAR : relate(o, local, live);
-    if (relation == UNCLEAR)
-        check(r, "local_branch", UNKNOWN, rc ? why("local branch unreadable") :
-                                               "insufficient history for the local branch");
-    else if (relation != BEHIND)
-        check(r, "local_branch", WARNING, "local branch has commits absent from the target");
+    const char *problem = NULL;
+    enum state state = UNKNOWN, other;
+    int rc = strcmp(dst->branch, dst->ref) ? local_ref(o, dst->ref, local) : 2;
+    if (rc != 2 && (rc || strcmp(local, live))) {
+        enum relation relation = rc ? UNCLEAR : relate(o, local, live);
+        if (relation == UNCLEAR)
+            problem = rc ? why("local branch unreadable") :
+                           "insufficient history for the local branch";
+        else if (relation != BEHIND) {
+            check(r, "local_branch", WARNING, "local branch has commits absent from the target");
+            return;
+        }
+    }
+    const char *found = other_branches(o, dst, live, &other);
+    if (found && (!problem || other == WARNING)) {
+        problem = found;
+        state = other;
+    }
+    if (problem)
+        check(r, "local_branch", state, problem);
 }
 
 /* A plain git push sends no tag, so a tagged hand-in can be missing while its
@@ -829,8 +946,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     }
     if (known && opt->tag)
         local_tag(r, o, ref, live);
-    else if (known && strcmp(initial.branch, ref))
-        local_branch(r, o, ref, live);
+    else if (known)
+        local_branch(r, o, &initial, live);
     if (has_head && !opt->tag)
         head_tag(r, o, local);
     if (opt->expect) {

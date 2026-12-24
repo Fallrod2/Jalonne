@@ -71,6 +71,8 @@ Every saved-worktree inspection, including a named departure, keeps `.git` open 
 
 Pinning prevents later commands from following a replacement path; it does not authenticate Git metadata or detect a temporary swap of the marker, or of what a symbolic link leads to, restored before the final check.
 
+A receipt of a branch reads the remote and merge settings of all local branches in memory to find those that track the target. It reports at most one fixed line, without a branch name.
+
 A receipt reads the `.gitmodules` of the advertised commit in memory when that commit links to another repository. It reports only that a link has no usable declaration. It never prints a path or url from that file, follows its `include` directives, runs Git in the linked repository or contacts a submodule URL.
 
 An expected commit ID is used for comparison in memory. It can appear in process listings and shell history. Keep any earlier receipt, target and observation time in your own private storage. Jalonne never saves receipts automatically.

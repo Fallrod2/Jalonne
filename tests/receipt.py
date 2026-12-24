@@ -493,6 +493,73 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     beside(0, None, *on_target, revision="synchronized")
     git(away, "symbolic-ref", "refs/heads/main", "refs/heads/nowhere")
     assert beside(2, "UNKNOWN", *on_target, revision="synchronized") == "local branch unreadable"
+    git(away, "symbolic-ref", "--delete", "refs/heads/main")
+
+    # Any other local branch with the same upstream can hold unpushed work too.
+    git(away, "branch", "-D", "review")
+    # Without cached refs, Git names no upstream. The advertised commit still counts.
+    git(away, "config", "remote.origin.fetch", "+refs/heads/none:refs/remotes/origin/none")
+    live = git(away, "rev-parse", "HEAD")
+    git(away, "update-ref", "-d", "refs/remotes/origin/main")
+    git(away, "switch", "-c", "topic/" + MARKER)
+
+    def upstream(name, *values, remote="origin"):
+        run(away, "git", "config", "--unset-all", f"branch.{name}.merge")
+        for value in values:
+            git(away, "config", "--add", f"branch.{name}.merge", "refs/heads/" + value)
+        git(away, "config", f"branch.{name}.remote", remote)
+
+    topic = "topic/" + MARKER
+    upstream(topic, "main")
+    beside(0, None, revision="synchronized")
+    git(away, "commit", "--allow-empty", "-m", "more work")
+    beside(1, None, revision="ahead")  # The current branch, covered by unpushed.
+    git(away, "switch", "--detach", live)
+    another = "another local branch that tracks the target has commits absent from it"
+    assert beside(1, "WARNING", *on_target, revision="synchronized", unpushed="PASS") == another
+    git(away, "switch", "-c", "clean", live)
+    upstream("clean", "main")
+    assert beside(1, "WARNING", revision="synchronized") == another
+    trace = tmp / "branch-trace"
+    trace.unlink(missing_ok=True)
+    env["GIT_TRACE2_EVENT"] = str(trace)
+    assert run(away, BIN, "receipt").returncode == 1
+    few = trace.read_text().count('"event":"start"')
+    trace.unlink()
+    del env["GIT_TRACE2_EVENT"]
+    # Another target, remote or several branches change neither rows nor Git calls.
+    for name, remote in (("other", "origin"), ("main", "."), ("main", "school")):
+        upstream(topic, name, remote=remote)
+        beside(0, None, revision="synchronized")
+    upstream(topic, "other", "main")
+    beside(1, "WARNING", revision="synchronized")
+    upstream(topic, "main")
+    for i in range(20):
+        git(away, "branch", "--no-track", f"extra-{i}", live + "~1")
+        upstream(f"extra-{i}", "main")
+    env["GIT_TRACE2_EVENT"] = str(trace)
+    assert run(away, BIN, "receipt").returncode == 1
+    assert trace.read_text().count('"event":"start"') == few
+    trace.unlink()
+    del env["GIT_TRACE2_EVENT"]
+    # A settings section without its branch, and older branches, hide no work.
+    tip = git(away, "rev-parse", topic)
+    git(away, "update-ref", "-d", "refs/heads/" + topic)
+    beside(0, None, revision="synchronized")
+    # Divergence counts. An unreadable tip is not an older one.
+    apart = git(away, "commit-tree", live + "^{tree}", "-p", live + "~1", "-m", "apart")
+    git(away, "branch", "--no-track", topic, apart)
+    assert beside(1, "WARNING", revision="synchronized") == another
+    loose = away / ".git/objects" / apart[:2] / apart[2:]
+    loose.rename(away / ".git/hidden")
+    assert beside(2, "UNKNOWN", revision="synchronized") == "other local branches unreadable"
+    # Proven unpushed work wins over the unreadable branch.
+    git(away, "branch", "-f", "extra-0", tip)
+    beside(1, "WARNING", revision="synchronized")
+    (away / ".git/hidden").rename(loose)
+    git(away, "branch", "-f", "extra-0", live)
+    git(away, "branch", "-f", topic, live)
+
     # Cut history cannot tell an older branch from unpushed work.
     shallow = tmp / "away-shallow"
     git(tmp, "clone", "--depth=1", server.as_uri(), shallow)
@@ -501,6 +568,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(shallow, "fetch", "--depth=1", "origin")
     git(shallow, "switch", "--detach", "origin/main")
     assert beside(2, "UNKNOWN", *on_target, cwd=shallow, revision="synchronized") == unclear
+    git(shallow, "branch", "-m", "main", "older")
+    git(shallow, "config", "branch.older.remote", "origin")
+    assert beside(2, "UNKNOWN", *on_target, cwd=shallow, revision="synchronized") == \
+        "insufficient history for another local branch"
+    # The advertised commit is not here yet, so nothing can be compared.
+    git(away, "branch", "-f", topic, tip)
+    assert beside(2, "UNKNOWN", object="UNKNOWN") == "insufficient history for another local branch"
 
     literal = tmp / "literal"
     git(tmp, "init", "-b", "main", literal)
