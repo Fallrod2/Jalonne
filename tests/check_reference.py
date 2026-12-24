@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 STATUSES = {"PASS", "FAIL", "WARNING", "SKIPPED", "UNKNOWN"}
 REFERENCES = {
     "docs/departure.md": ("departure.c",),
-    "docs/specifications/receipt.md": ("receipt.c", "rules.c"),
+    "docs/specifications/receipt.md": ("receipt.c", "rules.c", "lfs.c"),
     "docs/doctor.md": ("doctor.c",),
 }
 

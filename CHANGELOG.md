@@ -168,6 +168,9 @@
 - Give the exact reason when a checklist line is refused, with the earlier line number for duplicates (#337).
 - Explain up to 64 missing files with a fixed number of Git processes (#356).
 - Warn in receipt and departure when a committed symbolic link leads outside the repository (`outside_links`). A commit with such a link now exits 1 (#329).
+- Name the next safe step in receipt after an unadvertised ref, an ahead, behind, divergent or different revision, and for remotes with different fetch and push addresses (#327).
+- Say in receipt when the server advertises no `HEAD` (`server_head`), so a plain clone would check out no files (#326).
+- Say in receipt when a required file is only a Git LFS pointer (`lfs_content`) (#325).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

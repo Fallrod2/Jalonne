@@ -211,6 +211,27 @@ Pour `j receipt`, le code de sortie **0** indique qu’aucun problème n’a ét
 
 Dans la version de développement 0.6.0, `j forget --project api` efface la session et la note du projet sélectionné. Les fichiers restent en place. Si le nom est absent ou désigne plusieurs sessions, aucune entrée n’est supprimée.
 
+### Quand la révision diffère
+
+La ligne `revision` compare ton HEAD local au commit du serveur. Une ligne `hint` rappelle en anglais la prochaine étape.
+
+| Détail | Signification | Pour une branche | Pour un tag |
+| --- | --- | --- | --- |
+| `ref not advertised` (ligne `remote_commit`) | Le serveur n’a aucune référence de ce nom. | Vérifie le nom, puis envoie la branche avec `git push origin main`. | Vérifie le nom, puis envoie le tag par son nom. Envoyer la branche ne suffit pas. |
+| `ahead` | Tu as des commits que le serveur n’a pas. | S’ils font partie du rendu, envoie la branche et relance le reçu. | Le tag ne suit pas tes nouveaux commits. Envoyer la branche ne le déplace pas. |
+| `behind` | Le serveur a tous tes commits, et d’autres en plus. Tu n’as rien à envoyer. | Relis-les avec `git log HEAD..origin/main`, puis lance `git pull --ff-only`. | Le tag désigne un travail plus récent que ton HEAD. Relis-le avant de continuer. |
+| `divergent` | Chaque côté a des commits que l’autre n’a pas. | Relis les commits du serveur, intègre-les avec un merge ou un rebase de tes commits non envoyés, puis envoie la branche. | Compare les deux commits. Le tag ne contient pas ton HEAD. |
+| `different` | Les commits diffèrent, mais ton clone n’a pas assez d’historique pour en dire plus. | Lance `git fetch origin main`, ou `git fetch --unshallow` dans un clone superficiel (shallow), puis relance le reçu. | Récupère le tag avec `git fetch origin refs/tags/rendu-final`, puis relance le reçu. |
+
+Lance `git fetch origin` avant de lire `origin/main`. Si un push est refusé, le serveur a des commits que tu n’as pas : récupère-les et relis-les. Ne force pas le push, car tu pourrais effacer le travail d’un camarade. Ne déplace pas non plus un tag déjà publié. S’il lui manque une correction, applique les règles de nouveau rendu des consignes.
+
+Si la ligne `remote` indique `multiple or different fetch and push URLs`, tes push partent vers une autre adresse que celle de `git fetch`. Ajoute cette adresse comme second remote, puis vérifie-le :
+
+```sh
+git remote add rendu "$(git remote get-url --push origin)"
+j receipt --remote rendu --branch main
+```
+
 ### Rendre avec un tag, étape par étape
 
 Un tag désigne un commit précis. Crée-le en dernier, quand ta dernière correction est dans un commit. Suis les consignes pour la branche, le nom du tag et les règles en cas de nouveau rendu. Remplace aussi les noms de fichiers par les tiens. Place-toi d’abord sur la branche du rendu, ici `main`. Le tag s’appelle `rendu-final` et `~/rendu.rules` est le fichier créé plus haut. Lance les commandes une par une et arrête-toi si l’une d’elles signale un problème.

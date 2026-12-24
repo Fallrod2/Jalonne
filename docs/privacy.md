@@ -83,4 +83,6 @@ A receipt of a branch reads the remote and merge settings of all local branches 
 
 A receipt reads the `.gitmodules` of the advertised commit in memory when that commit links to another repository. It reports only that a link has no usable declaration or a url that leads to this machine. It never prints a path or url from that file, follows its `include` directives, runs Git in the linked repository or contacts a submodule URL.
 
+A receipt with `--require` or `require` rules reads those files in memory when they are under 1 KiB in the advertised commit, to recognize a [Git LFS pointer](commands.md#git-lfs-and-other-filters). It reports only the path that you supplied, never the content, object ID or size in the pointer. It starts no Git LFS program and contacts no LFS server.
+
 An expected commit ID is used for comparison in memory. It can appear in process listings and shell history. Keep any earlier receipt, target and observation time in your own private storage. Jalonne never saves receipts automatically.

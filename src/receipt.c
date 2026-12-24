@@ -8,6 +8,7 @@
 #include "report.h"
 #include "rules.h"
 #include "https.h"
+#include "lfs.h"
 #include "ssh.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -442,8 +443,11 @@ static bool destination_url(struct report *r, struct output *o, const char *root
     if (!line(o, url, WIDTH) ||
         GIT(o, "remote", "get-url", "--push", "--all", "--", remote) ||
         !line(o, push, WIDTH) || strcmp(url, push)) {
-        if (r)
+        if (r) {
+            if (git_last_failure() == GIT_COMPLETED)
+                r->hint = "add the push address as a second remote and pass it with --remote";
             check(r, "remote", UNKNOWN, why("multiple or different fetch and push URLs"));
+        }
         return false;
     }
     enum identity identity = identify(o, root, url);
@@ -483,7 +487,7 @@ static bool receivable(struct report *r, const char *root, const char *url)
 /* ls-remote patterns also match the trailing components of longer ref names. */
 static bool suffixed(const char *name, size_t length, const char *ref, size_t ref_len)
 {
-    if (length <= ref_len + 5 || memcmp(name, "refs/", 5) ||
+    if (length < ref_len + 5 || memcmp(name, "refs/", 5) ||
         name[length - ref_len - 1] != '/' ||
         memcmp(name + length - ref_len, ref, ref_len))
         return false;
@@ -509,6 +513,20 @@ static bool miscased(struct output *o, const char *ref)
     return variants == 1;
 }
 
+/* Report that the remote has no such ref. Pushing a branch sends no tag.
+ * branch is the full ref in HEAD: under a wrong name, pushing it is no help. */
+static void unadvertised(struct report *r, struct output *o, const char *ref,
+                         const char *branch, bool tag)
+{
+    if (!strcmp(branch, ref) && miscased(o, ref)) {
+        check(r, "remote_commit", FAIL, "ref not advertised; " CASE_DIFFERS);
+        return;
+    }
+    r->hint = tag ? "check the tag name, push that tag by name, then run receipt again" :
+                    "check the branch name, push that branch, then run receipt again";
+    check(r, "remote_commit", FAIL, "ref not advertised");
+}
+
 /* branch is the full ref in HEAD, or empty. tag_object receives the advertised
  * ID of an annotated tag itself. */
 static bool advertised(struct report *r, struct output *o, char *remote, const char *branch,
@@ -517,19 +535,23 @@ static bool advertised(struct report *r, struct output *o, char *remote, const c
 {
     char peeled[WIDTH + 4];
     snprintf(peeled, sizeof peeled, "%s^{}", ref);
-    int rc = GIT(o, "ls-remote", "--exit-code", "--", remote, ref, peeled);
+    bool tag_ref = !strncmp(ref, "refs/tags/", sizeof "refs/tags/" - 1);
+    /* For a branch, also ask in the same query what a plain clone checks out. */
+    int rc = GIT(o, "ls-remote", "--exit-code", "--", remote, ref, peeled,
+                 tag_ref ? NULL : "HEAD");
     if (rc) {
         *absent = rc == 2;
-        check(r, "remote_commit", rc == 2 ? FAIL : UNKNOWN,
-              rc != 2 ? why("remote unavailable") :
-              !strcmp(branch, ref) && miscased(o, ref) ? "ref not advertised; " CASE_DIFFERS :
-                                                         "ref not advertised");
+        if (*absent)
+            unadvertised(r, o, ref, branch, tag_ref);
+        else
+            check(r, "remote_commit", UNKNOWN, why("remote unavailable"));
         return false;
     }
     char base[65] = "", tag[65] = "";
     size_t ref_len = strlen(ref), peeled_len = strlen(peeled), pos = 0;
-    bool tag_ref = !strncmp(ref, "refs/tags/", sizeof "refs/tags/" - 1);
-    unsigned bases = 0, tags = 0;
+    unsigned bases = 0, tags = 0, heads = 0;
+    size_t width = 0;
+    bool strays = false; /* Longer names that end with the requested ref. */
     bool valid = o->len > 0;
     while (valid && pos < o->len) {
         const char *line = o->data + pos;
@@ -562,10 +584,22 @@ static bool advertised(struct report *r, struct output *o, char *remote, const c
             valid = ++tags == 1;
             if (valid)
                 strcpy(tag, oid);
-        } else
-            valid = suffixed(name, name_len, ref, ref_len) ||
-                    suffixed(name, name_len, peeled, peeled_len);
+        } else if (!tag_ref && name_len == 4 && !memcmp(name, "HEAD", 4))
+            valid = ++heads == 1;
+        else if (suffixed(name, name_len, ref, ref_len) ||
+                 suffixed(name, name_len, peeled, peeled_len))
+            strays = true;
+        else
+            valid = !tag_ref && suffixed(name, name_len, "HEAD", 4);
+        if (!tag_ref && width && oid_len != width)
+            valid = false;
+        width = oid_len;
         pos = (size_t)(end - o->data) + 1;
+    }
+    if (valid && !tag_ref && !bases && !strays) {
+        *absent = true; /* Only HEAD, or refs that share its name, matched. */
+        unadvertised(r, o, ref, branch, false);
+        return false;
     }
     if (!valid || bases != 1 || tags > 1 ||
         (tags && strlen(tag) != strlen(base))) {
@@ -575,6 +609,9 @@ static bool advertised(struct report *r, struct output *o, char *remote, const c
     strcpy(dest, tags ? tag : base);
     strcpy(tag_object, tags ? base : "");
     check(r, "remote_commit", PASS, dest);
+    if (!tag_ref && !heads)
+        check(r, "server_head", SKIPPED,
+              "a plain clone selects no branch; check the branch name in the instructions");
     return true;
 }
 
@@ -821,7 +858,24 @@ static void head_tag(struct report *r, struct output *o, const char *local)
               "local tag on HEAD not checked; run j receipt --tag NAME");
 }
 
-static void compare(struct report *r, struct output *o, char *local, char *live)
+/* Name the next safe action for each relation of HEAD to a branch or tag. Never
+ * suggest a forced push or moving a published tag. */
+static const char *next_step(enum relation relation, bool tag)
+{
+    static const char *const steps[][2] = {
+        [BEHIND] = {"review the server's commits, then update your branch",
+                    "the tag has later commits than HEAD; review them first"},
+        [AHEAD] = {"push your latest commits to this branch, then run receipt again",
+                   "the tag lacks your latest commits; check the resubmission rules"},
+        [DIVERGENT] = {"review and integrate the server's commits before you push",
+                       "HEAD and the tag have different commits; review both first"},
+        [UNCLEAR] = {"fetch missing history and review the server's commits before you push",
+                     "fetch missing history and review the tagged commit first"},
+    };
+    return steps[relation][tag];
+}
+
+static void compare(struct report *r, struct output *o, char *local, char *live, bool tag)
 {
     if (!strcmp(local, live)) {
         check(r, "revision", PASS, "synchronized");
@@ -829,6 +883,7 @@ static void compare(struct report *r, struct output *o, char *local, char *live)
         return;
     }
     enum relation relation = relate(o, local, live);
+    r->hint = next_step(relation, tag);
     if (relation == BEHIND) {
         check(r, "revision", FAIL, "behind");
         check(r, "unpushed", PASS, "none");
@@ -921,6 +976,25 @@ static void required(struct report *r, struct output *o, char *live, struct opti
         r->hint = kinds[i] ? kinds[i] : hints[i];
         check(r, "required_file", states[i], opt->paths[i]);
     }
+}
+
+/* A pointer satisfies a required path although its real content is elsewhere. */
+static void pointers(struct report *r, struct output *o, char *live, struct options *opt)
+{
+    char *paths[MAX_PATHS + RULE_LIMIT];
+    size_t count = 0, rules = opt->rules ? opt->rules->count : 0;
+    for (size_t i = 0; i < opt->count + rules; i++) {
+        const struct rule *rule = i < opt->count ? NULL : &opt->rules->entries[i - opt->count];
+        if (rule && rule->kind != REQUIRE)
+            continue;
+        char *path = rule ? (char *)rule->path : opt->paths[i];
+        size_t seen = 0;
+        while (seen < count && strcmp(paths[seen], path))
+            seen++;
+        if (seen == count)
+            paths[count++] = path;
+    }
+    lfs_pointers(r, o, live, paths, count);
 }
 
 /* Report gitlinks in the advertised tree without entering them. Listing only the
@@ -1073,10 +1147,15 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
             check(r, "expected_commit", PASS, "matches advertised commit");
     }
     if (has_head && commit)
-        compare(r, o, local, live);
+        compare(r, o, local, live, opt->tag);
     else {
-        check(r, "revision", known && has_head && strcmp(local, live) ? FAIL : SKIPPED,
-              known && has_head && strcmp(local, live) ? "different" : "no comparison");
+        bool different = known && has_head && strcmp(local, live);
+        if (different && !typed) /* Another type of object already failed. */
+            r->hint = next_step(UNCLEAR, opt->tag);
+        else if (different)
+            r->hint = "check the ref name; it does not lead to a commit";
+        check(r, "revision", different ? FAIL : SKIPPED,
+              different ? "different" : "no comparison");
         check(r, "unpushed", known && has_head ? UNKNOWN : SKIPPED, "no comparison");
     }
     submodule_links(r, o, commit ? live : NULL, fetch);
@@ -1092,6 +1171,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         required(r, o, commit ? live : NULL, opt);
         if (opt->rules)
             rules_check(opt->rules, r, o, commit ? live : NULL, false);
+        if (commit)
+            pointers(r, o, live, opt);
     }
     if (!opt->rules && !opt->count)
         check(r, "required_file", SKIPPED, "no paths supplied");

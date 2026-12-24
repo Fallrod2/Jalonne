@@ -115,7 +115,7 @@ int git_run(struct output *o, char *const args[])
         if (SAME("tag")) v=B "\trefs/tags/v1\n" A "\trefs/tags/v1^{}\n";
         else if (SAME("ahead")||SAME("behind")||SAME("diverge")||SAME("shallow")||SAME("absent"))
             v=B "\trefs/heads/main\n";
-        else v=A "\trefs/heads/main\n";
+        else v=A "\tHEAD\n" A "\trefs/heads/main\n";
     } else if (!strcmp(cmd,"cat-file")) {
         if (SAME("absent")) return 128;
         v="commit\n";
