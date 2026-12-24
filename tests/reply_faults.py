@@ -28,11 +28,13 @@ if "config" in args and "--name-only" in args:
     command = "filters"
 elif args[-2:] == ["remote", "-v"]:
     command = "remotes"
+if mode == "fail-batch" and args[-2:-1] == ["--"]:
+    command = None  # Let a path queried alone succeed.
 if command is None or command != target:
     os.execv(real, ["git", *args])
 if mode == "signal":
     os.kill(os.getpid(), signal.SIGKILL)
-if mode == "fail":
+if mode in ("fail", "fail-batch"):
     raise SystemExit(2)
 proc = sp.run([real, *args], stdout=sp.PIPE)
 reply = proc.stdout
@@ -122,6 +124,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-faults-") as directory:
         assert statuses(rows, "worktree") == ["UNKNOWN"]
         assert not {row["id"] for row in rows} & {"staged", "unstaged", "untracked"}
     (repo / "untracked").unlink()
+
+    # A failed lookup of the required paths cannot prove that one is missing. The
+    # accented path would be asked again alone, and that query would succeed.
+    for paths in (("Makefile", "run.sh"), ("absent", "caf\u00e9")):
+        args = [part for path in paths for part in ("--require", path)]
+        rows = checks("receipt", *args, code=2, fault="ls-tree", mode="fail-batch")
+        assert statuses(rows, "required_file") == ["UNKNOWN", "UNKNOWN"], (paths, rows)
 
     # A damaged record cannot prove that a path is present or absent.
     for mode in ("no-nul", "cut-name", "short-oid", "long-oid", "oid-suffix"):
