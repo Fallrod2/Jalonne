@@ -71,7 +71,21 @@ int worktree_root(struct output *o, const char *path, char *root, size_t size);
  * is the top level. o is scratch space. Uses dirfd unless it is negative. */
 int remote_is_local(struct output *o, const struct output *list, int dirfd,
                     const char *root, const char *remote);
-/* The same for the remote behind a branch's cached upstream. */
+/* Merge the results of two remotes that can write the same cached ref. This
+ * repository outweighs missing evidence, which outweighs a path. */
+int combined_place(int a, int b);
+/* Whether git remote -v lists a path or file:// URL for any remote but this one. */
+bool other_path_remote(const struct output *list, const char *remote);
+/* Step through git config -z --get-regexp '^remote\..*\.fetch$' from *at. Splits
+ * each refspec that names a target: spec starts at its source, ref after the colon. */
+bool next_refspec(struct output *config, size_t *at, char **name, char **spec, char **ref);
+/* Whether a refspec such as +source:ref can put another ref's commit below
+ * refs/remotes. A mirror of this repository copies each ref onto itself. */
+bool refspec_caches(const char *spec, const char *ref);
+/* Whether a refspec target, possibly a pattern, covers this full ref name. */
+bool refspec_covers(const char *target, const char *ref);
+/* The same as remote_is_local for the remote behind a branch's cached upstream,
+ * combined with any other remote that writes the same cached ref. */
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
                       const char *branch);
 int snapshot(struct session *s, struct output *o);
