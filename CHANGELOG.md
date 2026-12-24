@@ -2,6 +2,7 @@
 
 ## 0.6.0 — Unreleased
 
+- Keep file names visible when long committed paths are clipped in the dashboard (#175).
 - Keep the documented coverage test running through the deliberate state file-size limit while checking Jalonne's own stderr (#220).
 
 - Use `-h` wherever `--help` is accepted (#250). Use `j spec validate ./-h` for a checklist named `-h` and `j pause -- -h` for a literal note. Reload the `j init` function to use `j go -h` in an existing shell.

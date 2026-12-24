@@ -12,6 +12,7 @@ import sys
 import tempfile
 import termios
 import time
+from unicodedata import east_asian_width
 
 from pty_checks import FRAME, assert_restored
 
@@ -75,8 +76,15 @@ def exercise(blocked=False):
                     assert "COMMITTED PATHS / beta" in first, first
                     assert "1-6 of 15" in first and "A  00?[31m?" in first, first
                     assert "D  01" in first and "M  02" in first
-                    assert "03" + "x" * 29 + "~" in first
-                    assert len(first.splitlines()) < 14 and max(map(len, first.splitlines())) < 38
+                    # Long common prefixes leave both names visible at 38 columns.
+                    rows = [line for line in first.splitlines() if line.startswith(("  M  ~", "  D  ~"))]
+                    assert len(rows) == 2 and rows[0].endswith("/keep.c") and rows[1].endswith("/lost.c"), first
+                    # A wide character and a control character at the visible end of
+                    # a single long filename remain intact and sanitized.
+                    assert "終?.c" in first
+                    assert len(first.splitlines()) < 14
+                    assert all(sum(2 if east_asian_width(c) in ("W", "F") else 1 for c in line) < 38
+                               for line in first.splitlines()), first
                     # A page turn must not re-read even a worktree that has disappeared.
                     beta.rename(home / "moved")
                     assert "7-12 of 15" in frame(ESC + b"[B")
@@ -123,6 +131,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-paths-") as directory:
                GIT_COMMITTER_NAME="Sample", GIT_COMMITTER_EMAIL="a@example.invalid")
     beta = home / "beta"
     run(home, "git", "init", "-b", "main", "beta")
+    long_directory = beta / "03-shared-prefix-long-component" / ("界" * 16)
+    long_directory.mkdir(parents=True)
+    (long_directory / "keep.c").touch()
+    (long_directory / "lost.c").touch()
     for path in ("01", "02"):
         (beta / path).touch()
     run(beta, "git", "add", ".")
@@ -133,8 +145,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-paths-") as directory:
     (beta / "00\x1b[31m\n").touch()
     (beta / "01").unlink()
     (beta / "02").write_text("hidden-content")
-    (beta / ("03" + "x" * 100)).touch()
-    for i in range(4, 15):
+    (long_directory / "keep.c").write_text("hidden-content")
+    (long_directory / "lost.c").unlink()
+    (beta / ("05" + "x" * 100 + "終\n.c")).touch()
+    for i in range(6, 15):
         (beta / f"{i:02}").touch()
     run(beta, "git", "add", ".")
     run(beta, "git", "commit", "-m", "update")

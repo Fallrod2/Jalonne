@@ -401,7 +401,7 @@ static void draw_paths(const struct screen *v, const struct history *h,
             paint(v, TITLE);
             printf("  %c  ", rows[i][0]);
             paint(v, NORMAL);
-            field(rows[i] + 2, v->width - 6, false);
+            tail_field(rows[i] + 2, v->width - 6);
             putchar('\n');
         }
     }
