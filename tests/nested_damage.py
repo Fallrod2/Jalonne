@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-nested-") as home:
         git(inner[name], "commit", "-m", "inner")
     (outer / ".gitignore").write_text("/ignored/\n")
     # A declared link raises no alert of its own, so the outer report stays clean.
-    (outer / ".gitmodules").write_text('[submodule "recorded"]\n\tpath = recorded\n\turl = ../recorded\n')
+    (outer / ".gitmodules").write_text('[submodule "recorded"]\n\tpath = recorded\n\turl = https://example.invalid/recorded\n')
     git(outer, "add", ".gitignore", ".gitmodules", "recorded")
     git(outer, "commit", "-m", "outer")
     git(outer, "push", "-u", "origin", "main")

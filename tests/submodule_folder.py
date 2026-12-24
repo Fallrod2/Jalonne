@@ -91,6 +91,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     (root / "lib/src").mkdir()
     (root / "lib/src/lib.c").write_text("one\n")
     git(root / "lib", "submodule", "add", root / "leaf", "deep")
+    git(root / "lib", "config", "-f", ".gitmodules", "submodule.deep.url", "https://example.invalid/leaf")
     git(root / "lib", "add", ".")
     git(root / "lib", "commit", "-m", "lib")
     git(root, "init", "--bare", "-b", "main", "remote.git")
@@ -99,7 +100,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     (top / "plain").mkdir()
     (top / "plain/file").touch()
     git(top, "submodule", "add", root / "lib", "libs/mod")
+    # Others can fetch the recorded urls. The clone here uses its local sources.
+    git(folder, "config", "submodule.deep.url", root / "leaf")
     git(top, "submodule", "update", "--init", "--recursive")
+    git(top, "config", "-f", ".gitmodules", "submodule.libs/mod.url", "https://example.invalid/lib")
     git(top, "add", ".")
     git(top, "commit", "-m", "outer")
     git(top, "push", "-u", "origin", "main")
@@ -250,7 +254,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     names = [f"libs/n{number:02}" for number in range(20)]
     with (top / ".gitmodules").open("a") as declared:
         for name in names:
-            declared.write(f'[submodule "{name}"]\n\tpath = {name}\n\turl = ../leaf\n')
+            declared.write(f'[submodule "{name}"]\n\tpath = {name}\n\turl = https://example.invalid/leaf\n')
             git(top, "update-index", "--add", "--cacheinfo", f"160000,{commit},{name}")
             (top / name).mkdir()
             (top / name / ".git").write_text(f"gitdir: {root / 'leaf/.git'}\n")

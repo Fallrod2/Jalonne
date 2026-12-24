@@ -660,7 +660,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     repo = root / "parent"
     git("init", "module")
     git("-C", "module", "commit", "--allow-empty", "-m", "base")
-    (repo / ".gitmodules").write_text('[submodule "module"]\n\tpath = module\n\turl = ../module\n')
+    (repo / ".gitmodules").write_text('[submodule "module"]\n\tpath = module\n\turl = https://example.invalid/module\n')
     git("add", ".gitmodules", "module")
     check(1, staged="WARNING", modified="PASS")
     git("commit", "-m", "module")
@@ -713,7 +713,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
 
     # Only .gitmodules itself declares the submodule, and a clone needs a url.
     path = "\tpath = " + json.dumps(inner) + "\n"
-    url = "\turl = ../inner\n"
+    url = "\turl = https://example.invalid/inner\n"
     declared = '[submodule "lib"]\n' + path + url
     (root / "included").write_text(declared)
     declare('[submodule "other"]\n\tpath = other\n\tpath\n[submodule]\n' + path +
@@ -737,8 +737,46 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     check(0, embedded_repos=None)
     declare(declared)
     check(0, embedded_repos=None)
+    # A url can lead only to this machine. Git resolves a relative one from the remote.
+    def lead(url):
+        declare('[submodule "lib"]\n' + path + f"\turl = {url}\n")
+
+    disk = str(root / "outer.git")
+    web = "https://example.invalid/private-marker/outer.git"
+    for url, on_disk, on_web, alone in (
+            ("/srv/private-marker", "WARNING", "WARNING", "WARNING"),
+            ("file:///srv/private-marker", "WARNING", "WARNING", "WARNING"),
+            ("private-marker", "WARNING", "WARNING", "WARNING"),
+            ("./private-marker", "WARNING", "WARNING", "WARNING"),
+            ("../private-marker", "WARNING", None, "WARNING"),
+            ("./../private-marker", "WARNING", None, "WARNING"),
+            ("https://example.invalid/private-marker", None, None, None),
+            ("git@example.invalid:private-marker/lib", None, None, None)):
+        lead(url)
+        check(1 if on_disk else 0, embedded_repos=None, local_submodules=on_disk)
+        git("config", "remote.origin.url", web)
+        check(1 if on_web else 0, local_submodules=on_web)
+        # Settings of a remote without an address, as in a global configuration.
+        git("config", "remote.unused.prune", "true")
+        check(1 if on_web else 0, local_submodules=on_web)
+        git("config", "--unset", "remote.origin.url")
+        check(2, local_submodules=alone, upstream_remote="UNKNOWN")
+        git("config", "--unset", "remote.unused.prune")
+        git("config", "remote.origin.url", disk)
+    # Remotes that give different answers settle nothing.
+    lead("../private-marker")
+    git("remote", "add", "web", web)
+    check(2, local_submodules="UNKNOWN")
+    lead("./private-marker")
+    check(1, local_submodules="WARNING")
+    git("remote", "remove", "web")
+    lead("/srv/private-marker")
+    plain = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True, timeout=15)
+    assert plain.returncode == 1 and b"private-marker" not in plain.stdout
+    assert b"local_submodules submodule url leads to a local path or inside this repository\n" \
+           b"         Review the urls in .gitmodules\n" in plain.stdout
     declare(declared + "[broken\n")
-    check(2, embedded_repos="UNKNOWN")
+    check(2, embedded_repos="UNKNOWN", local_submodules=None)
     # An ignored declaration stays on this machine.
     git("rm", "--cached", ".gitmodules")
     (repo / ".git" / "info" / "exclude").write_text(".gitmodules\n")

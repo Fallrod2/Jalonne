@@ -152,6 +152,8 @@
 - Detect in doctor and the dashboard a damaged clone below a bare repository, and follow Git's `GIT_CEILING_DIRECTORIES` rules in the dashboard.
 - Report UNKNOWN in departure, receipt and sweep when a submodule folder holds files but no usable `.git`, because Git never compares them. Sweep JSON gains `submodule_files` (#306).
 - Refuse to describe or save the outer project from inside such a folder: departure, receipt, `j pause` and the dashboard exit 2 (#306).
+- Warn in receipt when any local branch that tracks the target has commits the server lacks (#304).
+- Warn in receipt, departure and sweep when a declared submodule url leads to a local path or inside the repository (#305). Sweep JSON gains `local_submodules`.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

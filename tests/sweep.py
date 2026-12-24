@@ -276,7 +276,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         (flagged / name).write_text("base\n")
     run(flagged, "git", "init", "module")
     run(flagged / "module", "git", "commit", "--allow-empty", "-m", "base")
-    (flagged / ".gitmodules").write_text('[submodule "module"]\n\tpath = module\n\turl = ../module\n')
+    (flagged / ".gitmodules").write_text('[submodule "module"]\n\tpath = module\n\turl = https://example.invalid/module\n')
     run(flagged, "git", "add", ".")
     run(flagged, "git", "commit", "-m", "files")
     run(flagged, "git", "-c", "maintenance.auto=false", "push")
@@ -326,7 +326,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     assert b"embedded repository" in plain and b"inner-marker" not in plain
     for text, code, status, embedded in (
             ("[submodule \"lib\"]\n\tpath = inner-marker\n", 1, "REVIEW", True),
-            ("[submodule \"lib\"]\n\tpath = inner-marker\n\turl = ../inner\n", 0, "CLEAN", False),
+            ("[submodule \"lib\"]\n\tpath = inner-marker\n\turl = https://example.invalid/inner\n", 0, "CLEAN", False),
             ("[broken\n", 2, "UNKNOWN", None)):
         (outer / ".gitmodules").write_text(text)
         run(outer, "git", "add", ".gitmodules")
@@ -335,6 +335,35 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         run(outer, binary, "pause")
         row = sweep(code)[0]
         assert row["status"] == status and row["embedded_repos"] is embedded
+        assert row["local_submodules"] is (None if embedded is None else False)
+        assert row["reason"] == ("query_failed" if code == 2 else None), row
+
+    def lead(url):
+        (outer / ".gitmodules").write_text(
+            f'[submodule "lib"]\n\tpath = inner-marker\n\turl = {url}\n')
+        run(outer, "git", "add", ".gitmodules")
+        run(outer, "git", "commit", "-m", "declaration")
+        run(outer, "git", "push")
+        run(outer, binary, "pause")
+
+    lead("/srv/url-marker")
+    row = sweep(1)[0]
+    assert row["status"] == "REVIEW" and not row["embedded_repos"], row
+    assert row["local_submodules"] is True and row["reason"] is None, row
+    plain = run(tmp, binary, "sweep", code=1)
+    assert b"   submodule url only works here   " in plain and b"url-marker" not in plain
+    lead("../url-marker")
+    assert sweep(1)[0]["local_submodules"] is True
+    run(outer, "git", "config", "remote.origin.url", "https://example.invalid/outer")
+    row = sweep(0)[0]
+    assert row["status"] == "CLEAN" and row["local_submodules"] is False
+    run(outer, "git", "remote", "add", "disk", published)
+    row = sweep(2)[0]
+    assert row["status"] == "UNKNOWN" and row["local_submodules"] is None
+    assert row["reason"] == "submodule_address", row
+    assert b"submodule address unknown" in run(tmp, binary, "sweep", code=2)
+    run(outer, "git", "remote", "remove", "disk")
+    run(outer, "git", "config", "remote.origin.url", published)
 
     # A sparse index hides the link in a collapsed directory. Finding it must not
     # expand the index, because Git would then write tree objects.

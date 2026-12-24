@@ -66,6 +66,9 @@ def submodule_rules(fmt):
     remote = dict(env, GIT_ALLOW_PROTOCOL="file")
     sp.run(["git", "submodule", "--quiet", "add", str(module), "libs/vendor"],
            cwd=repo, env=remote, check=True, capture_output=True, timeout=15)
+    # Another machine can fetch it, so only the rules decide the exit code.
+    git("config", "-f", ".gitmodules", "submodule.libs/vendor.url", "https://example.invalid/vendor.git")
+    git("add", ".gitmodules")
     commit()
     git("init", "-q", "--bare", "--object-format=" + fmt, str(tmp / (fmt + "-origin.git")))
     git("remote", "add", "origin", str(tmp / (fmt + "-origin.git")))

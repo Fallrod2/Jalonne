@@ -36,7 +36,11 @@ A tag in the clone can also disagree with the server, after a rejected push or a
 
 Without a named tag, only mention that a local tag on HEAD was not checked. Developers keep private tags and tags already published, so a warning would often be wrong, and asking the server about each tag would widen the query. The notice points to the check that gives an answer.
 
+A local branch under another name can hold work for the same target. Warn when its configured upstream is the target and the advertised commit lacks some of its commits. Read the upstream settings, not Git's resolved upstream, which is empty without a cached ref. A feature branch published only under its own name is reported as well, because the target does lack its commits. Relate all branches in one Git call, so the cost does not grow with their number.
+
 A gitlink without a usable declaration in the advertised commit means files that no clone can retrieve, so receipt warns instead of only noting that links exist. The commit alone proves it. Read its `.gitmodules` from that commit, because a local copy does not travel with it. Keep declared submodules informational: whether their url works needs another remote, which receipt does not contact.
+
+One case needs no contact: a declared url that is a local path. Warn in receipt, departure and sweep. Warn about `./` with any remote: it names a place inside the repository's own address, which no push can fill, although a few servers can keep a repository there. Judge `../` by the address that Git resolves from the remote. A hosted remote makes it a hosted address. A local remote makes it a local path, reported like the same path written in full, even though it can be a share that a school uses. Ignore `insteadOf` for the recorded url: Git applies the user's rewriting when it clones a submodule, but only on this machine, and the question is what others can fetch.
 
 A remote name can stay the same while its URL changes, including through Git URL rewriting. Recheck the effective URLs locally after the single advertisement to catch persistent changes without another network request or storing endpoints. These samples cannot prove the identity of the server or provide an atomic snapshot.
 

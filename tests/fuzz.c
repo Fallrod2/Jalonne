@@ -3,6 +3,7 @@
  * always produces the same inputs. Git is scripted below and never runs. */
 #define _XOPEN_SOURCE 700
 #include "../src/git.h"
+#include "../src/modules.h"
 #include "../src/projects.h"
 #include "../src/receipt.h"
 #include "../src/rules.h"
@@ -166,7 +167,7 @@ static void write_file(const char *path, const struct input *in)
 }
 
 /* Scripted Git. Only the replies under test vary. */
-static const struct input *tree_reply, *advertisement_reply, *status_reply;
+static const struct input *tree_reply, *advertisement_reply, *status_reply, *branch_reply;
 /* Without configured filter keys, no attribute is queried. */
 static const struct input *filter_reply, *attribute_reply;
 static const struct input *links_reply, *raw_links_reply;
@@ -224,8 +225,20 @@ int git_run(struct output *o, char *const args[])
         raw = status_reply;
     else if (!strcmp(command, "config") && filter_reply)
         raw = filter_reply;
-    else if (!strcmp(command, "config") || !strcmp(command, "check-ignore"))
-        rc = 1; /* Nothing configured and nothing ignored. */
+    else if (!strcmp(command, "config")) {
+        /* Receipt reads the upstream of every branch before it lists them. */
+        static const char upstreams[] =
+            "branch.topic.remote\norigin\0branch.topic.merge\nrefs/heads/main";
+        static struct input settings = {sizeof upstreams, {0}};
+        bool tracking = branch_reply && !strcmp(args[1], "-z") &&
+                        !strcmp(args[2], "--get-regexp");
+        memcpy(settings.data, upstreams, sizeof upstreams);
+        raw = tracking ? &settings : NULL;
+        rc = !tracking;
+    } else if (!strcmp(command, "check-ignore"))
+        rc = 1; /* Nothing is ignored. */
+    else if (!strcmp(command, "for-each-ref") && !strcmp(args[1], "--format"))
+        raw = branch_reply;
     else if (!strcmp(command, "ls-files") && filter_reply)
         raw = !strcmp(args[1], "-v") ? &flagged :
               !strcmp(args[1], "--unmerged") ? &nothing : &path;
@@ -500,6 +513,78 @@ static bool fuzz_advertisement(struct input *in, bool mutated)
     return rc != 2;
 }
 
+/* "AHEAD BEHIND NAME" records of local branches, read by receipt. */
+static const struct seed branch_seeds[] = {
+    SEED("0 0 main\n0 2 old\n3 0 other\n0 1 topic\n"),
+    SEED("12 0 topic\n"),
+    SEED("1 2 topic\n broken\n"),
+};
+
+static bool fuzz_branches(struct input *in, bool mutated)
+{
+    unsigned which = pick(COUNT(branch_seeds));
+    load_seed(in, &branch_seeds[which]);
+    if (mutated)
+        mutate(in);
+    static struct input ref, empty;
+    static const struct seed advertised = SEED(A "\trefs/heads/main\n");
+    load_seed(&ref, &advertised);
+    advertisement_reply = &ref;
+    tree_reply = &empty;
+    branch_reply = in;
+    char name[] = "receipt", json[] = "--json";
+    char *args[] = {name, json, NULL};
+    int rc = receipt(2, args);
+    branch_reply = NULL;
+    REQUIRE_THAT(rc >= 0 && rc <= 2);
+    REQUIRE_THAT(mutated || rc == (which ? 1 : 0));
+    REQUIRE_THAT(rc != 1 || CONTAINS(in, " topic"));
+    return rc != 2;
+}
+
+/* git config -z --list of a .gitmodules file. The same bytes stand in for a
+ * git remote -v reply, which has no use for most of them. */
+static const struct seed module_seeds[] = {
+    SEED("submodule.a.path\na\0submodule.a.url\n../a.git\0"
+         "submodule.b.url\n/srv/b\0submodule.b.path\nb\0"),
+    SEED("submodule.a.path\na\0submodule.a.url\n./a\0submodule.c.path\na\0core.bare\0"),
+    SEED("origin\t/srv/a (fetch)\norigin\t/srv/a (push)\nweb\thost:a (fetch)\nnone\t\n"),
+};
+
+static bool fuzz_modules(struct input *in, bool mutated)
+{
+    unsigned which = pick(COUNT(module_seeds));
+    load_seed(in, &module_seeds[which]);
+    if (mutated)
+        mutate(in);
+    struct output *out = malloc(sizeof *out);
+    REQUIRE_THAT(out);
+    out->len = in->len;
+    memcpy(out->data, in->data, in->len);
+    out->data[out->len] = 0;
+    ASAN_POISON_MEMORY_REGION(out->data + out->len + 1, sizeof out->data - out->len - 1);
+    int listed = local_sources_listed(SOURCE_BESIDE, out);
+    REQUIRE_THAT(listed >= -1 && listed <= 1);
+    REQUIRE_THAT(mutated || listed == (which == 2 ? -1 : 1));
+    memcpy(out->data, in->data, in->len);
+    size_t count;
+    unsigned sources = 0;
+    struct declaration *found = submodule_declarations(out, &count);
+    REQUIRE_THAT(found);
+    for (size_t i = 0; i < count; i++) {
+        REQUIRE_THAT(!i || strcmp(found[i - 1].path, found[i].path) <= 0);
+        REQUIRE_THAT(!found[i].url || *found[i].url);
+        sources |= found[i].url ? submodule_source(found[i].url) : 0;
+    }
+    REQUIRE_THAT(mutated || count == (which < 2 ? 2 : 0));
+    REQUIRE_THAT(mutated || sources == (which == 0 ? SOURCE_BESIDE | SOURCE_LOCAL :
+                                        which == 1 ? SOURCE_LOCAL : 0));
+    free(found);
+    ASAN_UNPOISON_MEMORY_REGION(out->data, sizeof out->data);
+    free(out);
+    return count || listed < 0;
+}
+
 /* Porcelain status records. */
 static const struct seed status_seeds[] = {
     SEED("?? new\0MM both\0 M work\0A  added\0"),
@@ -623,7 +708,8 @@ static const struct target {
 } targets[] = {
     {"sessions", fuzz_history},   {"checklist", fuzz_spec},
     {"project-index", fuzz_index}, {"ls-tree", fuzz_tree},
-    {"ls-remote", fuzz_advertisement}, {"status", fuzz_status},
+    {"ls-remote", fuzz_advertisement}, {"branches", fuzz_branches},
+    {"modules", fuzz_modules}, {"status", fuzz_status},
     {"filters", fuzz_filters},
     {"index-links", fuzz_links},
 };

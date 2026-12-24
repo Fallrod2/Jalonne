@@ -118,8 +118,10 @@ void index_conflicts(struct session *s, struct output *o, int dirfd, const char 
 /* Look for index entries that link to another repository without a path and url
  * in the index's .gitmodules. Inspect the whole worktree at dirfd, or the one that
  * contains path if it is negative. From its root, Git could discover another one.
- * 0 if none, 1 if found, -1 if unavailable. Git never enters the linked repository. */
-int embedded_repositories(struct output *o, int dirfd, const char *path);
+ * 0 if none, 1 if found, -1 if unavailable. Git never enters the linked repository.
+ * local receives the same values for declared links whose url can only be fetched
+ * from this machine. */
+int embedded_repositories(struct output *o, int dirfd, const char *path, int *local);
 /* 1 if Git ignores the current directory below root and nothing in it is tracked
  * or could be added without force, 0 otherwise, -1 if unavailable. */
 int directory_ignored(struct output *o, const char *root);

@@ -1103,13 +1103,6 @@ int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *
     return dirfd < 0 ? -1 : upstream_counts(o, dirfd, NULL, ahead, behind);
 }
 
-/* Git reads a URL as a path unless a scheme or host precedes the first slash. */
-static bool local_url(const char *url)
-{
-    const char *colon = strchr(url, ':'), *slash = strchr(url, '/');
-    return !strncmp(url, "file://", 7) || !colon || (slash && slash < colon);
-}
-
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *branch)
 {
     char ref[sizeof ((struct session *)0)->branch + 11], remote[4096];
@@ -1244,9 +1237,10 @@ static int read_links(struct link_scan *scan, struct output *o, int dirfd, const
     return 0;
 }
 
-/* 1 if a link has no usable declaration, 0 if all do, -1 if unavailable. */
+/* 1 if a link has no usable declaration, 0 if all do, -1 if unavailable. Collect
+ * the sources of the declared ones. */
 static int undeclared(const struct link_scan *scan, struct output *o, int dirfd,
-                      const char *directory)
+                      const char *directory, unsigned *sources)
 {
     char blob[80];
     if (scan->unmerged)
@@ -1264,7 +1258,7 @@ static int undeclared(const struct link_scan *scan, struct output *o, int dirfd,
     if (!found)
         return -1;
     int result = 0;
-    for (size_t i = 0; !result && i < scan->used; i += strlen(scan->links + i) + 1) {
+    for (size_t i = 0; i < scan->used; i += strlen(scan->links + i) + 1) {
         const char *path = scan->links + i;
         size_t low = 0, high = count;
         while (low < high) {
@@ -1274,19 +1268,27 @@ static int undeclared(const struct link_scan *scan, struct output *o, int dirfd,
             else
                 high = middle;
         }
-        result = low == count || strcmp(found[low].path, path) || !found[low].usable;
+        if (low == count || strcmp(found[low].path, path) || !found[low].url)
+            result = 1;
+        else
+            *sources |= submodule_source(found[low].url);
     }
     free(found);
     return result;
 }
 
-int embedded_repositories(struct output *o, int dirfd, const char *path)
+int embedded_repositories(struct output *o, int dirfd, const char *path, int *local)
 {
+    unsigned sources = 0;
     struct link_scan *scan = malloc(sizeof *scan);
     int result = scan ? read_links(scan, o, dirfd, path) : -1;
     if (!result && scan->used)
-        result = undeclared(scan, o, dirfd, path);
+        result = undeclared(scan, o, dirfd, path, &sources);
     free(scan);
+    /* Only a ../ url depends on the remotes, which need no network here. */
+    *local = result < 0 ? -1 : sources & SOURCE_LOCAL ? 1 :
+             !sources ? 0 : SCAN_GIT(o, dirfd, path, "remote", "-v") ? -1 :
+             local_sources_listed(sources, o);
     return result;
 }
 

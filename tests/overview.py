@@ -195,6 +195,10 @@ def exercise(narrow):
                     embedded = read_frame(b"r")
                     rows(embedded, [("alpha", "REVIEW")])
                     rows(embedded, [("alpha", "Embedded Git repo")])
+                    (home / "alpha" / ".gitmodules").write_text(
+                        '[submodule "inner"]\n\tpath = inner\n\turl = /srv/inner\n')
+                    run(home / "alpha", "git", "add", ".gitmodules")
+                    rows(read_frame(b"r"), [("alpha", "Local submodule")])
                     # A file there is invisible to Git, so the row becomes UNKNOWN.
                     (home / "alpha" / "inner" / "draft").touch()
                     unusable = read_frame(b"r")

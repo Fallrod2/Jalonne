@@ -142,6 +142,8 @@ static const char *reason(const struct observation *o)
         return "Submodule unusable";
     if (o->embedded)
         return o->embedded < 0 ? "Index unavailable" : "Embedded Git repo";
+    if (o->local_modules)
+        return o->local_modules < 0 ? "Submodule unknown" : "Local submodule";
     if (o->now.staged || o->now.modified || o->now.untracked)
         return "Local edits";
     if (o->ahead && o->behind)
@@ -277,7 +279,8 @@ static void details(const struct history *h, const struct review *r, const struc
     line(v, "IN REPO", s->conflicts > 0 ? "git status" : s->staged < 0 ? "j doctor" :
          !o->operation.kind || operation_pending(&o->operation) ? "j departure" :
          s->staged || s->modified || s->untracked ? "git status --short" :
-         !o->tracked ? "j doctor" : o->embedded || o->submodules ? "j departure" :
+         !o->tracked ? "j doctor" : o->embedded || o->submodules || o->local_modules ?
+             "j departure" :
          o->ahead || o->behind ? "j receipt (live)" :
          o->changed ? "Review branch and HEAD" : "j departure");
 }

@@ -17,6 +17,7 @@ struct observation {
     unsigned ahead, behind;
     int local; /* See upstream_is_local. Meaningful only when tracked. */
     int embedded; /* See embedded_repositories. */
+    int local_modules; /* Submodule urls that only work here. Set by the same call. */
     enum submodule_folders submodules;
     const struct cause *worktree, *changes, *upstream; /* NULL when known. */
 };

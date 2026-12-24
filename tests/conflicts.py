@@ -171,7 +171,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-conflicts-") as directory:
     clean = report("pause")["session"]
     assert "conflicts" not in clean
     assert report("resume")["current"]["conflicts"] == 0
-    assert checks("receipt", 0)["conflicts"] == ("PASS", "none")
+    # Only the unpushed side branch, which tracks the same target, needs attention.
+    receipt = checks("receipt", 1)
+    assert receipt["conflicts"] == ("PASS", "none")
+    assert [name for name, (status, _) in receipt.items()
+            if status not in ("PASS", "SKIPPED")] == ["local_branch"], receipt
     assert "conflict" not in run(repo, binary, "sweep")
 
     # Content (UU), modify/delete (UD) and delete/modify (DU), plus one clean path.
