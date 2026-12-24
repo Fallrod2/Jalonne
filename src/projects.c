@@ -1,3 +1,6 @@
+#if defined(__linux__) && !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE /* d_type in struct dirent */
+#endif
 #define _XOPEN_SOURCE 700
 #include "projects.h"
 #include "names.h"
@@ -103,6 +106,18 @@ static bool pruned(const char *name)
     return false;
 }
 
+/* Most file systems return the entry type with its name. A known type that is
+ * not a directory saves one lookup. Unknown types still need it. */
+static bool known_file(const struct dirent *entry)
+{
+#ifdef DT_UNKNOWN
+    return entry->d_type != DT_UNKNOWN && entry->d_type != DT_DIR;
+#else
+    (void)entry;
+    return false;
+#endif
+}
+
 static const char *append(struct catalog *c, const char *path)
 {
     size_t n = strlen(path) + 1;
@@ -178,7 +193,7 @@ static int walk(struct catalog *c, int fd, char *path, unsigned depth)
             break;
         }
         const char *name = entry->d_name;
-        if (pruned(name))
+        if (pruned(name) || known_file(entry))
             continue;
         struct stat st;
         /* An entry removed after readdir has nothing left to index. */
