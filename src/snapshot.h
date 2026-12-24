@@ -66,8 +66,9 @@ bool repository_possible(void);
 int worktree_root(struct output *o, const char *path, char *root, size_t size);
 /* Whether a remote listed by git remote -v is a path or file:// URL: 1 if so, 2 if
  * it is the inspected repository or one of its worktrees, 0 for another address,
- * -1 if unknown. A path can still be a network share. root is the top level. o is
- * scratch space and can be the list itself. Uses dirfd unless it is negative. */
+ * -1 if none can be read, -2 if a Git query failed. A push address also gives 2,
+ * because a push updates the cached refs. A path can still be a network share. root
+ * is the top level. o is scratch space. Uses dirfd unless it is negative. */
 int remote_is_local(struct output *o, const struct output *list, int dirfd,
                     const char *root, const char *remote);
 /* The same for the remote behind a branch's cached upstream. */

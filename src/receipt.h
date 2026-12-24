@@ -11,8 +11,9 @@ int receipt(int argc, char **argv);
 bool receipt_remote(struct output *o, char remote[RECEIPT_REMOTE]);
 /* Whether Git finds the inspected repository, or one of its worktrees, at a fetch
  * address. root is its top level. Git runs from dirfd unless it is negative. No
- * network is used. False also when the address cannot be judged. */
-bool inspected_remote(struct output *o, int dirfd, const char *root, const char *url);
+ * network is used. 1 if so, 0 if not or if Git could not open the address either,
+ * -1 when a Git query failed. */
+int inspected_remote(struct output *o, int dirfd, const char *root, const char *url);
 /* Whether a path is relative, without empty or dot components. */
 bool valid_path(const char *p);
 

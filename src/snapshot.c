@@ -1111,10 +1111,26 @@ static bool local_url(const char *url)
     return !strncmp(url, "file://", 7) || !colon || (slash && slash < colon);
 }
 
+/* The address in one line of git remote -v, or 0. A path can contain the markers
+ * itself, and a partial clone filter can follow the fetch marker. */
+static size_t listed_url(const char *line, size_t n, bool *push)
+{
+    static const char fetch[] = " (fetch)", pushed[] = " (push)";
+    *push = n >= sizeof pushed &&
+            !memcmp(line + n - (sizeof pushed - 1), pushed, sizeof pushed - 1);
+    if (*push)
+        return n - (sizeof pushed - 1);
+    for (size_t i = n; i >= sizeof fetch; i--)
+        if (!memcmp(line + i - (sizeof fetch - 1), fetch, sizeof fetch - 1))
+            return i - (sizeof fetch - 1);
+    return 0;
+}
+
 int remote_is_local(struct output *o, const struct output *list, int dirfd,
                     const char *root, const char *remote)
 {
-    char url[4096];
+    char url[4096], tried[4096] = "";
+    int result = -1;
     /* The remote named "." is the inspected repository itself. */
     if (!strcmp(remote, "."))
         return 2;
@@ -1123,17 +1139,29 @@ int remote_is_local(struct output *o, const struct output *list, int dirfd,
     for (const char *p = list->data; length && *p; p = next) {
         size_t n = strcspn(p, "\n");
         next = p + n + (p[n] == '\n');
-        const char *end = strstr(p, " (fetch)");
-        if (strncmp(p, remote, length) || p[length] != '\t' || !end || end >= p + n ||
-            end <= p + length + 1)
+        if (n <= length || strncmp(p, remote, length) || p[length] != '\t')
             continue;
         p += length + 1;
-        n = (size_t)(end - p);
+        bool push;
+        n = listed_url(p, n - length - 1, &push);
+        if (!n)
+            continue;
         bool whole = n < sizeof url;
         snprintf(url, sizeof url, "%.*s", (int)(whole ? n : sizeof url - 1), p);
-        return !local_url(url) ? 0 : whole && inspected_remote(o, dirfd, root, url) ? 2 : 1;
+        bool local = local_url(url);
+        if (!push && result == -1)
+            result = local;
+        /* Most push addresses repeat the fetch address. */
+        if (!local || !whole || !strcmp(url, tried))
+            continue;
+        strcpy(tried, url);
+        int same = inspected_remote(o, dirfd, root, url);
+        if (same > 0)
+            return 2;
+        if (same < 0)
+            result = -2;
     }
-    return -1;
+    return result;
 }
 
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
@@ -1148,10 +1176,14 @@ int upstream_is_local(struct output *o, int dirfd, const char *path, const char 
     /* This resolves url.*.insteadOf. The addresses are never printed. Unlike
      * remote get-url, it accepts remotes from any configuration file and does not
      * repeat the name of a remote without a URL. */
-    if (strcmp(remote, ".") &&
-        (UPSTREAM_GIT(o, dirfd, path, "remote", "-v") || memchr(o->data, 0, o->len)))
-        return -1;
-    return remote_is_local(o, o, dirfd, root, remote);
+    if (!strcmp(remote, "."))
+        return 2;
+    struct output *list = malloc(sizeof *list);
+    int local = !list || UPSTREAM_GIT(list, dirfd, path, "remote", "-v") ||
+                memchr(list->data, 0, list->len) ? -2 :
+                remote_is_local(o, list, dirfd, root, remote);
+    free(list);
+    return local;
 }
 
 /* Paths of index links, plus the record being read. Other entries need no

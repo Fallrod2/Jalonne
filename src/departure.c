@@ -229,35 +229,79 @@ static bool refs_complete(struct ref_names *b, const char *root, int common, boo
     return loose_listed(b, common, root, 0, 0);
 }
 
+/* Remotes looked at so far. */
+struct places {
+    struct output *list, *scratch; /* Every address, read once. */
+    struct place {
+        char *remote;
+        int local; /* See remote_is_local. */
+    } *items;
+    size_t count;
+    bool unread;
+};
+
+/* Ask Git about each remote once, so the cost does not follow the branches. */
+static int locate(struct places *b, const char *path, const char *root, int dirfd,
+                  const char *remote)
+{
+    for (size_t i = 0; i < b->count; i++)
+        if (!strcmp(b->items[i].remote, remote))
+            return b->items[i].local;
+    if (!b->list) {
+        b->list = malloc(sizeof *b->list);
+        b->scratch = malloc(sizeof *b->scratch);
+        b->unread = !b->list || !b->scratch ||
+                    DEPARTURE_GIT(b->list, dirfd, path, "remote", "-v") ||
+                    memchr(b->list->data, 0, b->list->len);
+    }
+    struct place *items = realloc(b->items, (b->count + 1) * sizeof *items);
+    if (items)
+        b->items = items;
+    char *name = items ? strdup(remote) : NULL;
+    if (!name)
+        return -2;
+    int local = b->unread && strcmp(remote, ".") ? -2 :
+                remote_is_local(b->scratch, b->list, dirfd, root, remote);
+    items[b->count++] = (struct place){name, local};
+    return local;
+}
+
+static void places_free(struct places *b)
+{
+    for (size_t i = 0; i < b->count; i++)
+        free(b->items[i].remote);
+    free(b->list);
+    free(b->scratch);
+    free(b->items);
+}
+
 /* A remote that is this very repository, or one of its worktrees, holds nothing
  * that another machine could fetch. An unreadable or encoded address counts as
  * this one. */
-static bool same_repository(struct output *o, const char *path, const char *root, int dirfd,
-                            char *remote, bool *local)
+static bool same_repository(struct output *o, struct places *places, const char *path,
+                            const char *root, int dirfd, char *remote, bool *local)
 {
+    int place = locate(places, path, root, dirfd, remote);
+    *local = place > 0;
+    if (place != 1)
+        return place;
     if (DEPARTURE_GIT(o, dirfd, path, "remote", "get-url", "--", remote) ||
         !o->len || o->data[o->len - 1] != '\n')
         return true;
     o->data[--o->len] = 0;
-    if (!strncmp(o->data, "file://", 7)) {
-        if (strchr(o->data, '%'))
-            return true;
-    } else if (o->data[strcspn(o->data, ":/")] == ':')
-        return false; /* Another scheme or an SSH address. */
-    *local = true;
-    char *url = strdup(o->data), *common = NULL;
-    bool same = !url || inspected_remote(o, dirfd, root, url);
-    if (!same && !DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--path-format=absolute",
-                                "--git-common-dir")) {
-        /* A plain folder inside this repository is no other copy either. */
-        const char *dir = url + (strncmp(url, "file://", 7) ? 0 : 7);
-        common = strdup(o->data);
-        same = !common || (!DEPARTURE_GIT(o, dirfd, root, "-C", (char *)dir, "rev-parse",
-                                          "--path-format=absolute", "--git-common-dir") &&
-                           !strcmp(o->data, common));
-    }
-    free(common);
-    free(url);
+    bool file = !strncmp(o->data, "file://", 7);
+    if (file && strchr(o->data, '%'))
+        return true;
+    /* A plain folder inside this repository is no other copy either. */
+    char *dir = strdup(o->data + (file ? 7 : 0)), *found = NULL;
+    bool same = !dir;
+    if (dir && !DEPARTURE_GIT(o, dirfd, root, "-C", dir, "rev-parse",
+                              "--path-format=absolute", "--git-common-dir"))
+        same = !(found = strdup(o->data)) ||
+               DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--path-format=absolute",
+                             "--git-common-dir") || !strcmp(o->data, found);
+    free(found);
+    free(dir);
     return same;
 }
 
@@ -272,7 +316,8 @@ struct evidence {
 
 /* Any other ref below refs/remotes can be hand-made or left by a removed remote.
  * Skipping one only hides evidence of publication. */
-static void read_evidence(struct evidence *e, const char *path, const char *root, int dirfd)
+static void read_evidence(struct evidence *e, struct places *places, const char *path,
+                          const char *root, int dirfd)
 {
     struct output *o = malloc(sizeof *o), *config = malloc(sizeof *config);
     size_t next;
@@ -289,7 +334,7 @@ static void read_evidence(struct evidence *e, const char *path, const char *root
             continue;
         spec[-(int)(sizeof ".fetch" - 1)] = 0;
         bool local = false;
-        if (same_repository(o, path, root, dirfd, name, &local))
+        if (same_repository(o, places, path, root, dirfd, name, &local))
             continue;
         size_t size = strlen(ref) + sizeof "--glob=[]";
         char *glob = malloc(size);
@@ -340,47 +385,6 @@ static struct output *unpublished_commits(const struct evidence *e, const char *
     return NULL;
 }
 
-/* Remotes behind the branches seen so far. The names belong to the caller. */
-struct places {
-    struct output *list, *scratch; /* Every address, read once. */
-    struct place {
-        const char *remote;
-        int local; /* See remote_is_local. */
-    } *items;
-    size_t count;
-};
-
-/* Ask Git about each remote once, so the cost does not follow the branches. */
-static int locate(struct places *b, const char *path, const char *root, int dirfd,
-                  const char *remote)
-{
-    for (size_t i = 0; i < b->count; i++)
-        if (!strcmp(b->items[i].remote, remote))
-            return b->items[i].local;
-    if (!b->list) {
-        b->list = malloc(sizeof *b->list);
-        b->scratch = malloc(sizeof *b->scratch);
-        if (b->list && (DEPARTURE_GIT(b->list, dirfd, path, "remote", "-v") ||
-                        memchr(b->list->data, 0, b->list->len)))
-            *b->list->data = 0;
-    }
-    struct place *items = realloc(b->items, (b->count + 1) * sizeof *items);
-    if (items)
-        b->items = items;
-    if (!items || !b->list || !b->scratch)
-        return -1;
-    int local = remote_is_local(b->scratch, b->list, dirfd, root, remote);
-    items[b->count++] = (struct place){remote, local};
-    return local;
-}
-
-static void places_free(struct places *b)
-{
-    free(b->list);
-    free(b->scratch);
-    free(b->items);
-}
-
 /* What to add about the remote behind the current branch: nothing, that its
  * upstream is a path or has no readable address, or that a remote which can hold
  * its commits is a path. */
@@ -409,7 +413,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     int folders = 0, unreadable = 0;
     struct evidence evidence = {0};
     struct output *unpublished = NULL, *unhosted = NULL;
-    bool queried = false, failed = false, compared = false, cut = !complete;
+    bool queried = false, failed = false, compared = false, unjudged = false, cut = !complete;
     enum remote_note note = NO_NOTE;
     char *save = NULL;
     for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
@@ -439,10 +443,11 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         /* A match with a cache of this same repository proves nothing. */
         bool own = equal && place > 1;
         equal = equal && !own;
+        unjudged |= *p != '*' && equal && place < -1;
         bool published = false;
         bool review = *p != '*' && equal && place; /* Safe only in a folder? */
         if (!queried && complete && ((!equal && !older) || review)) {
-            read_evidence(&evidence, path, s->root, dirfd);
+            read_evidence(&evidence, &places, path, s->root, dirfd);
             queried = true;
         }
         if (!equal && !older) {
@@ -529,11 +534,14 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     if (circular && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n,
                       ", %d matching only this same repository", circular);
+    if (unjudged && n > 0 && (size_t)n < sizeof summary)
+        n += snprintf(summary + n, sizeof summary - (size_t)n, ", remotes not compared");
     if (!all_listed && n > 0 && (size_t)n < sizeof summary)
         snprintf(summary + n, sizeof summary - (size_t)n, ", list incomplete");
-    status = missing || !all_listed ? UNKNOWN : ahead || behind || circular ? WARNING : clear;
+    status = missing || !all_listed || unjudged ? UNKNOWN :
+             ahead || behind || circular ? WARNING : clear;
     check(r, "other_branches", status, summary);
-    if (missing || ahead || behind || circular || !all_listed)
+    if (missing || ahead || behind || circular || !all_listed || unjudged)
         hint(r, status, "Review individual branches with git branch -vv");
     /* A path can be a network share, so this never changes the verdict. */
     if (folders || unreadable) {

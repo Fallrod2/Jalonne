@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess as sp
 import sys
@@ -139,6 +140,30 @@ with tempfile.TemporaryDirectory(prefix="jalonne-same-remote-") as directory:
     git("config", "branch.main.remote", "origin")
     git("config", "branch.main.merge", "refs/heads/main")
 
+    # A push updates the cache as well, so its address counts like the fetch address.
+    hosted = "https://example.invalid/private-marker"
+    git("config", "remote.origin.url", hosted)
+    current("hosted", 0)
+    for key, value in (("remote.origin.pushurl", str(repo)), ("remote.origin.pushurl", "."),
+                       (f"url.{repo}.pushInsteadOf", hosted), ("remote.origin.url", str(repo))):
+        git("config", "--add", key, value)
+        current("own", 1)
+        sweep(1, True, True)
+        git("config", "--unset", key, f"^{re.escape(value)}$")
+    git("config", "remote.origin.pushurl", str(root / "old"))
+    current("hosted", 0)
+    git("config", "--unset", "remote.origin.pushurl")
+    # A marker of git remote -v can be part of the folder name.
+    for name in ("odd (fetch)", "odd (push)"):
+        (root / name).symlink_to(repo)
+        git("config", "remote.origin.url", str(root / name))
+        current("own", 1)
+        git("config", "remote.origin.partialCloneFilter", "blob:none")
+        current("own", 1)
+        git("config", "--unset", "remote.origin.partialCloneFilter")
+    git("config", "remote.origin.url", str(repo))
+    print("ok push addresses and unusual folder names are recognized")
+
     # Another remote that holds the commits settles it for departure. Sweep only
     # reads the upstream.
     git("remote", "add", "school", "https://example.invalid/school.git")
@@ -190,6 +215,31 @@ with tempfile.TemporaryDirectory(prefix="jalonne-same-remote-") as directory:
         rows = departure(code)
         env["PATH"] = saved
         return log.read_text().count("\n"), rows
+
+    # A Git failure during the comparison is no evidence of another copy.
+    plain = wrapper.read_text()
+    git("config", "remote.origin.url", "../private-marker")
+    git("worktree", "add", "--detach", side)
+    for command in ("*' remote -v'", "*' --git-dir=. '*--git-common-dir",
+                    "*' worktree list --porcelain -z'"):
+        git("config", "remote.origin.url", "../../../private-marker" if "list" in command else repo)
+        wrapper.write_text(plain.replace("exec ", f'case "$*" in {command}) kill -9 $$;; esac\nexec '))
+        for branch in ("main", "dev"):
+            git("switch", branch)
+            git("branch", "--set-upstream-to=origin/main", "main")
+            saved, env["PATH"] = env["PATH"], f"{wrapper.parent}{os.pathsep}{env['PATH']}"
+            rows = departure(2)
+            sweep_row, = json.loads(run(root, binary, "sweep", "--json", code=2))["projects"]
+            env["PATH"] = saved
+            assert rows["current_branch"][0] != "PASS" or rows["upstream_remote"][0] == "UNKNOWN", rows
+            assert rows["other_branches"][0] == "UNKNOWN", rows
+            assert "remotes not compared" in rows["other_branches"][1], rows
+            assert sweep_row["status"] == "UNKNOWN", sweep_row
+    wrapper.write_text(plain)
+    git("switch", "main")
+    git("branch", "--set-upstream-to=school/main", "main")
+    git("worktree", "remove", side)
+    print("ok a failed comparison is unknown")
 
     own, folder = (repo, 1), (root / "old", 0)
     before = [calls(*case)[0] for case in (own, folder)]

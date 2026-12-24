@@ -251,7 +251,7 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
 }
 
 enum { LOCAL_PATH = 2 * WIDTH + 16 };
-enum identity { DISTINCT, INSPECTED, UNVERIFIED };
+enum identity { DISTINCT, INSPECTED, UNVERIFIED, FAILED };
 
 static int hex(char c)
 {
@@ -346,7 +346,8 @@ static bool refs_identity(struct output *o, struct stat *st)
 }
 
 /* Git resolves linked worktrees. A pinned directory keeps the path out of argv.
- * Return 0 when the directory is not a repository and -1 when unknown. */
+ * Return 0 when the directory is not a repository, -1 when unknown and -2 when
+ * Git gave no answer. */
 static int common_directory(struct output *o, const char *path, struct stat *st)
 {
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -368,7 +369,7 @@ static int common_directory(struct output *o, const char *path, struct stat *st)
                    errno == ENOENT;
     close(fd);
     if (rc)
-        return missing ? 0 : -1;
+        return missing ? 0 : rc < 0 || git_last_failure() != GIT_COMPLETED ? -2 : -1;
     return refs_identity(o, st) ? 1 : -1;
 }
 
@@ -398,13 +399,13 @@ static enum identity identify(struct output *o, int dirfd, const char *root, con
         if (found > 0)
             found = common_directory(o, candidate, &st);
         if (found < 0)
-            return UNVERIFIED;
+            return found < -1 ? FAILED : UNVERIFIED;
         if (found) {
             char *const own_directory[] = {"rev-parse", "--path-format=absolute",
                                            "--git-common-dir", NULL};
             if ((dirfd < 0 ? git_run(o, own_directory) : git_run_at(o, dirfd, own_directory)) ||
                 !refs_identity(o, &own))
-                return UNVERIFIED;
+                return FAILED;
             return st.st_dev == own.st_dev && st.st_ino == own.st_ino ? INSPECTED : DISTINCT;
         }
         if (file)
@@ -415,25 +416,27 @@ static enum identity identify(struct output *o, int dirfd, const char *root, con
 
 /* Every worktree shares the cached refs, but Git resolves a relative address from
  * the one where it fetched, so try them all. */
-bool inspected_remote(struct output *o, int dirfd, const char *root, const char *url)
+int inspected_remote(struct output *o, int dirfd, const char *root, const char *url)
 {
     char path[LOCAL_PATH];
-    if (identify(o, dirfd, root, url) == INSPECTED)
-        return true;
+    enum identity identity = identify(o, dirfd, root, url);
+    if (identity == INSPECTED || identity == FAILED)
+        return identity == INSPECTED ? 1 : -1;
     if (*url == '/' || *url == '~' || local_path(root, url, path) != 1 ||
         !strncmp(url, "file://", 7))
-        return false;
+        return 0;
     char *const list[] = {"worktree", "list", "--porcelain", "-z", NULL};
     if (dirfd < 0 ? git_run(o, list) : git_run_at(o, dirfd, list))
-        return false;
+        return -1;
     size_t len = o->len;
     char *fields = malloc(len + 1);
     if (!fields)
-        return false;
+        return -1;
     memcpy(fields, o->data, len + 1);
     struct stat st, last = {0};
-    bool same = false, seen = !stat(path, &last);
-    for (size_t i = 0; i < len && !same; i += strlen(fields + i) + 1) {
+    bool seen = !stat(path, &last);
+    int same = 0;
+    for (size_t i = 0; i < len && same < 1; i += strlen(fields + i) + 1) {
         const char *base = fields + i + sizeof "worktree " - 1;
         if (strncmp(fields + i, "worktree ", sizeof "worktree " - 1) ||
             !strcmp(base, root) || local_path(base, url, path) != 1)
@@ -444,7 +447,8 @@ bool inspected_remote(struct output *o, int dirfd, const char *root, const char 
             continue;
         seen = found;
         last = st;
-        same = identify(o, dirfd, base, url) == INSPECTED;
+        identity = identify(o, dirfd, base, url);
+        same = identity == INSPECTED ? 1 : identity == FAILED ? -1 : same;
     }
     free(fields);
     return same;
