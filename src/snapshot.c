@@ -635,9 +635,9 @@ int directory_ignored(struct output *o, const char *root)
      * itself, even when it holds tracked files or a later negated pattern keeps
      * some files visible. */
     bool visible = false;
-    if (git_stream(o, -1, (char *const[]){"-c", fold, "ls-files", "--cached", "--others",
-                   "--exclude-standard", "--sparse", "-z", NULL}, first_path, &visible) &&
-        !visible)
+    if (git_stream(o, -1, (char *const[]){"-c", fold, KEEP_SPARSE_INDEX, "ls-files",
+                   "--sparse", "--cached", "--others", "--exclude-standard", "-z", NULL},
+                   first_path, &visible) && !visible)
         return -1;
     return visible ? 0 : o->warned ? -1 : 1;
 }

@@ -641,6 +641,14 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     (repo / "outside").mkdir()
     (repo / "outside/file").write_text("draft\n")
     check(1, modified="WARNING")
+    # Expanding a sparse index would write a tree object for the staged file.
+    (repo / "outside/file").unlink()
+    (repo / "outside").rmdir()
+    git("sparse-checkout", "set", "--cone", "--sparse-index", "nested")
+    assert b"outside/\n" in git("ls-files", "--sparse")
+    (repo / "nested/new").touch()
+    git("add", "nested/new")
+    check(1, staged="WARNING", modified="PASS", conflicts="PASS")
 
     # Submodule pointers count. Edits inside a submodule stay out of scope.
     git("clone", root / "disconnected.git", root / "parent")
