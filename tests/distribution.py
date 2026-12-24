@@ -9,6 +9,7 @@ import subprocess as sp
 import sys
 import tarfile
 import tempfile
+import textwrap
 
 ROOT = Path(__file__).resolve().parents[1]
 if not __debug__:
@@ -265,6 +266,62 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
                                if not line.endswith(".deb\n")))
     merge(unlisted, fail=True)
     print("ok one manifest only for identical shared files and complete, matching candidates")
+
+    # Run the tap workflow's own release test while the checkout is ahead of the release.
+    blocks = re.findall(r"^        run: \|\n((?:(?:          .*)?\n)+)",
+                        (ROOT / ".github/workflows/homebrew.yml").read_text(), re.M)
+    step, = (textwrap.dedent(block) for block in blocks if "tests/changes.py" in block)
+    tap = tmp / "tap"
+    released = tap / "release/jalonne-9.9.9"
+    checkout_main = tap / "checkout"
+    for root, script, rules in (
+            (released, "import subprocess, sys\n"
+                       "assert subprocess.check_output([sys.argv[1], '--version']) == "
+                       "b'Jalonne 9.9.9\\n'\n", "release rules\n"),
+            (checkout_main, "raise SystemExit('this test expects a newer j')\n",
+             "main rules\n")):
+        for name, text in (("tests/changes.py", script), ("examples/jalonne.rules", rules)):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+    # The workflow checkout is a repository, unlike an extracted release.
+    run("git", "init", "-q", checkout_main)
+    run("git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+        "commit", "-q", "--allow-empty", "-m", "main", cwd=checkout_main)
+    archive = tap / "jalonne-9.9.9-source.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(released, released.name)
+    brew_bin = tap / "prefix/bin"
+    brew_bin.mkdir(parents=True)
+    (brew_bin / "brew").write_text(
+        '#!/bin/sh\ncase "$1" in\n'
+        '  --cache) test "$2 $3" = "--build-from-source $FORMULA" && echo "$ARCHIVE" ;;\n'
+        '  --prefix) echo "$BREW_PREFIX" ;;\n  test) ;;\n  *) exit 1 ;;\nesac\n')
+    (brew_bin / "j").write_text(
+        '#!/bin/sh\ncase "$1" in\n  --version) echo "Jalonne $INSTALLED" ;;\n'
+        '  spec) git rev-parse -q --verify HEAD >/dev/null || exit 1\n'
+        '    grep -qx "release rules" "$3" || { echo "not the released checklist" >&2; exit 1; } ;;\n'
+        '  *) exit 1 ;;\nesac\n')
+    for stub in brew_bin.iterdir():
+        stub.chmod(0o755)
+
+    def tap_test(label, sha=None, installed="9.9.9", fail=False):
+        url = f"https://github.com/Fallrod2/Jalonne/releases/download/v9.9.9/{archive.name}"
+        (checkout_main / "Formula").mkdir(exist_ok=True)
+        (checkout_main / "Formula/jalonne.rb").write_text(
+            f'  url "{url}"\n  sha256 "{sha or digest(archive)}"\n')
+        scratch = tap / label
+        scratch.mkdir()
+        run("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step, fail=fail,
+            cwd=checkout_main, extra_env={
+                "PATH": f"{brew_bin}{os.pathsep}{env['PATH']}", "ARCHIVE": str(archive),
+                "BREW_PREFIX": str(brew_bin.parent), "INSTALLED": installed,
+                "RUNNER_TEMP": str(scratch), "FORMULA": "fixture/formula"})
+
+    tap_test("matching")
+    tap_test("wrong digest", sha="0" * 64, fail=True)
+    tap_test("unreadable digest", sha="unknown", fail=True)
+    tap_test("wrong command", installed="9.9.8", fail=True)
+    print("ok the tap check tests a release with its own verified source")
 
     dist = [sys.executable, "-B", "scripts/dist.py", "--formula"]
     deb = all(shutil.which(x) for x in ("dpkg", "dpkg-deb", "dpkg-shlibdeps"))

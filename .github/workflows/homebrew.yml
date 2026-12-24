@@ -67,8 +67,22 @@ jobs:
           brew test "$FORMULA"
           test "$(command -v j)" = "$(brew --prefix)/bin/j"
           j --version
-          j spec check examples/jalonne.rules
+      - name: Test the release with its own source
+        shell: bash
+        run: |
+          # main can be ahead of the stable release, so use the tests and checklist it shipped with.
+          version=$(sed -n 's|.*/releases/download/v\([0-9.]*\)/.*|\1|p' Formula/jalonne.rb)
+          digest=$(sed -n 's/^  sha256 "\([0-9a-f]\{64\}\)"$/\1/p' Formula/jalonne.rb)
+          archive=$(brew --cache --build-from-source "$FORMULA")
+          echo "$digest  $archive" | shasum -a 256 -c -
+          release=$(mktemp -d "$RUNNER_TEMP/release.XXXXXXXX")
+          tar -xzf "$archive" -C "$release"
+          cd "$release/jalonne-$version"
           python3 -B tests/changes.py "$(command -v j)"
+          git init -q
+          git add -A -f
+          git -c user.name=CI -c user.email=ci@example.invalid commit -qm release
+          j spec check examples/jalonne.rules
       - name: Audit the formula
         run: brew audit --formula "$FORMULA"
       - name: Verify removal
