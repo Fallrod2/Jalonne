@@ -311,8 +311,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
             ("diff.dirstat", "future", b"diff.dirstat")):
         git("config", key, value)
         warned(text, ("config", "--unset", key))
-    git("tag", "HEAD")
-    warned(b"is ambiguous", ("tag", "-d", "HEAD"))
+    git("update-ref", "refs/tags/HEAD", "HEAD")  # Recent Git refuses git tag HEAD.
+    warned(b"is ambiguous", ("update-ref", "-d", "refs/tags/HEAD"))
     warned(b"for tracing", GIT_TRACE=str(repo / "missing/trace"))
     warned(b"unknown trace value", GIT_TRACE="future")
     # Git 2.45 can ignore a relative entry silently.
