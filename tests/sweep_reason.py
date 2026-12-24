@@ -168,8 +168,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-reason-") as directory:
     run(repo, binary, "pause", "PRIVATE_NOTE")
 
     # The directory is there but Git cannot describe it. Nothing says it moved.
-    check("deleted", "query_failed", "worktree unavailable (Git query failed)",
-          **wrapped, FAIL_IN="deleted", FAIL_ON="--show-toplevel")
+    for word in ("--show-toplevel", "symbolic-ref", "HEAD^{commit}"):
+        check("deleted", "query_failed", "worktree unavailable (Git query failed)",
+              **wrapped, FAIL_IN="deleted", FAIL_ON=word)
     for move in ("commit -q --allow-empty -m moved", "switch -q --detach"):
         for args in (("--json",), ()):
             out = run(home, binary, "sweep", *args, code=2, **wrapped, MOVE_IN="deleted", MOVE=move)
