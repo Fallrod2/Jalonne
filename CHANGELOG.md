@@ -24,6 +24,7 @@
 - Refuse inline Git configuration overrides (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*` and `GIT_CONFIG_PARAMETERS`) before inspecting a saved worktree. Saved state, privacy behavior and JSON schemas are unchanged.
 - Clarify in sweep and departure that the cached upstream may differ from the push destination.
 - Preserve non-printable Unicode scalars above U+FFFF in JSON output by escaping them as UTF-16 surrogate pairs.
+- Tell apart a missing project index, a scan without projects, a query without matches and an ambiguous `j go`. Exit codes and JSON are unchanged (#165).
 - Return exit 2 when standard output cannot be written, including when a pipe closes early, so `pipefail` can detect truncated output.
 - Fail state updates with exit 2 under a filesystem quota or file-size limit, preserving the previous snapshot and removing the failed write's temporary file.
 - Return exit 1 when a saved worktree selected by ordinary resume is absent or replaced, while keeping inspection, process and I/O failures at exit 2. Text, JSON and schemas are unchanged.
