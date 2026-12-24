@@ -281,7 +281,7 @@ int state_inside(const char *worktree)
 
 int state_writable(void)
 {
-    char full[4096];
+    char full[STATE_PATH_CAP];
     if (state_path(full))
         return -1;
     /* A save refuses parent traversal, even beyond a missing component. */
@@ -295,6 +295,10 @@ int state_writable(void)
         char *slash = strrchr(full, '/');
         slash[slash == full] = 0; /* keep the root slash */
     }
+    /* state_directory refuses an untrusted link before reporting that a later
+     * component is missing, so a link found here is one that a save follows. */
+    if (S_ISLNK(st.st_mode) && stat(full, &st))
+        return -1;
     if (!S_ISDIR(st.st_mode))
         return error(ENOTDIR);
     return faccessat(AT_FDCWD, full, W_OK | X_OK, AT_EACCESS);

@@ -29,6 +29,11 @@ def notes():
     return json.loads(run("resume", "--json"))["session"]["note"]
 
 
+def doctor_state(code=0):
+    checks = json.loads(run("doctor", "--json", code=code, cwd=root))["checks"]
+    return next(row["status"] for row in checks if row["id"] == "state")
+
+
 def refused():
     before = tree()
     for command in (("pause", "refused"), ("recent",), ("scan", str(repo))):
@@ -83,6 +88,23 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-links-") as directory:
     env["HOME"] = str(system / "nested" / "home")
     run("pause", "chain")
     assert notes() == "chain"
+
+    # Doctor agrees before the first save, when the link itself is the closest
+    # existing component, and still inspects the directory it leads to.
+    fresh = real / "fresh"
+    fresh.mkdir()
+    alias = link(system / "fresh", fresh)
+    env["HOME"] = str(alias)
+    assert doctor_state() == "SKIPPED"
+    if ME:  # root ignores directory modes
+        fresh.chmod(0o500)
+        assert doctor_state(1) == "FAIL"
+        fresh.chmod(0o700)
+    owners[alias] = THIRD
+    assert doctor_state(1) == "FAIL"
+    del owners[alias]
+    run("pause", "first")
+    assert notes() == "first" and doctor_state() == "PASS"
 
     # XDG_STATE_HOME follows the same rule, and missing parts after a link in
     # the configured path are still created.

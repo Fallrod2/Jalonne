@@ -54,7 +54,9 @@ int state_directory(const char *worktree);
 int state_inside(const char *worktree);
 /* Read-only probes for conditions that make a save fail. Neither creates or
  * opens anything. state_writable checks the deepest existing component of the
- * state path. state_lock_usable accepts an absent writer lock. */
+ * state path. Call it only after state_directory(NULL) succeeded or failed with
+ * ENOENT, which means that it trusts every link on the way. state_lock_usable
+ * accepts an absent writer lock. */
 int state_writable(void);
 int state_lock_usable(int dir);
 /* Create one private temporary without disturbing an existing collision.
