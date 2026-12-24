@@ -46,6 +46,7 @@
 - Document a safe `make install` upgrade from 0.5.0 (#112).
 - Make sanitizer findings fatal and require Zsh and Fish in CI (#86, #110, #111).
 - Say after `make install` or `scripts/install.py` when the directory is not on `PATH` or `j` resolves to another file (#248).
+- Let the archive installer follow trusted links above `bin`, so the default prefix works when `HOME` is below a system link. A refusal names the link (#333).
 - Test the Homebrew release with the tests and checklist it shipped with, and document the full release sequence (#251, #252).
 - French guide: walk through a tagged submission, and explain that a pause stays on one machine (#234, #236).
 - Document that a checkout replaced at the same path after a pause is accepted, and that a live receipt never asks for credentials (#272, #273).
