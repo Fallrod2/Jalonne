@@ -99,6 +99,7 @@
 - Follow a symlink in the `HOME` or `XDG_STATE_HOME` path when only root can replace it, such as `/home` to `/var/home`. A symlink you created in your own directory is still refused (#207).
 - Accept in resume, sweep and `departure --project` a saved worktree whose `.git` is a symbolic link. Replacing the link or its target during the inspection makes the result unavailable or UNKNOWN (#276).
 - Show no current data in sweep for a worktree that changed during its inspection (#276).
+- Refuse in `j resume --path`, as in `j go`, a path with invalid UTF-8 or a character that is not printable or controls text direction. Both now also refuse U+061C, U+200E and U+200F (#211).
 - Skip the working tree scan in `j resume --path`, so a slow `git status` cannot delay it (#269).
 - Match accented Latin letters in `j find`, `j go` and `--project` in both Unicode forms when no name has the same bytes (#263).
 - Warn in receipt when the local branch named by the target has commits that the server lacks (#239), and when the submitted commit records an embedded repository without its files (#240).

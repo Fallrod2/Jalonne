@@ -52,6 +52,21 @@ void write_string(const char *text, bool json)
     write_text(stdout, text, json);
 }
 
+bool printable_path(const char *path)
+{
+    mbstate_t state = {0};
+    for (const char *p = path; *p;) {
+        wchar_t wc;
+        size_t n = mbrtowc(&wc, p, MB_CUR_MAX, &state);
+        if (n == (size_t)-1 || n == (size_t)-2 || !iswprint(wc) ||
+            wc == 0x061c || wc == 0x200e || wc == 0x200f ||
+            (wc >= 0x202a && wc <= 0x202e) || (wc >= 0x2066 && wc <= 0x2069))
+            return false;
+        p += n;
+    }
+    return true;
+}
+
 static const char *folder_name(const char *root)
 {
     const char *p = strrchr(root, '/');
@@ -253,9 +268,8 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
         if (!available && !*now.root)
             return error_result(false, unavailable ? 1 : 2, CODE_WORKTREE_UNAVAILABLE,
                                 "Saved worktree unavailable.");
-        for (const unsigned char *p = (const unsigned char *)s->root; *p; p++)
-            if (*p < 32 || *p == 127)
-                return error_result(false, 2, CODE_OTHER, "Unsafe terminal path.");
+        if (!printable_path(s->root))
+            return error_result(false, 2, CODE_OTHER, "Unsafe terminal path.");
         puts(s->root);
         if (!available)
             fputs("j: Cannot read the current branch or commit there. Try git fsck.\n", stderr);

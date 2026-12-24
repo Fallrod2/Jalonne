@@ -50,6 +50,8 @@ Resume without a selector opens the most recent session. Resume compares the sav
 
     project=$(j resume 2 --path) && cd -- "$project"
 
+`--path` prints the exact bytes of the saved path or nothing. As with [`j go`](projects.md), it refuses a path with invalid UTF-8, a character that is not printable or a bidirectional control such as U+202E or U+200F. It then prints `j: Unsafe terminal path.` on standard error and returns 2. Other non-ASCII names are printed unchanged. Plain `j resume` still shows the note of such a project, and `j resume --json` gives [the exact path](#automation).
+
 ### Checkout replaced after a pause
 
 The path alone identifies a saved project. If you move or delete a checkout after a pause and clone again at the same path, resume, `resume --changes`, sweep and `departure --project` inspect the new checkout as the saved project. They can return 0, and sweep can report CLEAN. Jalonne does not look for stashes, local branches or edits that existed only in the earlier checkout, and does not mention them.

@@ -11,6 +11,9 @@ void write_string(const char *text, bool json);
 void write_text(FILE *out, const char *text, bool json);
 /* Plain text with each saved line indented under a nine-column label. */
 void write_note(FILE *out, const char *note);
+/* Whether a terminal and a shell would show the path exactly as stored. False for
+ * invalid UTF-8, characters that are not printable and bidirectional controls. */
+bool printable_path(const char *path);
 void session_json(const struct session *s, bool note);
 void recent_json(const struct history *h);
 void local_date(long long saved, char date[32]);
