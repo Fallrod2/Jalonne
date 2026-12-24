@@ -5,11 +5,23 @@
 #include <string.h>
 
 static const char help[] =
-    "j spec check FILE [--commit OID] [--json]\n"
+    "j spec check FILE [--commit OID] [--json] [--show-paths]\n"
     "Check the last local commit (HEAD) against a reviewed checklist offline.\n"
     "Use a full lowercase commit ID to inspect a specific local revision.\n"
     "Staged and working files are excluded. Use j receipt for a live target.\n"
+    "--show-paths explains failed rules and may print private committed names.\n"
     "Exit 0 all rules pass, 1 mismatch, 2 incomplete, 64 invalid usage or file.";
+
+/* Probe only after a failure so that successful checks run no extra command. */
+static const char *unresolved(struct output *o)
+{
+    if (GIT(o, "version"))
+        return "Git 2.45 or newer required";
+    /* A bare repository has no worktree but can still be checked. */
+    if (GIT(o, "rev-parse", "--git-dir"))
+        return "Git worktree unavailable";
+    return "local commit unavailable";
+}
 
 static int inspect_local(struct report *r, const struct rules *rules, const char *id)
 {
@@ -22,11 +34,15 @@ static int inspect_local(struct report *r, const struct rules *rules, const char
         printf("Jalonne | Local checklist (%s, offline)\n", id ? "explicit commit" : "HEAD");
 
     bool known = out && resolve_commit(out, id, commit);
-    check(r, "commit", known ? PASS : UNKNOWN, known ? commit : "local commit unavailable");
+    const char *detail = known ? commit : out ? unresolved(out) : "local commit unavailable";
+    check(r, "commit", known ? PASS : UNKNOWN, detail);
     /* An unresolved commit leaves every rule unknown, including exclusions. */
-    rules_check(rules, r, out, known ? commit : NULL, true);
+    bool gitlink = rules_check(rules, r, out, known ? commit : NULL, true);
     if (known && !id && (!resolve_commit(out, NULL, after) || strcmp(commit, after)))
         check(r, "snapshot", UNKNOWN, "HEAD changed during inspection");
+    /* Added after the original rows so that their positions do not move. */
+    if (gitlink)
+        check(r, "submodules", SKIPPED, "not inspected");
     free(out);
 
     if (r->json)
@@ -48,6 +64,8 @@ int local_check(int argc, char **argv)
         const char *arg = argv[i];
         if (!strcmp(arg, "--json") && !r.json)
             r.json = true;
+        else if (!strcmp(arg, "--show-paths") && !r.show_paths)
+            r.show_paths = true;
         else if (!strcmp(arg, "--commit") && !id && i + 1 < argc && valid_oid(argv[i + 1]))
             id = argv[++i];
         else if (!file && *arg && *arg != '-')

@@ -24,6 +24,7 @@ int git_run(struct output *o, char *const args[])
         args += 2;
     const char *cmd = args[0];
     const char *v = "";
+    o->over_limit = false;
     if (!strncmp(scenario, "local-", 6) && strcmp(cmd, "rev-parse") && strcmp(cmd, "ls-tree"))
         abort();
     if (!strcmp(cmd,"version")) return 0;

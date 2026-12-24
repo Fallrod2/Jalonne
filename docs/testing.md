@@ -12,11 +12,11 @@ For coverage, use a temporary source copy and run `make CFLAGS="-O0 -g --coverag
 
 The workspace suite checks temporary worktrees, concurrent saves, local state permissions, path controls, unsafe state, private notes, missing directories and branch changes. It never uses the operator's home directory for application state. The [named session tests](../tests/named_sessions.py) cover exact suffix matching, ambiguous and missing projects, note retention, byte limits, CRLF, redirected input, terminal refusal and failed reads.
 
-The dashboard tests use temporary Git traces to check offline behavior. A separate pseudo-terminal test covers arrow keys, opening a note, escaping terminal control characters, resize, refresh, Ctrl-C and termination. It verifies restoration of the original terminal settings.
+The dashboard tests use temporary Git traces to check offline behavior. A separate pseudo-terminal test covers arrow keys, opening a note, escaping terminal control characters, resize, refresh, Ctrl-C and termination. It resizes while output is blocked and checks that closing the terminal still fails. It verifies restoration of the original terminal settings. It also emulates wrapping and scrolling to assert what stays visible in the departure and saved context views from 38×14 upward, on every page, during resize and with a 1024-byte note.
 
 Departure tests cover conflicts, isolated stashes, linked worktrees, multiple branches and stale tracking refs with the remote disconnected. Rules tests inspect literal paths, modes, forbidden suffixes and invalid files. The safety suite exercises a tree-filtered partial clone and an oversized Git reply. Run `python3 -B tests/safety.py ./j --slow` to include a deliberate ten-second Git timeout.
 
-The process suite exercises closed descriptors, inherited signal policies and interrupted subprocess groups. Receipt tests also verify 64 required paths in order, including duplicates, absent paths and symlinks.
+The process suite exercises closed descriptors, inherited signal policies, interrupted subprocess groups and keyboard cancellation of stalled dashboard actions. Receipt tests also verify 64 required paths in order, including duplicates, absent paths and symlinks.
 
 Run `python3 -B tests/ssh_command.py ./j` to check which SSH command a live receipt runs. A local stand-in records its arguments and serves a disposable bare repository, without network access.
 

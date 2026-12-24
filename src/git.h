@@ -1,11 +1,13 @@
 #ifndef JARVIS_GIT_H
 #define JARVIS_GIT_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 enum { CAP = 1024 * 1024 };
 struct output {
     size_t len;
+    bool over_limit; /* The last run failed because its reply exceeded CAP. */
     char data[CAP + 1];
 };
 

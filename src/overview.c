@@ -29,14 +29,26 @@ static int stop_requested(void)
     return stop_key != 0;
 }
 
+void cancel_begin(void)
+{
+    stop_key = 0;
+    git_set_cancel(stop_requested);
+}
+
+int cancel_end(void)
+{
+    git_set_cancel(NULL);
+    /* A signal stops Git before the next key check, so it leaves no key. */
+    return !stop_key && terminal_stopped() ? -1 : stop_key;
+}
+
 static int scan(const struct history *h, struct screen *v, struct review *r)
 {
     struct output *out = malloc(sizeof *out);
     if (!out)
         return 2;
     memset(r->totals, 0, sizeof r->totals);
-    stop_key = 0;
-    git_set_cancel(stop_requested);
+    cancel_begin();
     int action = 0;
     for (size_t i = 0; i < h->count && !stop_requested(); i++) {
         dimensions(v);
@@ -44,7 +56,7 @@ static int scan(const struct history *h, struct screen *v, struct review *r)
         if (v->width >= 38 && v->rows >= 14) {
             rule(v);
             label(v, "CHECKING");
-            field(project_name(&h->items[i]), v->width - 13, false);
+            project_field(h, h->items[i].root, v->width - 13, false);
             puts("\n\n  Offline    Esc cancel");
         }
         if (fflush(stdout) == EOF) {
@@ -55,10 +67,10 @@ static int scan(const struct history *h, struct screen *v, struct review *r)
         r->codes[i] = code;
         r->totals[code]++;
     }
-    git_set_cancel(NULL);
+    int stop = cancel_end();
     free(out);
-    if (stop_key)
-        return stop_key == 27 ? -1 : 1;
+    if (stop)
+        return stop == 27 ? -1 : 1;
     return action;
 }
 
@@ -155,7 +167,7 @@ static void table(const struct history *h, const struct review *r, const struct 
         paint(v, active ? ACCENT : MUTED);
         printf("  %c%2zu  ", active ? '>' : ' ', i + 1);
         paint(v, active ? ACCENT : TITLE);
-        field(project_name(&h->items[i]), name, true);
+        project_field(h, h->items[i].root, name, true);
         paint(v, NORMAL);
         fputs("  ", stdout);
         field(!o->available ? "-" : *o->now.branch ? o->now.branch : "detached", branch, true);
@@ -188,7 +200,9 @@ static void details(const struct history *h, const struct review *r, const struc
         char date[32];
         local_date(saved->saved, date);
         line(v, "PAUSED", date);
-        line(v, "PROJECT", saved->root);
+        label(v, "PROJECT");
+        tail_field(saved->root, v->width - 13);
+        putchar('\n');
         line(v, "NOTE", *saved->note ? saved->note : "No saved note");
         snprintf(text, sizeof text, "j resume %zu", i + 1);
         line(v, "FULL", text);
@@ -313,7 +327,7 @@ int overview(const struct history *h, struct screen *v)
     return result;
 }
 
-static void draw_paths(const struct screen *v, const struct session *s,
+static void draw_paths(const struct screen *v, const struct history *h,
                        const struct changed_paths *paths, const char **rows,
                        size_t first, size_t capacity, const char *error)
 {
@@ -325,7 +339,7 @@ static void draw_paths(const struct screen *v, const struct session *s,
     paint(v, ACCENT);
     fputs("  COMMITTED PATHS / ", stdout);
     paint(v, NORMAL);
-    field(project_name(s), v->width - 21, false);
+    project_field(h, h->items[v->selected].root, v->width - 21, false);
     putchar('\n');
     if (error) {
         paint(v, UNKNOWN_STYLE);
@@ -368,19 +382,18 @@ static void draw_paths(const struct screen *v, const struct session *s,
     puts(error ? "  Esc then c to retry    q quit" : "  j/k page   Esc back   q quit");
 }
 
-int browse_changes(const struct session *s, struct screen *v)
+int browse_changes(const struct history *h, struct screen *v)
 {
     puts("\033[H\033[2J  Comparing locally. Esc cancel");
     if (fflush(stdout) == EOF)
         return 2;
     struct changed_paths paths;
-    stop_key = 0;
-    git_set_cancel(stop_requested);
-    const char *error = load_changes(s, &paths);
-    git_set_cancel(NULL);
-    if (stop_key) {
+    cancel_begin();
+    const char *error = load_changes(&h->items[v->selected], &paths);
+    int stop = cancel_end();
+    if (stop) {
         free(paths.data);
-        return stop_key != 27;
+        return stop != 27;
     }
 
     /* Index one bounded, validated reply. Paging never reopens the repo. */
@@ -404,7 +417,7 @@ int browse_changes(const struct session *s, struct screen *v)
         size_t capacity = v->width >= 38 && v->rows >= 14 ? v->rows - 8 : 0;
         if (capacity)
             first -= first % capacity;
-        draw_paths(v, s, &paths, rows, first, capacity, error);
+        draw_paths(v, h, &paths, rows, first, capacity, error);
         key = terminal_key();
         if (key == 'q' || key < 0 || key == 27 || key == '\n')
             break;

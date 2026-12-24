@@ -20,13 +20,13 @@ From the main list in `j -i`, press **s** when you trust the saved worktrees. Ja
 
 ![Offline review of a project with local edits, a matching cached branch and a project without tracking](demo/sweep.svg)
 
-The colored bar shows the distribution of review, unknown and clean states. Counts include all checked sessions even while filtering. With color disabled the bar uses ! for review, ? for unknown and a dash for clean. The list retains original session numbers. The counter at the top follows the visible selection. The observation column highlights one reason. Inspect the panel below it for additional evidence.
+The colored bar shows the distribution of review, unknown and clean states. Counts include all checked sessions even while filtering. With color disabled the bar uses ! for review, ? for unknown and a dash for clean. The list retains original session numbers. Projects with the same folder name show a distinguishing path suffix, as on the dashboard. The counter at the top follows the visible selection. The observation column highlights one reason. Inspect the panel below it for additional evidence.
 
 | Key | Action |
 | --- | --- |
 | ↑ / ↓ or k / j | Move through results and pages without running Git again. |
 | f | Hide clean entries or restore the complete list. |
-| Enter | Show or hide the selected saved note and path. Long text ends in a tilde. |
+| Enter | Show or hide the selected saved note and path. Long text ends in a tilde, except the path, which keeps its end and starts with one. |
 | r | Recheck the same set of worktrees and hide the note. To include newly saved sessions, refresh the main screen first. |
 | Esc | Hide a note, cancel a scan or return to the dashboard. |
 | q | Exit and restore the terminal. |
