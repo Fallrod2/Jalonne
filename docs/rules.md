@@ -23,7 +23,9 @@ Use a regular file up to 65,536 bytes. The final path component cannot be a syml
 
 - `require` checks for a regular file. Symlinks and directories fail.
 - `executable` also requires the tracked Git mode 100755. It never runs the file.
-- `forbid` rejects any matching entry including trees and symlinks. The only pattern syntax is a leading `*.` followed by a literal suffix without slashes. It applies at every depth, including hidden names.
+- `forbid` rejects any matching entry including trees and symlinks. A literal path starts at the repository root. The only pattern syntax is a leading `*.` followed by a literal suffix without slashes. A suffix pattern applies at every depth, including hidden names.
+
+`require` and `executable` check the tracked entry and its mode without reading file contents. An empty regular file satisfies `require`, and it also satisfies `executable` if its tracked mode is 100755. For example, in a commit with an empty `main.c` and a directory `src/build`, `require main.c` and `forbid build` both pass if there is no root `build`. Add a separate `forbid src/build` rule to reject that nested directory.
 
 Trailing comments are not supported. Put each comment on its own line starting with #. A `forbid` operand that contains a space, a joiner or an invisible character (listed below) followed by #, or starts with # followed by one of them, is invalid because the comment would become part of the name and the rule would never match. This also excludes real names of that form. Forbid its parent directory or a `*.` suffix instead. A name at the repository root without a suffix, such as `notes #1`, cannot be forbidden in this version. A # without that spacing is part of the name, as in `a#b` or `#main.c#`. `require` and `executable` accept names such as `TP #1.pdf`, so a trailing comment there reports `FAIL` unless a file has that exact name.
 
