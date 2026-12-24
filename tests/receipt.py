@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unicodedata
 
+from fixture_files import contents, empty_template
+
 BIN = Path(sys.argv[1]).resolve()
 MARKER = "FAKE_PRIVATE_MARKER"
 if not __debug__:
@@ -29,8 +31,7 @@ def git(cwd, *args):
 
 
 def snapshot():
-    return {p.relative_to(tmp): os.readlink(p) if p.is_symlink() else p.read_bytes()
-            for p in tmp.rglob("*") if p.is_symlink() or p.is_file()}
+    return contents(tmp, links=True)
 
 
 def receipt(code, *args, cwd=None, **expected):
@@ -39,7 +40,7 @@ def receipt(code, *args, cwd=None, **expected):
     after = snapshot()
     if after != before:
         changed = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
-        remote_files = sum(p.parts[0] == "remote.git" for p in changed)
+        remote_files = sum(p.split("/")[0] == "remote.git" for p in changed)
         raise AssertionError(f"changed files in bare remote {remote_files}, elsewhere {len(changed) - remote_files}")
     assert MARKER.encode() not in proc.stdout + proc.stderr, "remote data leaked"
     assert proc.returncode == code, (args, proc.returncode)
@@ -64,6 +65,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
                LC_ALL="C", GIT_CEILING_DIRECTORIES=str(tmp.parent),
                GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
                GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid")
+    env["GIT_TEMPLATE_DIR"] = empty_template(tmp)
     repo, remote, peer = tmp/"work", tmp/"remote.git", tmp/"other"
     for opts in ((), ("--help",), ("receipt", "--help")):
         help_result = run(tmp, BIN, *opts)
