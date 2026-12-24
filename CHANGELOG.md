@@ -2,6 +2,10 @@
 
 ## 0.6.0 — Unreleased
 
+- Warn in receipt when a Git operation is unfinished or edits are held in an autostash (#423).
+- Stop taking a web page or an empty HTTPS reply as proof that a branch is missing. Receipt then reports UNKNOWN (#427).
+- Name different Git object formats in receipt (#428), and suggest `git ls-remote` when the remote is unavailable (#430).
+- Document how a live receipt can change credentials saved in a helper (#429).
 - Correct the French guide: merge a draft branch before the hand-in, check every push address, prepare credentials before a live receipt, and act on lines that leave exit 0 (#417, #418, #419, #420, #421).
 - Say in receipt and departure when a missing branch may have been merged and deleted, and stop suggesting a push that cannot help when receipt checks another branch than the one checked out (#408, #409).
 - Say in departure when the commits of a detached HEAD are on no branch, and how to keep them (#412).

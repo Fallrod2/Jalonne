@@ -128,6 +128,19 @@ static bool worktree(struct report *r, struct output *o, struct session *s, cons
     return true;
 }
 
+/* A finished resolution can look clean while Git still holds other edits. Silent
+ * without such work, unlike departure, so that other reports stay as they are. */
+static void unfinished(struct report *r, struct output *o)
+{
+    struct operation op;
+    char detail[80];
+    int rc = pending_operation(&op, o, -1);
+    if (!rc && !operation_pending(&op))
+        return;
+    operation_text(&op, sizeof detail, detail);
+    check(r, "operation", rc ? UNKNOWN : WARNING, detail);
+}
+
 /* Like Git, take the last value of a single-valued key. Git keeps every
  * branch.NAME.merge, so several of those remain ambiguous. */
 static bool setting(struct output *o, char *branch, const char *suffix, char *dest)
@@ -610,11 +623,17 @@ static bool advertised(struct report *r, struct output *o, char *remote, const c
     int rc = GIT(o, "ls-remote", "--exit-code", "--", remote, ref, peeled,
                  tag_ref ? NULL : "HEAD");
     if (rc) {
-        *absent = rc == 2;
-        if (*absent)
+        *absent = rc == 2 && git_answered();
+        if (*absent) {
             unadvertised(r, o, remote, ref, branch, tag_ref);
-        else
+        } else if (rc == 2) { /* A page or an empty reply holds no ref either. */
+            r->hint = "check the address with git remote -v, then run receipt again";
+            check(r, "remote_commit", UNKNOWN, "no proof that a Git server answered");
+        } else {
+            if (git_last_failure() == GIT_COMPLETED)
+                r->hint = "run git ls-remote with this remote to see why, then run receipt again";
             check(r, "remote_commit", UNKNOWN, why("remote unavailable"));
+        }
         return false;
     }
     char base[65] = "", tag[65] = "";
@@ -1194,12 +1213,14 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : head_problem(o));
     struct session initial_worktree;
     bool worktree_known = worktree(r, o, &initial_worktree, root);
+    unfinished(r, o);
     check(r, "submodules", SKIPPED, "not inspected");
     if (folders)
         check(r, "submodule_files", UNKNOWN, unread);
     check(r, "ignored_files", SKIPPED, "not inspected");
     bool known = false, typed = false, commit = false, queried = false;
     bool absent = false; /* The remote answered without the requested ref. */
+    bool foreign = false; /* Its IDs have another length, so another object format. */
     bool resolved = target(o, opt, &initial);
     if (!resolved) {
         check(r, "target", UNKNOWN, why(initial.problem));
@@ -1224,18 +1245,24 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
                           unverified < 0 ? "certificate check settings unclear" :
                           "certificate checks off; server identity not verified");
                 git_set_ssh_command(*ssh ? ssh : NULL);
+                git_watch_packets(https_url(fetch));
                 known = advertised(r, o, remote, initial.branch, ref, live, tag_object,
                                    &absent);
+                git_watch_packets(false);
                 git_set_ssh_command(NULL);
             }
         }
     }
     if (known) {
+        foreign = has_head && strlen(live) != strlen(local);
         typed = !GIT(o, "cat-file", "-t", live) && line(o, type, sizeof type);
         commit = typed && !strcmp(type, "commit");
         if (typed && !commit) {
             check(r, "object", FAIL, "target does not resolve to a commit");
-        } else if (!commit)
+        } else if (foreign)
+            check(r, "object", UNKNOWN, "server uses another Git object format; "
+                  "this clone cannot fetch or push there");
+        else if (!commit)
             check(r, "object", UNKNOWN, why("target object unavailable locally; "
                   "fetch the target ref shown above and run receipt again"));
     }
@@ -1265,7 +1292,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     else {
         bool different = known && has_head && strcmp(local, live);
         if (different && !typed) /* Another type of object already failed. */
-            r->hint = next_step(o, &initial, UNCLEAR);
+            r->hint = foreign ? "clone the server's repository and bring your work there" :
+                                next_step(o, &initial, UNCLEAR);
         else if (different)
             r->hint = "check the ref name; it does not lead to a commit";
         check(r, "revision", different ? FAIL : SKIPPED,

@@ -44,6 +44,7 @@ TEST_SCRIPTS = \
 	tests/check_reference.py \
 	tests/receipt.py \
 	tests/receipt_next_step.py \
+	tests/receipt_operation.py \
 	tests/lfs_pointer.py \
 	tests/outside_links.py \
 	tests/idle_filters.py \
@@ -98,6 +99,7 @@ TEST_SCRIPTS = \
 	tests/signals.py \
 	tests/ssh_command.py \
 	tests/https_certificate.py \
+	tests/https_replies.py \
 	tests/broken_pipe.py \
 	tests/projects.py \
 	tests/stored_formats.py \

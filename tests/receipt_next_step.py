@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -194,6 +195,56 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     repo_now, repo = repo, root / "new"
     departure("UNKNOWN", never, 2)
     repo = repo_now
+
+    # Git knows why a query failed. Only that failure leads to it.
+    ask = "run git ls-remote with this remote to see why, then run receipt again"
+    git(repo, "remote", "add", "refused", "ssh://127.0.0.1:1/PRIVATE_MARKER")
+    git(repo, "remote", "add", "gone", root / "PRIVATE_MARKER")
+    for name in ("refused", "gone"):
+        assert hint("remote_commit", "UNKNOWN", "remote unavailable", "--remote", name,
+                    code=2) == ask
+        assert "PRIVATE_MARKER" not in run(repo, BIN, "receipt", "--remote", name, code=2).decode()
+        assert hint("remote_commit", "UNKNOWN", "offline by request", "--remote", name,
+                    "--offline", code=2) is None
+    # Replace only the answer to the query.
+    shim, real = root / "bin/git", shutil.which("git")
+    shim.parent.mkdir()
+    normal = env["PATH"]
+    for action, detail in (("kill -9 $$", "Git process was killed"),
+                           ("exit 127", "Git could not start"),
+                           ("echo malformed; exit 0", None)):
+        shim.write_text("#!/bin/sh\nfor a in \"$@\"; do\n"
+                        f"[ \"$a\" = ls-remote ] && {{ {action}; }}\ndone\n"
+                        f"exec '{real}' \"$@\"\n")
+        shim.chmod(0o700)
+        env["PATH"] = f"{shim.parent}:{normal}"
+        if detail:
+            assert hint("remote_commit", "UNKNOWN", detail, code=2) is None
+        else:
+            assert ask.encode() not in run(repo, BIN, "receipt", code=2)
+        env["PATH"] = normal
+
+    # Git cannot transfer anything between the two object formats.
+    foreign = ("server uses another Git object format; "
+               "this clone cannot fetch or push there")
+    for mine, theirs in (("sha1", "sha256"), ("sha256", "sha1"), ("sha256", "sha256")):
+        clone, served = root / f"{mine}-{theirs}", root / f"{mine}-{theirs}.git"
+        for path, name in ((clone, mine), (served, theirs)):
+            git(root, "init", "-b", "main", f"--object-format={name}", path)
+            git(path, "commit", "--allow-empty", "-m", "start")
+            git(path, "tag", "handin")
+        git(clone, "remote", "add", "origin", served)
+        for option in ((), tag):
+            if mine == theirs:  # An ordinary missing commit.
+                git(served, "commit", "--allow-empty", "-m", "later")
+                git(served, "tag", "-f", "handin")
+                assert "fetch" in hint("revision", "FAIL", "different", *option, code=2,
+                                       cwd=clone)
+                continue
+            assert hint("object", "UNKNOWN", foreign, *option, code=2, cwd=clone) is None
+            text = hint("revision", "FAIL", "different", *option, code=2, cwd=clone)
+            assert "clone the server's repository" in text, text
+            assert "fetch" not in text and "push" not in text, text
 
     # A tag can lead to something other than a commit.
     git(repo, "tag", "tree", "HEAD^{tree}")

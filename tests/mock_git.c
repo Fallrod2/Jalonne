@@ -14,6 +14,16 @@ void git_set_ssh_command(const char *command)
     (void)command;
 }
 
+void git_watch_packets(bool wanted)
+{
+    (void)wanted;
+}
+
+bool git_answered(void)
+{
+    return true;
+}
+
 int git_set_limit(const char *seconds)
 {
     (void)seconds;
@@ -49,6 +59,7 @@ int git_run(struct output *o, char *const args[])
     if (!strcmp(cmd,"rev-parse")) {
         static int heads;
         if (!strcmp(args[1],"--absolute-git-dir")) v=access(".git",F_OK)?".\n":".git\n";
+        else if (!strcmp(args[1],"--show-ref-format")) v="files\n.\n";
         else if (args[2] && !strcmp(args[2],"--show-cdup")) v="true\n\n";
         else if (SAME("local-moved") && heads++) v=B "\n";
         else if (!strcmp(args[1],"--is-inside-work-tree")) /* The directory must exist. */
