@@ -145,10 +145,10 @@ Confirme le dépôt et la branche ou le tag attendus dans les consignes. Depuis 
 
 ```sh
 j receipt --remote origin --branch main --require Makefile
-j receipt --remote origin --tag rendu-final --json
+j receipt --remote origin --tag rendu-final --require Makefile --json
 ```
 
-Jalonne vérifie les fichiers dans la révision annoncée par le serveur. Un fichier présent uniquement sur ta machine ne suffit pas. Si la révision manque localement, certains contrôles peuvent rester indéterminés. `j receipt --offline` évite la connexion au serveur et laisse la comparaison distante incomplète.
+Jalonne vérifie les fichiers demandés dans la révision annoncée par le serveur. Sans `--require` ni `--spec`, aucun fichier n’est vérifié. Un code de sortie 0 concerne alors les contrôles de la révision et de l’état local. Un fichier présent uniquement sur ta machine ne suffit pas. Si la révision manque localement, certains contrôles peuvent rester indéterminés. `j receipt --offline` évite la connexion au serveur et laisse la comparaison distante incomplète.
 
 Pour retrouver un changement de cible, conserve en privé l’identifiant complet du commit annoncé lors du premier contrôle et la destination vérifiée. Passe cet identifiant en minuscules à `j receipt --remote origin --tag rendu-final --expect "$COMMIT_ATTENDU"`. Une différence est signalée même si ta copie locale a suivi le changement. Le contrôle porte sur le commit visé, sans vérifier le texte d’un tag annoté.
 
