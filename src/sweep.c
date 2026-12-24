@@ -378,7 +378,8 @@ int sweep(int argc, char **argv)
             puts("Saved commit not in this checkout: look for the earlier checkout or a backup\n"
                  "before you record a new pause.");
         if (changed)
-            puts("j pause --keep-note from that checkout records the new revision and keeps the note.");
+            puts("j pause --keep-note from that checkout keeps the note but replaces the saved branch\n"
+                 "and commit. Return to the saved branch first if the note belongs there.");
         puts("Cached upstream only. Push destination may differ.\n"
              "Run j departure inside a project for other branches, stashes and worktrees.\n"
              "Local tags are not inspected, even when CLEAN. j departure checks them.");

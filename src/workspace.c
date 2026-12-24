@@ -370,7 +370,13 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
                     printf("Inspect  j resume %zu --changes\n", number);
                 if (commit == SAVED_COMMIT_UNREFERENCED)
                     printf("         git show %s   in that checkout\n", s->head);
-                puts("Record   j pause --keep-note from that checkout (keeps the note)");
+                if (!*s->branch && commit != SAVED_COMMIT_MISSING && strcmp(s->head, now.head))
+                    printf("First    Give the saved commit a branch: git branch NEW_NAME %s\n"
+                           "         The pause was on a detached HEAD.\n", s->head);
+                else if (*s->branch && strcmp(s->branch, now.branch))
+                    puts("First    Return to the saved branch if the note belongs there.");
+                puts("Record   j pause --keep-note from that checkout (keeps the note)\n"
+                     "         This replaces the saved branch and commit.");
             }
         } else
             printf("\nWarning  %s\n", *now.root ?

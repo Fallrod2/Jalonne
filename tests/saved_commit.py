@@ -268,6 +268,41 @@ def missing():
     print("ok a missing saved commit is separate from one that cannot be read")
 
 
+def replacing():
+    replaces = "Record   j pause --keep-note from that checkout (keeps the note)\n" \
+               "         This replaces the saved branch and commit.\n"
+    repo = fresh("eve")
+    git(repo, "switch", "-q", "-c", "private-$(topic)")
+    commit(repo, "eve.c")
+    pause(repo)
+    git(repo, "switch", "-q", "main")
+    resumed, swept = calm(repo)
+    back = "First    Return to the saved branch if the note belongs there.\n"
+    assert back + replaces in resumed, resumed
+    commands = [line for line in resumed.splitlines() if " j " in line or " git " in line]
+    assert len(commands) == 2 and not any("private-" in line for line in commands), commands
+    assert "keeps the note but replaces the saved branch\nand commit." in swept, swept
+    assert "Return to the saved branch first" in swept and "private-" not in swept, swept
+    pause(repo)
+    commit(repo, "next.c")
+    resumed = calm(repo)[0]
+    assert replaces in resumed and "First" not in resumed, resumed
+
+    git(repo, "switch", "-q", "--detach")
+    saved = commit(repo, "test.c")
+    pause(repo)
+    git(repo, "switch", "-q", "main")
+    resumed = reports(repo, "unreferenced")[0]
+    name = f"First    Give the saved commit a branch: git branch NEW_NAME {saved}\n"
+    assert name + "         The pause was on a detached HEAD.\n" + replaces in resumed, resumed
+    git(repo, "branch", "named", saved)
+    assert name in calm(repo)[0]
+    # The current branch already is at that commit.
+    git(repo, "switch", "-q", "named")
+    assert "First" not in calm(repo)[0]
+    print("ok a new pause is announced as replacing the saved branch and commit")
+
+
 with tempfile.TemporaryDirectory(prefix="jalonne-saved-commit-") as directory:
     home = Path(directory).resolve()
     real_git = shutil.which("git")
@@ -288,3 +323,4 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-commit-") as directory:
     unreferenced()
     ordinary()
     missing()
+    replacing()
