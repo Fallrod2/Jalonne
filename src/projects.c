@@ -459,6 +459,16 @@ static bool usable(const char *path)
     return !close(fd) && repo == 1;
 }
 
+/* A lookup without results needs a different next step in each case. */
+static const char *no_result(const struct catalog *c)
+{
+    if (!c->root)
+        return "No project index yet. Run j scan ROOT to create it.";
+    if (!c->count)
+        return "The last scan found no projects. Run j scan with another ROOT.";
+    return "No project matches. Try j find with fewer letters, or j scan ROOT to refresh the index.";
+}
+
 /* Move the matches to the front. Without any, no entry has changed. */
 static size_t rank_all(struct catalog *c, const char *query, bool either)
 {
@@ -480,8 +490,12 @@ static int display(struct catalog *c, const char *query, bool json, bool go)
         matches = rank_all(c, query, true);
     qsort(c->entries, matches, sizeof *c->entries, compare);
     if (go) {
-        if (!matches || (matches > 1 && c->entries[0].score == c->entries[1].score)) {
-            fputs("No unique project. Use j find and specify a longer path.\n", stderr);
+        if (!matches) {
+            fprintf(stderr, "%s\n", no_result(c));
+            return 1;
+        }
+        if (matches > 1 && c->entries[0].score == c->entries[1].score) {
+            fputs("Several projects match. Use j find and specify a longer path.\n", stderr);
             return 1;
         }
         if (!printable_path(c->entries[0].path)) {
@@ -528,7 +542,7 @@ static int display(struct catalog *c, const char *query, bool json, bool go)
         }
         puts("}");
     } else if (!matches)
-        puts("No projects found. Run j scan ROOT to refresh the index.");
+        puts(no_result(c));
     else {
         for (size_t i = 0; i < matches; i++) {
             write_string(c->entries[i].path, false);
