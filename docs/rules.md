@@ -23,7 +23,9 @@ Use a regular file up to 65,536 bytes. The final path component cannot be a syml
 
 - `require` checks for a regular file. Symlinks and directories fail.
 - `executable` also requires the tracked Git mode 100755. It never runs the file.
-- `forbid` rejects any matching entry including trees and symlinks. The only pattern syntax is a leading `*.` followed by a literal suffix without slashes. It applies at every depth, including hidden names.
+- `forbid` rejects any matching entry including trees and symlinks. A literal path starts at the repository root. The only pattern syntax is a leading `*.` followed by a literal suffix without slashes. A suffix pattern applies at every depth, including hidden names.
+
+`require` and `executable` check the tracked entry and its mode without reading file contents. An empty regular file satisfies `require`, and it also satisfies `executable` if its tracked mode is 100755. For example, in a commit with an empty `main.c` and a directory `src/build`, `require main.c` and `forbid build` both pass if there is no root `build`. Add a separate `forbid src/build` rule to reject that nested directory.
 
 Trailing comments are not supported. Put each comment on its own line starting with #. A `forbid` operand that contains a space, a joiner or an invisible character (listed below) followed by #, or starts with # followed by one of them, is invalid because the comment would become part of the name and the rule would never match. This also excludes real names of that form. Forbid its parent directory or a `*.` suffix instead. A name at the repository root without a suffix, such as `notes #1`, cannot be forbidden in this version. A # without that spacing is part of the name, as in `a#b` or `#main.c#`. `require` and `executable` accept names such as `TP #1.pdf`, so a trailing comment there reports `FAIL` unless a file has that exact name.
 
@@ -35,6 +37,8 @@ Text pasted from a PDF or a web page can carry characters that you cannot see. A
 - It cannot start or end with a space, including Unicode White_Space such as the no-break space U+00A0, or with a joiner (U+200C or U+200D).
 - Joiners are needed in Persian, in Indic scripts and in emoji. Variation selectors and tags (U+180B to U+180D, U+180F, U+FE00 to U+FE0F, U+E0000 to U+E0FFF) are needed in emoji, Mongolian and some Japanese names. Both are valid after a visible character other than a dot or a slash.
 - An operand that contains a joiner, a selector or a Unicode space is compared by appearance: joiners and selectors are ignored and every space counts as an ordinary one, in the rule and in committed names. `forbid TP 1` typed with a no-break space therefore rejects a committed `TP 1`. Any other operand is compared byte for byte.
+
+These comparisons do not fold letter case or normalize composed and decomposed Unicode. For example, a composed `é` (U+00E9) and an `e` followed by a combining accent (U+0065 U+0301) can look identical but have different bytes. From the repository root, use `git ls-tree -r --name-only -z HEAD | od -An -tx1c` to inspect the committed path bytes. A literal `forbid` result of `PASS` rules out the spelling matched by that rule. It does not rule out other Unicode spellings that look the same.
 
 Retype the operand by hand to remove an unwanted character. A real name that contains a refused character can only be excluded through its parent directory or a `*.` suffix without that character. `require` and `executable` accept all these characters and report `FAIL` unless a file has that exact name.
 
