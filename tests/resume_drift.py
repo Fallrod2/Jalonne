@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-resume-drift-") as directory:
     swapped = root / "swap-complete"
     wrapper = wrapper_dir / "git"
     wrapper.write_text(
-        "#!/usr/bin/env python3\n"
+        f"#!{sys.executable}\n"
         "import os\n"
         "from pathlib import Path\n"
         "import sys\n"

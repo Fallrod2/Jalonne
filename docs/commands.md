@@ -54,6 +54,8 @@ SKIPPED never means passed. Exit 1 covers this case as well as plain warnings, s
 
 Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure or warning. Exit 2 takes precedence for incomplete evidence or output failure. Usage errors return 64 and print to stderr. Option values starting with two hyphens are rejected to prevent a missing argument from consuming --offline. Inspect all checks even when the exit code is 2.
 
+If a teammate has pushed or a tag has moved since your last fetch, the object check is UNKNOWN because the advertised commit is not in your clone. Fetch the exact ref from the target line, for example `git fetch origin refs/tags/submission`, then run receipt again. A plain `git fetch` can miss a moved tag. Fetching a tag this way leaves your local tag unchanged. Receipt itself never fetches.
+
 A live receipt never prompts for a password, passphrase or new SSH host key. If `remote_commit` says `remote unavailable` while Git works after a question, [make your credentials available first](privacy.md#credentials-for-a-live-receipt).
 
 If Git's certificate checks are off for an HTTPS remote, `https_identity` is a WARNING (exit 1), even when `revision` says synchronized: the answer may come from another server. It is UNKNOWN (exit 2) when the settings that apply are unclear. [Trust your school's certificate](configuration.md#https-certificates) instead of turning the check off. With the check on, and for SSH, local and offline receipts, no line is added.

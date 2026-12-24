@@ -23,8 +23,9 @@ SGR = re.compile(r"\x1b\[([0-9;]*)m")
 # Every finished frame ends by placing the cursor.
 CURSOR = r"\x1b\[\d+;\d+H"
 FRAME = re.compile(rb"q quit\r\n" + CURSOR.encode())
-COLORS = {"0": "#e0e7f2", "1;36": "#5ce4de", "1": "#fcfdff",
-          "90": "#a7b6ce", "32": "#90e5ad", "1;33": "#ffc674", "1;35": "#e6a3ff"}
+# Every code starts with a reset, so each one is a complete style.
+COLORS = {"0": "#e0e7f2", "0;1;36": "#5ce4de", "0;1": "#fcfdff",
+          "0;90": "#a7b6ce", "0;32": "#90e5ad", "0;1;33": "#ffc674", "0;1;35": "#e6a3ff"}
 
 
 def seed(home, env):
@@ -171,7 +172,7 @@ def preview(frame, command, summary):
             if i % 2:
                 style = span
                 continue
-            weight = "bold" if style.startswith("1") else "normal"
+            weight = "bold" if style.startswith("0;1") else "normal"
             for word in re.finditer(r"\S+", span):
                 x = 42 + (column + word.start()) * 12
                 if word[0].startswith("━"):

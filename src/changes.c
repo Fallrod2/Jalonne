@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
+#include <wctype.h>
 
 static bool read_line(const struct output *o, char *dest, size_t size)
 {
@@ -58,6 +60,32 @@ static bool complete(const struct output *o, int rc, size_t *count)
     return true;
 }
 
+/* Keep printable text readable. Escape every other byte, and the characters
+ * that would make an escape ambiguous, so that each path stays on one line. */
+static void write_path(const char *path)
+{
+    mbstate_t state = {0};
+    for (const char *p = path; *p;) {
+        wchar_t wc;
+        size_t n = mbrtowc(&wc, p, MB_CUR_MAX, &state);
+        bool valid = n != (size_t)-1 && n != (size_t)-2;
+        if (!valid) {
+            memset(&state, 0, sizeof state);
+            n = 1;
+        }
+        if (valid && iswprint(wc) && wc != 0x061c && wc != 0x200e && wc != 0x200f &&
+            !(wc >= 0x202a && wc <= 0x202e) && !(wc >= 0x2066 && wc <= 0x2069)) {
+            if (*p == '\\' || *p == '"')
+                putchar('\\');
+            fwrite(p, 1, n, stdout);
+        } else {
+            for (size_t i = 0; i < n; i++)
+                printf("\\x%02x", (unsigned)(unsigned char)p[i]);
+        }
+        p += n;
+    }
+}
+
 static void display(const struct changed_paths *paths, const char *project, bool json)
 {
     const char *from = paths->from, *to = paths->to, *data = paths->data;
@@ -76,7 +104,10 @@ static void display(const struct changed_paths *paths, const char *project, bool
             printf("%s{\"status\":\"%c\",\"path\":", i ? "," : "", *data);
         else
             printf("  %c  ", *data);
-        report_bytes(path, json);
+        if (json)
+            report_bytes(path, true);
+        else
+            write_path(path);
         putchar(json ? '}' : '\n');
         data += strlen(path) + 3;
     }

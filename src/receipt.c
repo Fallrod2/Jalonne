@@ -825,7 +825,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         if (typed && !commit) {
             check(r, "object", FAIL, "target does not resolve to a commit");
         } else if (!commit)
-            check(r, "object", UNKNOWN, why("target object unavailable locally"));
+            check(r, "object", UNKNOWN, why("target object unavailable locally; "
+                  "fetch the target ref shown above and run receipt again"));
     }
     if (known && opt->tag)
         local_tag(r, o, ref, live);
