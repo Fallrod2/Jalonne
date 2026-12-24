@@ -1063,6 +1063,23 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     config("remote.backup.url", str(fork))
     details(0, other_branches=summary(1, elsewhere=1))
 
+    # Both addresses below lead back to our own Git directory.
+    published = repo
+    repo = root
+    checkout = root / "own copy"
+    git_dir = root / "own.git"
+    git("init", "--bare", "-b", "main", git_dir)
+    git("--git-dir", git_dir, "worktree", "add", "--orphan", "-b", "local", checkout)
+    repo = checkout
+    commit("local-only")
+    git("remote", "add", "self", repo.as_uri())
+    git("fetch", "self")
+    check(2, current_branch="UNKNOWN")
+    config("remote.self.url", str(git_dir.with_suffix("")))
+    git("fetch", "self")
+    check(2, current_branch="UNKNOWN")
+    repo = published
+
     # The root of a dotfile setup has no .git, so Git would find another repository
     # from there. Its remote branches say nothing about commits made here.
     published, repo = repo, repo / "home" / "dotfiles"
