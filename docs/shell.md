@@ -43,4 +43,6 @@ Initialize the completion system first if your framework does not already do so.
 
 After loading the function, a successful unambiguous jump changes directories. A missing, unsafe or ambiguous result leaves the directory alone. The final example bypasses the wrapper and prints the path. Paths are passed as quoted data. Your usual shell hooks may run on directory changes.
 
+In Fish the function changes directory with `cd`, so `cd -` and `prevd` return to where you jumped from. If you define your own `cd`, it runs once for the jump. If it leaves you anywhere but the project, or calls `j go` itself, `builtin cd` finishes the move. Bash and Zsh use `builtin cd`.
+
 Completions suggest command names and common flags. Where an argument is a path, Bash and Fish can fall back to their default file completion, and Zsh offers directories for `j scan` and files for `j spec validate`, `j spec check`, `--spec` and `--require`. `--require` names are relative to the repository root, so file suggestions match only from that directory. Completions do not read project names, notes or refs. To keep the integration, add the chosen lines to your own shell startup file after review (for Bash, only the `source` lines). Remove them, delete any generated Bash files and start a fresh shell to undo the change. The project index is separate. Use `j scan --clear` to clear it.

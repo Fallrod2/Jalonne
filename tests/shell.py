@@ -17,6 +17,31 @@ def run(*args, expected=0, extra=None):
     return proc.stdout
 
 
+def fish_history(cmd, prefix, extra):
+    """cd - and prevd must undo a jump, whatever cd the user defines."""
+    for name in ("older", "start"):
+        (home / name).mkdir()
+    visit = prefix + 'cd "$HOME/older"; cd "$HOME/start"\n'
+    target, start = os.fsencode(repo) + b"\n", os.fsencode(home / "start") + b"\n"
+    for back in ("cd -", "prevd"):
+        code = visit + f'j go "$QUERY"; and pwd; and {back}; and pwd'
+        assert run(*cmd, code, extra=extra) == target + start, back
+        assert run(cmd[0], "-i", *cmd[1:], code, extra=extra).endswith(target + start), back
+    for refused in ("unknown", "extra words"):
+        code = visit + f"j go {refused}; pwd; cd -; pwd"
+        assert run(*cmd, code, extra=extra) == start + os.fsencode(home / "older") + b"\n", refused
+    # A user's cd runs once per jump. It may print, fail, stay put, end elsewhere
+    # or call j again, and the jump must still arrive.
+    for body in ('builtin cd $argv', 'builtin cd $argv; false', 'false', 'true',
+                 'builtin cd $argv; builtin cd /', 'j go "$QUERY"', 'j go $argv'):
+        code = (prefix + f'function cd; echo call >>"$HOME/calls"; {body}; end\n'
+                'j go "$QUERY"; and pwd\nbuiltin cd "$HOME"; j go "$QUERY"; and pwd\n'
+                'set -q __jalonne_cd; and echo leaked; true')
+        (home / "calls").write_bytes(b"")
+        assert run(*cmd, code, extra=extra) == target * 2, body
+        assert (home / "calls").read_bytes() == b"call\n" * 2, body
+
+
 def exercise(shell, flags):
     wrapper = run(binary, "init", shell)
     completions = run(binary, "completion", shell)
@@ -83,6 +108,7 @@ def exercise(shell, flags):
         # Recent Fish versions bundle another completion for j, loaded from PATH.
         assert b"receipt" in run(*cmd, code, extra=extra)
         assert b"--spec" in run(*cmd, code.replace("j rece", "j receipt --spe"), extra=extra)
+        fish_history(cmd, prefix, extra)
     print("ok shell", shell)
 
 
