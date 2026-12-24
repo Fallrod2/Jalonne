@@ -171,6 +171,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
     assert resumed["changed"] is False
     assert b"unborn" in run(damaged, BIN, "dashboard", "--plain")
 
+    def receipt_head():
+        found = report("receipt", "--offline", cwd=damaged, code=2)["checks"]
+        return [(c["status"], c["detail"]) for c in found if c["id"] == "head"]
+
+    assert receipt_head() == [("UNKNOWN", "no local commit")]
+
     # A branch naming an unreadable commit is not. Keep the saved reference point.
     git(damaged, "commit", "--allow-empty", "-m", "base")
     git(damaged, "commit", "--allow-empty", "-m", "advance")
@@ -220,6 +226,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
         assert board["current"] is None and board["repository_unreadable"] is True
         shown = run(damaged, BIN, "dashboard", "--plain", code=2)
         assert b"Git worktree unavailable" in shown and b"unborn" not in shown
+        # The commit exists, so receipt must not deny it, on a branch or detached.
+        ref = damaged / ".git" / "HEAD"
+        attached = ref.read_bytes()
+        assert receipt_head() == [("UNKNOWN", "current commit unreadable")]
+        ref.write_bytes(head.encode() + b"\n")
+        assert receipt_head() == [("UNKNOWN", "current commit unreadable")]
+        ref.write_bytes(attached)
         for args, cwd in departures:
             found = report(*args, cwd=cwd, code=2)["checks"]
             checks = {c["id"]: c["status"] for c in found}

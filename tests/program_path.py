@@ -84,19 +84,33 @@ with tempfile.TemporaryDirectory(prefix="jalonne-path-") as directory:
         assert checks(result) == checks(run(str(none), "departure", "--json")), path
         assert run(path, "pause").returncode, path
     # An unset PATH means the system's default one, never the current folder.
-    found = bool(shutil.which("git", path=os.confstr("CS_PATH")))
+    # The Git of macOS can be older than the required 2.45.
+    default = shutil.which("git", path=os.confstr("CS_PATH"))
+    found = default and not sp.run([default, "--no-lazy-fetch", "version"], env=env,
+                                   capture_output=True, timeout=30).returncode
     result = run(None, "departure", "--json")
     assert result.returncode == (0 if found else 2), result.stdout
     print("ok missing Git and unset PATH")
 
-    # Git receives the same entries in order. A script without #! still starts.
+    # Git receives the same entries in order. A script without #! still starts, except
+    # with musl, whose execvp has no such fallback.
     tools = tmp / "tools"
-    script(tools / "git", f'printf "%s\\n" "$PATH" >> "{seen}"\nexec "$REAL_GIT" "$@"\n')
+    libc = sp.run(["ldd"], capture_output=True).stderr if shutil.which("ldd") else b""
+    start = "#!/bin/sh\n" if b"musl" in libc else ""
+    script(tools / "git", start + f'printf "%s\\n" "$PATH" >> "{seen}"\nexec "$REAL_GIT" "$@"\n')
     for path in (f":{none}:.:{tools}:bin:{system}:", f"{none}:{tools}:{system}"):
         for args in (("departure", "--json"), ("departure", "--project", "work", "--json")):
             seen.unlink(missing_ok=True)
             assert run(path, *args).returncode == 0
             assert set(seen.read_text().splitlines()) == {f"{none}:{tools}:{system}"}, path
+
+    # A wrapper reached through a symlink still sees the name git.
+    wrapper = tmp / "wrapper"
+    wrapper.mkdir()
+    script(wrapper / "dispatch", '#!/bin/sh\n[ "${0##*/}" = git ] || exit 1\nexec "$REAL_GIT" "$@"\n')
+    (wrapper / "git").symlink_to("dispatch")
+    for args in (("departure", "--json"), ("departure", "--project", "work", "--json")):
+        assert run(f".:{wrapper}:{system}", *args).returncode == 0, args
 
     # SSH follows the same rule, whether or not another one is installed.
     setup("-C", project, "remote", "set-url", "origin", "ssh://fixture.invalid/origin.git")

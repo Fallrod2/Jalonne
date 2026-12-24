@@ -13,7 +13,7 @@ import tempfile
 import termios
 import time
 
-from pty_checks import assert_restored
+from pty_checks import assert_restored, settings
 
 binary = str(Path(sys.argv[1]).resolve())
 if not __debug__:
@@ -61,7 +61,7 @@ def rows(frame, expected):
 def paging():
     global master
     master, slave = pty.openpty()
-    original = termios.tcgetattr(slave)
+    original = settings(slave)
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 14, 38, 0, 0))
     try:
         with sp.Popen([binary, "-i"], cwd=home, env=env, stdin=slave, stdout=slave,
@@ -141,7 +141,7 @@ def duplicates():
 def exercise(narrow):
     global master
     master, slave = pty.openpty()
-    original = termios.tcgetattr(slave)
+    original = settings(slave)
     height, width = (14, 38) if narrow else (24, 80)
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
     try:
@@ -223,7 +223,7 @@ def multiline_note():
     global master
     run(home / "alpha", binary, "pause", "private-one\033\nWarning  two")
     master, slave = pty.openpty()
-    original = termios.tcgetattr(slave)
+    original = settings(slave)
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 14, 38, 0, 0))
     try:
         with sp.Popen([binary, "-i"], cwd=home, env=env, stdin=slave, stdout=slave,

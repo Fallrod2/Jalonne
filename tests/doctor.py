@@ -124,7 +124,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "elif '--show-toplevel' in args:\n"
         "    command = 'toplevel'\n"
         "    reply = os.fsencode(os.path.dirname(os.path.abspath(__file__))) + b'\\n'\n"
-        "elif 'diff-index' in args:\n"
+        "elif 'diff' in args:\n"
         "    raise SystemExit(int(os.environ.get('DOCTOR_METADATA', '0')))\n"
         "elif 'symbolic-ref' in args:\n"
         "    command = 'head'\n"

@@ -13,7 +13,7 @@ import tempfile
 import termios
 import time
 
-from pty_checks import FRAME, assert_restored, screen, visible
+from pty_checks import FRAME, assert_restored, screen, settings, visible
 
 binary = str(Path(sys.argv[1]).resolve())
 if not __debug__:
@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
         sp.run([binary, "pause", "note-" + name + "\033[31m"], cwd=repo, env=env,
                capture_output=True, check=True)
     master, slave = pty.openpty()
-    original = termios.tcgetattr(slave)
+    original = settings(slave)
     # An inspection failure fits a narrow list. Quitting the view stays normal.
     resize(14, 38)
     with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave, cwd=repo,
@@ -213,7 +213,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
     # Resizing while stdout is blocked is not a write error. A closed terminal is.
     for closed in (False, True):
         master, slave = pty.openpty()
-        original = termios.tcgetattr(slave)
+        original = settings(slave)
         resize(24, 80)
         with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
                       cwd=repo, env=env) as proc:
@@ -342,7 +342,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
     git("add", "f")
 
     master, slave = pty.openpty()
-    original = termios.tcgetattr(slave)
+    original = settings(slave)
 
     def browse(size, check):
         resize(*size)
@@ -521,7 +521,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-cursor-") as tmp:
                GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
                GIT_ALLOW_PROTOCOL="file", GIT_CEILING_DIRECTORIES=str(home))
     master, slave = pty.openpty()
-    original = termios.tcgetattr(slave)
+    original = settings(slave)
 
     def on(name, size, key=b""):
         os.write(master, key)

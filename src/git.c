@@ -154,6 +154,7 @@ static char *git_executable(void)
         memcpy(candidate, entry, length);
         memcpy(candidate + length, "/git", sizeof "/git");
         struct stat st;
+        /* Keep a final symlink: wrappers dispatch on the invoked name. */
         found = !stat(candidate, &st) && S_ISREG(st.st_mode) && !access(candidate, X_OK);
         entry += length + (entry[length] == ':');
     }
@@ -212,7 +213,7 @@ static void child(int fd[2], int err[2], int dirfd, const char *executable,
         (remote ? restrict_protocols() : setenv("GIT_ALLOW_PROTOCOL", "", 1)) ||
         setenv("LC_ALL", "C", 1))
         _exit(125);
-    execvp(executable, argv); /* A path. Also runs a script without #!. */
+    execvp(executable, argv); /* A path. Most C libraries also run a script without #!. */
     _exit(127);
 }
 

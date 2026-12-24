@@ -1,4 +1,5 @@
 """Departure checks with isolated Git configuration and a disposable remote."""
+import errno
 import json
 import os
 from pathlib import Path
@@ -16,8 +17,12 @@ if not __debug__:
 def git(*args):
     # Fixture writers must finish before the byte-for-byte comparison starts.
     # Limit this setting to setup commands so the binary sees normal Git defaults.
-    return sp.run(["git", "-c", "maintenance.auto=false", *args], env=env, cwd=repo,
-                  check=True, capture_output=True, timeout=15).stdout
+    done = sp.run(["git", "-c", "maintenance.auto=false", *args], env=env, cwd=repo,
+                  check=True, capture_output=True, timeout=15)
+    if "--bare" in args:  # A push starts maintenance in the server too.
+        sp.run(["git", "--git-dir", args[-1], "config", "receive.autogc", "false"],
+               env=env, cwd=repo, check=True, capture_output=True, timeout=15)
+    return done.stdout
 
 
 def files():
@@ -281,7 +286,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     env["GIT_TRACE"] = "1"
     noisy = sp.run(["git", "status", "--porcelain"], env=env, cwd=repo,
                    capture_output=True, check=True, timeout=15).stderr
-    assert b"Negative patterns" in noisy and b"symbolic links" in noisy and b"trace:" in noisy
+    assert b"Negative patterns" in noisy and os.strerror(errno.ELOOP).encode() in noisy and b"trace:" in noisy
     marker.write_text("BASE\n")
     check(1, modified="WARNING", untracked="WARNING")
     del env["GIT_TRACE"]

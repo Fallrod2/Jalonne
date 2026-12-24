@@ -14,7 +14,7 @@ import termios
 import time
 from unicodedata import east_asian_width
 
-from pty_checks import FRAME, assert_restored
+from pty_checks import FRAME, assert_restored, settings
 
 if not __debug__:
     raise RuntimeError("Run with assertions enabled")
@@ -32,7 +32,7 @@ def size(slave, height, width):
 
 def exercise(blocked=False):
     master, slave = pty.openpty()
-    original = termios.tcgetattr(slave)
+    original = settings(slave)
     size(slave, 14, 38)
 
     def frame(key=b"", end=FRAME):
