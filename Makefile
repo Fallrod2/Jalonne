@@ -56,6 +56,7 @@ TEST_SCRIPTS = \
 	tests/error_codes.py \
 	tests/json_errors.py \
 	tests/git_required.py \
+	tests/git_unfinished.py \
 	tests/named_sessions.py \
 	tests/forget_project.py \
 	tests/git_settings.py \

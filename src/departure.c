@@ -895,6 +895,12 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     struct session s = {0};
     int snapshot = dirfd >= 0 ? snapshot_at_fd(&s, o, dirfd, path) :
                                 snapshot_at(&s, o, path);
+    /* Before another Git call replaces it. A stalled Git is not asked again. */
+    const char *cause = snapshot ? git_unfinished(o) : NULL;
+    if (cause && git_last_failure() == GIT_TIMEOUT) {
+        check(r, "repository", UNKNOWN, cause);
+        return;
+    }
     enum submodule_folders folders = *s.root ? unusable_submodules(o, dirfd, s.root, false) :
                                                SUBMODULES_USABLE;
     if (folders == SUBMODULE_HERE) {
@@ -905,11 +911,11 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     /* A confirmed root can still hold readable branches and stashes. */
     bool damaged = snapshot && *s.root;
     if (snapshot) {
-        bool unsupported = !damaged && git_unsupported(o);
-        check(r, "repository", UNKNOWN, damaged ? "current branch or commit unreadable" :
+        bool unsupported = !damaged && !cause && git_unsupported(o);
+        check(r, "repository", UNKNOWN, cause ? cause : damaged ? "current branch or commit unreadable" :
               unsupported ? GIT_REQUIRED : "Git worktree unavailable");
         if (!damaged) {
-            if (!unsupported && repository_refused(o, dirfd))
+            if (!cause && !unsupported && repository_refused(o, dirfd))
                 hint(r, UNKNOWN, REFUSED_HINT);
             return;
         }
@@ -919,7 +925,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     /* A saved project is always a worktree root, which Git cannot ignore. */
     if (dirfd < 0)
         directory(r, o, s.root);
-    const char *reason = damaged ? "not scanned, current commit unreadable" :
+    const char *reason = cause ? "not scanned, current commit unknown" :
+                         damaged ? "not scanned, current commit unreadable" :
                          s.scan == -2 ? "Git scan timed out, see JALONNE_GIT_TIMEOUT" :
                          s.scan == 1 ? "Git filters block the scan, run j doctor" :
                          s.scan == 2 ? "index flags may hide edits, check git ls-files -v" :

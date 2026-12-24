@@ -26,10 +26,10 @@ def git(cwd, *args):
     run(cwd, real_git, "-c", "maintenance.auto=false", *args)
 
 
-def check_modes(code, path, *private):
+def check_modes(code, path, warning=b"Saved worktree unavailable"):
     for mode in ((), ("--json",), ("--path",)):
         proc = run(caller, binary, "resume", *mode, code=code, PATH=path)
-        for marker in (diagnostic, replacement_marker, *private):
+        for marker in (diagnostic, replacement_marker):
             assert marker not in proc.stdout + proc.stderr
         if mode == ("--json",):
             report = json.loads(proc.stdout)
@@ -39,7 +39,7 @@ def check_modes(code, path, *private):
         elif mode == ("--path",):
             assert not proc.stdout and proc.stderr
         else:
-            assert b"RESUME" in proc.stdout and b"Saved worktree unavailable" in proc.stdout
+            assert b"RESUME" in proc.stdout and b"Warning  " + warning in proc.stdout
             assert not proc.stderr
 
 
@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-resume-inspection-") as directo
         "#!/bin/sh\nprintf '%s\\n' PRIVATE_GIT_DIAGNOSTIC_MARKER >&2\nexit 125\n"
     )
     (failed_git / "git").chmod(0o700)
-    check_modes(2, str(failed_git))
+    check_modes(2, str(failed_git), b"Git could not start")
 
     # A root absent before inspection remains an unavailable-worktree result.
     target.rename(parked)

@@ -1188,6 +1188,17 @@ bool git_unsupported(struct output *o)
     return rc == 127 || rc == 129;
 }
 
+const char *git_unfinished(struct output *o)
+{
+    switch (git_last_failure()) {
+    case GIT_TIMEOUT: return "Git timed out, see JALONNE_GIT_TIMEOUT";
+    case GIT_KILLED: return "Git was killed before it finished";
+    case GIT_NOT_STARTED:
+        return git_unsupported(o) ? NULL : "Git could not start, retry or run j doctor";
+    default: return NULL;
+    }
+}
+
 const char *git_probe_failure(int rc)
 {
     return rc == 127 || rc == 129 ? "Git 2.45 or newer required" :

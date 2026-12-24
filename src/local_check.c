@@ -17,12 +17,20 @@ static const char help[] =
 /* Probe only after a failure so that successful checks run no extra command. */
 static const char *unresolved(struct report *r, struct output *o)
 {
+    const char *cause = git_unfinished(o);
+    if (cause)
+        return cause;
     int probe = GIT(o, "version");
-    if (probe)
-        return git_probe_failure(probe);
+    if (probe) {
+        cause = git_unfinished(o);
+        return cause ? cause : git_probe_failure(probe);
+    }
     /* A bare repository has no worktree but can still be checked. */
     int rc = GIT(o, "rev-parse", "--git-dir");
     if (rc) {
+        cause = git_unfinished(o);
+        if (cause)
+            return cause;
         /* Plain output only, so that JSON members stay as they are. */
         if (!r->json && rc == 128 && repository_possible())
             r->hint = REFUSED_HINT;
@@ -46,13 +54,17 @@ static int inspect_local(struct report *r, const struct rules *rules, const char
     bool known = out && resolve_commit(out, id, commit) && !unusable_marker(out, ".");
     int outer = known ? started_in_unusable_submodule(out) : 0;
     known = known && !outer;
+    const char *cause = outer < 0 ? git_unfinished(out) : NULL;
     const char *detail = known ? commit : outer > 0 ? OUTER_PROJECT_ONLY :
-                         outer ? "submodule folders unavailable" :
+                         cause ? cause : outer ? "submodule folders unavailable" :
                          out ? unresolved(r, out) : "local commit unavailable";
     check(r, "commit", known ? PASS : UNKNOWN, detail);
     /* An unresolved commit leaves every rule unknown, including exclusions. */
     int gitlink = rules_check(rules, r, out, known ? commit : NULL, true);
-    if (known && !id && (!resolve_commit(out, NULL, after) || strcmp(commit, after)))
+    /* The listing already used up one time limit. Do not wait for a second one. */
+    if (known && !id && gitlink < 0 && git_last_failure() == GIT_TIMEOUT)
+        check(r, "snapshot", UNKNOWN, "HEAD not checked again after a Git timeout");
+    else if (known && !id && (!resolve_commit(out, NULL, after) || strcmp(commit, after)))
         check(r, "snapshot", UNKNOWN, "HEAD changed during inspection");
     /* Added after the original rows so that their positions do not move. */
     if (gitlink > 0)

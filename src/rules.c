@@ -597,8 +597,14 @@ int rules_check(const struct rules *rules, struct report *r, struct output *o,
             free(f->names[--f->shown]);
     }
     /* An unresolved commit is already explained by the caller's rows. */
-    if (commit && !complete)
-        check(r, "tree_listing", UNKNOWN, "Git tree listing incomplete");
+    if (commit && !complete) {
+        enum git_failure failure = git_last_failure();
+        check(r, "tree_listing", UNKNOWN, failure == GIT_TIMEOUT ?
+              "Git tree listing incomplete: timed out, see JALONNE_GIT_TIMEOUT" :
+              failure == GIT_KILLED ? "Git tree listing incomplete: Git was killed" :
+              failure == GIT_NOT_STARTED ? "Git tree listing incomplete: Git could not start" :
+              "Git tree listing incomplete");
+    }
     return complete ? state.gitlink : -1;
 }
 
