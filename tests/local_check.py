@@ -138,7 +138,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
             ((spec, "--json", "--json"), "--json can be used only once"),
             ((spec, "private"), "use only one FILE"), (("",), "FILE is empty"),
             ((), "FILE is missing"), (("--json",), "FILE is missing"),
+            *(((spec, f"--commit={value}"), "--commit needs a space before its value, not =")
+              for value in ("a" * 40, "private", "")),
             ((spec, "--private"), unknown_option), (("-private",), unknown_option),
+            ((spec, "--commits=private"), unknown_option), ((spec, "--json=private"), unknown_option),
             ((spec, "--help"), "use --help alone")]:
         proc = sp.run((binary, "spec", "check", *args), cwd=repo, env=env, capture_output=True)
         assert proc.returncode == 64 and not proc.stdout, args

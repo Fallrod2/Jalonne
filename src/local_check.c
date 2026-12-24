@@ -87,6 +87,8 @@ int local_check(int argc, char **argv)
             id = argv[i];
         } else if (!strcmp(arg, "--help"))
             return usage("use --help alone");
+        else if (!strncmp(arg, "--commit=", sizeof "--commit=" - 1))
+            return usage("--commit needs a space before its value, not =");
         else if (*arg == '-')
             return usage("unknown option; write ./NAME for a FILE that starts with -");
         else if (!*arg)

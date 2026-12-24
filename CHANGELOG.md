@@ -8,6 +8,7 @@
 
 - Use `-h` wherever `--help` is accepted (#250). Use `j spec validate ./-h` for a checklist named `-h` and `j pause -- -h` for a literal note. Reload the `j init` function to use `j go -h` in an existing shell.
 - Show help for all `spec` subcommands with `--help` or `j help spec SUBCOMMAND`; use `./--help` to validate a checklist with that name.
+- Say to use a space when `receipt` or `spec check` gets an option as `--branch=main` or `--commit=ID`. The value is not repeated and the exit code stays 64 (#346).
 
 - Try `make demo-receipt` from source to see how a successful push to main can leave a submission tag without a required file.
 - Press **c** in the dashboard to page through committed path changes for the highlighted pause. Try it in the [30-second demo](docs/demo/README.md).
