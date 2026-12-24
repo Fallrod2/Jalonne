@@ -51,11 +51,11 @@ static int inspect_local(struct report *r, const struct rules *rules, const char
                          out ? unresolved(r, out) : "local commit unavailable";
     check(r, "commit", known ? PASS : UNKNOWN, detail);
     /* An unresolved commit leaves every rule unknown, including exclusions. */
-    bool gitlink = rules_check(rules, r, out, known ? commit : NULL, true);
+    int gitlink = rules_check(rules, r, out, known ? commit : NULL, true);
     if (known && !id && (!resolve_commit(out, NULL, after) || strcmp(commit, after)))
         check(r, "snapshot", UNKNOWN, "HEAD changed during inspection");
     /* Added after the original rows so that their positions do not move. */
-    if (gitlink)
+    if (gitlink > 0)
         check(r, "submodules", SKIPPED, "not inspected");
     free(out);
 

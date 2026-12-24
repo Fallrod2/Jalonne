@@ -119,7 +119,7 @@ Receipt checks the advertised commit tree using local objects. The working copy 
 
 If the remote answers without the requested ref, the spec checks are SKIPPED. No rule was checked, and the missing ref makes the receipt exit 1.
 
-If the tree is missing or the recursive Git listing exceeds 1 MiB, the spec checks are UNKNOWN. In both receipt and spec check, a `tree_listing` UNKNOWN row follows them. Its detail is `Git tree listing incomplete`, with `: over the 1 MiB limit` appended when size is the cause. The listing covers the whole commit, including tracked vendor and generated folders. Retrying the same commit cannot fix a size limit failure.
+The listing covers the whole commit, including tracked vendor and generated folders, and has no size limit: rules are evaluated while Git writes it. If the tree is missing, or Git fails, times out or stops before the end of the listing, the spec checks are UNKNOWN whatever was read before. In both receipt and spec check, a `tree_listing` UNKNOWN row follows them with the detail `Git tree listing incomplete`. If a very large commit needs more time, raise the [Git time limit](commands.md#git-time-limit).
 
 Separate `receipt --require PATH` checks remain independent. They check that individual files are present, without checking executable or forbidden rules.
 

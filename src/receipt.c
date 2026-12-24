@@ -961,6 +961,23 @@ static enum state accented(struct output *o, char *live, char *path)
            !strncmp(o->data, "100755 blob ", 12) ? PASS : FAIL;
 }
 
+/* The required paths that Git did not list, and what the whole tree has instead. */
+struct absent_paths {
+    const char *const *paths;
+    struct near_name *near;
+    size_t count;
+};
+
+static int compare_entry(void *context, const char *record, const char *name, size_t len)
+{
+    const struct absent_paths *absent = context;
+    (void)len;
+    for (size_t i = 0; i < absent->count; i++)
+        if (absent->paths[i])
+            compare_name(&absent->near[i], record, name, absent->paths[i]);
+    return 0;
+}
+
 /* Keep each argv within the adapter limit while preserving caller order.
  * Only a complete tree listing can establish that a regular file is absent. */
 static void required(struct report *r, struct output *o, char *live, struct options *opt)
@@ -1014,8 +1031,12 @@ static void required(struct report *r, struct output *o, char *live, struct opti
         }
     }
     if (any && !stalled) { /* A reason is not worth another time limit. */
-        bool listed = !GIT(o, "ls-tree", "-r", "-t", "-z", "--full-tree", live);
-        missing_hints(listed ? o : NULL, strlen(live), missing, hints, opt->count);
+        struct near_name near[MAX_PATHS] = {{0}};
+        struct absent_paths absent = {missing, near, opt->count};
+        bool listed = tree_walk(o, live, compare_entry, &absent);
+        for (size_t i = 0; listed && i < opt->count; i++)
+            hints[i] = near[i].hint;
+        missing_hints(missing, hints, opt->count);
     }
     for (size_t i = 0; i < opt->count; i++) {
         r->hint = kinds[i] ? kinds[i] : hints[i];
