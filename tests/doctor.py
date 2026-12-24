@@ -35,6 +35,7 @@ def check(code=0, order=None, **expected):
     for key, value in expected.items():
         assert checks[key] == value, checks
     assert files() == before
+    return {c["id"]: c["detail"] for c in report["checks"]}
 
 
 with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
@@ -45,6 +46,62 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     check(git="PASS", state="SKIPPED", worktree="SKIPPED")
     run(binary, "doctor", "--unknown", code=64)
     run(binary, "doctor", "--help")
+
+    # A repository Git refuses or cannot read is not the same as no repository.
+    broken = root / "private-marker-broken"
+    nested = broken / "private-marker-nested"
+    alias = root / "private-marker-alias"
+    run("git", "init", broken)
+    nested.mkdir()
+    alias.symlink_to(broken)
+    unopened = ["git", "worktree", "state", "history"]
+    config, head = broken / ".git" / "config", broken / ".git" / "HEAD"
+    for path, content in ((config, b"[private-marker"), (head, b"private-marker\n"),
+                          (config, b"[core]\nrepositoryformatversion = 99\n")):
+        original = path.read_bytes()
+        path.write_bytes(content)
+        for cwd in (broken, nested, broken / ".git"):
+            check(2, order=unopened, worktree="UNKNOWN")
+        cwd = nested
+        plain = run(binary, "doctor", code=2)
+        assert b"private-marker" not in plain.stdout and not plain.stderr
+        path.write_bytes(original)
+    env["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "1"
+    check(2, order=unopened, worktree="UNKNOWN")
+    env.pop("GIT_TEST_ASSUME_DIFFERENT_OWNER")
+
+    # Look exactly as far as Git does: found when healthy, UNKNOWN when broken.
+    ceiling = env["GIT_CEILING_DIRECTORIES"]
+    original = config.read_bytes()
+    for value, cwd, found in (
+            (broken, nested, False), (f"{broken}/", nested, False),
+            (alias, nested, False), (f"relative:{root}:{broken}", nested, False),
+            (f":{broken}", nested, False), ("/", nested, True),
+            (f":{alias}", nested, True), (nested, nested, True),
+            (broken, broken, True), (str(broken)[:-1], nested, True)):
+        env["GIT_CEILING_DIRECTORIES"] = str(value)
+        check(1 if found else 0, worktree="PASS" if found else "SKIPPED")
+        config.write_bytes(b"[private-marker")
+        check(2 if found else 0, worktree="UNKNOWN" if found else "SKIPPED")
+        config.write_bytes(original)
+    env["GIT_CEILING_DIRECTORIES"] = ceiling
+
+    # A linked worktree whose private Git directory is gone.
+    linked = root / "private-marker-linked"
+    linked.mkdir()
+    (linked / ".git").write_text(f"gitdir: {root}/private-marker-gone\n")
+    cwd = linked
+    check(2, order=unopened, worktree="UNKNOWN")
+
+    # Git passes over an empty .git directory and keeps looking above it.
+    for parent, code, status in ((root / "empty", 0, "SKIPPED"), (nested, 2, "UNKNOWN")):
+        (parent / ".git").mkdir(parents=True)
+        cwd = parent
+        config.write_bytes(b"[private-marker")
+        check(code, worktree=status)
+        config.write_bytes(original)
+    cwd = root
+    check(worktree="SKIPPED")
 
     shim_dir = root / "shim"
     shim_dir.mkdir()
@@ -62,6 +119,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "elif '--is-inside-work-tree' in args:\n"
         "    command = 'worktree'\n"
         "    reply = b'true\\n'\n"
+        "elif '--show-toplevel' in args:\n"
+        "    command = 'toplevel'\n"
+        "    reply = os.fsencode(os.path.dirname(os.path.abspath(__file__))) + b'\\n'\n"
         "elif 'config' in args:\n"
         "    raise SystemExit(1)\n"
         "elif args[-1:] == ['remote']:\n"
@@ -116,6 +176,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         env["DOCTOR_VARIANT"] = variant
         check(2, order=full, remotes="UNKNOWN")
 
+    # Without a worktree path, state may be inside it: never report it as fine.
+    env["DOCTOR_TARGET"] = "toplevel"
+    for variant in ("no_lf", "multiline", "nul", "empty", "absent"):
+        env["DOCTOR_VARIANT"] = variant
+        check(2, order=full, worktree="PASS", state="UNKNOWN", history="SKIPPED")
+
     # Complete command-specific formats retain their established meanings.
     env["DOCTOR_TARGET"] = "version"
     for variant in ("apple", "vendor"):
@@ -154,12 +220,108 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     check(remotes="PASS", upstream="PASS")
     run(binary, "pause", "private-marker-note")
     check(history="PASS", state="PASS")
+
+    # Deterministic pause failures, matched against what pause itself does.
+    state = root / "state" / "jarvis"
+    lock = state / ".lock"
+    for mode in (0o644, 0o400):
+        lock.chmod(mode)
+        check(1, state="FAIL", history="PASS")
+        run(binary, "pause", code=2)
+    lock.chmod(0o600)
+    alias = root / "lock-alias"
+    os.link(lock, alias)
+    check(1, state="FAIL", history="PASS")
+    lock.unlink()
+    lock.symlink_to(alias)
+    check(1, state="FAIL", history="PASS")
+    lock.unlink()
+    lock.mkdir(mode=0o600)
+    check(1, state="FAIL", history="PASS")
+    lock.rmdir()
+    alias.unlink()
+    check(state="PASS", history="PASS")
+
+    state_home = env["XDG_STATE_HOME"]
+    env["XDG_STATE_HOME"] = str(root / "absent" / "nested")
+    check(state="SKIPPED")
+    env["XDG_STATE_HOME"] = str(root / "absent" / "..")
+    check(1, state="FAIL", history="SKIPPED")
+    run(binary, "pause", code=2)
+    (root / "absent").rmdir()  # pause creates this component before refusing
+    if os.geteuid():  # root ignores directory modes
+        readonly = root / "readonly"
+        readonly.mkdir(mode=0o500)
+        for location in (readonly, readonly / "nested"):
+            env["XDG_STATE_HOME"] = str(location)
+            check(1, state="FAIL", history="SKIPPED")
+            run(binary, "pause", code=2)
+        readonly.rmdir()
+
+    for value in (None, "private-marker-relative"):
+        saved = env.copy()
+        for name in ("HOME", "XDG_STATE_HOME"):
+            if value is None:
+                env.pop(name)
+            else:
+                env[name] = value
+        details = check(1, state="FAIL", history="SKIPPED")
+        assert "absolute" in details["state"] and "HOME" in details["state"]
+        run(binary, "pause", code=2)
+        env = saved
+    env["XDG_STATE_HOME"] = state_home
+
+    # Pause refuses state inside the worktree it saves, before and after that
+    # state exists. Other worktrees and directories are unaffected.
+    dotfiles = root / "private-marker-dotfiles"
+    nested = dotfiles / "nested"
+    run("git", "init", dotfiles)
+    run("git", "init", nested)
+    alias = root / "private-marker-state-alias"
+    alias.symlink_to(dotfiles)
+    env["XDG_STATE_HOME"] = str(dotfiles / "state")
+    for history in ("SKIPPED", "PASS"):
+        (dotfiles / "sub").mkdir(exist_ok=True)
+        for cwd in (dotfiles, dotfiles / "sub", alias / "sub"):
+            details = check(1, worktree="PASS", state="FAIL", history=history)
+            assert "inside this worktree" in details["state"]
+            assert "XDG_STATE_HOME" in details["state"]
+            assert run(binary, "pause", code=2).stderr.count(b"inside the worktree") == 1
+        for cwd, code in ((nested, 1), (project, 0), (root, 0)):
+            check(code, state="PASS" if history == "PASS" else "SKIPPED", history=history)
+        cwd = project
+        run(binary, "pause")
+    for location in (dotfiles, dotfiles / ".git"):
+        env["XDG_STATE_HOME"] = str(location)
+        cwd = dotfiles
+        check(1, state="FAIL", history="SKIPPED")
+        run(binary, "pause", code=2)
+    # The default location, in a home directory that is itself a repository.
+    saved = env.copy()
+    del env["XDG_STATE_HOME"]
+    env["HOME"] = str(dotfiles)
+    check(1, state="FAIL", history="SKIPPED")
+    run(binary, "pause", code=2)
+    env = saved
+    env["XDG_STATE_HOME"] = state_home
+    cwd = project
+
+    # Overrides that make saved-project commands refuse, even when empty.
+    assert "environment" not in check()
+    for name, value in (("GIT_DIR", str(project / ".git")),
+                        ("GIT_CONFIG_COUNT", "0"), ("GIT_CONFIG", ""),
+                        ("GIT_CONFIG_KEY_0", "private-marker.key")):
+        env[name] = value
+        details = check(1, environment="WARNING")
+        assert "GIT_DIR" in details["environment"] and "GIT_CONFIG_*" in details["environment"]
+        run(binary, "sweep", code=2)
+        env.pop(name)
+
     run("git", "remote", "add", "private-marker-alternate", remote)
     run("git", "config", "filter.private-marker.clean", "touch SHOULD_NOT_RUN")
     check(1, filters="WARNING", remotes="WARNING")
     plain = run(binary, "doctor", code=1)
     assert b"private-marker" not in plain.stdout and not plain.stderr
-    state = root / "state" / "jarvis"
     db = state / "sessions.v1"
     db.chmod(0o644)
     check(1, history="FAIL")

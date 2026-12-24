@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <wchar.h>
@@ -50,10 +51,15 @@ void write_string(const char *text, bool json)
     write_text(stdout, text, json);
 }
 
+static const char *folder_name(const char *root)
+{
+    const char *p = strrchr(root, '/');
+    return p && p[1] ? p + 1 : root;
+}
+
 const char *project_name(const struct session *s)
 {
-    const char *p = strrchr(s->root, '/');
-    return p && p[1] ? p + 1 : s->root;
+    return folder_name(s->root);
 }
 
 void local_date(long long saved, char date[32])
@@ -159,7 +165,7 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
     return state;
 }
 
-int show_session(const struct session *s, bool json, bool path_only)
+int show_session(const struct session *s, size_t number, bool json, bool path_only)
 {
     if (!saved_git_allowed())
         return error_result(json, 2, "Run j resume outside a Git hook without repository overrides.");
@@ -202,8 +208,13 @@ int show_session(const struct session *s, bool json, bool path_only)
             revision(&now);
             fputs("   ", stdout);
             counts(&now);
-            if (changed)
+            if (changed) {
                 fputs("\nWarning  Branch or commit changed since pause.", stdout);
+                /* A comparison needs a commit at both ends. */
+                if (*s->head && *now.head)
+                    printf("\nInspect  j resume %zu --changes", number);
+                fputs("\nRecord   j pause --keep-note from that checkout (keeps the note)", stdout);
+            }
         } else
             fputs("\nWarning  Saved worktree unavailable.", stdout);
         if (*s->note) {
@@ -212,7 +223,94 @@ int show_session(const struct session *s, bool json, bool path_only)
         }
         putchar('\n');
     }
-    return available ? 0 : unavailable ? 1 : 2;
+    if (available)
+        return !path_only && now.staged < 0 ? 2 : 0;
+    return unavailable ? 1 : 2;
+}
+
+static bool same_file(const char *a, const char *b)
+{
+    struct stat x, y;
+    return !stat(a, &x) && !stat(b, &y) && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+}
+
+/* One rev-parse path. A path holding a newline is refused. */
+static bool git_path(struct output *o, const char *option, char path[4096])
+{
+    if (GIT(o, "-C", ".", "rev-parse", (char *)option) || o->len < 2 || o->len > 4096 ||
+        o->data[o->len - 1] != '\n' || memchr(o->data, '\n', o->len - 1))
+        return false;
+    memcpy(path, o->data, o->len - 1);
+    path[o->len - 1] = 0;
+    return true;
+}
+
+/* The index of this worktree, or a temporary one that git commit puts beside
+ * it. As in Git, a relative name starts at the top of the worktree. */
+static bool own_index(const char *value, const char *top, const char *git_dir)
+{
+    char path[8192];
+    int n = *value == '/' ? snprintf(path, sizeof path, "%s", value) :
+                            snprintf(path, sizeof path, "%s/%s", top, value);
+    if (!*value || n < 0 || (size_t)n >= sizeof path)
+        return false;
+    char *name = strrchr(path, '/');
+    if (!name)
+        return false;
+    *name++ = 0;
+    size_t length = strlen(name);
+    return same_file(path, git_dir) &&
+           (!strcmp(name, "index") || !strcmp(name, "index.lock") ||
+            (!strncmp(name, "next-index-", 11) && length > 16 &&
+             !strcmp(name + length - 5, ".lock")));
+}
+
+/* Hooks inherit Git's repository variables. Accept those that name what Git
+ * finds without them, then drop them so they cannot change the snapshot.
+ * Returns the name of a variable that disagrees, or NULL. Configuration
+ * variables select no repository and are left alone. */
+static const char *pause_override(struct output *o)
+{
+    static const char *const refused[] = {
+        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE", "GIT_IMPLICIT_WORK_TREE"
+    };
+    static const char *const names[] = {
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"
+    };
+    enum { COUNT = sizeof names / sizeof *names };
+    for (size_t i = 0; i < sizeof refused / sizeof *refused; i++)
+        if (getenv(refused[i]))
+            return refused[i];
+    char values[COUNT][4096];
+    bool set[COUNT];
+    const char *first = NULL;
+    for (size_t i = 0; i < COUNT; i++) {
+        const char *value = getenv(names[i]);
+        set[i] = value != NULL;
+        if (!value)
+            continue;
+        int n = snprintf(values[i], sizeof values[i], "%s", value);
+        if (n < 0 || (size_t)n >= sizeof values[i])
+            return names[i];
+        if (!first)
+            first = names[i];
+    }
+    if (!first)
+        return NULL;
+    for (size_t i = 0; i < COUNT; i++)
+        if (set[i] && unsetenv(names[i]))
+            return names[i];
+    char top[4096], git_dir[4096], common[4096];
+    if (!git_path(o, "--show-toplevel", top) || !git_path(o, "--absolute-git-dir", git_dir) ||
+        !git_path(o, "--git-common-dir", common))
+        return first;
+    const char *const found[] = {git_dir, top, common};
+    for (size_t i = 0; i < COUNT; i++)
+        if (set[i] && !(i < 3 ? same_file(values[i], found[i]) :
+                                own_index(values[i], top, git_dir)))
+            return names[i];
+    return NULL;
 }
 
 /* One optional LF or CRLF and one extra byte to detect overflow. */
@@ -244,19 +342,34 @@ static int storage_error(bool json, const char *action)
     return error_result(json, 2, message);
 }
 
+static const char busy[] =
+    "Another process is still updating saved history. Nothing changed. Try again later.";
+
 static int pause_project(const char *note, bool json, bool keep_note)
 {
     struct session s;
     struct output *o = malloc(sizeof *o);
     if (!o)
         return error_result(json, 2, "Out of memory.");
+    const char *override = pause_override(o);
+    if (override) {
+        char message[128];
+        snprintf(message, sizeof message,
+                 "%s override does not match this worktree. Saved context is unchanged.",
+                 override);
+        free(o);
+        return error_result(json, 2, message);
+    }
     int rc = snapshot(&s, o);
     free(o);
     if (rc)
         return error_result(json, 2, "Run j pause in a trusted Git worktree.");
     strcpy(s.note, note);
     struct save_effect effect;
-    if (history_save(&s, keep_note, &effect))
+    int saved = history_save(&s, keep_note, &effect);
+    if (saved == HISTORY_BUSY)
+        return error_result(json, 2, busy);
+    if (saved)
         return storage_error(json, "Cannot save private history.");
     if (json) {
         fputs("{\"schema\":1,\"session\":", stdout);
@@ -361,14 +474,32 @@ int workspace(int argc, char **argv)
         }
     }
     if (forget) {
-        int rc = project ? history_forget_project(project) : history_forget(number);
+        struct removal removed;
+        int rc = project ? history_forget_project(project, &removed) :
+                           history_forget(number, &removed);
+        if (rc == HISTORY_BUSY)
+            return error_result(false, 2, busy);
         if (rc == 1)
             return error_result(false, 1, project ?
                 "No unique saved project. Check j recent or use a longer path." :
                 "No such saved project. Try j recent or j pause.");
-        if (rc)
-            return error_result(false, 2, "Cannot remove entry. Check j recent and state permissions.");
-        puts("Saved context removed. Worktrees are unchanged.");
+        if (rc && rc != HISTORY_LEFTOVERS)
+            return storage_error(false, "Cannot remove entry.");
+        if (number || project) {
+            fputs("Saved context removed for ", stdout);
+            write_string(folder_name(removed.root), false);
+            puts(". Worktrees are unchanged.");
+        } else if (removed.unreadable)
+            puts("Removed unreadable saved history. Worktrees are unchanged.");
+        else
+            printf("Removed %zu saved %s. Worktrees are unchanged.\n", removed.count,
+                   removed.count == 1 ? "entry" : "entries");
+        if (removed.leftovers)
+            printf("Also erased %zu leftover session %s from interrupted saves.\n",
+                   removed.leftovers, removed.leftovers == 1 ? "file" : "files");
+        if (rc == HISTORY_LEFTOVERS)
+            puts("Warning  Left unsafe entries with temporary names in the state directory. "
+                 "They may hold saved notes.");
         return 0;
     }
     struct history *h = malloc(sizeof *h);
@@ -393,7 +524,7 @@ int workspace(int argc, char **argv)
         if (error)
             result = error_result(json, 2, error);
     } else
-        result = show_session(&h->items[number - 1], json, path);
+        result = show_session(&h->items[number - 1], number, json, path);
     free(h);
     return result;
 usage:

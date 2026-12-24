@@ -7,6 +7,10 @@
 #define SESSION_LIMIT 32
 #define NOTE_LIMIT 1024
 #define STATE_TEMP_NAME 64
+/* Writers give up on a held lock after this long and change nothing. */
+#define LOCK_WAIT_SECONDS 10
+#define HISTORY_BUSY 2
+#define HISTORY_LEFTOVERS 3
 
 struct session {
     char root[4096], branch[4096], head[65], note[NOTE_LIMIT + 1];
@@ -24,9 +28,20 @@ struct save_effect {
     bool evicted, note_cleared;
 };
 
+/* What a successful forget removed, observed under the writer lock. */
+struct removal {
+    size_t count;     /* Zero if the whole history was unreadable. */
+    size_t leftovers; /* Session temporaries erased when removing all. */
+    bool unreadable;
+    char root[4096];  /* The one removed entry. Empty after removing all. */
+};
+
 /* Caller owns all arguments. Unless noted, return 0 on success or -1 with errno set.
  * Most recent first. Saving a root replaces its previous entry.
- * Forget uses one-based positions. Zero explicitly removes all entries. */
+ * Forget uses one-based positions. Zero explicitly removes all entries, even
+ * damaged ones, and leftover session temporaries. It returns HISTORY_LEFTOVERS
+ * when everything else is gone but entries with temporary names stay because
+ * they are not private files of ours. */
 /* Return an owned handle for lookup below a directory, without following a
  * link at name. It may not support reading entries. */
 int directory_search(int parent, const char *name);
@@ -34,6 +49,14 @@ int directory_search(int parent, const char *name);
  * A worktree path requests creation outside that root. The fd is
  * readable, so writers can sync it. */
 int state_directory(const char *worktree);
+/* Return 1 if the state path lies at or below this directory, 0 if not, or -1 if
+ * the directory cannot be inspected. Never creates anything. */
+int state_inside(const char *worktree);
+/* Read-only probes for conditions that make a save fail. Neither creates or
+ * opens anything. state_writable checks the deepest existing component of the
+ * state path. state_lock_usable accepts an absent writer lock. */
+int state_writable(void);
+int state_lock_usable(int dir);
 /* Create one private temporary without disturbing an existing collision.
  * name receives the relative name owned by the caller on success. */
 int state_temporary_file(int dir, const char *prefix, char name[STATE_TEMP_NAME]);
@@ -41,14 +64,15 @@ int state_temporary_file(int dir, const char *prefix, char name[STATE_TEMP_NAME]
  * without paths or saved content, or NULL when the cause is unknown. */
 const char *state_failure(void);
 int history_load(struct history *h);
-/* keep_note copies a prior note for this root into s under the writer lock.
+/* History writers also return HISTORY_BUSY when the lock wait expires.
+ * keep_note copies a prior note for this root into s under the writer lock.
  * effect is meaningful only on success. */
 int history_save(struct session *s, bool keep_note, struct save_effect *effect);
-int history_forget(size_t number);
+int history_forget(size_t number, struct removal *removed);
 
 /* Return the unique one-based session number, or zero for no match or a tie. */
 size_t history_project(const struct history *h, const char *query);
-/* 0 removed, 1 no unique match, -1 storage error. Resolves under the lock. */
-int history_forget_project(const char *project);
+/* 0 removed, 1 no unique match, -1 storage error, HISTORY_BUSY. Resolves under the lock. */
+int history_forget_project(const char *project, struct removal *removed);
 
 #endif

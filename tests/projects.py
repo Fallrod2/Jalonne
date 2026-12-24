@@ -1,7 +1,9 @@
 """Offline repository index and jump tests with an isolated home."""
+import errno
 import json
 import os
 from pathlib import Path
+import shlex
 import stat
 import subprocess as sp
 import sys
@@ -24,6 +26,28 @@ def report(*args, code=0):
     return result
 
 
+def fails(*args, message, program=None, **extra):
+    """Exit 2, one fixed diagnostic without private paths and the usual JSON."""
+    proc = sp.run([program or binary, *args, "--json"], env={**env, **extra}, cwd=home,
+                  capture_output=True, timeout=10)
+    assert proc.returncode == 2, (args, proc)
+    assert json.loads(proc.stdout) == {"schema": 1, "error": "index unavailable"}
+    assert message.encode() in proc.stderr and proc.stderr.count(b"\n") == 1, (args, proc)
+    assert os.fsencode(home) not in proc.stderr, proc
+
+
+def fault_binary():
+    source = Path(__file__).resolve().parents[1]
+    output = home / "j-fault"
+    others = [p for p in sorted((source / "src").glob("*.c")) if p.name != "projects.c"]
+    flags = ["-std=c17", '-DJARVIS_VERSION="test"']
+    if sys.platform == "darwin":
+        flags.append("-D_DARWIN_C_SOURCE")
+    sp.run([*shlex.split(os.environ.get("CC") or "cc"), *flags, source / "tests" / "fault_projects.c",
+            *others, "-o", output], timeout=120, check=True)
+    return output
+
+
 def git(*args):
     sp.run(["git", *args], env=env, cwd=home, timeout=10, capture_output=True, check=True)
 
@@ -31,6 +55,63 @@ def git(*args):
 def snapshot(root):
     return {p.relative_to(root): p.read_bytes() for p in root.rglob("*")
             if not p.is_symlink() and p.is_file()}
+
+
+# A container whose .git file stands beside a .bare repository is not a checkout.
+with tempfile.TemporaryDirectory(prefix="jarvis-bare-") as directory:
+    home = Path(directory).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+               GIT_ALLOW_PROTOCOL="file", XDG_STATE_HOME=str(home / "state"))
+    identity = ("-c", "user.name=Sample", "-c", "user.email=a@example.invalid")
+    seed, library = home / "seed", home / "library"
+    for repo in (seed, library):
+        git("init", "-b", "main", repo)
+        git("-C", repo, *identity, "commit", "--allow-empty", "-m", "fixture")
+    git("-C", seed, "-c", "protocol.file.allow=always", "submodule", "add", library, "sub")
+    git("-C", seed, *identity, "commit", "-m", "submodule")
+    root = home / "dev"
+    lab = root / "lab"
+    git("clone", "--bare", seed, lab / ".bare")
+    (lab / ".git").write_text("gitdir: ./.bare\n")
+    assert report("scan", root)["projects"] == []
+    checkouts = [lab / "feature" / "topic", lab / "main"]
+    git("-C", lab, "worktree", "add", checkouts[1], "main")
+    git("-C", lab, "worktree", "add", "-b", "feature/topic", checkouts[0])
+    git("-C", checkouts[1], "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+    assert (checkouts[1] / "sub" / ".git").is_file()
+    own = home / "own"
+    git("clone", "--separate-git-dir", own / ".bare", seed, own)
+    assert (own / ".git").is_file()
+    (own / ".gitmodules").unlink()
+    env["PATH"] = str(home / "no-tools")
+    for start in (root, lab):
+        assert report("scan", start)["projects"] == list(map(str, checkouts))
+    assert run("go", "main") == os.fsencode(checkouts[1]) + b"\n"
+    assert run("go", "lab", code=1) == b""
+    # Files checked out beside .bare keep the root, so submodules stay hidden.
+    (lab / ".gitmodules").write_bytes(b"")
+    assert report("scan", root)["projects"] == [str(lab)]
+    # So does a checkout whose repository, with its own index, is in .bare.
+    assert report("scan", own)["projects"] == [str(own)]
+    # A saved container is no longer a jump target once it looks bare.
+    (lab / ".gitmodules").unlink()
+    assert run("go", "lab", code=1) == b""
+    # Without a recognizable repository in .bare, the .git file marks a checkout.
+    (lab / ".bare").rename(lab / ".store")
+    assert report("scan", root)["projects"] == [str(lab)]
+    (lab / ".bare").mkdir()
+    assert report("scan", root)["projects"] == [str(lab)]
+    (lab / ".bare").rmdir()
+    (lab / ".bare").symlink_to(lab / ".store")
+    assert report("scan", root)["projects"] == [str(lab)]
+    # A .git directory is an ordinary repository, whatever stands beside it.
+    (lab / ".bare").unlink()
+    (lab / ".store").rename(lab / ".bare")
+    (lab / ".git").unlink()
+    (lab / ".git").mkdir()
+    assert report("scan", root)["projects"] == [str(lab)]
+    print("ok bare repository layout")
 
 
 with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
@@ -83,29 +164,106 @@ with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
     assert run("go", "odd", code=1) == b""
     assert snapshot(root) == before
 
-    for path in (root / "alias", root / "absent", home, Path("/")):
-        run("scan", path, code=2)
+    for path in (root / "alias", root / "absent", Path("/")):
+        fails("scan", path, message="Invalid root")
+    fails("scan", home, message="state is inside the root")
+    fails("scan", root, message="No usable state location", HOME="", XDG_STATE_HOME="")
+    fails("find", message="No usable state location", HOME="", XDG_STATE_HOME="")
+    db.parent.chmod(0o755)
+    fails("scan", root, message="Unsafe or unwritable state")
+    fails("find", message="Unsafe or unwritable state")
+    db.parent.chmod(0o700)
     assert report("find") == listed
+
+    # Only an entry that vanished after readdir is skipped. Other errors abort.
+    path = env["PATH"]
+    env["PATH"] = os.environ["PATH"]
+    faulty = fault_binary()
+    env["PATH"] = path
+    churn = home / "churn"
+    for repo in (churn / "gone", churn / "kept"):
+        (repo / ".git").mkdir(parents=True)
+    (churn / "swap").write_bytes(b"")
+    saved = db.read_bytes()
+    for call, name in (("fstatat", "gone"), ("openat", "gone"), ("fstatat", "swap")):
+        proc = sp.run([faulty, "scan", churn, "--json"], cwd=home, capture_output=True,
+                      env=dict(env, FAULT_CALL=call, FAULT_NAME=name,
+                               FAULT_ERRNO=str(errno.ENOENT)), timeout=10)
+        assert proc.returncode == 0 and not proc.stderr, (call, name, proc)
+        expected = [churn / "kept"] if name == "gone" else [churn / "gone", churn / "kept"]
+        assert json.loads(proc.stdout)["projects"] == list(map(str, expected))
+        db.write_bytes(saved)
+    for call in ("fstatat", "openat"):
+        for code, message in ((errno.EACCES, "Directory unreadable"),
+                              (errno.EIO, "system or I/O error"),
+                              (errno.EMFILE, "Limit reached: open files"),
+                              (errno.ENOTDIR if call == "openat" else errno.ELOOP,
+                               "changed during the scan")):
+            fails("scan", churn, message=message, program=faulty, FAULT_CALL=call,
+                  FAULT_NAME="gone", FAULT_ERRNO=str(code))
+            assert db.read_bytes() == saved
+    if os.geteuid():
+        locked = churn / "locked"
+        locked.mkdir()
+        for target in (locked, churn):
+            for mode in (0, 0o600):
+                target.chmod(mode)
+                fails("scan", churn, message="Directory unreadable")
+                target.chmod(0o700)
+        assert db.read_bytes() == saved
     too_deep = root.joinpath(*(["x"] * 33))
     too_deep.mkdir(parents=True)
-    run("scan", root, code=2)
+    fails("scan", root, message="Limit reached: 32 directory levels")
     assert report("find") == listed
     primary.rename(root / "moved")
     primary.symlink_to(root / "moved")
     assert run("go", "team/api", code=1) == b""
     assert report("scan", duplicate)["projects"] == [str(duplicate)]
     db.chmod(0o644)
-    run("find", code=2)
-    run("scan", duplicate, code=2)
+    for args in (("find",), ("scan", duplicate)):
+        fails(*args, message="Unsafe index permissions or type: projects.v1")
+    assert b"projects.v1" in sp.run([binary, "scan", "--clear"], env=env, cwd=home,
+                                   capture_output=True, timeout=10).stderr
+    run("scan", "--clear", code=2)
     db.chmod(0o600)
-    db.write_bytes(b"invalid")
-    run("find", code=2)
+    for damaged in (b"invalid", b""):
+        db.write_bytes(damaged)
+        fails("find", message="Invalid projects.v1")
     run("scan", "--clear")
     assert not db.exists()
     db.symlink_to(home / "test")
-    run("scan", duplicate, code=2)
-    run("find", code=2)
+    for args in (("scan", duplicate), ("find",)):
+        fails(*args, message="Unsafe index permissions or type: projects.v1")
+    assert b"projects.v1" in sp.run([binary, "scan", "--clear"], env=env, cwd=home,
+                                   capture_output=True, timeout=10).stderr
+    run("scan", "--clear", code=2)
     assert db.is_symlink() and not (home / "test").exists()
+    # A whole-component suffix outranks prefix and gapped matches. Markers
+    # are enough here because scanning never reads them.
+    db.unlink()
+    ranked = home / "ranked"
+    nested = ranked / "school" / "team" / "api"
+    longer = ranked / "team" / "api-old"
+    partial = ranked / "steam" / "api"
+    for repo in (nested, longer, partial):
+        (repo / ".git").mkdir(parents=True)
+    run("scan", ranked)
+    assert run("go", "team/api") == os.fsencode(nested) + b"\n"
+    assert report("find", "team/api")["projects"] == list(map(str, [nested, longer, partial]))
+    # Another ASCII case is still the whole suffix, not a partial match.
+    assert run("go", "Team/API") == os.fsencode(nested) + b"\n"
+    assert report("find", "Team/API")["projects"] == list(map(str, [nested, longer, partial]))
+    # The saved path counts, including the scan root, as for j resume.
+    assert run("go", "ranked/team/api-old") == os.fsencode(longer) + b"\n"
+    # Two whole suffixes tie, even if one is the entire root-relative path.
+    for tied in (ranked / "labs" / "team" / "api", ranked / "team" / "api"):
+        (tied / ".git").mkdir(parents=True)
+        run("scan", ranked)
+        for query in ("team/api", "Team/API"):
+            assert run("go", query, code=1) == b""
+            assert report("find", query)["projects"][:2] == sorted(map(str, [nested, tied]))
+        assert run("go", str(tied)) == os.fsencode(tied) + b"\n"
+        (tied / ".git").rmdir()
     # Ancestors that are searchable but not listable must not hide state or
     # projects. Root ignores these permission bits.
     if os.geteuid():

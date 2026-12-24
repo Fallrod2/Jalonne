@@ -1,12 +1,16 @@
+#define _XOPEN_SOURCE 700
 #include "doctor.h"
 #include "git.h"
 #include "report.h"
+#include "snapshot.h"
 #include "store.h"
+#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static bool complete_line(const struct output *o, size_t *length)
@@ -81,19 +85,74 @@ static bool complete_lines(const struct output *o, size_t *count)
     return start == o->len;
 }
 
-static void state_checks(struct report *r)
+/* Call only after a failed probe. Unexpected errors stay UNKNOWN. */
+static void state_unwritable(struct report *r)
 {
+    if (errno == EACCES || errno == EPERM || errno == EROFS || errno == ENOTDIR ||
+        errno == EINVAL)
+        check(r, "state", FAIL, "cannot save here, check state path and parent write permission");
+    else
+        check(r, "state", UNKNOWN, "cannot inspect state location");
+}
+
+static bool absolute_variable(const char *name)
+{
+    const char *value = getenv(name);
+    return value && value[0] == '/';
+}
+
+/* 1 if pause would refuse the state path for lying in the current worktree, 0
+ * if not, or -1 if Git or the filesystem cannot tell. */
+static int state_in_worktree(struct output *o)
+{
+    size_t length;
+    if (GIT(o, "rev-parse", "--show-toplevel") || !complete_line(o, &length) ||
+        o->data[0] != '/')
+        return -1;
+    o->data[length] = '\0';
+    return state_inside(o->data);
+}
+
+static void state_checks(struct report *r, int inside)
+{
+    static const char conflict[] =
+        "inside this worktree, set XDG_STATE_HOME to a directory outside it";
+    static const char unknown[] = "cannot compare state location with this worktree";
     int fd = state_directory(NULL);
     if (fd < 0) {
-        if (errno == ENOENT)
-            check(r, "state", SKIPPED, "not initialized, normal before first save");
+        if (errno == ENOENT) {
+            if (inside == 1)
+                check(r, "state", FAIL, conflict);
+            else if (state_writable())
+                state_unwritable(r);
+            else if (inside)
+                check(r, "state", UNKNOWN, unknown);
+            else
+                check(r, "state", SKIPPED, "not initialized, normal before first save");
+        } else if (!absolute_variable("XDG_STATE_HOME") && !absolute_variable("HOME"))
+            check(r, "state", FAIL, "set HOME or XDG_STATE_HOME to an absolute path");
         else
             check(r, "state", FAIL, "verify state directory owner, 0700 mode and no symlinks");
         check(r, "history", SKIPPED, "no readable state directory");
         return;
     }
+    bool writable = !state_writable();
+    int write_error = errno;
+    bool lock = !state_lock_usable(fd);
+    int lock_error = errno;
     if (close(fd))
         check(r, "state", UNKNOWN, "cannot close state directory");
+    else if (inside == 1)
+        check(r, "state", FAIL, conflict);
+    else if (!writable) {
+        errno = write_error;
+        state_unwritable(r);
+    } else if (!lock && lock_error == EACCES)
+        check(r, "state", FAIL, "check .lock is a regular file you own, mode 0600, one link");
+    else if (!lock)
+        check(r, "state", UNKNOWN, "cannot inspect state lock");
+    else if (inside)
+        check(r, "state", UNKNOWN, unknown);
     else
         check(r, "state", PASS, "private directory");
     struct history *h = malloc(sizeof *h);
@@ -108,19 +167,104 @@ static void state_checks(struct report *r)
     free(h);
 }
 
-static void worktree_checks(struct report *r, struct output *o)
+/* Length of the closest GIT_CEILING_DIRECTORIES entry above cwd, plus one, or
+ * zero without one. As in Git, entries are resolved until an empty one, cwd
+ * itself is no ceiling, and relative or unresolvable entries are ignored. */
+static size_t discovery_ceiling(const char *cwd)
+{
+    size_t closest = 0, n;
+    bool literal = false;
+    for (const char *entry = getenv("GIT_CEILING_DIRECTORIES"); entry;
+         entry = entry[n] ? entry + n + 1 : NULL) {
+        n = strcspn(entry, ":");
+        if (!n)
+            literal = true;
+        if (*entry != '/')
+            continue;
+        char *copy = strndup(entry, n);
+        char *resolved = copy && !literal ? realpath(copy, NULL) : NULL;
+        const char *ceiling = literal ? copy : resolved;
+        if (ceiling) {
+            size_t length = strlen(ceiling);
+            if (ceiling[length - 1] == '/')
+                length--;
+            if (!strncmp(cwd, ceiling, length) && cwd[length] == '/' &&
+                cwd[length + 1] && length + 1 > closest)
+                closest = length + 1;
+        }
+        free(resolved);
+        free(copy);
+    }
+    return closest;
+}
+
+static bool empty_directory(const char *path)
+{
+    DIR *dir = opendir(path);
+    if (!dir)
+        return false;
+    struct dirent *entry;
+    do {
+        errno = 0;
+        entry = readdir(dir);
+    } while (entry && (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")));
+    bool empty = !entry && !errno;
+    return !closedir(dir) && empty;
+}
+
+/* Git exits 128 both outside a repository and when it refuses or cannot read
+ * one. Look for .git where Git would, up to a ceiling or filesystem boundary.
+ * Return false only when every candidate is known to be absent or an empty
+ * directory, which Git also passes over. */
+static bool repository_marker(void)
+{
+    static const char marker[] = "/.git";
+    char path[4096 + sizeof marker];
+    struct stat st;
+    if (!getcwd(path, 4096) || path[0] != '/' || stat(path, &st))
+        return true;
+    dev_t device = st.st_dev;
+    /* Any value lifts the boundary: at worst this inspects more parents. */
+    bool across = getenv("GIT_DISCOVERY_ACROSS_FILESYSTEM") != NULL;
+    size_t ceiling = discovery_ceiling(path);
+    size_t length = path[1] ? strlen(path) : 0;
+    for (;;) {
+        memcpy(path + length, marker, sizeof marker);
+        if (lstat(path, &st) ? errno != ENOENT :
+            !S_ISDIR(st.st_mode) || !empty_directory(path))
+            return true;
+        if (!length)
+            return false;
+        while (path[--length] != '/') {}
+        if (length < ceiling)
+            return false;
+        path[length ? length : 1] = '\0';
+        if (stat(path, &st))
+            return true;
+        if (!across && st.st_dev != device)
+            return false;
+    }
+}
+
+/* Return whether Git confirmed that the current directory is in a worktree. */
+static bool worktree_checks(struct report *r, struct output *o)
 {
     int rc = GIT(o, "rev-parse", "--is-inside-work-tree");
     size_t length;
     bool line = !rc && complete_line(o, &length);
     bool inside = line && length == sizeof "true" - 1 &&
                   !memcmp(o->data, "true", length);
+    if (rc == 128 && repository_marker()) {
+        check(r, "worktree", UNKNOWN,
+              "possible repository Git cannot open, check its ownership and metadata");
+        return false;
+    }
     if (!inside) {
         bool absent = rc == 128 || (line && length == sizeof "false" - 1 &&
                                     !memcmp(o->data, "false", length));
         check(r, "worktree", absent ? SKIPPED : UNKNOWN,
               "no accessible worktree, retry in a trusted clone");
-        return;
+        return false;
     }
     check(r, "worktree", PASS, "inside a Git worktree");
     rc = GIT(o, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$");
@@ -155,6 +299,7 @@ static void worktree_checks(struct report *r, struct output *o)
         check(r, "upstream", UNKNOWN, "cannot inspect local tracking configuration");
     else
         check(r, "upstream", PASS, "cached tracking ref present, possibly stale");
+    return true;
 }
 
 int doctor(int argc, char **argv)
@@ -174,6 +319,7 @@ int doctor(int argc, char **argv)
     else
         puts("Jalonne | Offline diagnostics");
     struct output *o = malloc(sizeof *o);
+    int inside = 0;
     if (!o)
         check(&r, "git", UNKNOWN, "insufficient memory");
     else {
@@ -191,12 +337,17 @@ int doctor(int argc, char **argv)
                 check(&r, "git", FAIL, "install Git 2.45 or newer on PATH");
             else {
                 check(&r, "git", PASS, "Git 2.45+ with required flags");
-                worktree_checks(&r, o);
+                if (worktree_checks(&r, o))
+                    inside = state_in_worktree(o);
             }
         }
     }
     free(o);
-    state_checks(&r);
+    /* Omitted when clean. Never print the names' values. */
+    if (!saved_git_allowed())
+        check(&r, "environment", WARNING,
+              "unset GIT_DIR-style or GIT_CONFIG_* overrides, saved projects refuse them");
+    state_checks(&r, inside);
     if (r.json)
         printf("],\"exit_code\":%d}\n", r.code);
     return fflush(stdout) == EOF || ferror(stdout) ? 2 : r.code;

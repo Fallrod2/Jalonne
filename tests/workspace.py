@@ -186,7 +186,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
     git(home, "init", "-b", "main", dotfiles)
     env["HOME"] = str(dotfiles)
     refusal("pause", dotfiles, "inside the worktree", "PRIVATE_NOTE")
-    scan_refusal(home, dotfiles, "inside the worktree")
+    scan_refusal(home, dotfiles, "state is inside the root")
     report("pause", cwd=roots[0])
     refusal("pause", dotfiles, "inside the worktree", "PRIVATE_NOTE")
 

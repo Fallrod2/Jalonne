@@ -95,6 +95,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-file-limit-") as directory:
     failed_scan = run(home, binary, "scan", new_root, "--json", code=2, limited=True)
     assert json.loads(failed_scan.stdout) == {"schema": 1, "error": "index unavailable"}
     assert marker.encode() not in failed_scan.stdout + failed_scan.stderr
+    assert b"Cannot write projects.v1" in failed_scan.stderr
     assert projects.read_bytes() == projects_before
     assert json.loads(run(home, binary, "find", "--json").stdout) == old_index
     assert not list(state.glob(".projects.*"))

@@ -57,14 +57,17 @@ static bool complete(const struct output *o, int rc, size_t *count)
     return true;
 }
 
-static void display(const struct changed_paths *paths, bool json)
+static void display(const struct changed_paths *paths, const char *project, bool json)
 {
     const char *from = paths->from, *to = paths->to, *data = paths->data;
     if (json)
         printf("{\"schema\":1,\"scope\":\"committed_paths\",\"from\":\"%s\","
                "\"to\":\"%s\",\"changes\":[", from, to);
-    else
-        printf("COMMITTED PATHS   /   pause %.10s -> HEAD %.10s\n", from, to);
+    else {
+        fputs("COMMITTED PATHS   /   ", stdout);
+        write_string(project, false);
+        printf("   /   pause %.10s -> HEAD %.10s\n", from, to);
+    }
     size_t count = paths->count;
     for (size_t i = 0; i < count; i++) {
         const char *path = data + 2;
@@ -147,7 +150,7 @@ const char *show_changes(const struct session *s, bool json)
     struct changed_paths paths;
     const char *error = load_changes(s, &paths);
     if (!error) {
-        display(&paths, json);
+        display(&paths, project_name(s), json);
         free(paths.data);
     }
     return error;

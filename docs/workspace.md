@@ -10,6 +10,10 @@ In the 0.6.0 development build, text output adds a `Warning` line when a pause c
 
 Pause stores one entry per absolute worktree root. Each entry contains the local time of observation as Unix seconds, branch, revision, counts of staged, unstaged and untracked paths, and an optional note up to 1024 bytes. Renames count as delete and add. Pass a note beginning with a dash after `--`. Never include secrets. Arguments may be visible to local processes or saved in shell history.
 
+## Waiting for another writer
+
+Pause and forget take turns through a lock on `.lock` in the state directory. If another process still holds it after 10 seconds, the command exits 2 with `Another process is still updating saved history. Nothing changed. Try again later.` Saved entries stay as they were, and `pause --json` reports the message in its error object. A stopped `j pause` or `j forget`, or slow storage, can cause this. Resume or end that process, then retry. Do not delete `.lock`: a second writer could then run alongside the first and lose its update. Jalonne never removes or takes over the lock. Recent and resume do not wait for it.
+
 ## Refresh or pipe a note
 
 Use `j pause --keep-note` from the saved checkout to record the latest branch, commit and edit counts while retaining its note. A first pause with this option saves an empty note. The update uses the same lock as other history changes.
@@ -19,6 +23,12 @@ If a tool already produces your next step, send the text through a pipe or redir
     j pause --stdin < "$HOME/next-step.txt"
 
 Jalonne reads until EOF or the input limit. It removes one final LF or CRLF and preserves internal line breaks. The remaining note must be 1 to 1024 bytes and contain no NUL. Empty, oversized or interactive input returns 64. A read error returns 2. Invalid input leaves saved entries unchanged. Choose exactly one note source. Use `j pause -- --stdin` to save the literal word `--stdin`. Keep secrets out of notes and use `--json` only if you intend to print the note.
+
+## Pause from a Git hook
+
+Git passes repository variables to hooks. Pause accepts `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR` and `GIT_INDEX_FILE` when they match the worktree that Git finds from the current directory without them. An index named `index`, `index.lock` or `next-index-*.lock` in that worktree's Git directory matches. Pause then ignores these variables, so the entry is the one you would get without them. During `git commit -a` or a partial commit, its counts come from the regular index rather than the temporary one.
+
+Any other value, such as one pointing at another repository after the hook changes directory, returns 2 and leaves history unchanged. So do `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_SHALLOW_FILE`, `GIT_GRAFT_FILE` and `GIT_IMPLICIT_WORK_TREE` with any value. The message names the variable, never its value. A worktree that Git can only find through these variables cannot be paused. To pause a different repository from a hook, run `unset $(git rev-parse --local-env-vars)` in a subshell first. Configuration variables such as those set by `git -c` do not select a repository and are left in place.
 
 ## Resume by project
 
@@ -32,7 +42,7 @@ Use a name when the position changes. If you have paused both `team/api` and `la
 
 Matching is exact and case-sensitive, on complete path components. An absolute path must match the entire saved path. Use `--project=NAME` when the name begins with a dash; the value after `=` is always treated as the name, even if it resembles another option. The command consults only saved sessions, including missing directories, and refuses ties before inspecting any worktree. It never uses the scan index. A missing or ambiguous match returns 1 without printing candidate paths or notes. Inspect `j recent` privately to choose a longer suffix.
 
-Resume without a selector opens the most recent session. Resume compares the saved and current revisions and shows the note, even if the directory has moved. Jalonne opens an available saved worktree once for the current snapshot, path lookup and interactive detail, then checks that the saved path and its `.git` marker still identify it. A persistent move, replacement or disappearance makes the current snapshot unavailable; `--path` prints nothing. The comparison cannot identify different edits with the same counts. It never switches branches, replays commands or changes your shell's directory. To navigate in a POSIX shell, check the result first.
+Resume without a selector opens the most recent session. Resume compares the saved and current revisions and shows the note, even if the directory has moved. Jalonne opens an available saved worktree once for the current snapshot, path lookup and interactive detail, then checks that the saved path and its `.git` marker still identify it. A persistent move, replacement or disappearance makes the current snapshot unavailable; `--path` prints nothing. The comparison cannot identify different edits with the same counts. When the branch or commit differs, plain resume names `j resume N --changes` to [compare committed paths](#compare-committed-paths) and `j pause --keep-note` to record the new revision from that checkout. The first suggestion is omitted when there was no commit at pause or there is none now. It never switches branches, replays commands or changes your shell's directory. To navigate in a POSIX shell, check the result first.
 
     project=$(j resume 2 --path) && cd -- "$project"
 
@@ -40,9 +50,21 @@ Resume without a selector opens the most recent session. Resume compares the sav
 
 In the 0.6.0 development build, run `j forget --project team/api` to remove one saved session and its note by name. Matching follows the same exact path rules as `resume --project`, including `--project=-lab` for a leading dash. A number after `--project` is a directory name. Use the full saved path to identify a missing directory. No Git command runs, and the checkout and project index stay untouched.
 
-A successful removal returns 0. If the selected position is absent or the project name is absent or ambiguous, saved history stays unchanged and the command returns 1. Exit 2 reports a storage or I/O failure; check `j recent` privately before retrying because a late close or directory sync failure can occur after the update commits. The same applies to pause. Forget never changes worktrees. Invalid combinations return 64.
+A successful removal prints the folder name of the removed project, taken from the entry deleted under the history lock, so check it when you selected by number. It never prints the full path or the note. `--all` prints how many entries were removed, or that the history was unreadable, and how many leftover session files it erased. A successful removal returns 0. If the selected position is absent or the project name is absent or ambiguous, saved history stays unchanged and the command returns 1. Exit 2 reports a storage or I/O failure; check `j recent` privately before retrying because a late close or directory sync failure can occur after the update commits. The same applies to pause. Forget never changes worktrees. Invalid combinations return 64.
 
 You can still use `j forget 2` to remove one entry by position or `j forget --all` to remove every session. Numbers can change when another process pauses a project.
+
+`j forget --all` also removes the temporary files that an interrupted pause or forget may have left in the state directory. They can hold notes. Only your own regular files with a single link and a session temporary name are removed. If another kind of entry uses such a name, the command adds a `Warning` line and leaves it for you to inspect. It still returns 0.
+
+## Recover damaged history
+
+If the session file is truncated, modified or in an unknown format, pause, recent, resume and `forget` by number or name return 2 and leave it unchanged. `j doctor` reports a `history` failure.
+
+1. To keep the data, copy `$XDG_STATE_HOME/jarvis/sessions.v1`, or `$HOME/.local/state/jarvis/sessions.v1` when `XDG_STATE_HOME` is unset, to a private place outside any repository. A newer Jalonne may be able to read a file this version cannot.
+2. Run `j forget --all`. This erases all saved sessions and notes and cannot be undone.
+3. Run `j pause` again in each project.
+
+`forget --all` still returns 2 if the file is a link, is not a regular file, has several hard links, belongs to another user or has a mode other than 0600. Inspect it yourself before changing or removing it. A state directory that fails its own [storage rules](privacy.md#saved-sessions) must be fixed first.
 
 ## Compare committed paths
 
@@ -52,7 +74,7 @@ Pause after committing in a trusted checkout. After further commits or a branch 
     j resume 2 --changes
     j resume --project api --changes --json
 
-The comparison runs from the saved commit to the current local HEAD. It lists added (A), deleted (D), modified (M) and type-changed (T) paths relative to the repository root. Renames appear as a deletion and an addition. A change followed by a revert can leave no difference. Submodule entries are compared by their recorded IDs only.
+The comparison runs from the saved commit to the current local HEAD. It lists added (A), deleted (D), modified (M) and type-changed (T) paths relative to the repository root. The plain header names the compared project by its folder name, without the full path, because a command without a selector compares the most recently paused project from any directory. Renames appear as a deletion and an addition. A change followed by a revert can leave no difference. Submodule entries are compared by their recorded IDs only.
 
 Zero changed paths means the two committed trees match. You might still have staged or working changes. Run plain `j resume` privately to see the current counts and your note. A new pause, including `j pause --keep-note`, replaces the baseline.
 
@@ -60,17 +82,17 @@ Both commits must be available locally. Run the command from a normal shell. To 
 
 ## When storage fails
 
-Pause, recent and resume exit 2 and name the cause when Jalonne can identify it. `j scan` prints the same cause on stderr when it refuses the state directory. Messages contain no paths or notes.
+Pause, recent, resume and forget exit 2 and name the cause when Jalonne can identify it. `j scan` names the cause on stderr when it refuses the state directory. See [scan messages](projects.md#when-a-scan-or-lookup-fails). Messages contain no paths or notes.
 
 | Cause | What to do |
 | --- | --- |
 | No space, quota or file size limit | Free space or raise the limit, then retry. |
-| State directory inside the worktree or scan root | Common when your home directory is itself a Git repository. Set `XDG_STATE_HOME` to an absolute directory outside it, and keep the same value for later commands. |
+| State directory inside the worktree or scan root | Common when your home directory is itself a Git repository. `j doctor` reports it from that worktree. Set `XDG_STATE_HOME` to an absolute directory outside it, and keep the same value for later commands. |
 | Symbolic link in the state path | Jalonne follows no links, including a linked home directory. Point `XDG_STATE_HOME`, or `HOME` if you use the default location, to the physical path. |
 | Unsafe or unwritable state | Check ownership, directory mode 0700, file mode 0600, file types, hard links and that the filesystem is writable. |
 | Unset, empty, or relative `XDG_STATE_HOME` | Jalonne silently uses `$HOME/.local/state`. A quoted tilde such as `XDG_STATE_HOME='~/private'` stays literal, so it also uses the fallback. |
 | No usable state location | Set `XDG_STATE_HOME` to an absolute path without `..`, or set `HOME` to such a path to use the default below it. |
-| Damaged or incompatible history | Back up `sessions.v1` before troubleshooting. |
+| Damaged or incompatible history | Back up `sessions.v1`, then follow [recover damaged history](#recover-damaged-history). |
 | Change visible but not confirmed on disk | The entry was updated. Check `j recent` before retrying. |
 
 Other failures keep the general advice to check state permissions and format. See [privacy](privacy.md#saved-sessions) for the storage rules.
@@ -81,4 +103,4 @@ Pause, ordinary resume and recent accept `--json`. Their version 1 objects conta
 
 JSON strings keep printable UTF-8 characters as-is. Non-printable Unicode scalars above U+FFFF are escaped as UTF-16 surrogate pairs, so a conforming JSON decoder reconstructs the original scalar. This changes only the escaped representation; the version 1 objects and their fields are unchanged.
 
-Success returns 0 even when the branch changed. Missing history on resume or an unavailable worktree returns 1. Storage or inspection errors return 2. Invalid usage returns 64. Use only on your own trusted clones, including previously saved directories. See [privacy](privacy.md).
+Success returns 0 even when the branch changed. Missing history on resume or an unavailable worktree returns 1. Storage or inspection errors return 2. This includes a resume whose current counts are -1, for example with a Git filter or a damaged index: the report, note and revision are still printed. `resume --path` does not read the counts and still returns 0. Invalid usage returns 64. Use only on your own trusted clones, including previously saved directories. See [privacy](privacy.md).

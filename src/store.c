@@ -4,6 +4,7 @@
 #endif
 #include "store.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -12,15 +13,40 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define FILE_NAME "sessions.v1"
 #define MAGIC "JARVIS1"
+#define SESSION_TEMP ".sessions"
+enum { TEMP_ATTEMPTS = 64 };
 
 static int error(int code)
 {
     errno = code;
     return -1;
+}
+
+/* Causes that errno alone cannot tell apart. */
+static enum { BY_ERRNO, IN_WORKTREE, NO_LOCATION, DAMAGED, UNCONFIRMED } failure;
+
+/* Name the Jalonne state directory without touching the filesystem. */
+static int state_path(char full[4096])
+{
+    const char *path = getenv("XDG_STATE_HOME");
+    int fallback = !path || path[0] != '/';
+    if (fallback)
+        path = getenv("HOME");
+    if (!path || path[0] != '/') {
+        failure = NO_LOCATION;
+        return error(EINVAL);
+    }
+    int n = snprintf(full, 4096, "%s%s/jarvis", path, fallback ? "/.local/state" : "");
+    if (n < 0 || n >= 4096) {
+        failure = NO_LOCATION;
+        return error(ENAMETOOLONG);
+    }
+    return 0;
 }
 
 static int finish(int fd, int result)
@@ -75,9 +101,6 @@ static int sync_ancestor(int fd)
     return finish(readable, sync_directory(readable));
 }
 
-/* Causes that errno alone cannot tell apart. */
-static enum { BY_ERRNO, IN_WORKTREE, NO_LOCATION, DAMAGED, UNCONFIRMED } failure;
-
 const char *state_failure(void)
 {
     if (failure == IN_WORKTREE)
@@ -87,8 +110,8 @@ const char *state_failure(void)
         return "No usable state location. Set HOME or XDG_STATE_HOME to a shorter "
                "absolute path without '..'.";
     if (failure == DAMAGED)
-        return "Saved history is damaged or incompatible. Back up the session file "
-               "before troubleshooting.";
+        return "Saved history is damaged or incompatible. Back up the session file, "
+               "then use j forget --all to start over.";
     if (failure == UNCONFIRMED)
         return "The change is visible but may not survive a power loss. Check j recent "
                "before retrying.";
@@ -113,24 +136,13 @@ const char *state_failure(void)
 }
 
 /* Walk an absolute state path using directory handles. Never follow links
- * or create a missing component while reading. */
-int state_directory(const char *worktree)
+ * or create a missing component unless asked. */
+static int open_state(const char *worktree, bool create)
 {
     failure = BY_ERRNO;
-    const char *path = getenv("XDG_STATE_HOME");
-    int fallback = !path || path[0] != '/';
-    if (fallback)
-        path = getenv("HOME");
-    if (!path || path[0] != '/') {
-        failure = NO_LOCATION;
-        return error(EINVAL);
-    }
     char full[4096];
-    int n = snprintf(full, sizeof full, "%s%s/jarvis", path, fallback ? "/.local/state" : "");
-    if (n < 0 || (size_t)n >= sizeof full) {
-        failure = NO_LOCATION;
-        return error(ENAMETOOLONG);
-    }
+    if (state_path(full))
+        return -1;
     /* Match opened ancestors by inode, including aliases on case-insensitive
      * filesystems. No state may be created in the worktree being saved. */
     struct stat protected;
@@ -155,7 +167,7 @@ int state_directory(const char *worktree)
             return finish(fd, error(EINVAL));
         }
         int next = directory_search(fd, part);
-        if (next < 0 && errno == ENOENT && worktree) {
+        if (next < 0 && errno == ENOENT && create) {
             if ((mkdirat(fd, part, 0700) && errno != EEXIST) || sync_ancestor(fd))
                 return finish(fd, -1);
             next = directory_search(fd, part);
@@ -187,9 +199,61 @@ int state_directory(const char *worktree)
     return readable;
 }
 
+int state_directory(const char *worktree)
+{
+    return open_state(worktree, worktree != NULL);
+}
+
+int state_inside(const char *worktree)
+{
+    struct stat st;
+    if (stat(worktree, &st))
+        return -1;
+    int fd = open_state(worktree, false);
+    if (fd >= 0)
+        close(fd);
+    return failure == IN_WORKTREE;
+}
+
+int state_writable(void)
+{
+    char full[4096];
+    if (state_path(full))
+        return -1;
+    /* A save refuses parent traversal, even beyond a missing component. */
+    for (const char *p = full; (p = strstr(p, "/..")); p += 3)
+        if (!p[3] || p[3] == '/')
+            return error(EINVAL);
+    struct stat st;
+    while (lstat(full, &st)) {
+        if (errno != ENOENT)
+            return -1;
+        char *slash = strrchr(full, '/');
+        slash[slash == full] = 0; /* keep the root slash */
+    }
+    if (!S_ISDIR(st.st_mode))
+        return error(ENOTDIR);
+    return faccessat(AT_FDCWD, full, W_OK | X_OK, AT_EACCESS);
+}
+
 /* A reader can open the file just before another process replaces or removes
  * it. That complete old snapshot has no name left, so accept zero links when
  * only reading. Lock and temporary files must keep their single name. */
+static bool private_status(const struct stat *st, bool unlinked)
+{
+    return S_ISREG(st->st_mode) && st->st_uid == geteuid() &&
+           (st->st_nlink == 1 || (unlinked && st->st_nlink == 0)) &&
+           (st->st_mode & 0777) == 0600;
+}
+
+int state_lock_usable(int dir)
+{
+    struct stat st;
+    if (fstatat(dir, ".lock", &st, AT_SYMLINK_NOFOLLOW))
+        return errno == ENOENT ? 0 : -1;
+    return private_status(&st, false) ? 0 : error(EACCES);
+}
+
 static int private_file(int dir, const char *name, int flags)
 {
     int fd = openat(dir, name, flags | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
@@ -198,17 +262,14 @@ static int private_file(int dir, const char *name, int flags)
     struct stat st;
     if (fstat(fd, &st))
         return finish(fd, -1);
-    bool unlinked = flags == O_RDONLY && st.st_nlink == 0;
-    if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || (st.st_nlink != 1 && !unlinked) ||
-        (st.st_mode & 0777) != 0600)
+    if (!private_status(&st, flags == O_RDONLY))
         return finish(fd, error(EACCES));
     return fd;
 }
 
 int state_temporary_file(int dir, const char *prefix, char name[STATE_TEMP_NAME])
 {
-    enum { ATTEMPTS = 64 };
-    for (unsigned attempt = 0; attempt < ATTEMPTS; attempt++) {
+    for (unsigned attempt = 0; attempt < TEMP_ATTEMPTS; attempt++) {
         int n = attempt ? snprintf(name, STATE_TEMP_NAME, "%s.%ld.%u", prefix,
                                    (long)getpid(), attempt) :
                           snprintf(name, STATE_TEMP_NAME, "%s.%ld", prefix,
@@ -396,7 +457,7 @@ static int replace(int dir, const struct history *h)
         return -1;
     size_t len = encode(buf, h), written = 0;
     char tmp[STATE_TEMP_NAME];
-    int fd = state_temporary_file(dir, ".sessions", tmp);
+    int fd = state_temporary_file(dir, SESSION_TEMP, tmp);
     if (fd < 0) {
         free(buf);
         return -1;
@@ -421,6 +482,72 @@ static int replace(int dir, const struct history *h)
     return confirm(dir);
 }
 
+/* Exactly the names state_temporary_file() gives session writers: .sessions.PID
+ * or .sessions.PID.ATTEMPT. */
+static bool session_temporary(const char *name)
+{
+    static const char prefix[] = SESSION_TEMP ".";
+    if (strlen(name) >= STATE_TEMP_NAME || strncmp(name, prefix, sizeof prefix - 1))
+        return false;
+    const char *p = name + sizeof prefix - 1;
+    if (*p < '1' || *p > '9')
+        return false;
+    p += strspn(p, "0123456789");
+    if (!*p)
+        return true;
+    if (*p++ != '.' || *p < '1' || *p > '9')
+        return false;
+    size_t n = strspn(p, "0123456789");
+    return n <= 2 && !p[n] && strtol(p, NULL, 10) < TEMP_ATTEMPTS;
+}
+
+/* Call only under the writer lock. Session writers create temporaries while
+ * holding it, so any found here was left behind and may contain notes. Return 0,
+ * 1 if a matching entry is not our single-link regular file and stays, or -1.
+ * erased counts the removed files. */
+static int remove_temporaries(int dir, size_t *erased)
+{
+    int fd = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    DIR *entries = fdopendir(fd);
+    if (!entries)
+        return finish(fd, -1);
+    bool removed = false, kept = false;
+    int result = 0;
+    while (!result) {
+        errno = 0;
+        const struct dirent *entry = readdir(entries);
+        if (!entry) {
+            if (errno)
+                result = -1;
+            if (result || !removed)
+                break;
+            /* Removal during a pass can hide other entries. Scan again. */
+            removed = kept = false;
+            rewinddir(entries);
+            continue;
+        }
+        if (!session_temporary(entry->d_name))
+            continue;
+        struct stat st;
+        if (fstatat(dir, entry->d_name, &st, AT_SYMLINK_NOFOLLOW))
+            result = -1;
+        else if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1)
+            kept = true;
+        else if (unlinkat(dir, entry->d_name, 0))
+            result = -1;
+        else {
+            removed = true;
+            ++*erased;
+        }
+    }
+    int saved = errno;
+    closedir(entries);
+    errno = saved;
+    return result ? result : kept;
+}
+
 /* Match on component boundaries, never probing an unselected checkout. */
 size_t history_project(const struct history *h, const char *query)
 {
@@ -443,12 +570,26 @@ size_t history_project(const struct history *h, const char *query)
 }
 
 static int update(int dir, struct session *s, size_t number, bool keep_note, const char *project,
-                  struct save_effect *effect)
+                  struct save_effect *effect, struct removal *removed)
 {
     struct history *h = malloc(sizeof *h);
     if (!h)
         return -1;
-    int result = load(dir, h);
+    /* Removing everything decodes the file only to count entries, so it also
+     * clears damaged history. The file must still pass the private checks. */
+    bool all = !s && !project && !number;
+    int kept = 0, result;
+    h->count = 0;
+    if (all) {
+        int fd = private_file(dir, FILE_NAME, O_RDONLY);
+        result = fd >= 0 ? finish(fd, 0) : errno == ENOENT ? 0 : -1;
+        if (!result && load(dir, h)) {
+            removed->unreadable = true;
+            failure = BY_ERRNO; /* A later error has its own cause. */
+        }
+    } else {
+        result = load(dir, h);
+    }
     /* Resolve only after locking and loading. A failed lookup must never
      * reach the explicit zero that represents --all. */
     if (!result && project) {
@@ -475,10 +616,15 @@ static int update(int dir, struct session *s, size_t number, bool keep_note, con
         } else if (number > h->count) {
             result = 1;
         } else if (number) {
+            removed->count = 1;
+            strcpy(removed->root, h->items[number - 1].root);
             memmove(h->items + number - 1, h->items + number,
                     (h->count - number) * sizeof *h->items);
             h->count--;
         } else {
+            kept = remove_temporaries(dir, &removed->leftovers);
+            result = kept < 0 ? -1 : 0;
+            removed->count = h->count;
             h->count = 0;
         }
         if (!result)
@@ -487,12 +633,36 @@ static int update(int dir, struct session *s, size_t number, bool keep_note, con
     int saved = errno;
     free(h);
     errno = saved;
-    return result;
+    return !result && kept ? HISTORY_LEFTOVERS : result;
+}
+
+/* Wait at most LOCK_WAIT_SECONDS for another writer, whose lock stays in place.
+ * Polling avoids a signal timer around a blocking request. */
+static int lock_writer(int fd)
+{
+    struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+    const struct timespec interval = {.tv_nsec = 10 * 1000 * 1000};
+    struct timespec start, now;
+    if (clock_gettime(CLOCK_MONOTONIC, &start))
+        return -1;
+    while (fcntl(fd, F_SETLK, &lock)) {
+        if (errno != EACCES && errno != EAGAIN && errno != EINTR)
+            return -1;
+        if (clock_gettime(CLOCK_MONOTONIC, &now))
+            return -1;
+        time_t elapsed = now.tv_sec - start.tv_sec;
+        if (elapsed > LOCK_WAIT_SECONDS ||
+            (elapsed == LOCK_WAIT_SECONDS && now.tv_nsec >= start.tv_nsec))
+            return HISTORY_BUSY;
+        /* An early wake only shortens one interval. */
+        nanosleep(&interval, NULL);
+    }
+    return 0;
 }
 
 /* Lock a stable inode across the entire read-modify-rename transaction. */
 static int change(struct session *s, size_t number, bool keep_note, const char *project,
-                  struct save_effect *effect)
+                  struct save_effect *effect, struct removal *removed)
 {
     int dir = state_directory(s ? s->root : NULL);
     if (dir < 0) {
@@ -503,13 +673,9 @@ static int change(struct session *s, size_t number, bool keep_note, const char *
     int fd = private_file(dir, ".lock", O_RDWR | O_CREAT);
     if (fd < 0)
         return finish(dir, -1);
-    struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
-    int result;
-    do {
-        result = fcntl(fd, F_SETLKW, &lock);
-    } while (result < 0 && errno == EINTR);
+    int result = lock_writer(fd);
     if (!result)
-        result = update(dir, s, number, keep_note, project, effect);
+        result = update(dir, s, number, keep_note, project, effect, removed);
     return finish(dir, finish(fd, result));
 }
 
@@ -520,17 +686,19 @@ int history_save(struct session *s, bool keep_note, struct save_effect *effect)
         failure = BY_ERRNO;
         return error(EINVAL);
     }
-    return change(s, 0, keep_note, NULL, effect);
+    return change(s, 0, keep_note, NULL, effect, NULL);
 }
 
-int history_forget(size_t number)
+int history_forget(size_t number, struct removal *removed)
 {
-    return change(NULL, number, false, NULL, NULL);
+    *removed = (struct removal){0};
+    return change(NULL, number, false, NULL, NULL, removed);
 }
 
-int history_forget_project(const char *project)
+int history_forget_project(const char *project, struct removal *removed)
 {
+    *removed = (struct removal){0};
     if (!project || !*project)
         return error(EINVAL);
-    return change(NULL, 0, false, project, NULL);
+    return change(NULL, 0, false, project, NULL, removed);
 }

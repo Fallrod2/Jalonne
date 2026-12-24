@@ -13,15 +13,39 @@ The standalone executable prints one absolute path for `j go`. It cannot change 
 
 ## Matching
 
-`j find` lists all saved paths. With a query, results are ranked by exact absolute path or relative path containing a slash, exact directory name, then matches on directory names followed by relative paths. Matching allows gaps between letters and ignores ASCII case. Prefixes outrank matches with gaps. Non-ASCII names retain their filesystem byte spelling. Equal ranks sort by path.
+`j find` lists all saved paths. With a query, results are ranked by exact absolute path or, for a query containing a slash, whole trailing components of the saved path, then exact directory name, then matches on directory names followed by relative paths. A query such as `team/api` matches `school/team/api` as a whole suffix, but not `steam/api` or `team/api-old`. An exact-case suffix comes first, then a suffix that differs only in ASCII case, so `Team/API` selects `school/team/api` over `team/api-old`. Suffixes may include components of the scan root or above it. Other matching allows gaps between letters and ignores ASCII case. Prefixes outrank matches with gaps. Non-ASCII names retain their filesystem byte spelling. Equal ranks sort by path.
 
-If both `team/api` and `labs/api` exist, `j go api` refuses to guess. Supply a longer path. A leading dash is reserved for switches, so use an absolute path for those names. Jump checks every directory component again and refuses symlinks, missing markers, malformed text and control characters. Directories above a project need only search permission, with the [platform limit noted for state](privacy.md). Rescan after moving or renaming projects. Directory replacement at the same path can change the project. A match does not establish trust.
+If both `team/api` and `labs/api` exist, `j go api` refuses to guess. Supply a longer path. The same applies when two saved paths end in the same `team/api` components, including one that is exactly `team/api` below the scan root. If no longer suffix separates them, use the absolute path. A leading dash is reserved for switches, so use an absolute path for those names. Jump checks every directory component again and refuses symlinks, missing markers, malformed text and control characters. Directories above a project need only search permission, with the [platform limit noted for state](privacy.md). Rescan after moving or renaming projects. Directory replacement at the same path can change the project. A match does not establish trust.
 
 ## Discovery limits
 
 Scanning checks for a directory or regular file named `.git`, including linked worktrees. It reads no file contents and runs no Git commands. The marker is a hint, not an integrity check. Scanning stops at each detected root. Bare repositories and subprojects under a detected root are outside the search. Choose a narrower root to inspect these subprojects.
 
-Use a dedicated local directory, not the filesystem root or a folder containing Jalonne state. Scan resolves the specified root to an absolute path. It skips symbolic links during traversal, dot-prefixed entries, node_modules, vendor, target, build, dist and __pycache__. A scan can visit up to 200,000 directory entries, descend 32 levels and store up to 8,192 projects in 4 MiB. Paths must fit in 4,095 bytes. An unreadable directory, traversal limit or storage failure before replacement preserves the previous index.
+One layout is an exception. A directory with a `.git` file and a `.bare` repository (a `.bare` directory holding `HEAD` and `objects`) is a container, not a checkout. It is not saved. Scanning continues into it with the usual rules, so checkouts such as `lab/main` or `lab/feature/topic` are found, and submodules inside them stay hidden. An `index` in `.bare`, as after `git clone --separate-git-dir=.bare`, or a `.gitmodules` file beside it shows that files are checked out there, so it stays a detected root. Only names and file types are checked. A bare repository under another name, or a `.git` directory configured as bare, still records the container. Rescan an older index to replace a saved container.
+
+Use a dedicated local directory, not the filesystem root or a folder containing Jalonne state. Scan resolves the specified root to an absolute path. It skips symbolic links during traversal, dot-prefixed entries, node_modules, vendor, target, build, dist and __pycache__. A scan can visit up to 200,000 directory entries, descend 32 levels and store up to 8,192 projects in 4 MiB. Paths must fit in 4,095 bytes. An unreadable directory, traversal limit or storage failure before replacement preserves the previous index. An entry removed while the scan is running is skipped. An entry renamed or moved during a scan can be missed, so rescan once the tree is quiet.
+
+## When a scan or lookup fails
+
+The message on standard error names the check that stopped the command. It does not print private paths. The exit code is 2.
+
+| Message | Recovery |
+|---|---|
+| Invalid root | Pass an existing directory that is not a symbolic link and not `/`. |
+| Jalonne state is inside the root | Scan a narrower directory, such as `~/dev` instead of `~`. |
+| Directory unreadable | Restore your read and search permission on the root and its subdirectories, or choose a root that excludes the unreadable one. |
+| An entry changed during the scan | Run the scan again. |
+| Directory read failed | Check the disk, then retry. |
+| Limit reached | The message names the limit. Choose a narrower root. For open files, raise the limit or close other programs. |
+| No usable state location | Set `HOME` or `XDG_STATE_HOME` to an absolute path without `..`. |
+| A symbolic link is in the state path | Point `XDG_STATE_HOME`, or `HOME` if you use the default location, to the physical path. |
+| Unsafe or unwritable state | Make the `jarvis` state directory your own and run `chmod 700` on it. |
+| Cannot open the private state directory | Check the state path and the disk. |
+| Unsafe index permissions or type | For `projects.v1` in the state directory, run `chmod 600`, or remove the file (or link) yourself and scan again. `j scan --clear` refuses to touch it. |
+| Invalid projects.v1 | Run `j scan --clear`, then scan again. |
+| Cannot read, remove or write projects.v1 | Check the disk, free space, file size limits and the state directory, then retry. |
+
+The state directory is `$XDG_STATE_HOME/jarvis` when `XDG_STATE_HOME` is absolute, otherwise `~/.local/state/jarvis`.
 
 ## Local data and scripting
 

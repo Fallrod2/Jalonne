@@ -120,10 +120,12 @@ int sweep(int argc, char **argv)
     else
         puts("JALONNE   /   PAUSED PROJECTS   /   cached upstreams may be stale");
     int result = 0;
+    bool changed = false;
     for (size_t i = 0; i < h->count; i++) {
         struct observation obs = {0};
         int code = sweep_inspect(&h->items[i], &obs, o);
         row(&h->items[i], &obs, i + 1, code, json);
+        changed |= obs.available && obs.changed;
         if (code > result)
             result = code;
     }
@@ -131,9 +133,13 @@ int sweep(int argc, char **argv)
         printf("],\"exit_code\":%d}\n", result);
     else if (!h->count)
         puts("Nothing to inspect. Use j pause in each project you want to review.");
-    else
+    else {
+        if (changed)
+            puts("Revision changed: j resume N --changes lists committed paths (N is the row number).\n"
+                 "j pause --keep-note from that checkout records the new revision and keeps the note.");
         puts("Cached upstream only. Push destination may differ.\n"
              "Run j departure inside a project for other branches, stashes and worktrees.");
+    }
     free(o);
     free(h);
     return result;

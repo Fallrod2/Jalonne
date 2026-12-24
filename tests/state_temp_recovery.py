@@ -1,10 +1,12 @@
-"""Keep state writes available when old PID-named temporaries remain."""
+"""Keep state writes available beside old temporaries, and erase them on forget --all."""
+import fcntl
 import json
 import os
 from pathlib import Path
 import subprocess as sp
 import sys
 import tempfile
+import time
 
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -93,3 +95,87 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-temp-") as directory:
     projects = state / "projects.v1"
     assert projects.is_file() and b"private-target" not in projects.read_bytes()
     print("ok state writes skip existing PID temporaries without touching them")
+
+    def entries():
+        return {p.name for p in state.iterdir()}
+
+    def leftover(name, mode=0o600):
+        path = state / name
+        path.write_bytes(sessions.read_bytes() if sessions.exists() else b"private-leftover")
+        path.chmod(mode)
+        return path
+
+    def forget_all(code=0):
+        proc = sp.run((binary, "forget", "--all"), cwd=home, env=env, stdin=sp.DEVNULL,
+                      capture_output=True, timeout=15)
+        assert proc.returncode == code, (code, proc.returncode, proc.stderr)
+        output = proc.stdout + proc.stderr
+        assert b"private-" not in output and os.fsencode(home) not in output
+        assert b".sessions" not in output
+        return proc.stdout
+
+    removed = b"Removed %d saved %s. Worktrees are unchanged.\n"
+    erased = b"Also erased %d leftover session %s from interrupted saves.\n"
+    run(repo, binary, "forget", "--all")
+    for path in list(state.iterdir()):
+        if path.name.startswith(".sessions."):
+            path.rmdir() if path.is_dir() and not path.is_symlink() else path.unlink()
+    run(repo, binary, "pause", "private-note")
+    # The project index and its earlier collisions are not session state.
+    unrelated = entries() - {"sessions.v1"}
+
+    # Only the names session writers create qualify. Everything else stays.
+    others = (".sessions", ".sessions.", ".sessions.0", ".sessions.012", ".sessions.12.",
+              ".sessions.12.0", ".sessions.12.01", ".sessions.12.64", ".sessions.12.100",
+              ".sessions.12.1.2", ".sessions.12a", ".sessions.12.bak", ".sessions.-12",
+              ".sessions-12", "sessions.12", ".projects.12", ".projects.12.1",
+              "sessions.v1.bak")
+    for name in others:
+        leftover(name)
+    ours = [leftover(".sessions.12"), leftover(".sessions.12.1"),
+            leftover(".sessions.4194304.63"), leftover(".sessions.13", 0o400)]
+
+    # Removing one entry and refusing unsafe history leave temporaries alone.
+    for args in (("9",), ("--project", "absent")):
+        run(home, binary, "forget", *args, code=1)
+    sessions.chmod(0o644)
+    forget_all(code=2)
+    assert sessions.exists() and all(path.exists() for path in ours)
+    sessions.chmod(0o600)
+    run(home, binary, "forget", "1")
+    assert not sessions.exists() and all(path.exists() for path in ours)
+
+    # Removal waits for the writer lock, even with no history file left.
+    with (state / ".lock").open("r+b") as lock:
+        fcntl.lockf(lock, fcntl.LOCK_EX)
+        with sp.Popen((binary, "forget", "--all"), cwd=home, env=env, stdin=sp.DEVNULL,
+                      stdout=sp.PIPE, stderr=sp.PIPE) as child:
+            time.sleep(0.5)
+            assert child.poll() is None and all(path.exists() for path in ours)
+            fcntl.lockf(lock, fcntl.LOCK_UN)
+            out, _ = child.communicate(timeout=10)
+    assert child.returncode == 0
+    assert out == removed % (0, b"entries") + erased % (4, b"files")
+    assert entries() == {*unrelated, *others}, entries()
+
+    # Matching names that are not our own single-link regular files stay, with notice.
+    target = home / "outside-target"
+    target.write_text("private-target")
+    target.chmod(0o600)
+    (state / ".sessions.21").symlink_to(target)
+    (state / ".sessions.22").mkdir()
+    (state / ".sessions.22" / "keep").write_text("private-nested")
+    os.mkfifo(state / ".sessions.23", 0o600)
+    os.link(target, state / ".sessions.24")
+    hostile = {".sessions.21", ".sessions.22", ".sessions.23", ".sessions.24"}
+    run(repo, binary, "pause", "private-note")
+    leftover(".sessions.25")
+    out = forget_all()
+    done = removed % (1, b"entry") + erased % (1, b"file")
+    assert out.startswith(done + b"Warning  ") and out.count(b"\n") == 3, out
+    assert entries() == {*unrelated, *others, *hostile}, entries()
+    assert (state / ".sessions.21").readlink() == target
+    assert (state / ".sessions.22" / "keep").read_text() == "private-nested"
+    assert (state / ".sessions.23").is_fifo()
+    assert target.read_text() == "private-target" and target.stat().st_nlink == 2
+    print("ok forget --all erases only its own leftover session temporaries under the lock")

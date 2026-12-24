@@ -67,6 +67,20 @@
 - Save state and use `j go` below directories that grant search but not read permission (#95).
 - Name the storage failure in pause, recent, resume and scan when it is known (#96).
 - Warn when pause clears a note or drops the oldest saved project (#97).
+- Rank a whole path suffix above partial matches in `j go` and `j find`, whatever its ASCII case (#84).
+- Skip entries that vanish during a scan (#104) and name the check that stopped `scan`, `find` or `go` (#105).
+- Index the checkouts beside a `.bare` repository instead of the directory that contains them (#197).
+- Report UNKNOWN and exit 2 in `doctor` when a `.git` entry exists but Git cannot open the repository (#85).
+- Fail in `doctor` when the state directory lies inside the current worktree (#96), or when an unwritable location or an unusable lock would stop a save (#106).
+- Warn in `doctor` about inherited Git variables that saved-project commands refuse (#107).
+- Complete file and directory arguments in Zsh (#108), and document a Bash setup that avoids process substitution (#109).
+- Refuse to pause when inherited Git variables point at another repository, and leave history unchanged. Variables that match the current worktree, as in most hooks, still work (#183).
+- Return exit 2 from `resume` when the current changes cannot be read, for example with a global Git LFS filter or a damaged index. The note and revision are still shown, and `--path` is unaffected (#184).
+- Give up after 10 seconds with exit 2 when another process holds the history lock, instead of waiting silently (#142).
+- Let `j forget --all` clear a damaged history (#133) and erase temporary files left by an interrupted save, which could keep notes on disk (#132).
+- Name the project that `j forget` removed, report how many entries `--all` removed, and name the storage failure when a removal fails (#203).
+- Suggest the next commands in `sweep` and `resume` when a branch or commit changed since the pause (#201).
+- Name the compared project in `j resume --changes` (#202).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
