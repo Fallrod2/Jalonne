@@ -197,10 +197,12 @@ static bool trees_not_fetched(struct output *o)
 
 /* Compare the index with the HEAD tree, as Git status does, without reading
  * any worktree file. Differences are normal: only the ability to read counts.
- * Avoid --quiet, which stops at the first difference and can miss damage. */
+ * Avoid --quiet, which stops at the first difference and can miss damage, and
+ * diff-index, which expands a sparse index and writes trees with Git 2.45. */
 static void metadata_check(struct report *r, struct output *o)
 {
-    int rc = GIT(o, KEEP_SPARSE_INDEX, "diff-index", "--cached", "--no-patch", "HEAD", "--");
+    int rc = GIT(o, KEEP_SPARSE_INDEX, "diff", "--cached", "--no-patch", "--no-renames",
+                 "HEAD", "--");
     if (rc == 128) {
         int state = unborn(o);
         if (state < 0)
@@ -425,7 +427,7 @@ static bool worktree_checks(struct report *r, struct output *o)
     metadata_check(r, o);
     rc = GIT(o, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$");
     if (rc == 0)
-        check(r, "filters", WARNING, "clean/process filters prevent passive status checks");
+        check(r, "filters", WARNING, "clean/process filters can prevent passive status checks");
     else if (rc == 1)
         check(r, "filters", PASS, "no external clean or process filters configured");
     else

@@ -143,6 +143,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
 
     # Unknown edit counts are never clean, but the repository itself is readable.
     index = repo / ".git/index"
+    (repo / ".git/info/attributes").write_text("* filter=x\n")
     for path, content in ((index, b"garbage"),
                           (config, config.read_bytes() + b'[filter "x"]\n\tclean = cat\n')):
         intact = path.read_bytes()

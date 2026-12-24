@@ -1,4 +1,5 @@
 """Departure checks with isolated Git configuration and a disposable remote."""
+import errno
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,9 @@ def git(*args):
     # Limit this setting to setup commands so the binary sees normal Git defaults.
     sp.run(["git", "-c", "maintenance.auto=false", *args], env=env, cwd=repo,
            check=True, capture_output=True, timeout=15)
+    if "--bare" in args:  # A push starts maintenance in the server too.
+        sp.run(["git", "--git-dir", args[-1], "config", "receive.autogc", "false"],
+               env=env, cwd=repo, check=True, capture_output=True, timeout=15)
 
 
 def files():
@@ -280,7 +284,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     env["GIT_TRACE"] = "1"
     noisy = sp.run(["git", "status", "--porcelain"], env=env, cwd=repo,
                    capture_output=True, check=True, timeout=15).stderr
-    assert b"Negative patterns" in noisy and b"symbolic links" in noisy and b"trace:" in noisy
+    assert b"Negative patterns" in noisy and os.strerror(errno.ELOOP).encode() in noisy and b"trace:" in noisy
     marker.write_text("BASE\n")
     check(1, modified="WARNING", untracked="WARNING")
     del env["GIT_TRACE"]
@@ -461,9 +465,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     git("clone", "--ref-format=reftable", root / "disconnected.git", tables)
     check(0, cwd=tables, current_branch="PASS", other_branches="PASS", worktrees="PASS")
     git("config", "filter.example.clean", "touch SHOULD_NOT_RUN")
+    check(0, modified="PASS")
+    selected = repo / ".git/info/attributes"
+    selected.write_text("* filter=example\n")
     detail = check(2, modified="UNKNOWN")
     for key in ("staged", "modified", "untracked"):
         assert detail[key] == "Git filters block the scan, run j doctor"
+    selected.unlink()
     git("config", "--unset", "filter.example.clean")
     # A failing status is not a filter problem.
     index = repo / ".git/index"

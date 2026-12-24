@@ -64,9 +64,11 @@ int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *r
 int pending_operation(struct operation *op, struct output *o, int dirfd);
 /* Known unfinished work. False for incomplete evidence, so test kind first. */
 bool operation_pending(const struct operation *op);
-/* 0 on success, 1 for configured filters, 2 for index flags that can hide
- * edits, 3 for staged changes with files outside a sparse checkout, -1 if
- * unavailable. */
+/* While disabled, snapshots leave all three counts unknown. */
+void snapshot_set_scan(bool enabled);
+/* 0 on success, 1 for configured filters unless no path selects them, 2 for
+ * index flags that can hide edits, 3 for staged changes with files outside a
+ * sparse checkout, -1 if unavailable. */
 int scan_changes(struct session *s, struct output *o, const char *path);
 /* Options for a command that reads the index only. If files exist in a collapsed
  * directory, or sparse checkout was turned off without updating the index, Git

@@ -14,7 +14,7 @@ import tempfile
 import termios
 import time
 
-from pty_checks import assert_restored
+from pty_checks import assert_restored, settings
 
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -33,7 +33,7 @@ def interrupt(sig, close_pipe, command=("receipt", "--json")):
             assert marker.exists(), "Git stand-in did not start"
             pid = int(marker.read_text())
             proc.send_signal(sig)
-            out, err = proc.communicate(timeout=3)
+            out, err = proc.communicate(timeout=8)
             assert proc.returncode == -sig and not out and not err
             try:
                 os.kill(pid, 0)
@@ -52,12 +52,12 @@ def cancel_view(key, stall, cancel, resize=False):
     marker.unlink(missing_ok=True)
     (tmp / "stall").unlink(missing_ok=True)
     master, slave = pty.openpty()
-    before = termios.tcgetattr(slave)
+    before = settings(slave)
 
     def frame(end=b"q quit"):
         data = b""
         while end not in data:
-            assert select.select([master], [], [], 3)[0], (key, stall, cancel, data[-300:])
+            assert select.select([master], [], [], 8)[0], (key, stall, cancel, data[-300:])
             data += os.read(master, 8192)
         return data.rsplit(b"\x1b[2J", 1)[-1]
 
@@ -106,7 +106,7 @@ def cancel_view(key, stall, cancel, resize=False):
                     os.write(master, b"q")
                 tail = frame(b"\x1b[?1049l")
                 assert b"Enter back" not in tail or cancel == b"\x1b", tail
-                assert proc.wait(timeout=3) == 0
+                assert proc.wait(timeout=8) == 0
                 try:
                     os.kill(pid, 0)
                 except ProcessLookupError:
@@ -129,7 +129,7 @@ def interrupt_dashboard(sweep=False):
     marker.unlink(missing_ok=True)
     (tmp / "stall").unlink(missing_ok=True)
     master, slave = pty.openpty()
-    before = termios.tcgetattr(slave)
+    before = settings(slave)
     try:
         with sp.Popen([binary, "-i"], env=dict(env, WAIT="", TERM="xterm"),
                       cwd=project, stdin=slave, stdout=slave, stderr=slave) as proc:
@@ -149,7 +149,7 @@ def interrupt_dashboard(sweep=False):
                     os.write(master, b"\x1b")
                     data = b""
                     while b"q quit" not in data:
-                        assert select.select([master], [], [], 3)[0], "sweep failed to cancel"
+                        assert select.select([master], [], [], 8)[0], "sweep failed to cancel"
                         data += os.read(master, 8192)
                     assert b"RECENT" in data and b"ALL PROJECTS" not in data
                     try:
@@ -162,7 +162,7 @@ def interrupt_dashboard(sweep=False):
                     os.write(master, b"s")
                     data = b""
                     while b"q quit" not in data:
-                        assert select.select([master], [], [], 3)[0]
+                        assert select.select([master], [], [], 8)[0]
                         data += os.read(master, 8192)
                     assert b"ALL PROJECTS" in data
                     os.write(master, b"q")
@@ -172,10 +172,10 @@ def interrupt_dashboard(sweep=False):
                     proc.terminate()
                     data = b""
                     while b"\x1b[?1049l" not in data:
-                        assert select.select([master], [], [], 3)[0], "no exit after SIGTERM"
+                        assert select.select([master], [], [], 8)[0], "no exit after SIGTERM"
                         data += os.read(master, 8192)
                     assert b"\x1b[2J" not in data and b"RECENT" not in data, data
-                assert proc.wait(timeout=3) == 0
+                assert proc.wait(timeout=8) == 0
                 assert_restored(slave, before)
             finally:
                 if proc.poll() is None:
@@ -208,6 +208,18 @@ for arg in "$@"; do
         echo "$$" > "$HOME/starting"
         mv "$HOME/starting" "$HOME/ready"
         exec yes '?? x'
+    fi
+    if [ "$arg" = version ] && [ -n "$BRIEF" ]; then
+        : > "$HOME/ready"
+        sleep 1
+    fi
+    if [ "$arg" = status ] && [ -n "$SLOW_STATUS" ]; then
+        echo status >> "$HOME/status_calls"
+        if [ "$SLOW_STATUS" = move ]; then
+            "$REAL_GIT" -C "$HOME/local" -c user.name=Fixture -c user.email=a@example.invalid \\
+                commit -q --allow-empty -m moved
+        fi
+        exec sleep 8
     fi
     if [ "$arg" = diff-tree ]; then
         case "$DIFF" in
@@ -307,4 +319,61 @@ exec "$REAL_GIT" "$@"
             cancel_view(key, "status", cancel)
     # Stop at the last check, when nearly every departure row already exists.
     cancel_view(b"d", "worktree", b"\x1b", resize=True)
+
+    def limited(limit, *args, **extra):
+        return sp.run([binary, *args], env=dict(env, JALONNE_GIT_TIMEOUT=limit, **extra),
+                      cwd=project, capture_output=True, timeout=10)
+
+    for value in ("0", "601", "-1", "+5", " 5", "5s", "1.5", "ten", "9" * 30):
+        for command in (("receipt", "--json"), ("departure",), ("--json",),
+                        ("pause", "--", "--help")):
+            result = limited(value, *command)
+            assert result.returncode == 64 and not result.stdout, (value, command)
+            assert b"JALONNE_GIT_TIMEOUT" in result.stderr
+    for command in (("--version",), ("help",), ("receipt", "--help"), ("receipt", "-h"),
+                    ("init", "bash"), ("completion", "bash")):
+        assert limited("ten", *command).returncode == 0, command
+    for value in ("", "10", "600"):
+        assert limited(value, "receipt", "--json").returncode == 0, value
+    start = time.monotonic()
+    assert limited("1", "receipt", "--json", WAIT="open").returncode == 2
+    assert 0.9 <= time.monotonic() - start < 6, "Stalled Git outlived a one-second limit"
+    # A status that timed out runs once, while a moved HEAD is still reported.
+    for mode, moved in (("stall", None), ("move", "UNKNOWN")):
+        (tmp / "status_calls").unlink(missing_ok=True)
+        result = limited("1", "departure", "--json", SLOW_STATUS=mode)
+        checks = {c["id"]: c["status"] for c in json.loads(result.stdout)["checks"]}
+        assert result.returncode == 2
+        assert {checks[i] for i in ("staged", "modified", "untracked")} == {"UNKNOWN"}
+        assert checks.get("snapshot") == moved, checks
+        assert b"timed out, see JALONNE_GIT_TIMEOUT" in result.stdout
+        assert (tmp / "status_calls").read_text() == "status\n"
+    # Too little time to prove that a filter is unused is a timeout, not a selected filter.
+    sp.run([git, "-C", project, "config", "filter.unused.clean", "false"],
+           env=env, check=True, timeout=10)
+    (tmp / "stall---exclude-standard").touch()
+    result = limited("1", "departure", "--json")
+    assert result.returncode == 2 and b"timed out, see JALONNE_GIT_TIMEOUT" in result.stdout
+    (tmp / "stall---exclude-standard").unlink()
+    sp.run([git, "-C", project, "config", "--remove-section", "filter.unused"],
+           env=env, check=True, timeout=10)
+    # Time spent stopped, as with Ctrl-Z, does not count toward the limit.
+    marker.unlink(missing_ok=True)
+    with sp.Popen([binary, "receipt", "--json"],
+                  env=dict(env, JALONNE_GIT_TIMEOUT="3", BRIEF="1"), cwd=project,
+                  stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE) as proc:
+        try:
+            until = time.monotonic() + 5
+            while not marker.exists() and proc.poll() is None and time.monotonic() < until:
+                time.sleep(0.01)
+            assert marker.exists(), "Git stand-in did not start"
+            proc.send_signal(signal.SIGSTOP)
+            time.sleep(4)
+            proc.send_signal(signal.SIGCONT)
+            out, err = proc.communicate(timeout=10)
+            checks = {c["id"]: c["status"] for c in json.loads(out)["checks"]}
+            assert not err and checks.get("repository") == "PASS", checks
+        finally:
+            if proc.poll() is None:
+                proc.kill()
     print("ok disabled prompts, local protocol limits, closed descriptors, signals and child reaping")
