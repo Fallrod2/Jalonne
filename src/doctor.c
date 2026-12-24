@@ -192,7 +192,7 @@ static bool trees_not_fetched(struct output *o)
     return !GIT(o, "config", "--name-only", "--get-regexp",
                 "^(extensions\\.partialclone|remote\\..*\\.promisor)$") &&
            !GIT(o, "cat-file", "-e", "HEAD^{commit}") &&
-           !GIT(o, "ls-files", "--sparse", "--", ".git");
+           !GIT(o, KEEP_SPARSE_INDEX, "ls-files", "--sparse", "--", ".git");
 }
 
 /* Compare the index with the HEAD tree, as Git status does, without reading
@@ -200,13 +200,13 @@ static bool trees_not_fetched(struct output *o)
  * Avoid --quiet, which stops at the first difference and can miss damage. */
 static void metadata_check(struct report *r, struct output *o)
 {
-    int rc = GIT(o, "diff-index", "--cached", "--no-patch", "HEAD", "--");
+    int rc = GIT(o, KEEP_SPARSE_INDEX, "diff-index", "--cached", "--no-patch", "HEAD", "--");
     if (rc == 128) {
         int state = unborn(o);
         if (state < 0)
             rc = -1;
         else if (state) /* No tree yet. Read the index, listing no entry. */
-            rc = GIT(o, "ls-files", "--sparse", "--", ".git");
+            rc = GIT(o, KEEP_SPARSE_INDEX, "ls-files", "--sparse", "--", ".git");
         else if (trees_not_fetched(o)) {
             check(r, "metadata", UNKNOWN, "partial clone lacks HEAD trees, not fetched by doctor");
             return;

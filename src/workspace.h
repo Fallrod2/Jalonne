@@ -29,7 +29,8 @@ struct changed_paths {
 const char *load_changes(const struct session *s, struct changed_paths *paths);
 /* NULL after printing a complete comparison, otherwise a static diagnostic. */
 const char *show_changes(const struct session *s, bool json);
-/* Inspect the saved root now. The caller first checks saved_git_allowed(). */
+/* Inspect the saved root now. The caller first checks saved_git_allowed().
+ * now->root is empty unless Git reports the saved root and it stayed in place. */
 enum saved_worktree_state session_now(const struct session *s, struct session *now,
                                      struct output *o, bool revision_only);
 /* number is the one-based session position named in suggested commands. */

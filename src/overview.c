@@ -130,6 +130,12 @@ static const char *reason(const struct observation *o)
         return "Status unavailable";
     if (!o->tracked)
         return "No cached counts";
+    if (!o->operation.kind)
+        return "Operation unknown";
+    if (operation_pending(&o->operation))
+        return "Operation pending";
+    if (o->embedded)
+        return o->embedded < 0 ? "Index unavailable" : "Embedded Git repo";
     if (o->now.staged || o->now.modified || o->now.untracked)
         return "Local edits";
     if (o->ahead && o->behind)
@@ -237,10 +243,12 @@ static void details(const struct history *h, const struct review *r, const struc
     if (s->staged < 0)
         strcpy(text, "Status unavailable");
     else if (v->width < 56)
-        snprintf(text, sizeof text, "S%d  M%d  ?%d", s->staged, s->modified, s->untracked);
+        snprintf(text, sizeof text, "S%d  M%d  ?%d%s", s->staged, s->modified, s->untracked,
+                 o->embedded > 0 ? "  embedded" : "");
     else
-        snprintf(text, sizeof text, "%d staged   %d modified   %d new",
-                 s->staged, s->modified, s->untracked);
+        snprintf(text, sizeof text, "%d staged   %d modified   %d new%s",
+                 s->staged, s->modified, s->untracked,
+                 o->embedded > 0 ? "   embedded" : "");
     line(v, "WORKTREE", text);
     if (o->tracked)
         snprintf(text, sizeof text, "%u ahead   %u behind", o->ahead, o->behind);
@@ -256,8 +264,10 @@ static void details(const struct history *h, const struct review *r, const struc
         snprintf(text, sizeof text, "%.9s  unchanged", *s->head ? s->head : "unborn");
     line(v, "REVISION", text);
     line(v, "IN REPO", s->staged < 0 ? "j doctor" :
+         !o->operation.kind || operation_pending(&o->operation) ? "j departure" :
          s->staged || s->modified || s->untracked ? "git status --short" :
-         !o->tracked ? "j doctor" : o->ahead || o->behind ? "j receipt (live)" :
+         !o->tracked ? "j doctor" : o->embedded ? "j departure" :
+         o->ahead || o->behind ? "j receipt (live)" :
          o->changed ? "Review branch and HEAD" : "j departure");
 }
 

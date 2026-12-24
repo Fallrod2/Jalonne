@@ -97,6 +97,19 @@ with tempfile.TemporaryDirectory(prefix="jalonne-resume-drift-") as directory:
     assert not raw and swapped.exists() and (parked / "private-original-work").is_file()
     restore()
 
+    # An unreadable commit relaxes path lookup only while the saved root keeps
+    # its identity. A replacement during that inspection still prints nothing.
+    head = run(target, real_git, "rev-parse", "HEAD").decode().strip()
+    commit = target / ".git" / "objects" / head[:2] / head[2:]
+    lost = root / "lost-commit"
+    commit.rename(lost)
+    assert run(caller, binary, "resume", "--path") == os.fsencode(target) + b"\n"
+    raw = run(caller, binary, "resume", "--path", code=1, PATH=path,
+              SWAP_TRIGGER="head")
+    assert not raw and swapped.exists()
+    restore()
+    lost.rename(commit)
+
     # The replacement has a committed path absent from the pinned original.
     # A comparison must discard the complete in-memory list when the final
     # saved-path identity check detects the rename.

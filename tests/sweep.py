@@ -29,6 +29,54 @@ def sweep(code):
     return report["projects"]
 
 
+def operations(repo):
+    """Unfinished work must not look CLEAN when the index and worktree match HEAD."""
+    clean = {"kind": "none", "autostash": False}
+    linked = tmp / "linked"
+    run(repo, "git", "worktree", "add", "-b", "topic", "--track", linked, "origin/main")
+    run(linked, binary, "pause")
+    rows = sweep(0)
+    assert [r["operation"] for r in rows] == [clean, clean]
+    side, queued = (run(repo, "git", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", name).decode().strip()
+                    for name in ("side", "queued"))
+    patch = tmp / "patch"
+    patch.write_text("From: Fixture <test@example.invalid>\nSubject: patch\n\n---\n"
+                     "--- a/absent\n+++ b/absent\n@@ -1 +1 @@\n-old\n+new\n")
+    merge = ("merge", "--autostash", "--no-commit", "--no-ff", "-s", "ours", side)
+    # Rows are newest first. State belongs to one worktree, never to its sibling.
+    for index, cwd in enumerate((linked, repo)):
+        for args, code, undo, kind, autostash in (
+                (merge, 0, ("merge", "--abort"), "merge", True),
+                (("cherry-pick", side, queued), 1, ("cherry-pick", "--abort"), "cherry-pick", False),
+                (("am", patch), 128, ("am", "--abort"), "am", False)):
+            if autostash:
+                (cwd / "draft").touch()
+                run(cwd, "git", "add", "draft")
+            run(cwd, "git", *args, code=code)
+            rows = sweep(1)
+            row = rows[index]
+            assert row["status"] == "REVIEW" and not row["changed"], row
+            assert row["operation"] == {"kind": kind, "autostash": autostash}, row
+            current = row["current"]
+            assert current["staged"] == current["modified"] == current["untracked"] == 0, row
+            assert rows[1 - index]["status"] == "CLEAN" and rows[1 - index]["operation"] == clean
+            plain = run(tmp, binary, "sweep", code=1)
+            assert f"unfinished {kind}".encode() in plain
+            assert (b"autostash pending" in plain) == autostash
+            run(cwd, "git", *undo)
+            if autostash:
+                run(cwd, "git", "rm", "--force", "draft")
+    damaged = repo / ".git/CHERRY_PICK_HEAD"
+    damaged.touch()
+    row = sweep(2)[1]
+    assert row["status"] == "UNKNOWN" and row["operation"] is None
+    assert b"operation unknown" in run(tmp, binary, "sweep", code=2)
+    damaged.unlink()
+    run(tmp, binary, "forget", "--project", "linked")
+    run(repo, "git", "worktree", "remove", linked)
+    run(repo, "git", "branch", "-D", "topic")
+
+
 with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     tmp = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_GLOBAL=os.devnull,
@@ -56,6 +104,23 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     assert sweep(0)[0]["status"] == "CLEAN"
     for args in (("sweep",), ("resume",)):
         assert b"--keep-note" not in run(tmp, binary, *args)
+    if os.geteuid():
+        # Git warns about this directory but still exits 0. Root can read it.
+        hidden = peer / "secret-note-directory"
+        hidden.mkdir()
+        (hidden / "work").touch()
+        hidden.chmod(0)
+        try:
+            row = sweep(2)[0]
+            assert row["status"] == "UNKNOWN"
+            assert [row["current"][k] for k in ("staged", "modified", "untracked")] == [-1] * 3
+            assert b"changes unknown" in run(tmp, binary, "sweep", code=2)
+        finally:
+            hidden.chmod(0o700)
+        shutil.rmtree(hidden)
+        assert sweep(0)[0]["status"] == "CLEAN"
+    operations(peer)
+    assert sweep(0)[0]["status"] == "CLEAN"
     run(peer, "git", "commit", "--allow-empty", "-m", "local")
     (peer / "local file").touch()
     row = sweep(1)[0]
@@ -68,6 +133,16 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     assert b"Inspect  j resume 1 --changes\n" in resumed
     assert b"Record   j pause --keep-note from that checkout" in resumed
     assert b"j resume 1 --changes" not in run(tmp, binary, "resume", "--json")
+    # An invented parent must not hide the unpushed commit.
+    grafts = peer / ".git/info/grafts"
+    commits = run(peer, "git", "rev-parse", "origin/main", "HEAD").split()
+    grafts.write_bytes(b" ".join(commits) + b"\n" + commits[1] + b"\n")
+    again = sweep(1)[0]
+    # current.saved is the time of each observation.
+    again["current"]["saved"] = row["current"]["saved"]
+    assert again == row
+    grafts.unlink()
+    assert b"secret-note" not in run(tmp, binary, "sweep", code=1)
 
     # Cached counts require the complete bounded Git record: <uint>\t<uint>\n.
     real_git = shutil.which("git", path=env["PATH"])
@@ -90,6 +165,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         "    }\n"
         "    os.write(1, replies[os.environ['COUNT_VARIANT']])\n"
         "    raise SystemExit(0)\n"
+        "if 'status' in sys.argv and 'STATUS_VARIANT' in os.environ:\n"
+        "    replies = {\n"
+        "        'exact': b'?? ok\\0',\n"
+        "        'unterminated': b'?? ok\\0?? a',\n"
+        "        'short': b'?? ok\\0?? \\0?? b\\0',\n"
+        "        'separator': b'?? ok\\0??xa\\0',\n"
+        "    }\n"
+        "    os.write(1, replies[os.environ['STATUS_VARIANT']])\n"
+        "    raise SystemExit(0)\n"
         "real = os.environ['REAL_GIT']\n"
         "os.execv(real, [real, *sys.argv[1:]])\n"
     )
@@ -108,9 +192,41 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         env["COUNT_VARIANT"] = variant
         assert sweep(2)[0]["cached_upstream"] is None
         assert fixture_files() == before_malformed
+
+    # A malformed status record discards all counts, even after a valid record.
+    env["COUNT_VARIANT"] = "exact"
+    env["STATUS_VARIANT"] = "exact"
+    assert sweep(1)[0]["current"]["untracked"] == 1
+    for variant in ("unterminated", "short", "separator"):
+        env["STATUS_VARIANT"] = variant
+        row_bad = sweep(2)[0]
+        assert row_bad["status"] == "UNKNOWN" and row_bad["cached_upstream"] is not None
+        assert [row_bad["current"][key] for key in ("staged", "modified", "untracked")] == [-1] * 3
+        assert fixture_files() == before_malformed
+    env.pop("STATUS_VARIANT")
     env.pop("COUNT_VARIANT")
     env.pop("REAL_GIT")
     env["PATH"] = original_path
+
+    def plain(cause):
+        out = run(tmp, binary, "sweep", code=2)
+        assert cause in out, out
+        assert b"PRIVATE" not in out and b"secret-note" not in out
+
+    run(peer, "git", "switch", "--detach")
+    plain(b"upstream unknown (detached HEAD)")
+    run(peer, "git", "switch", "main")
+    run(peer, "git", "branch", "--unset-upstream")
+    plain(b"upstream unknown (no cached remote upstream)")
+    run(peer, "git", "branch", "--set-upstream-to=origin/main")
+    head = run(peer, "git", "rev-parse", "HEAD~1")
+    (peer / ".git/shallow").write_bytes(head)
+    plain(b"upstream unknown (shallow history)")
+    (peer / ".git/shallow").unlink()
+    run(peer, "git", "config", "filter.PRIVATE.clean", "false")
+    plain(b"changes unknown (Git filters, run j doctor)")
+    assert sweep(2)[0]["current"]["staged"] == -1
+    run(peer, "git", "config", "--unset", "filter.PRIVATE.clean")
 
     run(repo, binary, "pause")
     both = sweep(2)
@@ -121,5 +237,124 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     assert sweep(2)[0]["cached_upstream"] is None
     repo.rename(tmp / "moved")
     repo.symlink_to(peer)
-    assert sweep(2)[0]["current"] is None
-    print("ok sweep clean, offline edits, unknown upstream, replaced root and note privacy")
+    row = sweep(2)[0]
+    assert row["current"] is None and row["operation"] is None
+
+    def counted(code, status, staged, modified, untracked):
+        before = fixture_files()
+        row = sweep(code)[0]
+        assert row["status"] == status and [row["current"][key] for key in (
+            "staged", "modified", "untracked")] == [staged, modified, untracked], row
+        assert fixture_files() == before
+
+    # Index flags and submodule pointers through the pinned worktree directory.
+    run(tmp, binary, "forget", "--all")
+    flagged = tmp / "flagged"
+    run(tmp, "git", "clone", tmp / "disconnected", flagged)
+    for name in ("top", "outside/file"):
+        (flagged / name).parent.mkdir(exist_ok=True)
+        (flagged / name).write_text("base\n")
+    run(flagged, "git", "init", "module")
+    run(flagged / "module", "git", "commit", "--allow-empty", "-m", "base")
+    (flagged / ".gitmodules").write_text('[submodule "module"]\n\tpath = module\n\turl = ../module\n')
+    run(flagged, "git", "add", ".")
+    run(flagged, "git", "commit", "-m", "files")
+    run(flagged, "git", "-c", "maintenance.auto=false", "push")
+    run(flagged, binary, "pause")
+    (flagged / "module/draft").touch()
+    counted(0, "CLEAN", 0, 0, 0)
+    run(flagged, "git", "update-index", "--assume-unchanged", "top")
+    (flagged / "top").write_text("draft\n")
+    counted(2, "UNKNOWN", -1, -1, -1)
+    run(flagged, "git", "update-index", "--no-assume-unchanged", "top")
+    run(flagged, "git", "update-index", "--skip-worktree", "top")
+    counted(1, "REVIEW", 0, 1, 0)
+    (flagged / "top").unlink()
+    counted(2, "UNKNOWN", -1, -1, -1)
+    run(flagged, "git", "update-index", "--no-skip-worktree", "top")
+    run(flagged, "git", "restore", "top")
+    run(flagged, "git", "sparse-checkout", "set", "--cone")
+    assert not (flagged / "outside/file").exists()
+    counted(0, "CLEAN", 0, 0, 0)
+    run(flagged / "module", "git", "commit", "--allow-empty", "-m", "advance")
+    counted(1, "REVIEW", 0, 1, 0)
+    run(flagged, "git", "add", "module")
+    counted(1, "REVIEW", 1, 0, 0)
+
+    # An embedded repository leaves only a link in the outer index.
+    run(tmp, binary, "forget", "--all")
+    outer, published = tmp/"outer", tmp/"published"
+    run(tmp, "git", "init", "-b", "main", outer)
+    run(outer, "git", "commit", "--allow-empty", "-m", "baseline")
+    run(tmp, "git", "init", "--bare", published)
+    run(outer, "git", "remote", "add", "origin", published)
+    run(outer, "git", "push", "-u", "origin", "main")
+    run(outer, binary, "pause")
+    assert sweep(0)[0]["status"] == "CLEAN"
+    run(outer, "git", "init", "-b", "main", "inner-marker")
+    run(outer / "inner-marker", "git", "commit", "--allow-empty", "-m", "inner work")
+    run(outer, "git", "add", "inner-marker")
+    row = sweep(1)[0]
+    assert row["status"] == "REVIEW" and row["embedded_repos"] is True
+    run(outer, "git", "commit", "-m", "outer work")
+    run(outer, "git", "push")
+    run(outer, binary, "pause")
+    row = sweep(1)[0]
+    assert row["status"] == "REVIEW" and row["embedded_repos"] is True
+    assert not row["changed"] and row["cached_upstream"] == {"ahead": 0, "behind": 0}
+    plain = run(tmp, binary, "sweep", code=1)
+    assert b"embedded repository" in plain and b"inner-marker" not in plain
+    for text, code, status, embedded in (
+            ("[submodule \"lib\"]\n\tpath = inner-marker\n", 1, "REVIEW", True),
+            ("[submodule \"lib\"]\n\tpath = inner-marker\n\turl = ../inner\n", 0, "CLEAN", False),
+            ("[broken\n", 2, "UNKNOWN", None)):
+        (outer / ".gitmodules").write_text(text)
+        run(outer, "git", "add", ".gitmodules")
+        run(outer, "git", "commit", "-m", "declaration")
+        run(outer, "git", "push")
+        run(outer, binary, "pause")
+        row = sweep(code)[0]
+        assert row["status"] == status and row["embedded_repos"] is embedded
+
+    # A sparse index hides the link in a collapsed directory. Finding it must not
+    # expand the index, because Git would then write tree objects.
+    run(outer, "git", "rm", "--quiet", "--cached", "inner-marker", ".gitmodules")
+    (outer / "inner-marker").rename(tmp / "moved-inner")
+    (outer / ".gitmodules").unlink()
+    for name in ("nested/file", "out/file"):
+        (outer / name).parent.mkdir()
+        (outer / name).touch()
+    run(outer, "git", "add", ".")
+    run(outer, "git", "commit", "-m", "directories")
+    head = run(outer, "git", "rev-parse", "HEAD").decode().strip()
+    run(outer, "git", "update-index", "--add", "--cacheinfo", f"160000,{head},out/link")
+    run(outer, "git", "commit", "-m", "link")
+    run(outer, "git", "push")
+    run(outer, "git", "reset", "--hard", "HEAD~")
+    run(outer, "git", "sparse-checkout", "set", "--cone", "--sparse-index", "nested")
+    run(outer, "git", "merge", "--ff-only", "origin/main")
+    run(outer, binary, "pause")
+    (outer / "nested/new").touch()
+    run(outer, "git", "add", "nested/new")
+    assert b"160000" not in run(outer, "git", "ls-files", "--sparse", "--stage")
+    before = fixture_files()
+    row = sweep(1)[0]
+    assert row["embedded_repos"] is True and row["current"]["staged"] == 1, row
+    assert fixture_files() == before
+    (outer / "out").mkdir()
+    (outer / "out/file").write_text("draft\n")
+    before = fixture_files()
+    assert sweep(2)[0]["current"]["staged"] == -1
+    assert b"changes unknown (files outside the sparse checkout)" in run(
+        tmp, binary, "sweep", code=2)
+    run(tmp, binary, "resume", "--changes")
+    assert fixture_files() == before
+    # The index stays collapsed when only the setting is turned off.
+    (outer / "out/file").unlink()
+    (outer / "out").rmdir()
+    run(outer, "git", "config", "--worktree", "core.sparseCheckout", "false")
+    before = fixture_files()
+    assert sweep(2)[0]["embedded_repos"] is True
+    assert fixture_files() == before
+    print("ok sweep clean, offline edits, unknown upstream, replaced root, embedded repository "
+          "and note privacy")

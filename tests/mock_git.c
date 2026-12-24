@@ -13,6 +13,11 @@ void git_set_ssh_command(const char *command)
     (void)command;
 }
 
+enum git_failure git_last_failure(void)
+{
+    return GIT_COMPLETED;
+}
+
 #define A "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #define B "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #define SAME(x) (!strcmp(scenario,x))
@@ -20,11 +25,11 @@ int git_run(struct output *o, char *const args[])
 {
     const char *scenario = getenv("SCENARIO");
     if (!scenario) abort();
-    if (!strcmp(args[0], "-C"))
-        args += 2;
+    o->warned = false;
+    while (*args[0] == '-')
+        args += !strncmp(args[0], "--", 2) ? 1 : 2;
     const char *cmd = args[0];
     const char *v = "";
-    o->over_limit = false;
     if (!strncmp(scenario, "local-", 6) && strcmp(cmd, "rev-parse") && strcmp(cmd, "ls-tree"))
         abort();
     if (!strcmp(cmd,"version")) return 0;
@@ -38,10 +43,36 @@ int git_run(struct output *o, char *const args[])
     } else if (!strcmp(cmd,"config"))
         return SAME("filter")&&!strcmp(args[1],"--name-only") ? 0 : 1;
     else if (!strcmp(cmd,"status")) {
+        /* Each bad record follows a valid one, so partial counts would show. */
+        static const struct { const char *name, *data; size_t len; } bad[] = {
+#define BAD(name, data) {name, "?? ok\0" data, sizeof("?? ok\0" data) - 1}
+            BAD("status-unterminated", "?? a"),
+            BAD("status-short", "?? \0?? b\0"),
+            BAD("status-separator", "??xa\0"),
+#undef BAD
+        };
+        for (size_t i = 0; i < sizeof bad / sizeof *bad; i++)
+            if (SAME(bad[i].name)) {
+                memcpy(o->data, bad[i].data, bad[i].len);
+                o->data[bad[i].len] = 0;
+                o->len = bad[i].len;
+                return 0;
+            }
         if (SAME("dirty")) {
             const char records[] = "?? a\nb\0MM c\0";
             memcpy(o->data,records,sizeof records);
             o->len=sizeof records-1;
+            return 0;
+        }
+    } else if (!strcmp(cmd,"ls-files")) {
+        if (SAME("no-flags")) return -1; /* For example, a timeout. */
+        if (SAME("assumed")) v="h a";
+        else if (SAME("absent-flag")) v="S a";
+        else if (SAME("bad-flags")) v="H";
+        else if (SAME("cut-flags")) {
+            /* Exit 0 without the final NUL. */
+            memcpy(o->data,"H a",3);
+            o->len=3;
             return 0;
         }
     } else if (!strcmp(cmd,"symbolic-ref")) {
@@ -74,7 +105,7 @@ int git_run(struct output *o, char *const args[])
         } else if (!strcmp(args[5],"Makefile")) v="100644 blob " B "\tMakefile";
     } else abort();
     strcpy(o->data,v);
-    o->len = strlen(v) + (!strcmp(cmd, "ls-tree") && *v);
+    o->len = strlen(v) + ((!strcmp(cmd, "ls-tree") || !strcmp(cmd, "ls-files")) && *v);
     return 0;
 }
 
@@ -82,4 +113,15 @@ int git_run_at(struct output *o, int dirfd, char *const args[])
 {
     (void)dirfd;
     return git_run(o, args);
+}
+
+/* Deliver one byte at a time so that every record is split across reads. */
+int git_stream(struct output *o, int dirfd, char *const args[],
+               git_consumer consume, void *context)
+{
+    int rc = git_run_at(o, dirfd, args);
+    for (size_t i = 0; i < o->len; i++)
+        if (consume(context, o->data + i, 1))
+            return -1;
+    return rc;
 }

@@ -204,6 +204,11 @@ interactive=
 for arg in "$@"; do
     if [ -e "$HOME/stall-$arg" ]; then WAIT=open; fi
     if [ "$arg" = credential.interactive=false ]; then interactive=false; fi
+    if [ "$arg" = status ] && [ "$DIFF" = flood ]; then
+        echo "$$" > "$HOME/starting"
+        mv "$HOME/starting" "$HOME/ready"
+        exec yes '?? x'
+    fi
     if [ "$arg" = diff-tree ]; then
         case "$DIFF" in
             stall) WAIT=open ;;
@@ -235,6 +240,21 @@ done
 [ "$interactive" = false ] || exit 125
 if read -r line; then exit 125; fi
 echo diagnostic-marker >&2
+for arg in "$@"; do
+    if [ "$arg" = ls-files ] && [ "$NOISE" = flags ]; then
+        echo 'warning: diagnostic-marker' >&2
+    fi
+    if [ "$arg" = status ]; then
+        case "$NOISE" in
+            flood) dd if=/dev/zero bs=1024 count=300 2>/dev/null | tr '\\000' '\\n' >&2 ;;
+            late) exec 1>&-; dd if=/dev/zero bs=1024 count=300 2>/dev/null | tr '\\000' '\\n' >&2
+                printf 'warning: diagnostic-marker' >&2; exit 0 ;;
+            split) printf 'war' >&2; sleep 0.1; printf 'ning: diagnostic-marker\\n' >&2 ;;
+            path) echo 'diagnostic-marker: Permission denied' >&2 ;;
+            long) dd if=/dev/zero bs=1024 count=9 2>/dev/null | tr '\\000' x >&2 ;;
+        esac
+    fi
+done
 exec "$REAL_GIT" "$@"
 """)
     helper.chmod(0o700)
@@ -249,6 +269,13 @@ exec "$REAL_GIT" "$@"
                         preexec_fn=configure, capture_output=True, input=b"unread\n", timeout=10)
         assert not result.stderr and b"diagnostic-marker" not in result.stdout
         assert result.returncode == 0 and json.loads(result.stdout)["exit_code"] == 0
+    # Local stderr is drained and classified without being relayed or blocking Git.
+    for noise, code in (("flood", 0), ("late", 2), ("split", 2), ("path", 2), ("long", 2),
+                        ("flags", 2)):
+        result = sp.run([binary, "receipt", "--json"], env=dict(env, NOISE=noise), cwd=project,
+                        capture_output=True, timeout=10)
+        assert result.returncode == code, noise
+        assert not result.stderr and b"diagnostic-marker" not in result.stdout
     interrupt(signal.SIGTERM, False)
     interrupt(signal.SIGINT, True)
     interrupt(signal.SIGHUP, False)
@@ -265,6 +292,8 @@ exec "$REAL_GIT" "$@"
     (tmp / "moved").unlink()
     env["DIFF"] = "stall"
     interrupt(signal.SIGINT, False, compare)
+    env["DIFF"] = "flood"
+    interrupt(signal.SIGTERM, False)
     del env["DIFF"]
     env["WAIT"] = ""
     interrupt_dashboard(sweep=True)

@@ -53,7 +53,8 @@ static bool listed(const struct output *listing, const char *path, const char **
     return false;
 }
 
-/* Open the top level only if Git finds the same repository from there. */
+/* Open the top level only if Git finds the same repository from there and can
+ * look up names without writing. */
 static int open_root(struct output *o)
 {
     if (!saved_git_allowed() || GIT(o, "rev-parse", "--show-toplevel", "--absolute-git-dir"))
@@ -71,6 +72,14 @@ static int open_root(struct output *o)
         fd = -1;
     }
     free(expected);
+    if (fd < 0)
+        return -1;
+    /* A lookup can expand a sparse index, and Git then writes tree objects. */
+    int sparse = GIT_AT(o, fd, "config", "--type=bool", "--get", "index.sparse");
+    if (sparse != 1 && (sparse || strcmp(o->data, "false\n"))) {
+        close(fd);
+        return -1;
+    }
     return fd;
 }
 

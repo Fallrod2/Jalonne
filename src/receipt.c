@@ -71,12 +71,29 @@ static bool line(struct output *o, char *dest, size_t size)
     return true;
 }
 
+/* Prefer a process failure of the latest Git call over a claim about its cause. */
+static const char *why(const char *otherwise)
+{
+    switch (git_last_failure()) {
+    case GIT_TIMEOUT: return "Git check timed out";
+    case GIT_OUTPUT_LIMIT: return "Git output limit exceeded";
+    case GIT_NOT_STARTED: return "Git could not start";
+    case GIT_KILLED: return "Git process was killed";
+    case GIT_FAILED: return "Git process unavailable";
+    case GIT_REFUSED:
+    case GIT_COMPLETED: break;
+    }
+    return otherwise;
+}
+
 static bool worktree(struct report *r, struct output *o, struct session *s)
 {
     int rc = scan_changes(s, o, ".");
     if (rc) {
         check(r, "worktree", UNKNOWN, rc == 1 ? "external filters configured" :
-                                              "status unavailable");
+                                      rc == 2 ? "index flags may hide edits" :
+                                      rc == 3 ? "files outside the sparse checkout" :
+                                              why("status unavailable"));
         return false;
     }
     check(r, "staged", s->staged ? WARNING : PASS, s->staged ? "changes staged" : "none");
@@ -407,14 +424,14 @@ static bool destination_url(struct report *r, struct output *o, const char *root
         char missing[WIDTH + 48]; /* Git exits 2 only for an unknown name. */
         snprintf(missing, sizeof missing, "%s is not configured in this repository", remote);
         if (r)
-            check(r, "remote", rc == 2 ? FAIL : UNKNOWN, rc == 2 ? missing : remote);
+            check(r, "remote", rc == 2 ? FAIL : UNKNOWN, rc == 2 ? missing : why(remote));
         return false;
     }
     if (!line(o, url, WIDTH) ||
         GIT(o, "remote", "get-url", "--push", "--all", "--", remote) ||
         !line(o, push, WIDTH) || strcmp(url, push)) {
         if (r)
-            check(r, "remote", UNKNOWN, "multiple or different fetch and push URLs");
+            check(r, "remote", UNKNOWN, why("multiple or different fetch and push URLs"));
         return false;
     }
     enum identity identity = identify(o, root, url);
@@ -488,7 +505,7 @@ static bool advertised(struct report *r, struct output *o, char *remote,
     if (rc) {
         *absent = rc == 2;
         check(r, "remote_commit", rc == 2 ? FAIL : UNKNOWN,
-              rc == 2 ? "ref not advertised" : "remote unavailable");
+              rc == 2 ? "ref not advertised" : why("remote unavailable"));
         return false;
     }
     char base[65] = "", tag[65] = "";
@@ -574,7 +591,7 @@ static void local_tag(struct report *r, struct output *o, const char *ref, const
     if (rc == 2)
         return;
     if (rc)
-        check(r, "local_tag", UNKNOWN, "local tag unreadable");
+        check(r, "local_tag", UNKNOWN, why("local tag unreadable"));
     else if (strcmp(local, live))
         check(r, "local_tag", WARNING, "local tag is not the advertised revision");
 }
@@ -602,20 +619,22 @@ static void local_branch(struct report *r, struct output *o, const char *ref, ch
         return;
     enum relation relation = rc ? UNCLEAR : relate(o, local, live);
     if (relation == UNCLEAR)
-        check(r, "local_branch", UNKNOWN, rc ? "local branch unreadable" :
+        check(r, "local_branch", UNKNOWN, rc ? why("local branch unreadable") :
                                                "insufficient history for the local branch");
     else if (relation != BEHIND)
         check(r, "local_branch", WARNING, "local branch has commits absent from the target");
 }
 
 /* A plain git push sends no tag, so a tagged hand-in can be missing while its
- * branch is fine. Ask whether any local tag leads to HEAD, never for its name. */
+ * branch is fine. Ask whether any local tag leads to HEAD, never for its name.
+ * An unreadable tag can only hide this row, so it leaves the exit code alone. */
 static void head_tag(struct report *r, struct output *o, const char *local)
 {
     char at[80];
     snprintf(at, sizeof at, "--points-at=%s", local);
-    if (GIT(o, "for-each-ref", "--count=1", at, "--format=tag", "refs/tags/"))
-        check(r, "head_tag", UNKNOWN, "local tags unreadable");
+    if (GIT(o, "for-each-ref", "--count=1", at, "--format=tag", "refs/tags/") ||
+        (!o->len && o->warned))
+        check(r, "head_tag", SKIPPED, why("local tags unreadable"));
     else if (o->len)
         check(r, "head_tag", SKIPPED,
               "local tag on HEAD not checked; run j receipt --tag NAME");
@@ -741,8 +760,8 @@ static void submodule_links(struct report *r, struct output *o, char *live)
         return;
     int embedded = detail == unknown ? -1 : links ? undeclared_links(o, live, links) : 0;
     if (embedded < 0)
-        check(r, "embedded_repos", UNKNOWN, detail == unknown ? unknown :
-              ".gitmodules of the target commit unreadable");
+        check(r, "embedded_repos", UNKNOWN, why(detail == unknown ? unknown :
+              ".gitmodules of the target commit unreadable"));
     else if (embedded)
         check(r, "embedded_repos", WARNING,
               "embedded Git repository; files not in the submission");
@@ -754,17 +773,17 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     struct destination initial = {0}, final = {0};
     char *remote = initial.remote, *ref = initial.ref, fetch[WIDTH], final_fetch[WIDTH];
     if (GIT(o, "version")) {
-        check(r, "git", UNKNOWN, "Git 2.45 or newer required");
+        check(r, "git", UNKNOWN, why("Git 2.45 or newer required"));
         return;
     }
     if (GIT(o, "rev-parse", "--show-toplevel") || !line(o, root, sizeof root)) {
-        check(r, "repository", UNKNOWN, "Git worktree unavailable");
+        check(r, "repository", UNKNOWN, why("Git worktree unavailable"));
         return;
     }
     const char *name = strrchr(root, '/');
     check(r, "repository", PASS, name && name[1] ? name + 1 : root);
     bool has_head = resolve_commit(o, NULL, local);
-    check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : "no local commit");
+    check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : why("no local commit"));
     struct session initial_worktree;
     bool worktree_known = worktree(r, o, &initial_worktree);
     check(r, "submodules", SKIPPED, "not inspected");
@@ -773,7 +792,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     bool absent = false; /* The remote answered without the requested ref. */
     bool resolved = target(o, opt, &initial);
     if (!resolved) {
-        check(r, "target", UNKNOWN, initial.problem);
+        check(r, "target", UNKNOWN, why(initial.problem));
     } else {
         check(r, "target", PASS, ref);
         if (destination_url(r, o, root, remote, fetch) && receivable(r, o, root, fetch)) {
@@ -806,8 +825,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         if (typed && !commit) {
             check(r, "object", FAIL, "target does not resolve to a commit");
         } else if (!commit)
-            check(r, "object", UNKNOWN, "target object unavailable locally; "
-                  "fetch the target ref shown above and run receipt again");
+            check(r, "object", UNKNOWN, why("target object unavailable locally; "
+                  "fetch the target ref shown above and run receipt again"));
     }
     if (known && opt->tag)
         local_tag(r, o, ref, live);

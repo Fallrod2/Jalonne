@@ -161,6 +161,95 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
     run(home, BIN, "forget", "--all")
     assert report("recent")["sessions"] == []
 
+    # A branch without any commit is unborn, including through the saved root.
+    damaged = home / "damaged"
+    git(home, "init", "-b", "main", damaged)
+    assert b"unborn" in run(damaged, BIN, "pause", "first step")
+    resumed = report("resume")
+    assert resumed["session"]["head"] == resumed["current"]["head"] == ""
+    assert resumed["changed"] is False
+    assert b"unborn" in run(damaged, BIN, "dashboard", "--plain")
+
+    # A branch naming an unreadable commit is not. Keep the saved reference point.
+    git(damaged, "commit", "--allow-empty", "-m", "base")
+    git(damaged, "commit", "--allow-empty", "-m", "advance")
+    head = git(damaged, "rev-parse", "HEAD")
+    # Add a stash and an unpushed commit that stay readable without that commit.
+    remote = home / "damaged.git"
+    git(home, "init", "--bare", remote)
+    git(damaged, "remote", "add", "origin", remote)
+    git(damaged, "push", "-u", "origin", "main")
+    git(damaged, "switch", "-c", "side", "HEAD~1")
+    git(damaged, "commit", "--allow-empty", "-m", "pushed")
+    git(damaged, "push", "-u", "origin", "side")
+    git(damaged, "commit", "--allow-empty", "-m", "unpushed")
+    git(damaged, "switch", "main")
+    (damaged / "draft").touch()
+    git(damaged, "add", "draft")
+    git(damaged, "stash", "push")
+    departures = ((("departure",), damaged), (("departure", "--project", "damaged"), home))
+    edits = ("staged", "modified", "untracked")
+    assert report("pause", "next step", cwd=damaged)["session"]["head"] == head
+    original = db.read_bytes()
+    commit = damaged / ".git" / "objects" / head[:2] / head[2:]
+    parked = home / "parked-commit"
+    commit.rename(parked)
+    for contents in (None, b""):
+        if contents is not None:
+            commit.write_bytes(contents)
+        assert git(damaged, "rev-parse", "--verify", "--quiet", "HEAD") == head
+        for args in (("pause",), ("pause", "replacement"), ("pause", "--keep-note")):
+            error = report(*args, cwd=damaged, code=2)
+            assert set(error) == {"schema", "error"} and "unchanged" in error["error"]
+            assert not run(damaged, BIN, *args, code=2)
+            assert db.read_bytes() == original
+        resumed = report("resume", code=2)
+        assert resumed["current"] is None and resumed["changed"] is None
+        assert resumed["session"]["head"] == head
+        assert b"unborn" not in run(home, BIN, "resume", code=2)
+        # The directory is intact and is where git fsck must run.
+        located = sp.run([BIN, "resume", "--path"], cwd=home, env=env,
+                         capture_output=True, timeout=30)
+        assert located.returncode == 0 and located.stdout == os.fsencode(damaged) + b"\n"
+        assert b"Cannot read" in located.stderr and os.fsencode(home) not in located.stderr
+        board = report("dashboard", cwd=damaged, code=2)
+        assert board["current"] is None and board["repository_unreadable"] is True
+        shown = run(damaged, BIN, "dashboard", "--plain", code=2)
+        assert b"Git worktree unavailable" in shown and b"unborn" not in shown
+        for args, cwd in departures:
+            found = report(*args, cwd=cwd, code=2)["checks"]
+            checks = {c["id"]: c["status"] for c in found}
+            assert all(checks[k] == "UNKNOWN" for k in ("repository", *edits)), checks
+            assert {c["detail"] for c in found if c["id"] in edits} == {
+                "not scanned, current commit unreadable"}, found
+            assert checks["stash"] == "WARNING" and checks["conflicts"] == "PASS", checks
+            # Git cannot list branches at all when an object is corrupt.
+            if contents is None:
+                assert checks["current_branch"] == "UNKNOWN", checks
+                assert checks["other_branches"] == "WARNING", checks
+            else:
+                assert checks.get("branches", checks.get("current_branch")) == "UNKNOWN", checks
+        project = report("sweep", code=2)["projects"][0]
+        assert project["status"] == "UNKNOWN" and project["current"] is None
+    parked.replace(commit)
+    assert report("resume")["changed"] is False
+    assert b"0 changed paths" in run(home, BIN, "resume", "--changes")
+    assert db.read_bytes() == original
+
+    # Git skips damaged refs, so finding no branch or stash is not evidence.
+    refs = [damaged / ".git" / "refs" / name for name in ("heads/main", "heads/side", "stash")]
+    intact = [ref.read_bytes() for ref in refs]
+    for ref in refs:
+        ref.write_bytes(b"")
+    for args, cwd in departures:
+        checks = {c["id"]: c["status"] for c in report(*args, cwd=cwd, code=2)["checks"]}
+        assert all(checks[k] == "UNKNOWN" for k in ("repository", *edits, "stash")), checks
+        assert checks.get("branches", checks.get("other_branches")) == "UNKNOWN", checks
+    for ref, contents in zip(refs, intact):
+        ref.write_bytes(contents)
+    assert report("resume")["changed"] is False
+    run(home, BIN, "forget", "--all")
+
     report("pause", "preserve", cwd=roots[0])
     original = db.read_bytes()
     db.chmod(0o644)

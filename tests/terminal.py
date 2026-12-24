@@ -163,6 +163,27 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                 if proc.poll() is None:
                     proc.kill()
 
+    # Departure stays reachable when only the current commit is unreadable.
+    sp.run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+            "commit", "-q", "--allow-empty", "-m", "base"], cwd=repo, env=env, check=True)
+    head = sp.run(["git", "rev-parse", "HEAD"], cwd=repo, env=env, check=True,
+                  capture_output=True, text=True).stdout.strip()
+    commit = repo / ".git" / "objects" / head[:2] / head[2:]
+    commit.rename(home / "lost-commit")
+    with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
+                  cwd=repo, env=env) as proc:
+        try:
+            assert b"Git worktree unavailable" in until(b"q quit")
+            os.write(master, b"d")
+            detail = until(b"Enter back")
+            assert b"Departure check" in detail and b"UNKNOWN  repository" in detail
+            os.write(master, b"q")
+            assert proc.wait(timeout=5) == 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    (home / "lost-commit").rename(commit)
+
     resize(24, 80)
     (home / "parser" / "draft").touch()
     sp.run([binary, "pause"], cwd=home / "parser", env=env, capture_output=True, check=True)
@@ -220,7 +241,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                 frames = data.split(b"\x1b[?1049l")[0].split(b"\x1b[H\x1b[2J")[1:]
                 frames[-1] = frames[-1].split(b"\x1b[?25h")[0]
                 assert len(frames) > 100
-                assert all(re.search(FRAME.pattern + rb"\Z", f) for f in frames), "partial frame"
+                # macOS can repeat a carriage return when it resumes blocked output.
+                whole = re.compile(FRAME.pattern.replace(rb"\r\n", rb"\r+\n") + rb"\Z")
+                partial = [(i, f) for i, f in enumerate(frames) if not whole.search(f)]
+                assert not partial, (len(frames), partial[:2])
                 os.close(master)
                 os.close(slave)
             finally:
@@ -352,6 +376,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
     # Conflicting evidence stays first and counted on every page.
     git("stash", "-q")
     git("branch", "alone")
+    git("tag", "published")
 
     def mixed(proc):
         shown = frame(size, b"d")
@@ -359,9 +384,22 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
         assert any(line.startswith("WARNING  stash") for line in shown)
         text, _ = pages(size, shown, CHECKED + ("1 alert   1 unknown",))
         assert "Review individual branches with git branch -vv" in text
+        assert "PASS tags 1 total, 0 outside cached remote branches, 0 without a commit " \
+               "Uses cached remote branches only. Cannot tell if a tag was pushed." in text
 
     for size in SIZES:
         browse(size, mixed)
+
+    git("update-index", "--add", "--cacheinfo", f"160000,{git('rev-parse', 'HEAD')},inner")
+
+    def embedded(proc):
+        text, _ = pages(size, frame(size, b"d"), CHECKED)
+        assert "WARNING embedded_repos embedded Git repository recorded without its files " \
+               "Find mode 160000 with git ls-files --stage :/" in text
+
+    size = SIZES[0]
+    browse(size, embedded)
+    git("reset", "-q")
 
     branch = "topic/" + "long-" * 20 + "end"
     git("checkout", "-qb", branch)

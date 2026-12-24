@@ -482,8 +482,9 @@ bool rules_check(const struct rules *rules, struct report *r, struct output *o,
     /* An unresolved commit is already explained by the caller's rows. */
     if (commit && !complete)
         check(r, "tree_listing", UNKNOWN,
-              o->over_limit ? "Git tree listing incomplete: over the 1 MiB limit"
-                            : "Git tree listing incomplete");
+              git_last_failure() == GIT_OUTPUT_LIMIT ?
+                            "Git tree listing incomplete: over the 1 MiB limit" :
+                            "Git tree listing incomplete");
     return complete && gitlink;
 }
 

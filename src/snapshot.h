@@ -5,8 +5,13 @@
 #include "store.h"
 #include <sys/types.h>
 
+/* Room for "gitdir: ", a path as long as a saved root and line endings. */
+enum { GITFILE_LIMIT = 4096 + 16 };
+
+/* The marker is .git. Keeping it open prevents reuse of its inode. A regular
+ * file names the real Git directory, so its bytes belong to its identity. */
 struct saved_worktree {
-    int fd;
+    int fd, marker_fd;
     dev_t root_device;
     ino_t root_inode;
     dev_t entry_device; /* .git itself, never followed */
@@ -14,6 +19,8 @@ struct saved_worktree {
     dev_t marker_device; /* what .git leads to, the same object unless a link */
     ino_t marker_inode;
     bool marker_directory;
+    size_t marker_length;
+    char marker_text[GITFILE_LIMIT];
 };
 
 enum saved_worktree_state {
@@ -22,8 +29,16 @@ enum saved_worktree_state {
     SAVED_WORKTREE_AVAILABLE
 };
 
+/* Unfinished Git work in one worktree. Fixed strings only, never refs or messages. */
+struct operation {
+    const char *kind; /* "none" without one, NULL without complete evidence. */
+    bool autostash;   /* Uncommitted edits are held outside the worktree and stash list. */
+};
+
 /* Check before inspecting saved sessions. Current-directory Git is unaffected. */
 bool saved_git_allowed(void);
+/* NULL when allowed, else a fixed variable name or prefix, never a value. */
+const char *saved_git_override(void);
 enum saved_worktree_state saved_worktree_open(struct saved_worktree *worktree,
                                                const char *root);
 enum saved_worktree_state saved_worktree_unchanged(const struct saved_worktree *worktree,
@@ -44,7 +59,23 @@ int snapshot_at(struct session *s, struct output *o, const char *path);
  * The first stops at the branch and commit: it leaves every count at -1. */
 int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
 int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
-/* 0 on success, 1 for configured filters, -1 if unavailable. */
+/* Inspect the worktree at dirfd, or the current directory when it is negative.
+ * 0 on success, -1 if any part of the state is unreadable. */
+int pending_operation(struct operation *op, struct output *o, int dirfd);
+/* Known unfinished work. False for incomplete evidence, so test kind first. */
+bool operation_pending(const struct operation *op);
+/* 0 on success, 1 for configured filters, 2 for index flags that can hide
+ * edits, 3 for staged changes with files outside a sparse checkout, -1 if
+ * unavailable. */
 int scan_changes(struct session *s, struct output *o, const char *path);
+/* Options for a command that reads the index only. If files exist in a collapsed
+ * directory, or sparse checkout was turned off without updating the index, Git
+ * would otherwise expand a sparse index and can write objects. */
+#define KEEP_SPARSE_INDEX "-c", "core.sparseCheckout=true", \
+                          "-c", "sparse.expectFilesOutsideOfPatterns=true"
+/* Look for index entries that link to another repository without a path and url
+ * in the index's .gitmodules. Inspect root through dirfd unless it is negative.
+ * 0 if none, 1 if found, -1 if unavailable. Git never enters the linked repository. */
+int embedded_repositories(struct output *o, int dirfd, const char *root);
 
 #endif

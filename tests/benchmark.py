@@ -83,6 +83,12 @@ with tempfile.TemporaryDirectory(prefix='jarvis-bench-') as name:
         memory(*receipt)
         bench(f'{n}-offline', 2, *receipt, '--offline')
         bench(f'{n}-missing', 2, *receipt, '--remote', 'missing')
+        # One otherwise clean paused project, including its final recheck.
+        run('git', 'fetch', 'origin')
+        run('git', 'branch', '--set-upstream-to=origin/main')
+        run(binary, 'pause')
+        bench(f'{n}-sweep', 0, 'sweep', '--json')
+        run(binary, 'forget', '--all')
         Path('0').write_text('changed')
         Path('extra').touch()
         bench(f'{n}-dirty', 1, *receipt)

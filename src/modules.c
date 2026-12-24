@@ -13,11 +13,6 @@ struct setting {
     bool url;
 };
 
-struct declaration {
-    const char *path;
-    bool usable;
-};
-
 static int setting_order(const void *left, const void *right)
 {
     const struct setting *a = left, *b = right;
@@ -30,7 +25,8 @@ static int declaration_order(const void *left, const void *right)
 {
     const struct declaration *a = left, *b = right;
     int order = strcmp(a->path, b->path);
-    return order ? order : a->usable - b->usable;
+    /* For Git the last declaration of a path counts, so put it first. */
+    return order ? order : (a->path < b->path) - (a->path > b->path);
 }
 
 /* Git ignores a submodule without a name or with ".." as a part of it. */
@@ -50,8 +46,8 @@ static bool usable_name(const char *name)
 
 /* Read a git config -z --list reply as Git reads .gitmodules: the last path and
  * url of each name count, and a clone needs both. The result points into the
- * modified reply and is sorted by path, with an unusable declaration first. */
-static struct declaration *declarations(struct output *o, size_t *count)
+ * modified reply and is sorted by path, with the declaration that counts first. */
+struct declaration *submodule_declarations(struct output *o, size_t *count)
 {
     static const char *const text[] = {"path", "url", "update", "branch", "ignore"};
     size_t lines = 1, used = 0;
@@ -91,8 +87,8 @@ static struct declaration *declarations(struct output *o, size_t *count)
         const char *name = settings[i].name, *path = NULL, *url = NULL;
         for (; i < used && !strcmp(settings[i].name, name); i++)
             *(settings[i].url ? &url : &path) = settings[i].value;
-        if (path)
-            found[(*count)++] = (struct declaration){path, url && *url && usable_name(name)};
+        if (path && usable_name(name))
+            found[(*count)++] = (struct declaration){path, url && *url};
     }
     free(settings);
     qsort(found, *count, sizeof *found, declaration_order);
@@ -144,7 +140,7 @@ int undeclared_links(struct output *o, char *commit, size_t links)
     struct declaration *found = NULL;
     size_t count = 0, declared = 0, used = 0;
     if (modules && !recorded_modules(modules, commit))
-        found = declarations(modules, &count);
+        found = submodule_declarations(modules, &count);
     bool ok = found;
     char *paths[LINK_BATCH];
     for (size_t i = 0; ok && i < count; i++) {
