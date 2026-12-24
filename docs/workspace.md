@@ -82,8 +82,8 @@ If the current commit is not the saved one, resume asks Git whether the current 
 | Warning | What it means | What to do |
 | --- | --- | --- |
 | No branch or tag in this checkout contains the saved commit | An amend or a rebase of your own does this. So does `git pull --rebase` after a teammate force-pushed the branch without your commit, and your work is then no longer in it. | Review `j resume N --changes` and the saved commit before you record a new pause. To keep the commit, give it a branch with `git branch NEW_NAME COMMIT`. |
-| The saved commit is not available in this checkout | The commit is not in this repository, for example in a new clone after unpushed work, or after a rebase and garbage collection. Resume does not claim a cause. | Look for the earlier checkout or a backup before you record a new pause. |
-| Cannot tell whether a branch or tag still contains the saved commit | A Git query failed, an [alternate store](departure.md#borrowed-history) is unavailable or the history is shallow. | Check the commit before you record a new pause. |
+| The saved commit is not available in this checkout | The commit is not in this repository, for example in a new clone after unpushed work, after a rebase and garbage collection, or in a shallow clone that starts later. Resume does not claim a cause. | Look for the earlier checkout or a backup before you record a new pause. |
+| Cannot tell whether a branch or tag still contains the saved commit | A Git query failed, an [alternate store](departure.md#borrowed-history) is unavailable or the commit is here but the history is shallow. | Check the commit before you record a new pause. |
 
 These warnings matter because departure and receipt only look at commits that are still in the checkout, and a new pause replaces the saved commit ID. Stashes and the reflog are not searched. Git removes a commit that no name contains after some time. The interactive detail shows the same warning, and [sweep](sweep.md) a short form. Exit codes do not change.
 
@@ -95,6 +95,7 @@ Plain resume then says what it found at the saved path. Your note and the saved 
 
 - Nothing exists there. If the project is on a disk that is not connected, connect it and try again. If the project moved, [move the note](#move-a-note-after-renaming-a-project) with a new pause first, and forget the old entry only afterwards.
 - The path exists but cannot be opened as the saved repository, for example because its `.git` is gone or a folder above it became a symbolic link. Check its `.git` before you change anything there.
+- The folder exists but you cannot open it. Check your access to it.
 - The path cannot be checked, for example because a folder above it is not accessible. The project may still be there.
 
 When the folder and its `.git` exist but Git itself failed, only the general message appears. The JSON objects and exit codes are the same in all these cases.

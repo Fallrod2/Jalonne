@@ -34,7 +34,7 @@ Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNO
 | `submodule_no_commit` | A submodule repository has [no commit that Git can read](../departure.md#submodule-repositories-without-a-commit), so Git reports no change for it. | Run `git log -1` in each submodule. Copy the folder before any repair. |
 | `submodule_address` | A `../` submodule url leads to this machine or elsewhere depending on the remote, or the remotes cannot be read. | Review the url with `git remote -v` and `.gitmodules`. |
 | `no_commit` | The current branch has no commit yet, or had none at pause. | Commit, then pause again. |
-| `saved_commit_missing` | For `resume --changes`, the commit saved at pause is not in this checkout. A new clone, or a rebase or an amend followed by garbage collection, can cause this. | Look for the earlier checkout or a backup before you record a new pause. |
+| `saved_commit_missing` | For `resume --changes`, the commit saved at pause is not in this checkout. A new clone, a shallow clone that starts later, or a rebase or an amend followed by garbage collection can cause this. | Look for the earlier checkout or a backup before you record a new pause. |
 | `commit_unreadable` | During `sweep`, HEAD resolves to an object ID but Git cannot read it as a commit. | Run `git fsck` in that checkout. |
 | `detached_head` | HEAD names no branch, so there is no upstream to compare. | Switch to a branch. |
 | `shallow_history` | The clone is shallow, so ahead and behind counts would be unreliable. | Run `git fetch --unshallow`. |

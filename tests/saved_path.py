@@ -12,6 +12,7 @@ if not __debug__:
 
 ABSENT = "Nothing exists at the saved path. "
 PRESENT = "The path exists, but cannot be opened as the saved repository."
+CLOSED = "The path exists, but its folder cannot be opened."
 UNSURE = "The saved path cannot be checked, so it may still exist."
 SWEEP = "Worktree unavailable: j resume N says what is at the saved path and what to do next.\n"
 
@@ -26,7 +27,7 @@ def check(expected, code=1):
     before = history.read_bytes()
     text = run(home, binary, "resume", code=code)
     assert "Warning  Saved worktree unavailable.\n" in text, text
-    assert [line for line in (ABSENT, PRESENT, UNSURE) if line in text] == [expected], text
+    assert [line for line in (ABSENT, PRESENT, CLOSED, UNSURE) if line in text] == [expected], text
     assert "private note" in text and "kept." in text, text
     if "forget" in text:
         assert text.index("j pause there") < text.index("then forget"), text
@@ -93,6 +94,11 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-path-") as directory:
             check(UNSURE, code=2)
         finally:
             parent.chmod(0o700)
+        repo.chmod(0)
+        try:
+            check(CLOSED, code=2)
+        finally:
+            repo.chmod(0o700)
     run(home, binary, "resume")
 
     run(repo, binary, "pause")

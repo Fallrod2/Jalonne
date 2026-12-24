@@ -307,8 +307,12 @@ static void path_advice(const struct session *s, enum saved_worktree_state state
 {
     struct stat st;
     if (!lstat(s->root, &st)) {
-        if (state == SAVED_WORKTREE_ERROR) /* Git failed, which says nothing about .git. */
+        if (state == SAVED_WORKTREE_ERROR) {
+            if (access(s->root, R_OK | X_OK)) /* Otherwise Git failed, which says nothing about .git. */
+                puts("         The path exists, but its folder cannot be opened.\n"
+                     "Next     Check your access to that folder. This saved entry is kept.");
             return;
+        }
         puts("         The path exists, but cannot be opened as the saved repository.\n"
              "Next     Check its .git before you change anything there. This saved entry is kept.");
     } else if (errno == ENOENT || errno == ENOTDIR) {
