@@ -231,7 +231,7 @@ static int escape_key(void)
         if (c == 27)
             continue;
         if (n == 1)
-            return c == 'A' ? 'k' : c == 'B' ? 'j' : 0;
+            return c == 'A' ? KEY_UP : c == 'B' ? KEY_DOWN : 0;
         if (csi && n == 4 && !memcmp(text, "200~", 4))
             pasting = 0;
         return 0;
