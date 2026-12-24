@@ -52,6 +52,7 @@ TEST_SCRIPTS = \
 	tests/json_unicode.py \
 	tests/error_codes.py \
 	tests/json_errors.py \
+	tests/git_required.py \
 	tests/named_sessions.py \
 	tests/forget_project.py \
 	tests/git_settings.py \
@@ -80,6 +81,7 @@ TEST_SCRIPTS = \
 	tests/missing.py \
 	tests/safety.py \
 	tests/ignore_case.py \
+	tests/branch_case.py \
 	tests/process.py \
 	tests/program_path.py \
 	tests/signals.py \
@@ -103,6 +105,8 @@ TEST_SCRIPTS = \
 	tests/push_destination.py \
 	tests/saved_env.py \
 
+# Tests create UTF-8 paths and arguments even when the runner uses a legacy locale.
+export PYTHONUTF8 = 1
 TEST_TARGETS = $(TEST_SCRIPTS:tests/%.py=test-%)
 TEST_BINARIES = ./j
 test-state_faults: TEST_BINARIES = ./j-state-faults

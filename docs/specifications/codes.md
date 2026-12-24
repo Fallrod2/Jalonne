@@ -16,6 +16,7 @@ Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNO
 | --- | --- | --- |
 | `saved_unconfirmed` | The new entry replaced the old one, but may not survive a power loss. | Do not treat the pause as lost. Check `j recent` before retrying. |
 | `no_space` | No space left, or a disk quota or file size limit was reached. | Free space or raise the limit, then retry. |
+| `no_locks` | The filesystem of the state directory does not support file locks, so Jalonne writes nothing there. | [Set `XDG_STATE_HOME`](../workspace.md#when-storage-fails) to a directory on a local disk. |
 | `history_busy` | Another process kept the history lock for 10 seconds. | [Retry later](../workspace.md#waiting-for-another-writer). |
 | `history_damaged` | The saved history is damaged or in an unknown format. | [Recover it](../workspace.md#recover-damaged-history). |
 | `index_damaged` | The project index is damaged. | Run `j scan --clear`, then scan again. |
@@ -23,7 +24,7 @@ Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNO
 | `state_location` | `HOME` and `XDG_STATE_HOME` give no usable location, or the state directory is inside the worktree or scan root. | Set `XDG_STATE_HOME` to an absolute directory outside it. |
 | `git_override` | An inherited Git variable could select another repository. | Unset the variable that the message names. See [Git overrides](../privacy.md#saved-sessions). |
 | `no_unique_project` | No saved project has this number or name, or several match the name. The exit status is 1. | Choose from `j recent`. |
-| `worktree_unavailable` | The saved worktree is missing, moved or cannot be opened. For `pause` and `resume --changes`, also when Git cannot use it. | Check the path and run `git status` there. |
+| `worktree_unavailable` | The saved worktree is missing, moved or cannot be opened. For `pause` and `resume --changes`, also when Git cannot use it, or when Git is missing or older than 2.45. | Check the path and run `git status` there. If the message names Git 2.45, run `j doctor`. |
 | `changed_during_inspection` | The worktree, its repository, its HEAD or its files changed or became unavailable while the command ran. | Run the command again. |
 | `git_filters` | Configured Git filters prevent a passive scan, so the changes were not counted. | Run `j doctor` there. |
 | `index_flags` | An index flag may hide an edit, so the changes were not counted. | Review `git ls-files -v` there. |
@@ -37,7 +38,7 @@ Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNO
 | `shallow_history` | The clone is shallow, so ahead and behind counts would be unreliable. | Run `git fetch --unshallow`. |
 | `objects_unavailable` | The clone [borrows history](../departure.md#borrowed-history) from an object store that is unavailable, so its commits may be unreadable. | Run `j doctor` there. Restore the store before you copy or delete the clone. |
 | `no_cached_upstream` | The branch has no remote upstream, or the remote-tracking ref of its upstream is not in this clone. | Run `git fetch`, or set an upstream with `git branch --set-upstream-to`. |
-| `query_failed` | A Git query or file check failed, timed out or gave an unusable reply. | Run the command again, then try `git status` there. |
+| `query_failed` | A Git query or file check failed, timed out or gave an unusable reply. For `sweep`, also when Git is missing or older than 2.45. | Run the command again, then try `git status` there and `j doctor`. |
 | `other` | No more specific cause was established. | Read the message. `scan`, `find` and `sweep` print it on standard error. |
 
 After a failed `pause`, only `saved_unconfirmed` means that the entry was saved. `other` does not settle it, so check `j recent`. With any other listed code, the saved history did not change.

@@ -23,7 +23,9 @@ Use a regular file up to 65,536 bytes. The final path component cannot be a syml
 
 - `require` checks for a regular file. Symlinks and directories fail.
 - `executable` also requires the tracked Git mode 100755. It never runs the file.
-- `forbid` rejects any matching entry including trees and symlinks. The only pattern syntax is a leading `*.` followed by a literal suffix without slashes. It applies at every depth, including hidden names.
+- `forbid` rejects any matching entry including trees and symlinks. A literal path starts at the repository root. The only pattern syntax is a leading `*.` followed by a literal suffix without slashes. A suffix pattern applies at every depth, including hidden names.
+
+`require` and `executable` check the tracked entry and its mode without reading file contents. An empty regular file satisfies `require`, and it also satisfies `executable` if its tracked mode is 100755. For example, in a commit with an empty `main.c` and a directory `src/build`, `require main.c` and `forbid build` both pass if there is no root `build`. Add a separate `forbid src/build` rule to reject that nested directory.
 
 Trailing comments are not supported. Put each comment on its own line starting with #. A `forbid` operand that contains a space, a joiner or an invisible character (listed below) followed by #, or starts with # followed by one of them, is invalid because the comment would become part of the name and the rule would never match. This also excludes real names of that form. Forbid its parent directory or a `*.` suffix instead. A name at the repository root without a suffix, such as `notes #1`, cannot be forbidden in this version. A # without that spacing is part of the name, as in `a#b` or `#main.c#`. `require` and `executable` accept names such as `TP #1.pdf`, so a trailing comment there reports `FAIL` unless a file has that exact name.
 
@@ -36,6 +38,8 @@ Text pasted from a PDF or a web page can carry characters that you cannot see. A
 - Joiners are needed in Persian, in Indic scripts and in emoji. Variation selectors and tags (U+180B to U+180D, U+180F, U+FE00 to U+FE0F, U+E0000 to U+E0FFF) are needed in emoji, Mongolian and some Japanese names. Both are valid after a visible character other than a dot or a slash.
 - An operand that contains a joiner, a selector or a Unicode space is compared by appearance: joiners and selectors are ignored and every space counts as an ordinary one, in the rule and in committed names. `forbid TP 1` typed with a no-break space therefore rejects a committed `TP 1`. Any other operand is compared byte for byte.
 
+These comparisons do not fold letter case or normalize composed and decomposed Unicode. For example, a composed `é` (U+00E9) and an `e` followed by a combining accent (U+0065 U+0301) can look identical but have different bytes. From the repository root, use `git ls-tree -r --name-only -z HEAD | od -An -tx1c` to inspect the committed path bytes. A literal `forbid` result of `PASS` rules out the spelling matched by that rule. It does not rule out other Unicode spellings that look the same.
+
 Retype the operand by hand to remove an unwanted character. A real name that contains a refused character can only be excluded through its parent directory or a `*.` suffix without that character. `require` and `executable` accept all these characters and report `FAIL` unless a file has that exact name.
 
 ### Other invalid input
@@ -44,7 +48,22 @@ Invalid input, duplicate operands and a required path matching a forbidden opera
 
 ## Finding a mistake
 
-A message such as `Invalid spec at line 7: duplicate path.` points to the second occurrence. Count blank lines and comments when locating it. LF and CRLF each end one line. For conflicting rules, check earlier requirements and forbidden paths, including parent directories. The parser stops at the first error.
+A message such as `Invalid spec at line 7: duplicate path, see line 4.` gives the refused line, then the earlier one. Count blank lines and comments when locating them. LF and CRLF each end one line. `conflicting rules, see line 4` means that both rules cannot pass together: line 4 can also name a parent directory. The parser stops at the first error.
+
+A refused path or pattern has one of these reasons. The message never repeats your text.
+
+| Reason | What to write |
+| --- | --- |
+| `space at edge of path` | One space after the keyword and none at the end of the line. |
+| `leading slash in path` | `Makefile`, not `/Makefile`. Paths start at the repository root. |
+| `trailing slash in path` | `forbid build`, not `forbid build/`. |
+| `backslash in path` | `src/build`, not `src\build`. |
+| `unsupported wildcard, only forbid *.SUFFIX is accepted` | One line per file. Only `forbid *.o` and similar suffixes are patterns. |
+| `empty, . or .. component in path` | `Makefile`, not `./Makefile`, and one slash between names. |
+| `path longer than 4095 bytes` | A shorter path. |
+| `missing operand` | A path after the keyword. |
+
+A `forbid` rule can also be refused for the [unseen characters](#unseen-characters), quotes and trailing comments described above.
 
 A missing header or empty rule set can have no specific offending line. Unreadable, oversized and unsuitable files share a generic diagnostic. Check the regular file requirement, permissions and size before retrying.
 
@@ -66,6 +85,12 @@ A failed `require` or `executable` rule can be followed by one hint when the rea
 - `this revision has the path with different letter case`: the commit holds `makefile` and the rule asks for `Makefile`. Only the letters A to Z are compared this way. Use `git mv` to rename the file, then commit.
 - `in the working tree, but ignored by Git and not in this revision`: an ignore rule hides the file from `git status`. Use `git add -f FILE` if it belongs in the submission.
 - `in the working tree, but not in this revision`: the file was never committed, or not in this revision. Add, commit and push as needed.
+- `this revision has a directory with this name; require a file inside it`: a rule needs a file, such as `src/main.c` instead of `src`.
+- `this revision has a symbolic link with this name, not a regular file`: commit the file itself, or name the file that the link points to.
+- `this revision has a submodule with this name, not a regular file`: files inside a submodule belong to another repository and cannot satisfy a rule.
+- `this revision has the file without the executable bit`: run `git update-index --chmod=+x FILE`, then commit. This also works with `core.fileMode=false`, where Git ignores `chmod +x`.
+
+A passing `forbid` rule can also have a hint: `this revision has a match in different letter case`. The commit has for example `Build/` or `MAIN.O` while the rules are `forbid build` and `forbid *.o`. The result stays `PASS` because names are compared exactly. If the entry should be excluded too, add a rule with its spelling. Only the letters A to Z are compared this way.
 
 A hint never changes a result. It never names another file. No hint means that no reason was certain. `j receipt` gives the same hints for its rules and for `--require`.
 

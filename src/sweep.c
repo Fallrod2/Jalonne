@@ -17,6 +17,7 @@ const char *sweep_status(int code)
 static const struct cause
     unavailable = {CODE_WORKTREE_UNAVAILABLE, "worktree unavailable"},
     unreadable = {CODE_QUERY_FAILED, "worktree unavailable (Git query failed)"},
+    no_git = {CODE_QUERY_FAILED, GIT_REQUIRED},
     commit_unreadable = {CODE_COMMIT_UNREADABLE, "current commit unreadable"},
     replaced = {CODE_CHANGED, "worktree changed during inspection"},
     unchecked = {CODE_QUERY_FAILED, "cannot recheck worktree"},
@@ -105,7 +106,10 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     int snapshot = snapshot_at_fd(&obs->now, o, worktree.fd, saved->root);
     obs->available = !snapshot;
     if (!obs->available) {
-        obs->worktree = snapshot == SNAPSHOT_COMMIT_UNREADABLE ? &commit_unreadable : &unreadable;
+        if (snapshot == SNAPSHOT_COMMIT_UNREADABLE)
+            obs->worktree = &commit_unreadable;
+        else
+            obs->worktree = git_unsupported(o) ? &no_git : &unreadable;
         goto done;
     }
     const struct session *s = &obs->now;
@@ -291,6 +295,7 @@ int sweep(int argc, char **argv)
     const char *error = !h || !o ? CODE_OTHER :
                         history_load(h) ? state_failure_code() :
                         saved_git_allowed() ? NULL : CODE_GIT_OVERRIDE;
+    const char *cause = error ? state_failure() : NULL;
     if (error) {
         if (json)
             printf("{\"schema\":1,\"offline\":true,\"projects\":null,\"exit_code\":2,"
@@ -298,7 +303,8 @@ int sweep(int argc, char **argv)
         if (!h || !o)
             fputs("Cannot inspect sessions. Out of memory.\n", stderr);
         else if (strcmp(error, CODE_GIT_OVERRIDE))
-            fputs("Cannot inspect sessions. Check private history.\n", stderr);
+            fprintf(stderr, "Cannot inspect sessions. %s\n",
+                    cause ? cause : "Check state permissions and format.");
         else
             fprintf(stderr, "Cannot inspect sessions. Unset %s to run j sweep "
                             "without Git overrides.\n", saved_git_override());

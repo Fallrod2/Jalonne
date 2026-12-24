@@ -9,6 +9,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,9 +57,41 @@ static inline int fault_openat(int dir, const char *name, int flags, ...)
     return fd;
 }
 
+/* FAULT_KILL stops the process just before the first call of that name. */
+static inline void fault_kill(const char *call)
+{
+    if (fault_setting("FAULT_KILL", call))
+        raise(SIGKILL);
+}
+
+/* FAULT_LOCK names the errno returned for every request to set a record lock. */
+static inline int fault_fcntl(int fd, int command, ...)
+{
+    va_list args;
+    va_start(args, command);
+    int rc;
+    if (command == F_SETLK || command == F_SETLKW || command == F_GETLK) {
+        struct flock *lock = va_arg(args, struct flock *);
+        int code = fault_setting("FAULT_LOCK", "ENOLCK") ? ENOLCK :
+                   fault_setting("FAULT_LOCK", "ENOTSUP") ? ENOTSUP :
+                   fault_setting("FAULT_LOCK", "EOPNOTSUPP") ? EOPNOTSUPP :
+                   fault_setting("FAULT_LOCK", "EINVAL") ? EINVAL :
+                   fault_setting("FAULT_LOCK", "EIO") ? EIO : 0;
+        rc = code ? -1 : fcntl(fd, command, lock);
+        if (code)
+            errno = code;
+    } else if (command == F_GETFD || command == F_GETFL)
+        rc = fcntl(fd, command);
+    else
+        rc = fcntl(fd, command, va_arg(args, int));
+    va_end(args);
+    return rc;
+}
+
 /* FAULT_SYNC names the errno returned for directories. EINTR occurs once. */
 static inline int fault_fsync(int fd)
 {
+    fault_kill("fsync");
     static int interrupted;
     struct stat st;
     if (fstat(fd, &st))
@@ -82,14 +115,20 @@ static inline int fault_fsync(int fd)
 
 static inline int fault_renameat(int from, const char *old, int to, const char *name)
 {
+    fault_kill("rename");
     int rc = renameat(from, old, to, name);
     if (!rc)
         fault_event("rename", name);
     return rc;
 }
 
+/* FAULT_KEEP names one entry that cannot be removed. */
 static inline int fault_unlinkat(int dir, const char *name, int flags)
 {
+    if (fault_setting("FAULT_KEEP", name)) {
+        errno = EACCES;
+        return -1;
+    }
     int rc = unlinkat(dir, name, flags);
     if (!rc)
         fault_event("unlink", name);
@@ -123,6 +162,7 @@ static inline int fault_fstatat(int dir, const char *name, struct stat *st, int 
 #define readdir fault_readdir
 #define fstatat fault_fstatat
 #define openat fault_openat
+#define fcntl fault_fcntl
 #define fsync fault_fsync
 #define renameat fault_renameat
 #define unlinkat fault_unlinkat

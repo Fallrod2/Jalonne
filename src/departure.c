@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "departure.h"
 #include "alternates.h"
+#include "names.h"
 #include "report.h"
 #include "snapshot.h"
 #include <dirent.h>
@@ -349,6 +350,45 @@ static struct output *unpublished_commits(const char *path, const char *root, in
     return NULL;
 }
 
+#define NEVER_CACHED "remote configured, but no cached remote branch for the current branch"
+
+/* Say why the current branch has no usable cached upstream, from configuration
+ * and cached refs only. They cannot show what a server holds. */
+static const char *unpushed(const char *path, int dirfd, const char *branch, char *upstream)
+{
+    static const char unusable[] = "no usable cached remote upstream";
+    const char *result = "cannot read remotes or cached remote branches";
+    size_t size = strlen(branch) + sizeof "refs/remotes/**/";
+    char *pattern = malloc(size);
+    struct output *o = malloc(sizeof *o);
+    if (!pattern || !o)
+        goto done;
+    /* Names only: an address can hold credentials. */
+    int rc = DEPARTURE_GIT(o, dirfd, path, "config", "--name-only", "--get-regexp",
+                           "^remote\\..*\\.(push)?url$");
+    if (rc == 1)
+        result = "no remote configured";
+    if (rc)
+        goto done;
+    /* A configured upstream can have another name. Only exit 2 proves absence. */
+    if (*upstream && strncmp(upstream, "refs/heads/", 11)) {
+        rc = DEPARTURE_GIT(o, dirfd, path, "show-ref", "--exists", upstream);
+        if (rc != 2) {
+            result = rc ? result : unusable;
+            goto done;
+        }
+    }
+    /* The same name under any remote may come from an earlier push. */
+    snprintf(pattern, size, "refs/remotes/**/%s", branch);
+    if (!DEPARTURE_GIT(o, dirfd, path, "for-each-ref", "--count=1", "--format=cached", pattern) &&
+        !o->warned)
+        result = o->len ? unusable : NEVER_CACHED;
+done:
+    free(pattern);
+    free(o);
+    return result;
+}
+
 /* What to add about the remote behind the current branch: nothing, the address of
  * its upstream, or that a remote which can hold its commits is a path. */
 enum remote_note { NO_NOTE, UPSTREAM_ADDRESS, LOCAL_PATH };
@@ -441,21 +481,26 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                                  "behind cached upstream";
             status = WARNING;
         } else {
-            current = "no usable cached remote upstream";
+            current = unpushed(path, dirfd, name, sep + 1);
         }
     }
     free(unpublished);
     /* A cut history can hide a merge base, so only unequal tips are certain. */
     if (!complete && status == WARNING)
         current = "differs from cached upstream, history may be incomplete";
+    bool all_listed = !o->warned && refs_complete(&names, "refs/heads", common, reftable);
+    /* Only a complete list shows that HEAD names no branch of its own. */
+    size_t variants = 0;
+    for (size_t i = 0; !current && all_listed && i < names.count; i++)
+        variants += case_variant(names.items[i], s->branch);
     if (!current)
         current = damaged ? "commit unavailable" :
+                  variants == 1 ? CASE_DIFFERS :
                   !s->head[0] ? "no local commit" :
                   !s->branch[0] ? "detached HEAD" : "branch unavailable";
     /* Git can omit damaged refs from a successful list. Never pass on absence. */
     enum state clear = damaged ? UNKNOWN : PASS;
     check(r, "current_branch", status == PASS ? clear : status, current);
-    bool all_listed = !o->warned && refs_complete(&names, "refs/heads", common, reftable);
     free(names.items);
     char summary[192];
     int n = !complete && (ahead || behind) ?
@@ -667,7 +712,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     bool damaged = snapshot && *s.root;
     if (snapshot) {
         check(r, "repository", UNKNOWN, damaged ? "current branch or commit unreadable" :
-                                                  "Git worktree unavailable");
+              git_unsupported(o) ? GIT_REQUIRED : "Git worktree unavailable");
         if (!damaged)
             return;
         s.staged = s.modified = s.untracked = -1;

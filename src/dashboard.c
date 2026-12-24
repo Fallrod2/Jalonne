@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "dashboard.h"
+#include "codes.h"
 #include "departure.h"
 #include "overview.h"
 #include "snapshot.h"
@@ -131,13 +132,26 @@ static void current(const struct board *b, const struct screen *v)
         puts("No upstream evidence");
 }
 
+/* Name the cause of unreadable history within a 38-column view. */
+static void history_problem(const char *code, bool wide)
+{
+    if (!strcmp(code, CODE_HISTORY_DAMAGED))
+        puts(wide ? "Saved history is damaged or incompatible." : "Saved history damaged");
+    else if (!strcmp(code, CODE_STATE_UNSAFE))
+        puts(wide ? "History unavailable. Check permissions." : "Check history permissions");
+    else if (!strcmp(code, CODE_STATE_LOCATION))
+        puts(wide ? "No usable state location. Check HOME." : "No usable state location");
+    else
+        puts("History unavailable");
+}
+
 /* Return the line of the selection marker in this section, or 0 without one. */
 static int projects(const struct board *b, const struct screen *v)
 {
     size_t count = b->history.count;
     label(v, "RECENT");
     if (b->history_error) {
-        puts(v->width >= 54 ? "History unavailable. Check permissions." : "History unavailable");
+        history_problem(b->history_error, v->width >= 54);
         return 0;
     }
     if (!count) {
@@ -216,6 +230,8 @@ static void draw(const struct board *b, const struct screen *v)
     label(v, "NEXT");
     if (b->failed)
         puts(*b->here.root ? "j doctor   /   git fsck" : "j doctor");
+    else if (b->history_error) /* A pause would fail. Recent explains the way back. */
+        puts(v->width >= 48 ? "j recent   /   explains this error" : "j recent");
     else if (!b->repo)
         puts(b->history.count ? "j resume 1" : "cd to your project");
     else if (b->here.conflicts > 0)
@@ -490,6 +506,11 @@ static void draw_page(struct page *p, const struct board *b, bool departing,
     place_cursor(1, 1);
 }
 
+static void show_checking(void)
+{
+    puts("\033[H\033[2J  Checking locally. Esc cancel");
+}
+
 static int browse(struct board *b, struct screen *v)
 {
     if (terminal_open())
@@ -526,6 +547,7 @@ static int browse(struct board *b, struct screen *v)
         } else if (key == 'r') {
             /* Replace the board only after a reload that was not cancelled. */
             struct board *next = calloc(1, sizeof *next);
+            show_checking();
             cancel_begin();
             bool failed = !next || refresh(next);
             int stop = cancel_end();
@@ -561,7 +583,7 @@ static int browse(struct board *b, struct screen *v)
         if (view != LIST) {
             free(page.text);
             page = (struct page){0};
-            puts("\033[H\033[2J  Checking locally. Esc cancel");
+            show_checking();
             cancel_begin();
             bool failed = view == DETAIL ? load_detail(&page, &b->history.items[v->selected])
                                          : load_departure(&page);
@@ -613,7 +635,16 @@ int dashboard(int argc, char **argv)
                        .utf8 = tty && !plain && MB_CUR_MAX > 1};
     dimensions(&v);
     struct board *b = calloc(1, sizeof *b);
-    if (!b || refresh(b)) {
+    /* The terminal is still in its normal mode, so Ctrl-C needs no cleanup. */
+    static const char starting[] = "Checking locally. Ctrl-C cancel";
+    if (interactive) {
+        fputs(starting, stdout);
+        fflush(stdout);
+    }
+    bool failed = !b || refresh(b);
+    if (interactive)
+        printf("\r%*s\r", (int)(sizeof starting - 1), "");
+    if (failed) {
         free(b);
         return 2;
     }

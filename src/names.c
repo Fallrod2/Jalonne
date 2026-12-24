@@ -52,6 +52,19 @@ bool same_name(const char *a, const char *b, bool either)
     return x == y;
 }
 
+static int lower(char c)
+{
+    return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
+}
+
+bool case_variant(const char *a, const char *b)
+{
+    bool differs = false;
+    for (; *a && lower(*a) == lower(*b); a++, b++)
+        differs |= *a != *b;
+    return differs && !*a && !*b;
+}
+
 const char *name_suffix(const char *path, const char *query)
 {
     if (*query == '/')

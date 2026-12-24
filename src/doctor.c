@@ -148,6 +148,8 @@ static void state_checks(struct report *r, int inside)
         state_unwritable(r);
     } else if (!lock && lock_error == EACCES)
         check(r, "state", FAIL, "check .lock is a regular file you own, mode 0600, one link");
+    else if (!lock && lock_error == ENOLCK)
+        check(r, "state", FAIL, "filesystem without file locks, set XDG_STATE_HOME to a local disk");
     else if (!lock)
         check(r, "state", UNKNOWN, "cannot inspect state lock");
     else if (inside)

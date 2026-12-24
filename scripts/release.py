@@ -13,7 +13,7 @@ from dist import MACOS_MINIMUM, PROJECT
 ROOT = Path(__file__).resolve().parents[1]
 # Highest glibc symbol version a staged Linux executable may require.
 GLIBC_MAXIMUM = "2.34"
-PLATFORMS = ("linux-arm64", "linux-x86_64", "macos-arm64", "macos-x86_64")
+PLATFORMS = ("linux-arm64", "linux-x86_64", "macos-arm64")
 # Runners that also stage a Debian package, with its architecture name.
 DEBIAN = {"linux-arm64": "arm64", "linux-x86_64": "amd64"}
 FORMULA = "jalonne.rb"

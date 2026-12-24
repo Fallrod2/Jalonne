@@ -1,6 +1,6 @@
 # Testing
 
-make unit builds an alternate binary against tests/mock_git.c. Its Python driver checks 25 deterministic cases without a repository. make test also runs tests/receipt.py against the production binary. Use Python without optimization so assertions run.
+make unit builds an alternate binary against tests/mock_git.c. Its Python driver checks 25 deterministic cases without a repository. make test also runs tests/receipt.py against the production binary. Use Python without optimization so assertions run. Make exports `PYTHONUTF8=1` so Python uses UTF-8 even on a non-UTF-8 host locale. Set it when invoking scripts directly in such a locale, for example `PYTHONUTF8=1 python3 -B tests/projects.py ./j`.
 
 `make -j3 test` runs the test scripts in parallel; choose the number of jobs for your machine. Plain `make test` runs them one at a time, in the order of `TEST_SCRIPTS` in the Makefile, and stops at the first failure. Add `-k` to run every script and still exit with an error if one fails. Output from parallel scripts can interleave; GNU Make 4 and later can group it with `--output-sync`, which the GNU Make 3.81 shipped with macOS lacks. To run one script, name its target, for example `make test-receipt`.
 
@@ -60,7 +60,7 @@ For an optional Linux Memcheck pass, run `make -B CFLAGS="-O2 -g" j` then `pytho
 
 Run `python3 -B tests/changes.py ./j` to compare paused and current commits offline. It covers both Git object formats, detached HEAD, rename pairs, type changes, terminal controls and missing objects. The process suite checks malformed or oversized replies, HEAD movement and interruption during the comparison.
 
-Run `python3 -B tests/missing.py ./j` to check the hints of missing required files in both reports, including failed lookups that must leave results unchanged. Run `python3 -B tests/local_check.py ./j` to check offline rules in SHA-1 and SHA-256 repositories. It covers staged changes, detached HEAD, subdirectories, missing objects, exact commit selection and index preservation. It also damages a nested repository and compares healthy ones, a submodule, a linked worktree and a separate Git directory. The mock Git adapter rejects unexpected Git commands and simulates movement of HEAD and malformed tree metadata.
+Run `python3 -B tests/missing.py ./j` to check the hints of failed requirements and passing exclusions in both reports, including failed lookups that must leave results unchanged and the number of Git processes for 1 and 64 files. Run `python3 -B tests/local_check.py ./j` to check offline rules in SHA-1 and SHA-256 repositories. It covers staged changes, detached HEAD, subdirectories, missing objects, exact commit selection and index preservation. It also damages a nested repository and compares healthy ones, a submodule, a linked worktree and a separate Git directory. The mock Git adapter rejects unexpected Git commands and simulates movement of HEAD and malformed tree metadata.
 
 Run `python3 -B tests/linked_git.py ./j` to check saved worktrees whose `.git` is a symbolic link. It replaces the link, its target or the worktree while resume, sweep and departure inspect them, and requires every result to be unavailable or UNKNOWN.
 

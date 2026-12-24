@@ -384,7 +384,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
     base = json.loads(run(*command, "--json", code=1))
     full = json.loads(run(*command, "--json", "--show-paths", code=1))
     assert b"private" not in shown and b"\x1b" not in shown
-    assert b"".join(x for x in shown.splitlines(True) if not x.startswith(b"  ")) == plain
+    assert b"".join(x for x in shown.splitlines(True)
+                    if not x.startswith(b"  ") or x.startswith(b"  hint: ")) == plain
     assert b"  found symlink\n" in shown and b"  found mode 100644\n" in shown
     assert b'  match a \\"q\\"\\\\\\x0a\\x1b\\xc3\\xa9.o\n' in shown, shown
     assert b"  match m08.o\n  3 more not shown\n" in shown, shown

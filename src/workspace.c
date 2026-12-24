@@ -282,14 +282,15 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
     if (!o)
         return error_result(json, 2, CODE_OTHER, "Out of memory.");
     enum saved_worktree_state state = session_now(s, &now, o, path_only);
+    const char *cause = state == SAVED_WORKTREE_ERROR && !*now.root && git_unsupported(o) ?
+                        GIT_REQUIRED_SENTENCE : "Saved worktree unavailable.";
     free(o);
     bool available = state == SAVED_WORKTREE_AVAILABLE;
     int unavailable = state == SAVED_WORKTREE_UNAVAILABLE;
     bool changed = available && (strcmp(s->head, now.head) || strcmp(s->branch, now.branch));
     if (path_only) {
         if (!available && !*now.root)
-            return error_result(false, unavailable ? 1 : 2, CODE_WORKTREE_UNAVAILABLE,
-                                "Saved worktree unavailable.");
+            return error_result(false, unavailable ? 1 : 2, CODE_WORKTREE_UNAVAILABLE, cause);
         if (!printable_path(s->root))
             return error_result(false, 2, CODE_OTHER, "Unsafe terminal path.");
         puts(s->root);
@@ -327,8 +328,8 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
                 fputs("\nRecord   j pause --keep-note from that checkout (keeps the note)", stdout);
             }
         } else
-            fputs(*now.root ? "\nWarning  Current branch or commit unreadable. Try git fsck there." :
-                              "\nWarning  Saved worktree unavailable.", stdout);
+            printf("\nWarning  %s", *now.root ?
+                   "Current branch or commit unreadable. Try git fsck there." : cause);
         if (*s->note) {
             fputs("\nNote     ", stdout);
             write_note(stdout, s->note);
@@ -476,8 +477,10 @@ static int pause_project(const char *note, bool json, bool keep_note)
         return error_result(json, 2, CODE_OTHER, "Out of memory.");
     const char *override = pause_override(o);
     if (override) {
-        char message[128];
-        snprintf(message, sizeof message,
+        char message[160];
+        snprintf(message, sizeof message, git_unsupported(o) ?
+                 "Cannot verify the %s override. " GIT_REQUIRED_SENTENCE
+                 " Saved context is unchanged." :
                  "%s override does not match this worktree. Saved context is unchanged.",
                  override);
         free(o);
@@ -486,6 +489,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
     int rc = snapshot(&s, o);
     bool ignored = !rc && !json && directory_ignored(o, s.root) == 1;
     bool outer = !rc && inside_unusable_submodule(o, s.root);
+    bool unsupported = rc && !*s.root && git_unsupported(o);
     free(o);
     if (outer)
         return error_result(json, 2, CODE_SUBMODULE, "This submodule folder has no usable .git. "
@@ -493,6 +497,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
     if (rc)
         return error_result(json, 2, CODE_WORKTREE_UNAVAILABLE, *s.root ?
             "Cannot read the current branch or commit. Saved context is unchanged." :
+            unsupported ? GIT_REQUIRED_SENTENCE " Saved context is unchanged." :
             "Run j pause in a trusted Git worktree.");
     strcpy(s.note, note);
     struct save_effect effect;
@@ -516,6 +521,9 @@ static int pause_project(const char *note, bool json, bool keep_note)
         puts("\nContext saved locally. Files stay here. Run j resume to return.");
         if (effect.note_cleared)
             puts("Warning  Previous note cleared. Use --keep-note to retain a note.");
+        if (effect.nothing_kept)
+            puts("Warning  No earlier note was found for this path. If the project moved,\n"
+                 "         find its old entry with j recent before you forget it.");
         if (effect.evicted)
             puts("Warning  Project limit reached. Dropped the oldest entry and any note it had.");
         if (ignored)
@@ -634,7 +642,7 @@ int workspace(int argc, char **argv)
                    removed.leftovers, removed.leftovers == 1 ? "file" : "files");
         if (rc == HISTORY_LEFTOVERS)
             puts("Warning  Left unsafe entries with temporary names in the state directory. "
-                 "They may hold saved notes.");
+                 "They may hold saved notes. Inspect and remove them yourself.");
         return removed.count || removed.unreadable || removed.leftovers ? changed_history() : 0;
     }
     struct history *h = malloc(sizeof *h);

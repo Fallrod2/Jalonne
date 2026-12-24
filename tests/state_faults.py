@@ -1,10 +1,13 @@
 """Overlap state reads with a commit and check directory synchronization."""
+import fcntl
 import json
 import os
+import signal
 from pathlib import Path
 import subprocess as sp
 import sys
 import tempfile
+import time
 
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -162,6 +165,92 @@ def directory_sync():
             locked.chmod(0o700)
 
 
+def missing_locks():
+    sessions, lock = state / "sessions.v1", state / ".lock"
+    advice = "does not support file locks. Set XDG_STATE_HOME to a directory on a local disk."
+
+    def doctor(code=0, **faults):
+        result = report(home, "doctor", code=code, **faults)
+        return next(c for c in result["checks"] if c["id"] == "state")
+
+    run(first, binary, "pause", "kept")
+    saved = sessions.read_bytes()
+    for fault in ("ENOLCK", "ENOTSUP", "EOPNOTSUPP", "EINVAL", "EIO"):
+        faults = {"FAULT_LOCK": fault}
+        unsupported = fault != "EIO"
+        failed = report(first, "pause", "two", code=2, **faults)
+        assert failed["error_code"] == ("no_locks" if unsupported else "other"), failed
+        assert failed["error"].endswith(advice) == unsupported, failed
+        for args in (("pause", "two"), ("forget", "1"), ("forget", "--project", "first"),
+                     ("forget", "--all")):
+            proc = sp.run((binary, *args), cwd=first, env=dict(env, **faults),
+                          stdin=sp.DEVNULL, capture_output=True, timeout=15)
+            assert proc.returncode == 2 and not proc.stdout, (args, fault, proc)
+            assert (advice.encode() in proc.stderr) == unsupported, (args, fault, proc)
+            assert os.fsencode(home) not in proc.stderr
+        check = doctor(1 if unsupported else 2, **faults)
+        assert check["status"] == ("FAIL" if unsupported else "UNKNOWN"), check
+        assert ("local disk" in check["detail"]) == unsupported, check
+        assert str(home) not in check["detail"]
+        assert sessions.read_bytes() == saved and not list(state.glob(".sessions.*"))
+        run(first, binary, "resume", **faults)
+
+    # A lock held elsewhere works, and doctor neither waits for it nor creates one.
+    with lock.open("r+b") as held:
+        fcntl.lockf(held, fcntl.LOCK_EX)
+        started = time.monotonic()
+        assert doctor()["status"] == "PASS"
+        assert time.monotonic() - started < 8  # Writers wait 10 seconds.
+    lock.unlink()
+    assert doctor(FAULT_LOCK="ENOLCK")["status"] == "PASS" and not lock.exists()
+    run(first, binary, "forget", "--all")
+
+
+def interrupted_saves():
+    sessions = state / "sessions.v1"
+
+    def forget(*args, code=0, **faults):
+        proc = sp.run((binary, "forget", *args), cwd=home, env=dict(env, **faults),
+                      stdin=sp.DEVNULL, capture_output=True, timeout=15)
+        assert proc.returncode == code, (args, proc)
+        output = proc.stdout + proc.stderr
+        assert b"PRIVATE" not in output and b".sessions" not in output
+        assert os.fsencode(home) not in output
+        return output
+
+    def interrupt(call):
+        """Leave the complete copy of a pause killed before this call."""
+        before = set(state.iterdir())
+        run(first, binary, "pause", "PRIVATE_SECRET", code=-signal.SIGKILL, FAULT_KILL=call)
+        copy, = set(state.iterdir()) - before
+        assert b"PRIVATE_SECRET" in copy.read_bytes()
+        return copy
+
+    erased = b"Also erased %d leftover session file%s from interrupted saves."
+    run(second, binary, "pause", "PRIVATE_OTHER")
+    for selector in (("1",), ("--project", "first")):
+        run(first, binary, "pause", "clean")
+        copies = [interrupt("fsync"), interrupt("rename")]
+        assert report(first, "resume")["session"]["note"] == "clean"
+        assert erased % (2, b"s") in forget(*selector)
+        assert not any(copy.exists() for copy in copies)
+        assert b"PRIVATE_SECRET" not in sessions.read_bytes()
+        kept = report(home, "resume", "--project", "second")["session"]
+        assert kept["note"] == "PRIVATE_OTHER"
+
+    # A copy that cannot be removed leaves the entry listed, never a success.
+    run(first, binary, "pause", "clean")
+    copy, before = interrupt("rename"), sessions.read_bytes()
+    output = forget("1", code=2, FAULT_KEEP=copy.name)
+    assert b"Cannot remove entry." in output and b"removed" not in output
+    assert copy.exists() and sessions.read_bytes() == before
+    # Nor does a failed selection touch it.
+    forget("--project", "absent", code=1)
+    assert copy.exists()
+    assert erased % (1, b"") in forget("1") and not copy.exists()
+    forget("--all")
+
+
 def scan_lookups():
     root = home / "tree"
     project = root / "team" / "project"
@@ -199,5 +288,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-faults-") as directory:
     print("ok reads overlapping a commit stay complete and hard links are refused")
     directory_sync()
     print("ok state directory synchronization follows each commit")
+    missing_locks()
+    print("ok a filesystem without locks is named and changes nothing")
+    interrupted_saves()
+    print("ok forgetting one project erases copies left by interrupted saves")
     scan_lookups()
     print("ok scan looks up only directories and entries of unknown type")

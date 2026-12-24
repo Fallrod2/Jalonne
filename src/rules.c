@@ -10,21 +10,33 @@
 
 static const char *const ids[] = {"required_file", "executable_file", "forbidden_path"};
 
-static bool valid_operand(const struct rule *rule)
+/* NULL for a valid operand, else one fixed reason that never repeats it. */
+static const char *operand_error(const struct rule *rule)
 {
+    static const char wildcard[] = "unsupported wildcard, only forbid *.SUFFIX is accepted";
     const char *s = rule->path;
-    if (!rule->len || rule->len > 4095 || *s == ' ' || s[rule->len - 1] == ' ')
-        return false;
+    if (!rule->len)
+        return "missing operand";
+    if (rule->len > 4095)
+        return "path longer than 4095 bytes";
+    if (*s == ' ' || s[rule->len - 1] == ' ')
+        return "space at edge of path";
+    if (strchr(s, '\\'))
+        return "backslash in path";
     if (*s == '*' && rule->kind == FORBID)
-        return s[1] == '.' && s[2] && !strpbrk(s + 2, "/*?[]\\");
-    if (strpbrk(s, "*?[]\\"))
-        return false;
+        return s[1] == '.' && s[2] && !strpbrk(s + 2, "/*?[]") ? NULL : wildcard;
+    if (strpbrk(s, "*?[]"))
+        return wildcard;
+    if (*s == '/')
+        return "leading slash in path";
     for (;;) {
         size_t n = strcspn(s, "/");
+        if (!*s)
+            return "trailing slash in path";
         if (!n || (n == 1 && *s == '.') || (n == 2 && !strncmp(s, "..", 2)))
-            return false;
+            return "empty, . or .. component in path";
         if (!s[n])
-            return true;
+            return NULL;
         s += n + 1;
     }
 }
@@ -102,13 +114,24 @@ static int pop(const char *s, size_t *end)
     return -1;
 }
 
+/* ASCII letters only, as for a missing file. */
+static int lower(int c)
+{
+    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+}
+
 /* Compare what a reader sees, from the end so that a suffix works the same way. */
-static bool looks_like(const char *a, size_t alen, const char *b, size_t blen, bool suffix)
+static bool looks_like(const char *a, size_t alen, const char *b, size_t blen, bool suffix,
+                       bool any_case)
 {
     for (;;) {
         int x = pop(a, &alen), y = pop(b, &blen);
         if (x < 0)
             return suffix || y < 0;
+        if (any_case) {
+            x = lower(x);
+            y = lower(y);
+        }
         if (x != y)
             return false;
     }
@@ -120,8 +143,25 @@ static bool matches(const struct rule *rule, const char *name, size_t len)
     const char *text = rule->path + suffix;
     size_t n = rule->len - suffix;
     if (rule->loose)
-        return looks_like(text, n, name, len, suffix);
+        return looks_like(text, n, name, len, suffix, false);
     return (suffix ? len >= n : len == n) && !memcmp(name + len - n, text, n);
+}
+
+/* The same comparison when the case of ASCII letters is ignored. */
+static bool matches_any_case(const struct rule *rule, const char *name, size_t len)
+{
+    bool suffix = *rule->path == '*';
+    const char *text = rule->path + suffix;
+    size_t n = rule->len - suffix;
+    if (rule->loose)
+        return looks_like(text, n, name, len, suffix, true);
+    if (suffix ? len < n : len != n)
+        return false;
+    for (name += len - n; n && lower(*name) == lower(*text); n--) {
+        name++;
+        text++;
+    }
+    return !n;
 }
 
 /* Selectors can end a visible emoji name, so they do not count as blank. */
@@ -205,7 +245,8 @@ static bool conflicts(const struct rule *required, const struct rule *other)
     return other->kind == FORBID && matches(other, required->path, required->len);
 }
 
-static const char *add_rule(struct rules *rules, char *line)
+/* For a duplicate or a conflict, earlier receives the line of the other rule. */
+static const char *add_rule(struct rules *rules, char *line, size_t *earlier)
 {
     if (rules->count == RULE_LIMIT)
         return "too many rules";
@@ -232,15 +273,18 @@ static const char *add_rule(struct rules *rules, char *line)
         return "space or invisible character at edge of forbid rule";
     if (hidden_inside(item))
         return "invisible character in forbid rule";
-    if (!valid_operand(item))
-        return "invalid path or pattern";
+    const char *error = operand_error(item);
+    if (error)
+        return error;
     for (size_t i = 0; i < rules->count; i++) {
         const struct rule *other = &rules->entries[i];
+        *earlier = other->line;
         if (!strcmp(item->path, other->path))
             return item->kind == other->kind ? "duplicate path" : "conflicting rules";
         if (conflicts(item, other) || conflicts(other, item))
             return "conflicting rules";
     }
+    *earlier = 0;
     rules->count++;
     return NULL;
 }
@@ -270,9 +314,12 @@ static int read_spec(struct rules *rules, const char *path, size_t *size)
     return 0;
 }
 
-static int line_error(size_t line, const char *reason)
+static int line_error(size_t line, const char *reason, size_t earlier)
 {
-    fprintf(stderr, "Invalid spec at line %zu: %s. See j spec template.\n", line, reason);
+    fprintf(stderr, "Invalid spec at line %zu: %s", line, reason);
+    if (earlier)
+        fprintf(stderr, ", see line %zu", earlier);
+    fputs(". See j spec template.\n", stderr);
     return -1;
 }
 
@@ -296,7 +343,7 @@ int rules_load(struct rules *rules, const char *path)
             if (c == '\r' && rules->text[end + 1] == '\n')
                 rules->text[end] = 0;
             else if (c < 32 || c == 127)
-                return line_error(number, "invalid control byte");
+                return line_error(number, "invalid control byte", 0);
             end++;
         }
         rules->text[end] = 0;
@@ -306,13 +353,14 @@ int rules_load(struct rules *rules, const char *path)
             continue;
         if (!header) {
             if (strcmp(line, "jarvis-spec 1"))
-                return line_error(number, "expected jarvis-spec 1");
+                return line_error(number, "expected jarvis-spec 1", 0);
             header = true;
             continue;
         }
-        const char *error = add_rule(rules, line);
+        size_t earlier = 0;
+        const char *error = add_rule(rules, line, &earlier);
         if (error)
-            return line_error(number, error);
+            return line_error(number, error, earlier);
         rules->entries[rules->count - 1].line = number;
     }
     if (!rules->count) {
@@ -329,7 +377,7 @@ static bool below(const struct rule *rule, const char *name, size_t len)
     if (!rule->loose)
         return rule->len > len && rule->path[len] == '/' && !memcmp(rule->path, name, len);
     for (const char *p = strchr(rule->path, '/'); p; p = strchr(p + 1, '/'))
-        if (looks_like(rule->path, (size_t)(p - rule->path), name, len, false))
+        if (looks_like(rule->path, (size_t)(p - rule->path), name, len, false, false))
             return true;
     return false;
 }
@@ -455,10 +503,23 @@ static void show_evidence(const void *data, bool json)
         printf("  %zu more not shown\n", total - shown);
 }
 
+/* True when an exclusion that passed has an entry in different letter case only.
+ * inspect_tree already validated the listing. */
+static bool other_case(const struct rule *rule, const struct output *listing)
+{
+    for (size_t pos = 0; pos < listing->len; pos += strlen(listing->data + pos) + 1) {
+        const char *name = strchr(listing->data + pos, '\t') + 1;
+        if (matches_any_case(rule, name, strlen(name)))
+            return true;
+    }
+    return false;
+}
+
 bool rules_check(const struct rules *rules, struct report *r, struct output *o,
                  char *commit, bool show_lines)
 {
     enum state results[RULE_LIMIT];
+    _Static_assert((int)RULE_LIMIT <= (int)MISSING_LIMIT, "hints cover every rule");
     const char *missing[RULE_LIMIT], *hints[RULE_LIMIT] = {NULL};
     for (size_t i = 0; i < RULE_LIMIT; i++)
         results[i] = UNKNOWN;
@@ -477,6 +538,8 @@ bool rules_check(const struct rules *rules, struct report *r, struct output *o,
             r->extra_data = &evidence;
         }
         r->hint = hints[i];
+        if (complete && item->kind == FORBID && results[i] == PASS && other_case(item, o))
+            r->hint = "this revision has a match in different letter case";
         check_at(r, ids[item->kind], complete ? results[i] : UNKNOWN, item->path,
                  show_lines ? item->line : 0);
         r->extra = NULL;

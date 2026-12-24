@@ -72,19 +72,43 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
             assert proc.returncode == 64 and not proc.stdout
             assert proc.stderr == (reason + ". See j spec template.\n").encode(), proc.stderr
 
+    edge = "space at edge of path"
+    wildcard = "unsupported wildcard, only forbid *.SUFFIX is accepted"
+    component = "empty, . or .. component in path"
     for ending in (b"\n", b"\r\n"):
         prefix = ending.join([b"# sample", b"", b"jarvis-spec 1", b"require private",
                               b"", b"# another comment", b""])
-        for last, reason in ((b"require private", "duplicate path"),
-                             (b"forbid private", "conflicting rules"),
-                             (b"require private/child", "conflicting rules"),
-                             (b"require ../private", "invalid path or pattern"),
+        for last, reason in ((b"require private", "duplicate path, see line 4"),
+                             (b"forbid private", "conflicting rules, see line 4"),
+                             (b"require private/child", "conflicting rules, see line 4"),
+                             (b"require ", "missing operand"),
+                             (b"require  private2", edge), (b"require private2 ", edge),
+                             (b"executable  private2", edge),
+                             (b"require /private2", "leading slash in path"),
+                             (b"forbid /private2", "leading slash in path"),
+                             (b"forbid /", "leading slash in path"),
+                             (b"forbid private2/", "trailing slash in path"),
+                             (b"require private2/", "trailing slash in path"),
+                             (b"forbid src\\private2", "backslash in path"),
+                             (b"forbid *.a\\b", "backslash in path"),
+                             (b"require *.private", wildcard), (b"forbid **/*.a", wildcard),
+                             (b"forbid *.", wildcard), (b"forbid *.a/b", wildcard),
+                             (b"forbid private?", wildcard), (b"require a[1].c", wildcard),
+                             (b"require ./private2", component), (b"require ..", component),
+                             (b"require ../private", component), (b"forbid a/./b", component),
+                             (b"forbid a//b", component), (b"forbid a//", component),
+                             (b"require " + b"a" * 4096, "path longer than 4095 bytes"),
                              (b"build private", "unknown rule"),
                              (b"require", "missing operand"),
                              (b"# private\x00", "invalid control byte"),
                              (b"# private\rX", "invalid control byte")):
             invalid(prefix + last, "Invalid spec at line 7: " + reason)
-        invalid(prefix + b"require private" + ending, "Invalid spec at line 7: duplicate path")
+            if last[-1:] != b"X":
+                invalid(prefix + last + ending, "Invalid spec at line 7: " + reason)
+        invalid(prefix + b"require private" + ending, "Invalid spec at line 7: duplicate path, see line 4")
+    # The earlier line is the one that conflicts, not the previous rule.
+    invalid(b"jarvis-spec 1\nrequire src\nrequire x\nrequire src/main.c\n",
+            "Invalid spec at line 4: conflicting rules, see line 2")
     invalid(b"\n# private\njarvis-spec 2", "Invalid spec at line 3: expected jarvis-spec 1")
     invalid(b"# private\n", "Invalid spec: missing jarvis-spec 1 header")
     invalid(b"jarvis-spec 1\n", "Invalid spec: missing rules")
@@ -170,7 +194,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
         invalid(f"jarvis-spec 1\nforbid {operand}\n".encode(),
                 "Invalid spec at line 2: invisible character in forbid rule")
     invalid(b"jarvis-spec 1\nrequire TP 1\nforbid TP\xc2\xa01\n",
-            "Invalid spec at line 3: conflicting rules")
+            "Invalid spec at line 3: conflicting rules, see line 2")
     # Neighbouring code points and names sharing their final bytes are ordinary.
     for name in ("\xe0", "\u0160", "\u0420", "\u061b", "\u2010", "\u2027", "\u2030", "\u205e",
                  "\u2070", "\u3001", "\u1681", "\ufefc", "\u5b9f", "\u2764\ufe0f", "\U0001f468",

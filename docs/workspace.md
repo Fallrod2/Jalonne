@@ -12,6 +12,8 @@ Pause stores one entry per absolute worktree root. Each entry contains the local
 
 A branch without any commit is saved as unborn. If the branch names a commit that Git cannot read, for example because its object is missing or damaged, pause returns 2 and keeps the previous entry, including its note and commit. Until the commit is readable again, resume still shows the saved entry but reports the current branch or commit as unreadable and returns 2. In JSON, current and changed are null. `--path` still prints the root and returns 0, with a warning on stderr, if Git confirms that root and the saved path and `.git` marker still identify it. This lets you open the project and run `git fsck`.
 
+When Git is missing or older than 2.45, pause, resume, `resume --path` and `resume --changes` say so and point to [`j doctor`](doctor.md). They still exit 2 and saved entries stay unchanged. The message appears only after Git also fails to report its version. After a timeout or a killed process, the general message remains, because neither says anything about the version.
+
 If the surrounding repository [ignores the current directory](departure.md#ignored-directory), the saved entry is that repository, not your directory. Plain output then adds a warning. JSON keeps the same shape and shows the saved root.
 
 ## Waiting for another writer
@@ -22,7 +24,16 @@ Pause and forget take turns through a lock on `.lock` in the state directory. If
 
 ## Refresh or pipe a note
 
-Use `j pause --keep-note` from the saved checkout to record the latest branch, commit and edit counts while retaining its note. A first pause with this option saves an empty note. The update uses the same lock as other history changes.
+Use `j pause --keep-note` from the saved checkout to record the latest branch, commit and edit counts while retaining its note. The update uses the same lock as other history changes. If no entry exists for this path, the command saves an empty note, warns that no earlier note was found and still returns 0. The warning appears in text output only.
+
+### Move a note after renaming a project
+
+A note belongs to the absolute path of its worktree, so a renamed or moved project starts without one. The old entry keeps the note until you forget it. To carry it over:
+
+1. Run `j recent` and find the old path.
+2. Run `j resume --project OLD_PATH` to read the note. It returns 1 because the old directory is gone, but still prints the note.
+3. In the moved project, run `j pause "the note"`, or use `j pause --stdin` as below to keep the text out of your shell history.
+4. Check it with `j resume`, then remove the old entry with `j forget --project OLD_PATH`.
 
 If a tool already produces your next step, send the text through a pipe or redirect a private file from outside the checkout.
 
@@ -66,11 +77,11 @@ Before deleting a checkout, run `j departure` inside it. If you moved it, run th
 
 In the 0.6.0 development build, run `j forget --project team/api` to remove one saved session and its note by name. Matching follows the same exact path rules as `resume --project`, including `--project=-lab` for a leading dash. A number after `--project` is a directory name. Use the full saved path to identify a missing directory. No Git command runs, and the checkout and project index stay untouched.
 
-A successful removal prints the folder name of the removed project, taken from the entry deleted under the history lock, so check it when you selected by number. It never prints the full path or the note. `--all` prints how many entries were removed, or that the history was unreadable, and how many leftover session files it erased. A successful removal returns 0. If the selected position is absent or the project name is absent or ambiguous, saved history stays unchanged and the command returns 1. Exit 2 reports a storage or I/O failure; check `j recent` privately before retrying because a late close or directory sync failure can occur after the update commits. The same applies to pause. Forget never changes worktrees. Invalid combinations return 64.
+A successful removal prints the folder name of the removed project, taken from the entry deleted under the history lock, so check it when you selected by number. It never prints the full path or the note. `--all` prints how many entries were removed or that the history was unreadable. A successful removal returns 0. If the selected position is absent or the project name is absent or ambiguous, saved history stays unchanged and the command returns 1. Exit 2 reports a storage or I/O failure; check `j recent` privately before retrying because a late close or directory sync failure can occur after the update commits. The same applies to pause. Forget never changes worktrees. Invalid combinations return 64.
 
 You can still use `j forget 2` to remove one entry by position or `j forget --all` to remove every session. Numbers can change when another process pauses a project.
 
-`j forget --all` also removes the temporary files that an interrupted pause or forget may have left in the state directory. They can hold notes. Only your own regular files with a single link and a session temporary name are removed. If another kind of entry uses such a name, the command adds a `Warning` line and leaves it for you to inspect. It still returns 0.
+A pause or forget that was interrupted may have left temporary files in the state directory. Each can hold a copy of all saved notes, so every successful `j forget`, for one project or all, removes these files and prints how many. The saved entries of other projects stay. If a file cannot be removed, forget returns 2 and keeps the entry. Only your own regular files with a single link and a session temporary name are removed. If another kind of entry uses such a name, the command adds a `Warning` line and leaves it for you to inspect and remove. It still returns 0.
 
 ## Recover damaged history
 
@@ -105,6 +116,7 @@ Pause, recent, resume and forget exit 2 and name the cause when Jalonne can iden
 | Cause | What to do |
 | --- | --- |
 | No space, quota or file size limit | Free space or raise the limit, then retry. |
+| Filesystem without file locks | Some network homes offer no working locks. Pause and forget then change nothing, because a write without a lock could lose another update. Set `XDG_STATE_HOME` to an absolute directory on a local disk, and keep the same value for later commands. Entries saved earlier stay in the old directory. |
 | State directory inside the worktree or scan root | Common when your home directory is itself a Git repository. `j doctor` reports it from that worktree. Set `XDG_STATE_HOME` to an absolute directory outside it, and keep the same value for later commands. |
 | Symbolic link in the state path | Jalonne follows only [trusted links above the state directory](decisions/002-session-storage.md#symlinks-above-the-state-directory). The `jarvis` directory itself and its files cannot be links. If a link is refused, point `XDG_STATE_HOME`, or `HOME` if you use the default location, to the physical path. |
 | Unsafe or unwritable state | Check ownership, directory mode 0700, file mode 0600, file types, hard links and that the filesystem is writable. |
