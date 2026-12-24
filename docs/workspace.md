@@ -100,7 +100,7 @@ Pause, recent, resume and forget exit 2 and name the cause when Jalonne can iden
 | --- | --- |
 | No space, quota or file size limit | Free space or raise the limit, then retry. |
 | State directory inside the worktree or scan root | Common when your home directory is itself a Git repository. `j doctor` reports it from that worktree. Set `XDG_STATE_HOME` to an absolute directory outside it, and keep the same value for later commands. |
-| Symbolic link in the state path | Jalonne follows no links, including a linked home directory. Point `XDG_STATE_HOME`, or `HOME` if you use the default location, to the physical path. |
+| Symbolic link in the state path | Jalonne follows only [trusted links above the state directory](decisions/002-session-storage.md#symlinks-above-the-state-directory). The `jarvis` directory itself and its files cannot be links. If a link is refused, point `XDG_STATE_HOME`, or `HOME` if you use the default location, to the physical path. |
 | Unsafe or unwritable state | Check ownership, directory mode 0700, file mode 0600, file types, hard links and that the filesystem is writable. |
 | Unset, empty, or relative `XDG_STATE_HOME` | Jalonne silently uses `$HOME/.local/state`. A quoted tilde such as `XDG_STATE_HOME='~/private'` stays literal, so it also uses the fallback. |
 | No usable state location | Set `XDG_STATE_HOME` to an absolute path without `..`, or set `HOME` to such a path to use the default below it. |
