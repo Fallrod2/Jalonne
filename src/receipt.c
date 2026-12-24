@@ -626,13 +626,15 @@ static void local_branch(struct report *r, struct output *o, const char *ref, ch
 }
 
 /* A plain git push sends no tag, so a tagged hand-in can be missing while its
- * branch is fine. Ask whether any local tag leads to HEAD, never for its name. */
+ * branch is fine. Ask whether any local tag leads to HEAD, never for its name.
+ * An unreadable tag can only hide this row, so it leaves the exit code alone. */
 static void head_tag(struct report *r, struct output *o, const char *local)
 {
     char at[80];
     snprintf(at, sizeof at, "--points-at=%s", local);
-    if (GIT(o, "for-each-ref", "--count=1", at, "--format=tag", "refs/tags/"))
-        check(r, "head_tag", UNKNOWN, why("local tags unreadable"));
+    if (GIT(o, "for-each-ref", "--count=1", at, "--format=tag", "refs/tags/") ||
+        (!o->len && o->warned))
+        check(r, "head_tag", SKIPPED, why("local tags unreadable"));
     else if (o->len)
         check(r, "head_tag", SKIPPED,
               "local tag on HEAD not checked; run j receipt --tag NAME");

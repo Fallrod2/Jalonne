@@ -442,9 +442,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     on_head("SKIPPED")
     for name, code in (("handin-000", 0), ("handin-001", 1)):
         assert "head_tag" not in receipt(code, "--tag", name, cwd=tagged)
-    # A failed listing is not an absence of tags.
+    # A failed listing is not an absence of tags, but the branch is still fine.
     (tagged / ".git/refs/tags/damaged").write_text("1" * len(head) + "\n")
-    assert on_head("UNKNOWN", code=2, revision="synchronized") == "local tags unreadable"
+    assert on_head("SKIPPED", revision="synchronized") == "local tags unreadable"
 
     # While HEAD is elsewhere, the local target branch can still hold unpushed work.
     server, away, mate = tmp / "branches.git", tmp / "away", tmp / "away-mate"

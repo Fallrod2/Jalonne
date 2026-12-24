@@ -11,8 +11,8 @@ struct declaration {
 };
 
 /* Read a git config -z --list reply of a .gitmodules file. The result points into
- * the modified reply, is sorted by path with an unusable declaration first and is
- * freed by the caller. NULL when memory is short. */
+ * the modified reply, is sorted by path with the declaration that counts first
+ * and is freed by the caller. NULL when memory is short. */
 struct declaration *submodule_declarations(struct output *o, size_t *count);
 /* Compare the links of a commit, whose total the caller has counted, with its own
  * .gitmodules. Return 1 if a link has no usable declaration, so that no clone can
