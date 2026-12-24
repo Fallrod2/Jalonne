@@ -50,7 +50,8 @@ def fault_binary():
 
 
 def git(*args):
-    sp.run(["git", *args], env=env, cwd=home, timeout=10, capture_output=True, check=True)
+    # Background maintenance must not outlive setup and change a later byte snapshot.
+    sp.run(["git", "-c", "maintenance.auto=false", *args], env=env, cwd=home, timeout=10, capture_output=True, check=True)
 
 
 def snapshot(root):
