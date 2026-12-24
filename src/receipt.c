@@ -6,6 +6,7 @@
 #include "report.h"
 #include "rules.h"
 #include "https.h"
+#include "lfs.h"
 #include "ssh.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -774,6 +775,25 @@ static void required(struct report *r, struct output *o, char *live, struct opti
     }
 }
 
+/* A pointer satisfies a required path although its real content is elsewhere. */
+static void pointers(struct report *r, struct output *o, char *live, struct options *opt)
+{
+    char *paths[MAX_PATHS + RULE_LIMIT];
+    size_t count = 0, rules = opt->rules ? opt->rules->count : 0;
+    for (size_t i = 0; i < opt->count + rules; i++) {
+        const struct rule *rule = i < opt->count ? NULL : &opt->rules->entries[i - opt->count];
+        if (rule && rule->kind != REQUIRE)
+            continue;
+        char *path = rule ? (char *)rule->path : opt->paths[i];
+        size_t seen = 0;
+        while (seen < count && strcmp(paths[seen], path))
+            seen++;
+        if (seen == count)
+            paths[count++] = path;
+    }
+    lfs_pointers(r, o, live, paths, count);
+}
+
 /* Report gitlinks in the advertised tree without entering them. Listing only the
  * modes keeps large trees within the reply limit: six octal digits and a NUL. */
 static void submodule_links(struct report *r, struct output *o, char *live)
@@ -919,6 +939,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         required(r, o, commit ? live : NULL, opt);
         if (opt->rules)
             rules_check(opt->rules, r, o, commit ? live : NULL, false);
+        if (commit)
+            pointers(r, o, live, opt);
     }
     if (!opt->rules && !opt->count)
         check(r, "required_file", SKIPPED, "no paths supplied");

@@ -105,6 +105,15 @@ If the first command prints several addresses, add one remote for each and check
 - If no file selects a configured filter, the scan runs normally with those filters disabled. An unused global Git LFS setup no longer affects the exit code.
 - If a file selects one, or this cannot be proven, receipt reports `UNKNOWN worktree external filters configured` instead of staged, unstaged and untracked, and exits 2. Run `git status` yourself when you trust the filter. `git ls-files | git check-attr --stdin filter` shows which tracked files select one.
 
+Where Git LFS is not installed, or did not run, a commit can hold a small pointer file instead of the real content. Such a file passes `--require`. For each path of `--require` or a `require` rule that is only a pointer in the advertised commit, receipt adds `lfs_content` SKIPPED. The exit code does not change, because the content can be on the server. Receipt reads only local Git objects under 1 KiB. It never starts Git LFS or contacts its server, so check the content yourself in a new folder, with Git LFS installed:
+
+    git clone --branch main URL check
+    cd check
+    git lfs pull
+    git lfs ls-files
+
+`git lfs pull` fails if the server lacks a file. Then open the files that matter. `git lfs ls-files` marks a downloaded file with `*` and a pointer with `-`. To send missing content from your original clone, run `git lfs push origin main`.
+
 Proof is unavailable when Git reports a problem while reading attributes, for sparse indexes with collapsed directories, for path lists over 1 MiB, with more than eight configured filters, and for filter names that contain an equals sign or exceed 63 bytes. Ignored files are not considered because the scan never reads them. Departure, sweep, pause, resume and the dashboard use the same rule for their counts.
 
 ## [Workspace](workspace.md)

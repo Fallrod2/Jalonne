@@ -3,6 +3,7 @@
  * always produces the same inputs. Git is scripted below and never runs. */
 #define _XOPEN_SOURCE 700
 #include "../src/git.h"
+#include "../src/lfs.h"
 #include "../src/projects.h"
 #include "../src/receipt.h"
 #include "../src/rules.h"
@@ -166,7 +167,7 @@ static void write_file(const char *path, const struct input *in)
 }
 
 /* Scripted Git. Only the replies under test vary. */
-static const struct input *tree_reply, *advertisement_reply, *status_reply;
+static const struct input *tree_reply, *advertisement_reply, *status_reply, *blob_reply;
 /* Without configured filter keys, no attribute is queried. */
 static const struct input *filter_reply, *attribute_reply;
 
@@ -212,6 +213,8 @@ int git_run(struct output *o, char *const args[])
         raw = !strcmp(args[4], "--format=%(objectmode)") ? &modes : tree_reply;
     else if (!strcmp(command, "ls-remote"))
         raw = advertisement_reply;
+    else if (!strcmp(command, "show"))
+        raw = blob_reply ? blob_reply : &nothing;
     else if (!strcmp(command, "status"))
         raw = status_reply;
     else if (!strcmp(command, "config") && filter_reply)
@@ -465,6 +468,49 @@ static bool fuzz_tree(struct input *in, bool mutated)
     return report.code != 2;
 }
 
+/* A sized listing and the small file that it names, read to find LFS pointers. */
+static const struct seed pointer_seeds[] = {
+    SEED("version https://git-lfs.github.com/spec/v1\noid sha256:" A64 "\nsize 5242880\n"),
+    SEED("version https://git-lfs.github.com/spec/v1\next-0-x sha256:" A64 "\n"
+         "oid sha256:" A64 "\nsize 0"),
+};
+static unsigned pointer_rows;
+
+static void count_pointer(struct report *r, enum state state, const char *id, const char *detail)
+{
+    REQUIRE_THAT(state == SKIPPED && !strcmp(id, "lfs_content"));
+    pointer_rows += r->hint && !strcmp(detail, "Makefile");
+}
+
+static bool fuzz_pointer(struct input *in, bool mutated)
+{
+    static struct input listing, blob;
+    load_seed(&blob, &pointer_seeds[pick(COUNT(pointer_seeds))]);
+    bool content = !mutated || pick(2);
+    if (mutated && content)
+        mutate(&blob);
+    int n = snprintf((char *)listing.data, INPUT_CAP, "100644 blob " B " %7zu\tMakefile",
+                     blob.len);
+    REQUIRE_THAT(n > 0 && n < INPUT_CAP);
+    listing.len = (size_t)n + 1;
+    if (!content)
+        mutate(&listing);
+    *in = content ? blob : listing;
+    tree_reply = &listing;
+    blob_reply = &blob;
+    struct output *out = malloc(sizeof *out);
+    REQUIRE_THAT(out);
+    struct report found = {.row = count_pointer};
+    char commit[] = A, path[] = "Makefile", *paths[] = {path};
+    pointer_rows = 0;
+    lfs_pointers(&found, out, commit, paths, 1);
+    free(out);
+    blob_reply = NULL;
+    REQUIRE_THAT(!found.code && pointer_rows <= 1 && (mutated || pointer_rows));
+    REQUIRE_THAT(!pointer_rows || (blob.len < 1024 && CONTAINS(&blob, "\noid sha256:")));
+    return pointer_rows;
+}
+
 /* ls-remote records, read by receipt. */
 static const struct seed advertisement_seeds[] = {
     SEED(A "\trefs/heads/main\n"),
@@ -577,6 +623,7 @@ static const struct target {
 } targets[] = {
     {"sessions", fuzz_history},   {"checklist", fuzz_spec},
     {"project-index", fuzz_index}, {"ls-tree", fuzz_tree},
+    {"lfs-pointer", fuzz_pointer},
     {"ls-remote", fuzz_advertisement}, {"status", fuzz_status},
     {"filters", fuzz_filters},
 };
