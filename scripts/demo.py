@@ -20,6 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 J = str(ROOT / "j")
 WIDTH, HEIGHT = 78, 20
 SGR = re.compile(r"\x1b\[([0-9;]*)m")
+# Every finished frame ends by placing the cursor.
+CURSOR = r"\x1b\[\d+;\d+H"
+FRAME = re.compile(rb"q quit\r\n" + CURSOR.encode())
 COLORS = {"0": "#e0e7f2", "1;36": "#5ce4de", "1": "#fcfdff",
           "90": "#a7b6ce", "32": "#90e5ad", "1;33": "#ffc674", "1;35": "#e6a3ff"}
 
@@ -94,12 +97,12 @@ def capture(home, cwd, env):
                          (13, b"d"), (18, b"\r"), (19, b"s"), (23, b"f"), (25, b"j"),
                          (27, b"\r"), (30, b"q")]
                 for at, key in steps:
-                    end = b"\x1b[?1049l" if key == b"q" else b"q quit\r\n"
+                    end = re.compile(rb"\x1b\[\?1049l") if key == b"q" else FRAME
                     if key:
                         os.write(master, key)
                     data = bytearray()
                     deadline = time.monotonic() + 8
-                    while end not in data:
+                    while not end.search(data):
                         wait = max(0, deadline - time.monotonic())
                         if not select.select([master], [], [], wait)[0] or len(data) > 65536:
                             raise RuntimeError("Unexpected terminal output or timeout")
@@ -137,7 +140,7 @@ def capture(home, cwd, env):
 
 
 def preview(frame, command, summary):
-    lines = frame.split("\x1b[2J")[-1].splitlines()
+    lines = re.sub(CURSOR, "", frame.split("\x1b[2J")[-1]).splitlines()
     height = 98 + 28 * len(lines)
     svg = [f'<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="{height}" '
            f'viewBox="0 0 1000 {height}" role="img" aria-labelledby="title summary">',

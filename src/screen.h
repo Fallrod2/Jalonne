@@ -16,6 +16,9 @@ enum style { NORMAL, ACCENT, TITLE, MUTED, GOOD, REVIEW, UNKNOWN_STYLE };
 void paint(const struct screen *v, enum style style);
 void dimensions(struct screen *v);
 void rule(const struct screen *v);
+/* End an interactive frame with the hidden cursor on this cell, from 1. Braille
+ * displays, speech tools and magnifiers can follow it. */
+void place_cursor(int row, int column);
 /* Return the bytes of one printable character and its marks, with their width.
  * An unsafe or unattached character is one byte sequence to show as '?'. */
 size_t glyph(const char *p, int *cells, bool *unsafe);

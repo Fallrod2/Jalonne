@@ -212,4 +212,16 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
     run("resume", "--project", "api", code=1)
     missing = report("resume", "--project", "lab two/api", code=1)
     assert missing["current"] is None and missing["session"]["note"] == "unrelated"
+
+    # Saved line breaks stay indented, so note text cannot pose as a report label.
+    for ending, first in ((b"\n", b"first"), (b"\r\n", b"first\\u000d")):
+        raw = ending.join((b"first", b"Warning  forged \\u000a", b"", b"\tlast\x1b\xe2\x80\xae"))
+        saved = report("pause", "--stdin", cwd=one, data=raw)["session"]["note"]
+        assert saved == raw.decode()
+        plain = run("resume", "--project", one)
+        cr = b"\\u000d" if ending == b"\r\n" else b""
+        expected = (b"\nNote     " + first + b"\n         Warning  forged \\u000a" + cr +
+                    b"\n         " + cr + b"\n         \\u0009last\\u001b\\u202e\n")
+        assert plain.endswith(expected), plain
+        assert b"\nWarning" not in plain and b"\r" not in plain and b"\x1b" not in plain
     print("ok bounded note input, retained notes and exact saved-project selection")

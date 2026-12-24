@@ -70,6 +70,47 @@ void local_date(long long saved, char date[32])
         strcpy(date, "unknown");
 }
 
+bool valid_utf8(const char *text)
+{
+    const unsigned char *p = (const unsigned char *)text;
+    while (*p) {
+        unsigned c = *p++;
+        if (c < 0x80)
+            continue;
+        int more = c >= 0xc2 && c <= 0xdf ? 1 : c >= 0xe0 && c <= 0xef ? 2 :
+                   c >= 0xf0 && c <= 0xf4 ? 3 : 0;
+        if (!more)
+            return false;
+        /* The second byte excludes long forms, surrogates and values past U+10FFFF. */
+        unsigned low = c == 0xe0 ? 0xa0 : c == 0xf0 ? 0x90 : 0x80;
+        unsigned high = c == 0xed ? 0x9f : c == 0xf4 ? 0x8f : 0xbf;
+        for (; more; more--, p++) {
+            if (*p < low || *p > high)
+                return false;
+            low = 0x80;
+            high = 0xbf;
+        }
+    }
+    return true;
+}
+
+void write_hex(const char *text)
+{
+    putchar('"');
+    for (const unsigned char *p = (const unsigned char *)text; *p; p++)
+        printf("%02x", (unsigned)*p);
+    putchar('"');
+}
+
+/* JSON strings cannot carry arbitrary bytes. Add them only when needed. */
+static void hex_member(const char *key, const char *text)
+{
+    if (!valid_utf8(text)) {
+        printf(",\"%s\":", key);
+        write_hex(text);
+    }
+}
+
 void session_json(const struct session *s, bool note)
 {
     fputs("{\"root\":", stdout);
@@ -82,6 +123,10 @@ void session_json(const struct session *s, bool note)
         fputs(",\"note\":", stdout);
         write_string(s->note, true);
     }
+    hex_member("root_hex", s->root);
+    hex_member("branch_hex", s->branch);
+    if (note)
+        hex_member("note_hex", s->note);
     printf(",\"saved\":%lld,\"staged\":%d,\"modified\":%d,\"untracked\":%d}",
            s->saved, s->staged, s->modified, s->untracked);
 }
@@ -111,6 +156,22 @@ static void counts(const struct session *s)
         fputs("clean", stdout);
     else
         printf("%d staged  %d modified  %d untracked", s->staged, s->modified, s->untracked);
+}
+
+/* Indent later lines below the value column, so that saved text cannot pose
+ * as a report label. Every other control character stays escaped. */
+void write_note(FILE *out, const char *note)
+{
+    char text[NOTE_LIMIT + 1];
+    strcpy(text, note);
+    char *line = text, *end;
+    while ((end = strchr(line, '\n'))) {
+        *end = 0;
+        write_text(out, line, false);
+        fputs("\n         ", out);
+        line = end + 1;
+    }
+    write_text(out, line, false);
 }
 
 static void recent(const struct history *h, bool json)
@@ -220,7 +281,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
             fputs("\nWarning  Saved worktree unavailable.", stdout);
         if (*s->note) {
             fputs("\nNote     ", stdout);
-            write_string(s->note, false);
+            write_note(stdout, s->note);
         }
         putchar('\n');
     }

@@ -409,9 +409,8 @@ static int rank_path(const char *root, const char *path, const char *query, bool
     return score ? score + 4 : fuzzy(relative, query, either);
 }
 
-/* Reopen every component without following links. Reject paths that the
- * shell or terminal could interpret differently from the saved directory. */
-static bool usable(const char *path)
+/* Text the terminal and the shell would show exactly as stored. */
+static bool printable_path(const char *path)
 {
     mbstate_t state = {0};
     for (const char *p = path; *p;) {
@@ -422,6 +421,13 @@ static bool usable(const char *path)
             return false;
         p += n;
     }
+    return true;
+}
+
+/* Reopen every component without following links. Reject paths that the
+ * shell or terminal could interpret differently from the saved directory. */
+static bool usable(const char *path)
+{
     char copy[PATH_CAP];
     strcpy(copy, path);
     int fd = directory_search(AT_FDCWD, "/");
@@ -463,6 +469,11 @@ static int display(struct catalog *c, const char *query, bool json, bool go)
             fputs("No unique project. Use j find and specify a longer path.\n", stderr);
             return 1;
         }
+        if (!printable_path(c->entries[0].path)) {
+            fputs("Unsupported project name: invalid UTF-8 or control characters. "
+                  "j go cannot open it.\n", stderr);
+            return 1;
+        }
         if (!usable(c->entries[0].path)) {
             fputs("Project unavailable or unsafe. Review the path and rescan.\n", stderr);
             return 1;
@@ -474,13 +485,33 @@ static int display(struct catalog *c, const char *query, bool json, bool go)
             write_string(c->root, true);
         else
             fputs("null", stdout);
+        if (c->root && !valid_utf8(c->root)) {
+            fputs(",\"root_hex\":", stdout);
+            write_hex(c->root);
+        }
         fputs(",\"projects\":[", stdout);
+        bool exact = true;
         for (size_t i = 0; i < matches; i++) {
             if (i)
                 putchar(',');
             write_string(c->entries[i].path, true);
+            exact = exact && valid_utf8(c->entries[i].path);
         }
-        puts("]}");
+        putchar(']');
+        if (!exact) {
+            /* Aligned with projects. Null means the string is already exact. */
+            fputs(",\"projects_hex\":[", stdout);
+            for (size_t i = 0; i < matches; i++) {
+                if (i)
+                    putchar(',');
+                if (valid_utf8(c->entries[i].path))
+                    fputs("null", stdout);
+                else
+                    write_hex(c->entries[i].path);
+            }
+            putchar(']');
+        }
+        puts("}");
     } else if (!matches)
         puts("No projects found. Run j scan ROOT to refresh the index.");
     else {

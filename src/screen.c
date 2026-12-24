@@ -35,6 +35,11 @@ void rule(const struct screen *v)
     putchar('\n');
 }
 
+void place_cursor(int row, int column)
+{
+    printf("\033[%d;%dH", row, column);
+}
+
 /* Marks that may follow a base without taking a cell. An explicit list keeps
  * zero-width format characters, including bidi controls and joiners, visible as '?'. */
 static bool combining(wchar_t wc)

@@ -9,10 +9,16 @@
 int workspace(int argc, char **argv);
 void write_string(const char *text, bool json);
 void write_text(FILE *out, const char *text, bool json);
+/* Plain text with each saved line indented under a nine-column label. */
+void write_note(FILE *out, const char *note);
 void session_json(const struct session *s, bool note);
 void recent_json(const struct history *h);
 void local_date(long long saved, char date[32]);
 const char *project_name(const struct session *s);
+/* Strict RFC 3629 check, independent of the locale. */
+bool valid_utf8(const char *text);
+/* Print the exact bytes of text as a quoted lowercase hexadecimal JSON string. */
+void write_hex(const char *text);
 /* A validated stream of status NUL path NUL records. The caller owns data
  * on success. A static diagnostic means no allocation is retained. */
 struct changed_paths {

@@ -3,6 +3,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import struct
@@ -12,7 +13,7 @@ import tempfile
 import termios
 import time
 
-from pty_checks import assert_restored
+from pty_checks import FRAME, assert_restored
 
 if not __debug__:
     raise RuntimeError("Run with assertions enabled")
@@ -33,18 +34,19 @@ def exercise(blocked=False):
     original = termios.tcgetattr(slave)
     size(slave, 14, 38)
 
-    def frame(key=b"", end=b"q quit"):
+    def frame(key=b"", end=FRAME):
         if key:
             os.write(master, key)
         data = b""
         deadline = time.monotonic() + 10
-        while end not in data:
+        while not re.search(end, data):
             if not select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
                 raise AssertionError((key, end, data[-350:]))
             data += os.read(master, 8192)
         assert not any(word in data for word in
                        (b"secret-", b"draft-only", b"index-only", b"\x1b[31m", b"hidden-content"))
-        return data.rsplit(b"\x1b[2J", 1)[-1].decode()
+        # The final cursor movement is not a line of the frame.
+        return re.sub(rb"\x1b\[\d+;\d+H", b"", data.rsplit(b"\x1b[2J", 1)[-1]).decode()
 
     def check_error():
         message = frame(b"c")
@@ -101,7 +103,7 @@ def exercise(blocked=False):
                     assert "1-6 of 15" in retry and "COMMITTED PATHS / beta" in retry
                     assert ">  2" in frame(ESC)
                     os.write(master, b"c")
-                frame(b"\x03", end=b"\x1b[?1049l")
+                frame(b"\x03", end=re.escape(b"\x1b[?1049l"))
                 assert proc.wait(timeout=5) == 0
                 assert_restored(slave, original)
             finally:
