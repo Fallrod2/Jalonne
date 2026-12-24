@@ -90,6 +90,25 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
     invalid(b"jarvis-spec 1\n", "Invalid spec: missing rules")
     invalid(b"x" * 65537, "Invalid or unreadable spec")
 
+    # One mark at the start of the file is skipped. Anywhere else it is an ordinary character.
+    bom = b"\xef\xbb\xbf"
+    for ending in (b"\n", b"\r\n"):
+        header = b"jarvis-spec 1" + ending
+        comment = b"# reviewed" + ending
+        for data in (bom + header, bom + comment + header, bom + ending + header):
+            spec.write_bytes(data + b"require private" + ending)
+            assert run(binary, "spec", "validate", spec) == b"Valid spec v1 (1 rules)\n"
+            line = data.count(b"\n") + 1
+            invalid(data + b"build private" + ending, f"Invalid spec at line {line}: unknown rule")
+        for data, line in ((bom * 2 + header, 1), (comment + bom + header, 2), (b" " + bom + header, 1),
+                           (bom[:2] + header, 1), (bom[1:] + header, 1)):
+            invalid(data + b"require private", f"Invalid spec at line {line}: expected jarvis-spec 1")
+        invalid(header + bom + b"require private", "Invalid spec at line 2: unknown rule")
+        invalid(header + bom + comment, "Invalid spec at line 2: unknown rule")
+        invalid(bom + header, "Invalid spec: missing rules")
+    invalid(bom, "Invalid spec: missing jarvis-spec 1 header")
+    invalid(bom + b"# private\n", "Invalid spec: missing jarvis-spec 1 header")
+
     # A trailing comment would become part of the name, so the exclusion could
     # never match. Reject it for forbid, where that mistake would report PASS.
     for operand in (b"*.o # objects", b"build # artifacts", b"build  #artifacts", b"build #",
@@ -205,6 +224,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
                  ("forbidden_path", "*.o"), ("required_file", "tests/a b"),
                  ("required_file", "tests/data.bin")):
         assert checks[item] == "PASS"
+    data = spec.read_bytes()
+    for start in (bom, bom + b"jarvis-spec 1\r\n"):  # Before a comment and before the header.
+        spec.write_bytes(start + (data if start == bom else data.split(b"\r\n", 2)[2]))
+        assert receipt("--require", "tests/data.bin") == checks
     assert receipt("--offline", code=2)["forbidden_path", "*.o"] == "UNKNOWN"
     # The remote answered without the tag: every rule is skipped, exclusions included.
     absent = receipt("--tag", "absent", "--require", "tests/data.bin", code=1)

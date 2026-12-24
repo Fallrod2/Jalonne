@@ -68,6 +68,7 @@
 - Report a repository that Git cannot inspect, including one with a missing HEAD commit, instead of `No active Git worktree` or `unborn`. Plain and JSON dashboard output return 2, and JSON adds `repository_unreadable`.
 - Reject trailing comments and names wrapped in quotes in `forbid` rules. Both used to pass without matching anything.
 - Reject `forbid` rules that contain an invisible character, or that start or end with a Unicode space or a joiner. Compare a `forbid` operand holding an inner Unicode space, joiner or variation selector by appearance, so it cannot pass while a name that looks the same is committed.
+- Accept a checklist that starts with a UTF-8 byte order mark, instead of reporting `expected jarvis-spec 1` for a line that looks correct (#169).
 - Report `forbid` paths inside a submodule as UNKNOWN with exit 2, and add a SKIPPED `submodules` row to `spec check` when submodule contents were not inspected.
 - Add an UNKNOWN `tree_listing` row when the Git tree listing is incomplete, and name the 1 MiB limit when it is the cause.
 - Explain why `spec check` cannot resolve a commit: Git older than 2.45 or unusable, no repository, or an unavailable commit.
