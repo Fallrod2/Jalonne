@@ -45,6 +45,8 @@ def git(cwd, *args):
 def project(name, *options):
     repo = home / name
     git(home, "clone", "-q", *options, remote.as_uri(), repo)
+    # Sweep contacts no server, so an address on another machine needs none.
+    git(repo, "remote", "set-url", "origin", "https://example.invalid/project")
     run(repo, binary, "pause", XDG_STATE_HOME=str(home / f"{name}.state"))
     return repo
 
@@ -91,6 +93,13 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-processes-") as directory
 
     repo = project("plain")
     check(repo, 0, counts=(0, 0), branch="main", head=git(seed, "rev-parse", "HEAD"))
+    # A local path takes two more, to compare it with this same repository.
+    git(repo, "remote", "set-url", "origin", remote.as_uri())
+    check(repo, 0, counts=(0, 0), limit=14)
+    git(repo, "remote", "set-url", "origin", repo)
+    row, calls = sweep(repo, 1)
+    assert row["upstream_same_repository"] is True and calls <= 10, (row, calls)
+    git(repo, "remote", "set-url", "origin", "https://example.invalid/project")
     git(repo, "commit", "-q", "--allow-empty", "-m", "ahead")
     check(repo, 1, counts=(1, 0), limit=8)
     git(repo, "config", "status.aheadBehind", "false")
@@ -112,7 +121,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-processes-") as directory
     assert sweep(repo, 2)[0]["cached_upstream"] is None
     git(repo, "symbolic-ref", "--delete", "refs/remotes/origin/main")
     check(repo, 2, "no_cached_upstream", limit=11)
-    git(repo, "fetch", "-q")
+    git(repo, "fetch", "-q", remote.as_uri(), "+refs/heads/*:refs/remotes/origin/*")
     git(repo, "branch", "--unset-upstream")
     check(repo, 2, "no_cached_upstream", limit=11)
 

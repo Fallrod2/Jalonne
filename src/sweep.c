@@ -123,7 +123,7 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     obs->tracked = stores && *s->head && *s->branch &&
         !inspected_counts(&first, o, worktree.fd, &obs->ahead, &obs->behind);
     if (obs->tracked)
-        obs->local = upstream_is_local(o, worktree.fd, NULL, s->branch);
+        obs->local = upstream_is_local(o, worktree.fd, NULL, saved->root, s->branch);
     else
         obs->upstream = stores ? upstream_cause(s, o, worktree.fd) : &no_store;
     obs->embedded = inspected_embedded(&first, o, worktree.fd, saved->root, &obs->local_modules);
@@ -134,8 +134,9 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         goto done;
     if (obs->submodules) /* Git saw no edit in files that it never compared. */
         goto done;
-    if (obs->changed || obs->ahead || obs->behind || s->staged || s->modified ||
-        s->untracked || obs->embedded || obs->local_modules ||
+    /* A match with this same repository does not show that a copy exists. */
+    if (obs->changed || obs->ahead || obs->behind || obs->local > 1 || s->staged ||
+        s->modified || s->untracked || obs->embedded || obs->local_modules ||
         operation_pending(&obs->operation)) {
         result = 1;
         goto done;
@@ -239,6 +240,8 @@ static void row(const struct session *s, const struct observation *obs,
             fputs("null", stdout);
         printf(",\"upstream_local_path\":%s", !obs->tracked || obs->local < 0 ? "null" :
                obs->local ? "true" : "false");
+        printf(",\"upstream_same_repository\":%s", !obs->tracked || obs->local < 0 ? "null" :
+               obs->local > 1 ? "true" : "false");
         if (obs->operation.kind)
             printf(",\"operation\":{\"kind\":\"%s\",\"autostash\":%s}",
                    obs->operation.kind, obs->operation.autostash ? "true" : "false");
@@ -283,6 +286,7 @@ static void row(const struct session *s, const struct observation *obs,
     if (obs->tracked)
         printf("   %u ahead, %u behind%s", obs->ahead, obs->behind,
                obs->local < 0 ? "   upstream address unknown" :
+               obs->local > 1 ? "   upstream is this same repository" :
                obs->local ? "   upstream is a local path" : "");
     else
         unknown("upstream unknown", "", obs->upstream);

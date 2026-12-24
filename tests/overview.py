@@ -221,6 +221,14 @@ def exercise(narrow):
                     (home / "alpha" / "draft").unlink()
                     refreshed = read_frame(b"r")
                     rows(refreshed, [("alpha", "CLEAN"), ("beta", "UNKNOWN"), expected[2]])
+                    # A cached match with the same repository shows no other copy.
+                    seed = run(home / "alpha", "git", "remote", "get-url", "origin").decode()
+                    run(home / "alpha", "git", "remote", "set-url", "origin", ".")
+                    circular = read_frame(b"r")
+                    rows(circular, [("alpha", "REVIEW")])
+                    rows(circular, [("alpha", "Same repository")])
+                    assert "0 behind   same repository" in circular, circular
+                    run(home / "alpha", "git", "remote", "set-url", "origin", seed.strip())
                     head = run(home / "alpha", "git", "rev-parse", "HEAD").decode().strip()
                     run(home / "alpha", "git", "update-ref", "MERGE_AUTOSTASH", head)
                     pending = read_frame(b"r")

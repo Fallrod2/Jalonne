@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-branch-case-") as directory:
     (tools / "git").write_text(
         "#!/bin/sh\n"
         'case " $* " in\n'
-        f"*\" for-each-ref \"*\" refs/heads \"*) '{real_git}' \"$@\" | grep -v \"[/\t]$HIDE\\$\" ;;\n"
+        f"*\" for-each-ref \"*\" refs/heads \"*) '{real_git}' \"$@\" | grep -Ev \"[/\t]$HIDE(\t|\\$)\" ;;\n"
         f"*) exec '{real_git}' \"$@\" ;;\n"
         "esac\n")
     (tools / "git").chmod(0o700)

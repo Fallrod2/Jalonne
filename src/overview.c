@@ -152,6 +152,8 @@ static const char *reason(const struct observation *o)
         return "Ahead of cache";
     if (o->behind)
         return "Behind cache";
+    if (o->local > 1)
+        return "Same repository";
     return o->changed ? "Revision changed" : "Matches cache";
 }
 
@@ -264,6 +266,7 @@ static void details(const struct history *h, const struct review *r, const struc
     if (o->tracked)
         snprintf(text, sizeof text, "%u ahead   %u behind%s", o->ahead, o->behind,
                  o->local < 0 ? "   address unknown" : !o->local ? "" :
+                 o->local > 1 ? v->width < 56 ? "  same repo" : "   same repository" :
                  v->width < 56 ? "  local" : "   local path");
     else
         strcpy(text, "Upstream unknown");

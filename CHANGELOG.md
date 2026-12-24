@@ -2,6 +2,9 @@
 
 ## 0.6.0 — Unreleased
 
+- Stop treating a match with the cached upstream as another copy when that remote's fetch or push address is this same repository or one of its worktrees. Departure reports WARNING and sweep REVIEW, exit 1. Sweep JSON rows gain `upstream_same_repository` (#347).
+- Say in `j departure` how many other branches are published only to a local path. The new `other_remotes` row is SKIPPED and leaves the exit code unchanged (#348).
+- Stop passing a tag in `j departure` when only the cached refs of this same repository hold its commit. Such refs no longer count for a hosted remote whose name is a prefix of the other. Remotes that cannot be compared leave the tags UNKNOWN (#381).
 - Say that a dashboard option is unknown, or that only one can be used, instead of asking for a terminal. Exit code 64 is unchanged (#345).
 - Report an unreadable current commit separately from a missing worktree in `j sweep`. The new JSON reason is `commit_unreadable`. The row stays UNKNOWN and the command still exits 2 (#322).
 - Keep file names visible when long committed paths are clipped in the dashboard (#175).
