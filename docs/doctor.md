@@ -26,6 +26,22 @@ Each Git probe accepts only complete LF-terminated records in its expected forma
 
 `j doctor --json` emits one schema 1 object with `checks` and `exit_code`. Each check includes `id`, `status` and `detail`. Check the status by ID. Tests that require an unavailable prerequisite may be omitted. Results omit paths, URLs, refs and notes. Reply validation adds no fields or status values.
 
+Scripts should find a check by its `id`, then read its `status`. New versions can add IDs. Accept an unknown ID, but still use its status and `exit_code`. The `detail` text is written for people and can change. Unlike departure and receipt, doctor has no `academic_acceptance` field.
+
+| ID | Possible statuses |
+| --- | --- |
+| `git` | PASS, FAIL, UNKNOWN |
+| `worktree` | PASS, FAIL, SKIPPED, UNKNOWN |
+| `metadata` | PASS, FAIL, UNKNOWN |
+| `filters` | PASS, WARNING, UNKNOWN |
+| `remotes` | PASS, WARNING, UNKNOWN |
+| `upstream` | PASS, WARNING, UNKNOWN |
+| `environment` | WARNING |
+| `state` | PASS, FAIL, SKIPPED, UNKNOWN |
+| `history` | PASS, FAIL, SKIPPED, UNKNOWN |
+
+The `worktree` check needs a supported Git. The next four checks need `worktree` to pass. They are absent otherwise. Exit codes are the same with and without `--json`.
+
 - 0 means no alerts, including optional skipped checks.
 - 1 means at least one warning or failure needs review.
 - 2 means an inspection was incomplete or output failed.

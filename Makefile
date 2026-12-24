@@ -41,6 +41,7 @@ unit: j-mock
 # it must write only to its own temporary directory. Leave out
 # tests/distribution.py, which fails if anything changes the checkout meanwhile.
 TEST_SCRIPTS = \
+	tests/check_reference.py \
 	tests/receipt.py \
 	tests/advertisement_validation.py \
 	tests/reply_faults.py \

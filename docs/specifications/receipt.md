@@ -29,3 +29,44 @@ When the target is a branch that the remote advertised and HEAD is not on the lo
 The before-and-after samples are not an atomic repository snapshot. A transition restored before the final sample can remain undetected.
 
 Only when supplied, `--expect OID` adds an expected_commit check after resolving the target. An advertised ID different from the supplied commit fails even when the local object is unavailable. A match passes only for a locally verified commit. An object known to have another type fails. Missing advertisement or an unverified matching object skips this comparison, leaving the underlying missing or failed evidence visible. An annotated tag is compared by its peeled revision. Supplying the advertised tag object ID still fails, with the detail `ID is the advertised tag object; use remote_commit ID` instead of `different advertised revision`. This cannot detect a changed tag annotation, an intervening move back to the same commit, a changed checklist or a different remote advertising the same revision.
+
+## Check reference
+
+Scripts should find a check by its `id`, then read its `status`. New versions can add IDs. Accept an unknown ID, but still use its status and `exit_code`. Fixed `detail` texts are written for people and can change.
+
+PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN gives 2, even with other alerts. `academic_acceptance` is always null, because Git evidence cannot confirm that a submission was accepted.
+
+| ID | Possible statuses | What the detail says |
+| --- | --- | --- |
+| `runtime` | UNKNOWN | Not enough memory. Nothing was inspected. |
+| `git` | UNKNOWN | Git is missing or too old. The report stops here. Absent otherwise. |
+| `repository` | PASS, UNKNOWN | Folder name of the worktree. The report stops here if it is UNKNOWN. |
+| `head` | PASS, UNKNOWN | Full ID of the local commit, or why there is none. |
+| `worktree` | UNKNOWN | Why local changes could not be read. Replaces the next three checks. |
+| `staged` | PASS, WARNING | Whether changes are staged. |
+| `unstaged` | PASS, WARNING | Whether tracked files have unstaged changes. |
+| `untracked` | PASS, WARNING | Whether there are untracked files. |
+| `submodules` | SKIPPED | Local submodules are not inspected. |
+| `ignored_files` | SKIPPED | Ignored files are not inspected. |
+| `target` | PASS, UNKNOWN | Full name of the checked ref, or why none could be chosen. |
+| `remote` | PASS, FAIL, UNKNOWN | Name of the remote, or why it cannot be used. Absent without a target. |
+| `local_remote` | SKIPPED | The remote address is a local path. Absent otherwise. |
+| `ssh_command` | SKIPPED | Which SSH setting was ignored. Absent otherwise. |
+| `https_identity` | WARNING, UNKNOWN | Certificate checks are off, or their settings are unclear. Absent otherwise. |
+| `remote_commit` | PASS, FAIL, UNKNOWN | Full commit ID announced by the server, or why there is none. Absent without a usable remote. |
+| `object` | FAIL, UNKNOWN | The announced object is not a commit, or is missing from this clone. Absent otherwise. |
+| `local_tag` | WARNING, UNKNOWN | The local tag differs from the announced one or cannot be read. Only with `--tag`. |
+| `local_branch` | WARNING, UNKNOWN | The local branch has commits that the target lacks, or cannot be compared. |
+| `head_tag` | SKIPPED | A local tag points to HEAD but was not checked, or tags cannot be read. Absent otherwise. |
+| `expected_commit` | PASS, FAIL, SKIPPED | Result of `--expect`. Only with that option. |
+| `revision` | PASS, FAIL, SKIPPED | HEAD compared with the announced commit. |
+| `unpushed` | PASS, FAIL, SKIPPED, UNKNOWN | Whether the target contains HEAD. |
+| `submodule_links` | SKIPPED | Whether the announced commit contains submodules. |
+| `embedded_repos` | WARNING, UNKNOWN | The announced commit links to an undeclared repository, or this cannot be checked. Absent otherwise. |
+| `required_file` | PASS, FAIL, SKIPPED, UNKNOWN | The path from `--require` or a `require` rule. SKIPPED with a fixed text when neither option is used. |
+| `executable_file` | PASS, FAIL, SKIPPED, UNKNOWN | The path from an `executable` rule. |
+| `forbidden_path` | PASS, FAIL, SKIPPED, UNKNOWN | The path or pattern from a `forbid` rule. |
+| `tree_listing` | UNKNOWN | Why the files could not be listed for `--spec`. Absent otherwise. |
+| `snapshot` | UNKNOWN | What changed during the check. Absent otherwise. |
+
+Only `required_file` and `executable_file` can have the optional `hint` field. The same ID can appear several times. [`j departure`](../departure.md#check-reference) reports unstaged changes under the ID `modified`, with a count. Both names are kept so that existing scripts still work.

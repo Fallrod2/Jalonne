@@ -38,6 +38,40 @@ This check reads the index and never runs Git in the inner repository. A submodu
 
 `j departure --json` uses schema 1 with an ordered checks array and exit_code. The live_remote check is always SKIPPED. The operation check is PASS with `none`, WARNING with a fixed description of the unfinished operation, or UNKNOWN when its state cannot be read. Reports omit paths, ref names, messages, credentials and URLs. The plain report is also suitable for a pipe. An unsuccessful named selection adds a project check with FAIL for an absent or ambiguous name and UNKNOWN for inaccessible history or inherited overrides. The override detail names one [refused variable](privacy.md#saved-sessions), never its value. An unavailable worktree, a branch whose commit cannot be read or a worktree whose saved identity changes during inspection yields repository UNKNOWN. When only the branch or commit is unreadable, the report still lists conflicts, branches, stashes and worktrees so you can find surviving work. The edit counts are UNKNOWN, and a branch or stash check that finds nothing to review is UNKNOWN instead of PASS because Git can skip damaged refs. A persistent change between the opening and closing snapshots adds snapshot UNKNOWN. When Git omits a branch it cannot read, the other_branches detail ends with `list incomplete`. The tags check reports the total, the number outside cached remote branches and the number without a commit. Either of the last two makes it WARNING. It is UNKNOWN when Git cannot answer, when a tag is missing from its list or when the list exceeds the 1 MiB reply limit, which takes more than 10,000 tags. The number of commits does not matter.
 
+### Check reference
+
+The JSON object has four fields: `schema` (always 1), `checks`, `exit_code` and `academic_acceptance`. The last one is always null, because Git evidence cannot confirm that a submission was accepted. Each check has three strings: `id`, `status` and `detail`.
+
+Scripts should find a check by its `id`, then read its `status`. New versions can add IDs. Accept an unknown ID, but still use its status and `exit_code`. The `detail` text is written for people and can change, except for the counts of `staged`, `modified` and `untracked`.
+
+PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN gives 2, even with other alerts.
+
+| ID | Possible statuses | What the detail says |
+| --- | --- | --- |
+| `live_remote` | SKIPPED | No server was contacted. Always the first check. |
+| `scope` | SKIPPED | Which files are not inspected. |
+| `runtime` | UNKNOWN | Not enough memory. Nothing was inspected. |
+| `project` | FAIL, UNKNOWN | Why `--project` could not select a project. Absent when the selection works. |
+| `repository` | UNKNOWN | The worktree is unavailable, its commit cannot be read, or it was replaced during the check. Absent otherwise. |
+| `staged` | PASS, WARNING, UNKNOWN | Number of staged paths, or why they could not be counted. |
+| `modified` | PASS, WARNING, UNKNOWN | Number of paths with unstaged changes, or why they could not be counted. |
+| `untracked` | PASS, WARNING, UNKNOWN | Number of untracked paths, or why they could not be counted. |
+| `conflicts` | PASS, FAIL, UNKNOWN | Whether the index has unresolved conflicts. |
+| `embedded_repos` | WARNING, UNKNOWN | The index links to an [embedded repository](#embedded-git-repositories) without its files, or this could not be checked. Absent otherwise. |
+| `branches` | UNKNOWN | Branches could not be listed. Replaces the next two checks. |
+| `current_branch` | PASS, WARNING, UNKNOWN | Current branch compared with its cached upstream. |
+| `other_branches` | PASS, WARNING, UNKNOWN | Counts of the other local branches: total, ahead or divergent, behind, without cached upstream. |
+| `history` | UNKNOWN | History is shallow or could not be checked. Absent otherwise. |
+| `stash` | PASS, WARNING, UNKNOWN | Whether there is a stash. |
+| `operation` | PASS, WARNING, UNKNOWN | The unfinished merge, rebase or similar operation, or `none`. |
+| `tags` | PASS, WARNING, UNKNOWN | Counts of local tags: total, outside cached remote branches, without a commit. |
+| `worktrees` | PASS, WARNING, UNKNOWN | Whether there are other linked worktrees. |
+| `snapshot` | UNKNOWN | The worktree changed during the check. Absent otherwise. |
+
+A check that cannot run is absent. `repository` can appear twice. [`j receipt`](specifications/receipt.md#check-reference) reports the same unstaged changes under the ID `unstaged`, without a count. Both names are kept so that existing scripts still work.
+
+### Exit codes
+
 | Exit | Meaning |
 | --- | --- |
 | 0 | No local alerts in the inspected scope |
