@@ -193,9 +193,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                 frames = data.split(b"\x1b[?1049l")[0].split(b"\x1b[H\x1b[2J")[1:]
                 frames[-1] = frames[-1].split(b"\x1b[?25h")[0]
                 assert len(frames) > 100
-                partial = [(i, f) for i, f in enumerate(frames)
-                           if not re.search(FRAME.pattern + rb"\Z", f)]
-                assert not partial, (len(frames), partial[:2], frames[0])
+                # macOS can repeat a carriage return when it resumes blocked output.
+                whole = re.compile(FRAME.pattern.replace(rb"\r\n", rb"\r+\n") + rb"\Z")
+                partial = [(i, f) for i, f in enumerate(frames) if not whole.search(f)]
+                assert not partial, (len(frames), partial[:2])
                 os.close(master)
                 os.close(slave)
             finally:
