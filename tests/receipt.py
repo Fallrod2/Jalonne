@@ -629,6 +629,20 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         assert "local_remote" not in receipt(2, "--offline", cwd=own, remote="PASS")
     git(own, "config", "--unset", "url.ssh://example.invalid/.insteadOf")
 
+    # A pushInsteadOf rule separates the addresses. A second remote with the push
+    # address, as documented, can be checked.
+    origin(f"https://example.invalid/{MARKER}/r.git")
+    git(own, "config", f"url.{tmp}/.pushInsteadOf", f"https://example.invalid/{MARKER}/")
+    split = receipt(2, cwd=own, remote="multiple or different fetch and push URLs")
+    assert split["remote"]["status"] == "UNKNOWN" and "remote_commit" not in split
+    assert "second remote" in split["remote"]["hint"]
+    git(own, "remote", "add", "handin", git(own, "remote", "get-url", "--push", "origin"))
+    pushed = receipt(1, "--remote", "handin", "--branch", "main", cwd=own, remote="PASS",
+                     revision="ahead")
+    assert "hint" not in pushed["remote"]
+    git(own, "remote", "remove", "handin")
+    git(own, "config", "--unset", f"url.{tmp}/.pushInsteadOf")
+
     # Git would resolve a relative URL from the caller's directory outside the
     # worktree. Receipt never describes a worktree from there.
     (tmp / "elsewhere/deep").mkdir(parents=True)

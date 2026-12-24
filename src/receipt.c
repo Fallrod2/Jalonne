@@ -428,8 +428,11 @@ static bool destination_url(struct report *r, struct output *o, const char *root
     if (!line(o, url, WIDTH) ||
         GIT(o, "remote", "get-url", "--push", "--all", "--", remote) ||
         !line(o, push, WIDTH) || strcmp(url, push)) {
-        if (r)
+        if (r) {
+            if (git_last_failure() == GIT_COMPLETED)
+                r->hint = "add the push address as a second remote and pass it with --remote";
             check(r, "remote", UNKNOWN, why("multiple or different fetch and push URLs"));
+        }
         return false;
     }
     enum identity identity = identify(o, root, url);
@@ -486,6 +489,14 @@ static bool suffixed(const char *name, size_t length, const char *ref, size_t re
     return true;
 }
 
+/* Report that the remote has no such ref. Pushing a branch sends no tag. */
+static void unadvertised(struct report *r, bool tag)
+{
+    r->hint = tag ? "check the tag name, push that tag by name, then run receipt again" :
+                    "check the branch name, push that branch, then run receipt again";
+    check(r, "remote_commit", FAIL, "ref not advertised");
+}
+
 /* tag_object receives the advertised ID of an annotated tag itself. */
 static bool advertised(struct report *r, struct output *o, char *remote,
                        char *ref, char *dest, char *tag_object,
@@ -496,8 +507,10 @@ static bool advertised(struct report *r, struct output *o, char *remote,
     int rc = GIT(o, "ls-remote", "--exit-code", "--", remote, ref, peeled);
     if (rc) {
         *absent = rc == 2;
-        check(r, "remote_commit", rc == 2 ? FAIL : UNKNOWN,
-              rc == 2 ? "ref not advertised" : why("remote unavailable"));
+        if (*absent)
+            unadvertised(r, !strncmp(ref, "refs/tags/", 10));
+        else
+            check(r, "remote_commit", UNKNOWN, why("remote unavailable"));
         return false;
     }
     char base[65] = "", tag[65] = "";
@@ -632,7 +645,24 @@ static void head_tag(struct report *r, struct output *o, const char *local)
               "local tag on HEAD not checked; run j receipt --tag NAME");
 }
 
-static void compare(struct report *r, struct output *o, char *local, char *live)
+/* Name the next safe action for each relation of HEAD to a branch or tag. Never
+ * suggest a forced push or moving a published tag. */
+static const char *next_step(enum relation relation, bool tag)
+{
+    static const char *const steps[][2] = {
+        [BEHIND] = {"review the server's commits, then update your branch",
+                    "the tag has later commits than HEAD; review them first"},
+        [AHEAD] = {"push your latest commits to this branch, then run receipt again",
+                   "the tag lacks your latest commits; check the resubmission rules"},
+        [DIVERGENT] = {"review and integrate the server's commits before you push",
+                       "HEAD and the tag have different commits; review both first"},
+        [UNCLEAR] = {"fetch missing history and review the server's commits before you push",
+                     "fetch missing history and review the tagged commit first"},
+    };
+    return steps[relation][tag];
+}
+
+static void compare(struct report *r, struct output *o, char *local, char *live, bool tag)
 {
     if (!strcmp(local, live)) {
         check(r, "revision", PASS, "synchronized");
@@ -640,6 +670,7 @@ static void compare(struct report *r, struct output *o, char *local, char *live)
         return;
     }
     enum relation relation = relate(o, local, live);
+    r->hint = next_step(relation, tag);
     if (relation == BEHIND) {
         check(r, "revision", FAIL, "behind");
         check(r, "unpushed", PASS, "none");
@@ -847,10 +878,15 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
             check(r, "expected_commit", PASS, "matches advertised commit");
     }
     if (has_head && commit)
-        compare(r, o, local, live);
+        compare(r, o, local, live, opt->tag);
     else {
-        check(r, "revision", known && has_head && strcmp(local, live) ? FAIL : SKIPPED,
-              known && has_head && strcmp(local, live) ? "different" : "no comparison");
+        bool different = known && has_head && strcmp(local, live);
+        if (different && !typed) /* Another type of object already failed. */
+            r->hint = next_step(UNCLEAR, opt->tag);
+        else if (different)
+            r->hint = "check the ref name; it does not lead to a commit";
+        check(r, "revision", different ? FAIL : SKIPPED,
+              different ? "different" : "no comparison");
         check(r, "unpushed", known && has_head ? UNKNOWN : SKIPPED, "no comparison");
     }
     submodule_links(r, o, commit ? live : NULL);

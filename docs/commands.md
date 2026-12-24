@@ -37,7 +37,7 @@ If Git cannot inspect the current repository, the text view shows `Git worktree 
               [--branch NAME | --tag NAME] [--require PATH]... [--spec FILE] [--expect OID]
 
 - A usage error (exit 64) names the refused option and the expected form. It never repeats the value you typed.
-- --remote chooses a configured remote with a simple name. If `remote` fails with `NAME is not configured in this repository`, run `git remote -v` to list your remotes and pass one with `--remote NAME`, or add the missing remote. Without --remote and an upstream, receipt looks for `origin`. Different fetch and push URLs or multiple URLs leave the target unresolved. A remote that is the inspected repository itself, or a local remote whose identity cannot be verified, leaves remote UNKNOWN (exit 2). A remote that is a local file, such as a `.bundle`, cannot receive a push, so remote is UNKNOWN with `bundle cannot receive pushes` (exit 2). Set the remote to the repository that accepts your submission. A live receipt rechecks both URLs locally after the query. A detected change makes the snapshot UNKNOWN (exit 2).
+- --remote chooses a configured remote with a simple name. If `remote` fails with `NAME is not configured in this repository`, run `git remote -v` to list your remotes and pass one with `--remote NAME`, or add the missing remote. Without --remote and an upstream, receipt looks for `origin`. Different fetch and push URLs or multiple URLs leave the target unresolved. [Check the push address as its own remote](#different-fetch-and-push-addresses). A remote that is the inspected repository itself, or a local remote whose identity cannot be verified, leaves remote UNKNOWN (exit 2). A remote that is a local file, such as a `.bundle`, cannot receive a push, so remote is UNKNOWN with `bundle cannot receive pushes` (exit 2). Set the remote to the repository that accepts your submission. A live receipt rechecks both URLs locally after the query. A detected change makes the snapshot UNKNOWN (exit 2).
 - --branch and --tag select an exact ref. Use one on a detached HEAD. Without either, the current branch supplies the target, subject to upstream rules in [configuration](configuration.md). If no target can be chosen, the target detail names the cause, such as a detached HEAD, a different push remote, ambiguous configuration, an unsupported remote name or an invalid ref name.
 - --require checks a literal repository-relative regular file in the advertised revision. Git for macOS composes accents in its arguments, so a decomposed name passes there when Git finds the file. The report keeps the name you typed. Repeat up to 64 times. Symlinks and directories fail. A failure can be followed by a [hint](rules.md#check-a-local-commit), such as a different letter case or an ignored file. Absolute paths, empty components, a final slash and dot segments such as `./` are invalid.
 - --spec reads one explicitly selected [assignment checklist](rules.md). Its checks follow any --require paths.
@@ -56,6 +56,8 @@ When the target is a branch and HEAD is elsewhere, the local branch of the same 
 
 If the remote address is a path or a `file://` URL, receipt adds `local_remote` SKIPPED. A project cloned from another folder or a USB drive has that folder as `origin`, so a push there can leave your work on the same machine while every check passes. The exit code does not change, because the path can also be a network share that your school uses. Run `git remote -v` to see the address, which receipt never prints. SSH and HTTPS remotes add no line.
 
+If `remote_commit` or `revision` fails, a hint names the [next step](#next-step-after-a-failed-comparison).
+
 If the remote answers but does not advertise the ref, for example after a forgotten tag push, `remote_commit` is FAIL, the path and checklist checks are SKIPPED and the exit code is 1. These checks stay UNKNOWN (exit 2) with `--offline`, an unreachable remote or an advertised commit missing from your clone.
 
 SKIPPED never means passed. Exit 1 covers this case as well as plain warnings, so a script must not continue on exit 1 as if the rules had been checked. Require exit 0, or PASS for each rule in the JSON.
@@ -69,6 +71,30 @@ A live receipt never prompts for a password, passphrase or new SSH host key. If 
 If Git's certificate checks are off for an HTTPS remote, `https_identity` is a WARNING (exit 1), even when `revision` says synchronized: the answer may come from another server. It is UNKNOWN (exit 2) when the settings that apply are unclear. [Trust your school's certificate](configuration.md#https-certificates) instead of turning the check off. With the check on, and for SSH, local and offline receipts, no line is added.
 
 When a Git call itself fails, the UNKNOWN check says so: Git check timed out (see the [Git time limit](#git-time-limit)), Git output limit exceeded, Git could not start or Git process was killed. Git 2.45 or newer required means Git exited normally but rejected the version probe. Raw Git diagnostics are never shown.
+
+### Next step after a failed comparison
+
+The `revision` words describe your local HEAD as seen against the commit on the server.
+
+| Detail | What it means | For a branch | For a tag |
+| --- | --- | --- | --- |
+| `ref not advertised` (on `remote_commit`) | The server has no ref with that name. | Check the name, then push the branch: `git push origin main`. | Check the name, then push the tag by name: `git push origin submission`. Pushing the branch does not send it. |
+| `ahead` | You have commits that the server's commit lacks. | If they belong there, push the branch, then run receipt again. | The tag does not follow your new commits, and pushing the branch does not move it. This is normal if you kept working after a submission. |
+| `behind` | The server's commit has everything you have, and more. Nothing is left to push. | Review the new commits with `git log HEAD..origin/main`, then run `git pull --ff-only`. | The tag leads to later work than your HEAD. Review it before you continue. |
+| `divergent` | Both sides have commits that the other lacks. | Review the server's commits, integrate them with a merge or a rebase of your unpushed commits, then push. | Compare both commits. The tag does not contain your HEAD. |
+| `different` | The commits differ, but your clone lacks the history to say more. | Run `git fetch origin main`, or `git fetch --unshallow` in a shallow clone, then run receipt again. | Fetch the exact tag ref as described above, then run receipt again. |
+
+Replace `origin`, `main` and `submission` with your remote, branch and tag. Run `git fetch origin` before you read `origin/main`. If a push is rejected, the server has commits that you lack: fetch and review them. Do not force the push, because that can delete a teammate's work. Do not move a published tag either. If it lacks a correction, follow the resubmission rules of your course.
+
+### Different fetch and push addresses
+
+Receipt compares one address. It exits 2 with `multiple or different fetch and push URLs` when a push goes elsewhere, for example with a `pushInsteadOf` rule that turns HTTPS into SSH. Your work arrives at the push address, so add it as a second remote and check that one:
+
+    git remote get-url --push --all origin
+    git remote add handin "$(git remote get-url --push origin)"
+    j receipt --remote handin --branch main
+
+If the first command prints several addresses, add one remote for each and check them all. Adding a remote only changes the configuration of your clone. `git remote remove handin` undoes it.
 
 ### Git LFS and other filters
 
