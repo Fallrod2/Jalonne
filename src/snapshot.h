@@ -64,29 +64,42 @@ bool repository_possible(void);
  * parent that is the checkout of another repository, or if it passed over an
  * unusable .git. root is then empty. */
 int worktree_root(struct output *o, const char *path, char *root, size_t size);
-/* Whether a remote listed by git remote -v is a path or file:// URL: 1 if so, 2 if
- * it is the inspected repository or one of its worktrees, 0 for another address,
- * -1 if none can be read, -2 if a Git query failed. A push address also gives 2,
- * because a push updates the cached refs. A path can still be a network share. root
- * is the top level. o is scratch space. Uses dirfd unless it is negative. */
-int remote_is_local(struct output *o, const struct output *list, int dirfd,
-                    const char *root, const char *remote);
+/* The remotes of one project. Start with {0}. Git lists the addresses and the fetch
+ * settings at most once and compares each remote once, whatever the branches. */
+struct remotes {
+    struct output *list, *scratch, *config;
+    struct remote_item {
+        char *name;
+        int place;
+    } *items;
+    struct refspec { /* +source:ref */
+        char *name, *source, *ref;
+    } *specs;
+    size_t count, spec_count;
+    bool listed, unlisted;   /* The addresses were read, or could not be. */
+    bool specs_read, specs_known;
+};
+/* Whether a remote is a path or file:// URL: 1 if so, 2 if it is the inspected
+ * repository or one of its worktrees, 0 for another address, -1 if none can be
+ * read, -2 if a Git query failed. A push address also gives 2, because a push
+ * updates the cached refs. A path can still be a network share. root is the top
+ * level. Uses dirfd unless it is negative, else path. */
+int remote_place(struct remotes *b, int dirfd, const char *path, const char *root,
+                 const char *remote);
+/* The same for the refs/remotes/ ref that a branch of this remote tracks, combined
+ * with every other remote that writes that ref. The only place that decides this. */
+int cached_ref_place(struct remotes *b, int dirfd, const char *path, const char *root,
+                     const char *remote, const char *ref);
+/* Fill specs with the fetch refspecs that name a target. False if unreadable. */
+bool remote_refspecs(struct remotes *b, int dirfd, const char *path);
+void remotes_free(struct remotes *b);
 /* Merge the results of two remotes that can write the same cached ref. This
  * repository outweighs missing evidence, which outweighs a path. */
 int combined_place(int a, int b);
-/* Whether git remote -v lists a path or file:// URL for any remote but this one. A
- * missing or unreadable address may be one, wherever it is listed. */
-bool other_path_remote(const struct output *list, const char *remote);
-/* Step through git config -z --get-regexp '^remote\..*\.fetch$' from *at. Splits
- * each refspec that names a target: spec starts at its source, ref after the colon. */
-bool next_refspec(struct output *config, size_t *at, char **name, char **spec, char **ref);
 /* Whether a refspec such as +source:ref can put another ref's commit below
  * refs/remotes. A mirror of this repository copies each ref onto itself. */
 bool refspec_caches(const char *spec, const char *ref);
-/* Whether a refspec target, possibly a pattern, covers this full ref name. */
-bool refspec_covers(const char *target, const char *ref);
-/* The same as remote_is_local for the remote behind a branch's cached upstream,
- * combined with any other remote that writes the same cached ref. */
+/* cached_ref_place for the upstream of a branch, or -1 without one. */
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
                       const char *branch);
 int snapshot(struct session *s, struct output *o);

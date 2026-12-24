@@ -232,59 +232,13 @@ static bool refs_complete(struct ref_names *b, const char *root, int common, boo
     return loose_listed(b, common, root, 0, 0);
 }
 
-/* Remotes looked at so far. */
-struct places {
-    struct output *list, *scratch; /* Every address, read once. */
-    struct place {
-        char *remote;
-        int local; /* See remote_is_local. */
-    } *items;
-    size_t count;
-    bool unread;
-};
-
-/* Ask Git about each remote once, so the cost does not follow the branches. */
-static int locate(struct places *b, const char *path, const char *root, int dirfd,
-                  const char *remote)
-{
-    for (size_t i = 0; i < b->count; i++)
-        if (!strcmp(b->items[i].remote, remote))
-            return b->items[i].local;
-    if (!b->list) {
-        b->list = malloc(sizeof *b->list);
-        b->scratch = malloc(sizeof *b->scratch);
-        b->unread = !b->list || !b->scratch ||
-                    DEPARTURE_GIT(b->list, dirfd, path, "remote", "-v") ||
-                    memchr(b->list->data, 0, b->list->len);
-    }
-    struct place *items = realloc(b->items, (b->count + 1) * sizeof *items);
-    if (items)
-        b->items = items;
-    char *name = items ? strdup(remote) : NULL;
-    if (!name)
-        return -2;
-    int local = b->unread && strcmp(remote, ".") ? -2 :
-                remote_is_local(b->scratch, b->list, dirfd, root, remote);
-    items[b->count++] = (struct place){name, local};
-    return local;
-}
-
-static void places_free(struct places *b)
-{
-    for (size_t i = 0; i < b->count; i++)
-        free(b->items[i].remote);
-    free(b->list);
-    free(b->scratch);
-    free(b->items);
-}
-
 /* A remote that is this very repository, or one of its worktrees, holds nothing
  * that another machine could fetch. An unreadable or encoded address counts as
  * this one. */
-static bool same_repository(struct output *o, struct places *places, const char *path,
+static bool same_repository(struct output *o, struct remotes *places, const char *path,
                             const char *root, int dirfd, char *remote, bool *local)
 {
-    int place = locate(places, path, root, dirfd, remote);
+    int place = remote_place(places, dirfd, path, root, remote);
     *local = place > 0;
     if (place != 1)
         return place;
@@ -314,12 +268,12 @@ static bool same_repository(struct output *o, struct places *places, const char 
  * the argument limit of git_run, and their text that of the system. */
 enum { GLOBS = 16, EXCLUDES = 100, EXCLUDE_BYTES = 16384 };
 struct evidence {
-    struct places places;
+    struct remotes places;
     char *globs[GLOBS];
     bool folder[GLOBS]; /* The remote is a path, which others may not reach. */
     size_t count;
     char *excludes[EXCLUDES];
-    int writers[EXCLUDES]; /* Who writes these refs. See remote_is_local. */
+    int writers[EXCLUDES]; /* Who writes these refs. See remote_place. */
     size_t excluded, bytes;
     bool read, known, nearby; /* One of the counted remotes is a path. */
     bool unjudged; /* Some excluded refs may come from another repository. */
@@ -364,17 +318,14 @@ static void exclude_target(struct evidence *e, int place, const char *remote,
  * Skipping one only hides evidence of publication. */
 static void read_evidence(struct evidence *e, const char *path, const char *root, int dirfd)
 {
-    struct output *o = malloc(sizeof *o), *config = malloc(sizeof *config);
-    char *name, *spec, *ref;
-    int rc = !o || !config ? -1 : DEPARTURE_GIT(config, dirfd, path, "config", "-z",
-                                               "--get-regexp", "^remote\\..*\\.fetch$");
+    struct output *o = malloc(sizeof *o);
     e->read = true;
-    e->known = !rc || rc == 1; /* Git exits 1 when there is none. */
-    if (rc)
-        goto done;
-    for (size_t i = 0; e->known && next_refspec(config, &i, &name, &spec, &ref);) {
+    e->known = o && remote_refspecs(&e->places, dirfd, path);
+    for (size_t i = 0; e->known && i < e->places.spec_count; i++) {
+        char *name = e->places.specs[i].name;
+        const char *spec = e->places.specs[i].source, *ref = e->places.specs[i].ref;
         if (refspec_caches(spec, ref)) {
-            int place = locate(&e->places, path, root, dirfd, name);
+            int place = remote_place(&e->places, dirfd, path, root, name);
             if (place)
                 exclude_target(e, place, name, ref);
             e->unjudged |= place < 0;
@@ -401,25 +352,7 @@ static void read_evidence(struct evidence *e, const char *path, const char *root
         e->folder[e->count] = local;
         e->globs[e->count++] = glob;
     }
-done:
     free(o);
-    free(config);
-}
-
-/* Who else writes the cached ref that a branch of this remote tracks. Read more
- * only when another remote is a path. */
-static int other_writers(struct evidence *e, const char *path, const char *root, int dirfd,
-                         const char *remote, const char *ref)
-{
-    if (e->places.unread || !other_path_remote(e->places.list, remote))
-        return 0;
-    if (!e->read)
-        read_evidence(e, path, root, dirfd);
-    int place = e->known ? 0 : -2;
-    for (size_t i = 0; i < e->excluded; i++)
-        if (refspec_covers(e->excludes[i] + sizeof "--exclude=" - 1, ref))
-            place = combined_place(place, e->writers[i]);
-    return place;
 }
 
 static void evidence_free(struct evidence *e)
@@ -428,7 +361,7 @@ static void evidence_free(struct evidence *e)
         free(e->globs[i]);
     for (size_t i = 0; i < e->excluded; i++)
         free(e->excludes[i]);
-    places_free(&e->places);
+    remotes_free(&e->places);
 }
 
 /* Commits of local branches that no cached remote branch contains, or NULL
@@ -560,11 +493,10 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         bool equal = remote && !strcmp(track, "=");
         bool local = remote && (!strcmp(track, ">") || !strcmp(track, "<>"));
         bool older = remote && !strcmp(track, "<");
-        int place = equal || (remote && *p == '*') ?
-            locate(&evidence->places, path, s->root, dirfd, source) : 0;
-        if (equal && (!place || place == 1))
-            place = combined_place(place, other_writers(evidence, path, s->root, dirfd,
-                                                       source, sep + 1));
+        int place = equal ?
+            cached_ref_place(&evidence->places, dirfd, path, s->root, source, sep + 1) :
+            remote && *p == '*' ?
+            remote_place(&evidence->places, dirfd, path, s->root, source) : 0;
         /* A match with a cache of this same repository proves nothing. */
         bool own = equal && place > 1;
         equal = equal && !own;
