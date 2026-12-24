@@ -14,6 +14,8 @@ A branch without any commit is saved as unborn. If the branch names a commit tha
 
 ## Waiting for another writer
 
+In a [submodule folder that holds files but no usable `.git`](departure.md#submodule-folders-without-a-usable-git), Git would describe the outer project. Pause then returns 2 and saves nothing.
+
 Pause and forget take turns through a lock on `.lock` in the state directory. If another process still holds it after 10 seconds, the command exits 2 with `Another process is still updating saved history. Nothing changed. Try again later.` Saved entries stay as they were, and `pause --json` reports the message in its error object. A stopped `j pause` or `j forget`, or slow storage, can cause this. Resume or end that process, then retry. Do not delete `.lock`: a second writer could then run alongside the first and lose its update. Jalonne never removes or takes over the lock. Recent and resume do not wait for it.
 
 ## Refresh or pipe a note

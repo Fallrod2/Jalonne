@@ -437,6 +437,14 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     struct session s = {0};
     int snapshot = dirfd >= 0 ? snapshot_at_fd(&s, o, dirfd, path) :
                                 snapshot_at(&s, o, path);
+    enum submodule_folders folders = *s.root ? unusable_submodules(o, dirfd, s.root) :
+                                               SUBMODULES_USABLE;
+    if (folders == SUBMODULE_HERE) {
+        check(r, "repository", UNKNOWN,
+              "submodule folder without a usable .git, Git only sees the outer project");
+        hint(r, UNKNOWN, "Copy this folder before any repair or git submodule update");
+        return;
+    }
     /* A confirmed root can still hold readable branches and stashes. */
     bool damaged = snapshot && *s.root;
     if (snapshot) {
@@ -467,6 +475,11 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "embedded_repos", WARNING, "embedded Git repository recorded without its files");
         hint(r, WARNING, "Find mode 160000 with git ls-files --stage :/");
     }
+    if (folders == SUBMODULE_UNUSABLE) {
+        check(r, "submodule_files", UNKNOWN, "files in a submodule folder without a usable .git");
+        hint(r, UNKNOWN, "Find it with git submodule status, copy it before any repair");
+    } else if (folders)
+        check(r, "submodule_files", UNKNOWN, "submodule folders unavailable");
 
     bool reftable = false;
     int common = open_common(o, path, dirfd, &reftable);

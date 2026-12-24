@@ -90,6 +90,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     (repo / "alias").symlink_to("docs")
     git("init", "-q", repo / "nested")
     put("nested/inner")
+    git("init", "-q", repo / "module")  # Otherwise Git cannot see the file at all.
 
     expected = {
         "Makefile": CASE, "src/main.c": CASE, "SRC/MAIN.C": CASE,

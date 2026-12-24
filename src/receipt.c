@@ -780,6 +780,13 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "repository", UNKNOWN, why("Git worktree unavailable"));
         return;
     }
+    enum submodule_folders folders = unusable_submodules(o, -1, root);
+    const char *unread = folders == SUBMODULES_UNKNOWN ? why("submodule folders unavailable") :
+                         "files in a submodule folder without a usable .git";
+    if (folders == SUBMODULE_HERE) {
+        check(r, "repository", UNKNOWN, "submodule folder without a usable .git");
+        return;
+    }
     const char *name = strrchr(root, '/');
     check(r, "repository", PASS, name && name[1] ? name + 1 : root);
     bool has_head = resolve_commit(o, NULL, local);
@@ -787,6 +794,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     struct session initial_worktree;
     bool worktree_known = worktree(r, o, &initial_worktree);
     check(r, "submodules", SKIPPED, "not inspected");
+    if (folders)
+        check(r, "submodule_files", UNKNOWN, unread);
     check(r, "ignored_files", SKIPPED, "not inspected");
     bool known = false, typed = false, commit = false, queried = false;
     bool absent = false; /* The remote answered without the requested ref. */

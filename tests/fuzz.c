@@ -167,6 +167,7 @@ static void write_file(const char *path, const struct input *in)
 
 /* Scripted Git. Only the replies under test vary. */
 static const struct input *tree_reply, *advertisement_reply, *status_reply;
+static const struct input *links_reply, *raw_links_reply;
 
 void git_set_cancel(int (*requested)(void))
 {
@@ -203,6 +204,13 @@ int git_run(struct output *o, char *const args[])
         raw = !strcmp(args[4], "--format=%(objectmode)") ? &modes : tree_reply;
     else if (!strcmp(command, "ls-remote"))
         raw = advertisement_reply;
+    else if (!strcmp(command, "ls-files") && !strcmp(args[1], "-z"))
+        raw = links_reply;
+    else if (!strcmp(command, "diff"))
+        raw = raw_links_reply;
+    else if (args[1] && !strcmp(args[1], "--resolve-git-dir"))
+        for (size_t i = 1; !rc && args[i]; i += 2)
+            rc = strcmp(args[i + 1], "links/usable/.git") ? 128 : 0;
     else if (!strcmp(command, "status"))
         raw = status_reply;
     else if (!strcmp(command, "config"))
@@ -508,6 +516,46 @@ static bool fuzz_status(struct input *in, bool mutated)
     return true;
 }
 
+/* Index links, from both listings. Their folders are then examined on disk. */
+#define LISTED(path) "160000 " A " 0 " path "\0"
+#define RAW(path) ":000000 160000 " B " " A " A\0" path "\0"
+static const struct seed link_seeds[] = {
+    SEED("100644 " B " 0 .gitmodules\0" LISTED("links/usable") LISTED("links/empty")
+         LISTED("absent/link")),
+    SEED(LISTED("links/usable") LISTED("links/loose")),
+    SEED(RAW("links/usable") ":000000 100644 " B " " A " A\0links/loose\0" RAW("links/loose")),
+};
+
+static bool fuzz_links(struct input *in, bool mutated)
+{
+    static const struct seed folder = SEED("040000 " A " 0 links/\0");
+    static struct input collapsed;
+    unsigned which = pick(COUNT(link_seeds));
+    load_seed(in, &link_seeds[which]);
+    load_seed(&collapsed, &folder);
+    if (mutated)
+        mutate(in);
+    links_reply = which == 2 ? &collapsed : in;
+    raw_links_reply = in;
+    struct output *out = malloc(sizeof *out);
+    int fd = open(work, O_RDONLY | O_DIRECTORY);
+    REQUIRE_THAT(out && fd >= 0);
+    enum submodule_folders result = unusable_submodules(out, pick(2) ? fd : -1, work);
+    close(fd);
+    free(out);
+    links_reply = raw_links_reply = NULL;
+    REQUIRE_THAT(mutated || result == (which ? SUBMODULE_UNUSABLE : SUBMODULES_USABLE));
+    REQUIRE_THAT(!in->len || !in->data[in->len - 1] || result == SUBMODULES_UNKNOWN);
+    for (size_t i = 0; which < 2 && i < in->len;) {
+        const char *record = (const char *)in->data + i;
+        size_t n = strnlen(record, in->len - i);
+        if (n == sizeof LISTED("links/loose") - 2 && !memcmp(record, LISTED("links/loose"), n))
+            REQUIRE_THAT(result != SUBMODULES_USABLE);
+        i += n + 1;
+    }
+    return result != SUBMODULES_UNKNOWN;
+}
+
 static const struct target {
     const char *name;
     bool (*run)(struct input *in, bool mutated);
@@ -515,6 +563,7 @@ static const struct target {
     {"sessions", fuzz_history},   {"checklist", fuzz_spec},
     {"project-index", fuzz_index}, {"ls-tree", fuzz_tree},
     {"ls-remote", fuzz_advertisement}, {"status", fuzz_status},
+    {"index-links", fuzz_links},
 };
 
 static bool number(const char *text, unsigned long long *value)
@@ -523,6 +572,11 @@ static bool number(const char *text, unsigned long long *value)
     *value = strtoull(text, &end, 10);
     return *text >= '0' && *text <= '9' && !*end;
 }
+
+static const char *const link_folders[] = {
+    "links", "links/empty", "links/loose", "links/usable", "links/usable/.git"
+};
+static const char *const link_files[] = {"links/loose/file", "links/usable/.git/HEAD"};
 
 static void setup(void)
 {
@@ -539,6 +593,16 @@ static void setup(void)
     snprintf(state, sizeof state, "%s/jarvis", base);
     snprintf(spec_path, sizeof spec_path, "%s/spec", base);
     REQUIRE_THAT(!mkdir(work, 0700) && !setenv("XDG_STATE_HOME", base, 1));
+    char path[4352];
+    static const struct input file = {0};
+    for (size_t i = 0; i < COUNT(link_folders); i++) {
+        snprintf(path, sizeof path, "%s/%s", work, link_folders[i]);
+        REQUIRE_THAT(!mkdir(path, 0700));
+    }
+    for (size_t i = 0; i < COUNT(link_files); i++) {
+        snprintf(path, sizeof path, "%s/%s", work, link_files[i]);
+        write_file(path, &file);
+    }
 }
 
 /* Remove only the names this program creates. */
@@ -552,6 +616,14 @@ static void teardown(void)
     }
     for (size_t i = 0; i <= SESSION_LIMIT; i++) {
         snprintf(path, sizeof path, "%s/%zu", work, i);
+        rmdir(path);
+    }
+    for (size_t i = 0; i < COUNT(link_files); i++) {
+        snprintf(path, sizeof path, "%s/%s", work, link_files[i]);
+        unlink(path);
+    }
+    for (size_t i = COUNT(link_folders); i--;) {
+        snprintf(path, sizeof path, "%s/%s", work, link_folders[i]);
         rmdir(path);
     }
     unlink(spec_path);
