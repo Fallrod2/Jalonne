@@ -10,7 +10,7 @@ In the 0.6.0 development build, text output adds a `Warning` line when a pause c
 
 Pause stores one entry per absolute worktree root. Each entry contains the local time of observation as Unix seconds, branch, revision, counts of staged, unstaged and untracked paths, and an optional note up to 1024 bytes. Renames count as delete and add. Pass a note beginning with a dash after `--`. Never include secrets. Arguments may be visible to local processes or saved in shell history.
 
-A branch without any commit is saved as unborn. If the branch names a commit that Git cannot read, for example because its object is missing or damaged, pause returns 2 and keeps the previous entry, including its note and commit. Until the commit is readable again, resume still shows the saved entry but reports the worktree as unavailable and returns 2. `--path` still prints the root and returns 0, with a warning on stderr, if Git confirms that root and the saved path and `.git` marker still identify it. This lets you open the project and run `git fsck`.
+A branch without any commit is saved as unborn. If the branch names a commit that Git cannot read, for example because its object is missing or damaged, pause returns 2 and keeps the previous entry, including its note and commit. Until the commit is readable again, resume still shows the saved entry but reports the current branch or commit as unreadable and returns 2. In JSON, current and changed are null. `--path` still prints the root and returns 0, with a warning on stderr, if Git confirms that root and the saved path and `.git` marker still identify it. This lets you open the project and run `git fsck`.
 
 ## Waiting for another writer
 

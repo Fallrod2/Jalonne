@@ -32,8 +32,8 @@ def running(pid):
     except ProcessLookupError:
         return False
     try:
-        # An orphan stays a zombie until something reaps it.
-        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] != "Z"
+        # An orphan is a zombie until something reaps it, then briefly dead (X).
+        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] not in "ZXx"
     except ProcessLookupError:
         return False  # Reaped while reading.
     except FileNotFoundError:

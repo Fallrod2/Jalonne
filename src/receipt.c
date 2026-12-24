@@ -86,6 +86,18 @@ static const char *why(const char *otherwise)
     return otherwise;
 }
 
+/* HEAD still resolves to an ID, or its ref is invalid, when a commit exists but
+ * cannot be read. Only a branch without any ID has no commit. */
+static const char *head_problem(struct output *o)
+{
+    const char *cause = why(NULL);
+    if (cause)
+        return cause;
+    bool unborn = !GIT(o, "symbolic-ref", "--quiet", "HEAD") &&
+                  GIT(o, "rev-parse", "--verify", "--quiet", "HEAD") == 1;
+    return unborn ? "no local commit" : why("current commit unreadable");
+}
+
 static bool worktree(struct report *r, struct output *o, struct session *s)
 {
     int rc = scan_changes(s, o, ".");
@@ -783,7 +795,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     const char *name = strrchr(root, '/');
     check(r, "repository", PASS, name && name[1] ? name + 1 : root);
     bool has_head = resolve_commit(o, NULL, local);
-    check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : why("no local commit"));
+    check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : head_problem(o));
     struct session initial_worktree;
     bool worktree_known = worktree(r, o, &initial_worktree);
     check(r, "submodules", SKIPPED, "not inspected");

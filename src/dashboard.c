@@ -430,7 +430,8 @@ static int detail_header(const struct page *p, const struct history *h,
             return 3;
     }
     paint(v, REVIEW);
-    fputs(!available ? "Warning  Saved worktree unavailable." :
+    fputs(!available && *p->now.root ? "Warning  Current commit unreadable." :
+          !available ? "Warning  Saved worktree unavailable." :
           v->width > 46 ? "Warning  Branch or commit changed since pause." :
                           "Warning  Branch or commit changed.", stdout);
     paint(v, NORMAL);

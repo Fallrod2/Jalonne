@@ -291,7 +291,8 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
                 fputs("\nRecord   j pause --keep-note from that checkout (keeps the note)", stdout);
             }
         } else
-            fputs("\nWarning  Saved worktree unavailable.", stdout);
+            fputs(*now.root ? "\nWarning  Current branch or commit unreadable. Try git fsck there." :
+                              "\nWarning  Saved worktree unavailable.", stdout);
         if (*s->note) {
             fputs("\nNote     ", stdout);
             write_note(stdout, s->note);

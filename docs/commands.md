@@ -6,6 +6,14 @@ All commands return 2 if their standard output cannot be written. This includes 
 
 In scripts, use `--json` and match the [stable error codes](#json-errors) instead of message text.
 
+## Git time limit
+
+Each Git call is stopped after ten seconds and the evidence it would have supplied stays unknown. If a large worktree, a network home or a cold disk needs longer, set `JALONNE_GIT_TIMEOUT` to a whole number of seconds from 1 to 600:
+
+    JALONNE_GIT_TIMEOUT=60 j departure
+
+The limit applies to each Git call, not to the whole command, so a command that makes several calls can take several times as long on a stalled filesystem. Time during which `j` is stopped, for instance with Ctrl-Z, or the machine is asleep does not count, apart from at most 0.2 seconds per interruption. An unset or empty variable keeps ten seconds. Any other value returns 64 with a message on stderr and nothing on stdout. Help, `--version`, `init` and `completion` ignore the variable. In the interactive view, Escape, q and Ctrl-C still interrupt a check before its limit.
+
 ## Dashboard
 
     j [--plain | --json | -i]
@@ -60,7 +68,16 @@ A live receipt never prompts for a password, passphrase or new SSH host key. If 
 
 If Git's certificate checks are off for an HTTPS remote, `https_identity` is a WARNING (exit 1), even when `revision` says synchronized: the answer may come from another server. It is UNKNOWN (exit 2) when the settings that apply are unclear. [Trust your school's certificate](configuration.md#https-certificates) instead of turning the check off. With the check on, and for SSH, local and offline receipts, no line is added.
 
-When a Git call itself fails, the UNKNOWN check says so: Git check timed out (ten-second limit), Git output limit exceeded, Git could not start or Git process was killed. Git 2.45 or newer required means Git exited normally but rejected the version probe. Raw Git diagnostics are never shown.
+When a Git call itself fails, the UNKNOWN check says so: Git check timed out (see the [Git time limit](#git-time-limit)), Git output limit exceeded, Git could not start or Git process was killed. Git 2.45 or newer required means Git exited normally but rejected the version probe. Raw Git diagnostics are never shown.
+
+### Git LFS and other filters
+
+`git lfs install` normally writes its clean and process filters to your global Git configuration, so they apply to every clone. Reading a worktree whose attributes select such a filter could start that program, which a passive check must never do. Receipt therefore looks at the `filter` attribute of every tracked and untracked file first. Git resolves it from all its sources, including nested `.gitattributes`, `.git/info/attributes` and `core.attributesFile`.
+
+- If no file selects a configured filter, the scan runs normally with those filters disabled. An unused global Git LFS setup no longer affects the exit code.
+- If a file selects one, or this cannot be proven, receipt reports `UNKNOWN worktree external filters configured` instead of staged, unstaged and untracked, and exits 2. Run `git status` yourself when you trust the filter. `git ls-files | git check-attr --stdin filter` shows which tracked files select one.
+
+Proof is unavailable when Git reports a problem while reading attributes, for sparse indexes with collapsed directories, for path lists over 1 MiB, with more than eight configured filters, and for filter names that contain an equals sign or exceed 63 bytes. Ignored files are not considered because the scan never reads them. Departure, sweep, pause, resume and the dashboard use the same rule for their counts.
 
 ## [Workspace](workspace.md)
 
@@ -80,7 +97,7 @@ Pause and forget wait up to 10 seconds for another process that is updating hist
 
 Run resume and sweep from a regular shell outside Git hooks. Inherited [repository overrides](privacy.md#saved-sessions) make saved worktree inspections unavailable (exit 2), including path lookup. You can still list or forget sessions.
 
-Ordinary resume returns 1 for a missing selection, or when the saved worktree is absent or is found moved or replaced while the command runs. A checkout [replaced between the pause and the command](workspace.md#checkout-replaced-after-a-pause) is not detected and does not cause exit 1. Inspection, process and I/O failures return 2 without changing its text or JSON shape. So do unavailable current counts, after the report is printed; `--path` does not read them. If Git confirms the saved root but cannot read its branch or commit, `--path` prints the root, warns on stderr and returns 0.
+Ordinary resume returns 1 for a missing selection, or when the saved worktree is absent or is found moved or replaced while the command runs. A checkout [replaced between the pause and the command](workspace.md#checkout-replaced-after-a-pause) is not detected and does not cause exit 1. Inspection, process and I/O failures return 2 without changing its text or JSON shape. So do unavailable current counts, after the report is printed; `--path` does not read them. If Git confirms the saved root but cannot read its branch or commit, the text says so, never `unborn`, and `--path` prints the root, warns on stderr and returns 0.
 
 Use [`j resume --changes`](workspace.md#compare-committed-paths) to inspect net path changes between the saved commit and local HEAD. The report excludes notes, working files and staged edits. A complete comparison returns 0 even if paths differ. Missing or ambiguous selection returns 1, an unavailable comparison returns 2, and invalid arguments including `--path` with `--changes` return 64.
 
