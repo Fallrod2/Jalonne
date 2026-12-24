@@ -81,6 +81,14 @@ class Server(http.server.ThreadingHTTPServer):
         pass  # Git can close a connection early.
 
 
+def is_open(fd):
+    try:
+        os.fstat(fd)
+    except OSError:
+        return False
+    return True
+
+
 def files():
     return {path: path.read_bytes() for path in work.rglob("*") if path.is_file()}
 
@@ -91,7 +99,8 @@ def receipt(kind, name, *args, environment={}, version=2, account=""):
     git("config", "protocol.version", version)
     queries.clear()
     result = sp.run([binary, "receipt", "--json", "--require", "a.c", *args], cwd=work,
-                    env=dict(env, **environment), capture_output=True, timeout=40)
+                    env=dict(env, **environment), capture_output=True, timeout=40,
+                    pass_fds=inherited)
     # One query. Git repeats it only with the credentials that a server asks for.
     count = 0 if "--offline" in args else 2 if kind in ("refused", "account") else 1
     assert not result.stderr and queries.count(kind) == len(queries), (result, queries)
@@ -116,6 +125,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-replies-") as directory:
                GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
     (tmp / "config").touch()
     certificate, secret = tmp / "certificate.pem", tmp / "key.pem"
+    if not (Path(git("--exec-path", cwd=tmp)) / "git-remote-https").exists():
+        print("skip HTTPS replies (git-remote-https is not installed)")
+        sys.exit(0)
     openssl = shutil.which("openssl")
     made = openssl and sp.run(
         [openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj",
@@ -135,7 +147,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-replies-") as directory:
     git("init", "-q", "--bare", "-b", "main", served / "vacant.git")
     git("clone", "-q", "--bare", work, served / "full.git")
 
-    queries = []
+    queries, inherited = [], ()
     server = Server(("127.0.0.1", 0), Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(certificate, secret)
@@ -164,6 +176,19 @@ with tempfile.TemporaryDirectory(prefix="jarvis-replies-") as directory:
                 got, hint = receipt("git", "full.git", option, "absent", version=version)
                 assert got == missing and "push that" in hint, (version, got, hint)
         print("ok empty repositories and missing refs fail with protocol 0, 1 and 2")
+
+        # An editor or a build tool can leave descriptors open. Git takes one digit.
+        null = os.open(os.devnull, os.O_RDONLY)
+        taken = [fd for fd in range(3, 9) if fd == null or not is_open(fd)]
+        for fd in taken:
+            if fd != null:
+                os.dup2(null, fd)
+        inherited = tuple(range(3, 9))
+        assert receipt("git", "vacant.git")[0] == missing
+        inherited = ()
+        for fd in {null, *taken}:
+            os.close(fd)
+        print("ok inherited descriptors leave room for the packet trace")
 
         # A trace that leads nowhere is replaced. One that the user can read is kept,
         # which leaves no proof for a missing ref.

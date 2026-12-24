@@ -237,11 +237,16 @@ static void child(int fd[2], int err[2], int dirfd, const char *executable,
         (remote ? restrict_protocols() : setenv("GIT_ALLOW_PROTOCOL", "", 1)) ||
         setenv("LC_ALL", "C", 1))
         _exit(125);
-    if (packet_fd >= 0) {
-        const char digit[] = {(char)('0' + packet_fd), 0};
+    /* Git accepts only a one-digit descriptor. The ones closed above are free. */
+    int trace = packet_fd > 9 ? fcntl(packet_fd, F_DUPFD, STDERR_FILENO + 1) : packet_fd;
+    if (trace != packet_fd)
+        close(packet_fd);
+    if (trace >= 0 && trace <= 9) {
+        const char digit[] = {(char)('0' + trace), 0};
         if (setenv("GIT_TRACE_PACKET", digit, 1))
             _exit(125);
-    }
+    } else if (trace >= 0)
+        close(trace); /* Without one, no packet is ever seen. */
     execvp(executable, argv); /* A path. Most C libraries also run a script without #!. */
     _exit(127);
 }
@@ -464,22 +469,19 @@ static int open_pipe(int fd[2])
     return 0;
 }
 
-/* Let Git trace packets into a pipe read by collect. Git accepts only a one-digit
- * descriptor. Without one, no packet is ever seen. */
+/* Let Git trace packets into a pipe read by collect. */
 static int trace_pipe(void)
 {
     int fd[2];
     if (open_pipe(fd))
         return -1;
-    packet_fd = fcntl(fd[1], F_DUPFD, STDERR_FILENO + 1);
-    close(fd[1]);
-    if (packet_fd >= 0 && packet_fd <= 9 && fcntl(fd[0], F_SETFL, O_NONBLOCK) >= 0)
-        return fd[0];
-    if (packet_fd >= 0)
-        close(packet_fd);
-    packet_fd = -1;
-    close(fd[0]);
-    return -1;
+    if (fcntl(fd[0], F_SETFL, O_NONBLOCK) < 0) {
+        close(fd[0]);
+        close(fd[1]);
+        return -1;
+    }
+    packet_fd = fd[1]; /* Never a standard stream. */
+    return fd[0];
 }
 
 static int run(struct output *out, int dirfd, const char *executable,

@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
 
     # Git knows why a query failed. Only that failure leads to it.
     ask = "run git ls-remote with this remote to see why, then run receipt again"
-    git(repo, "remote", "add", "refused", "ssh://host.invalid/PRIVATE_MARKER")
+    git(repo, "remote", "add", "refused", "ssh://127.0.0.1:1/PRIVATE_MARKER")
     git(repo, "remote", "add", "gone", root / "PRIVATE_MARKER")
     for name in ("refused", "gone"):
         assert hint("remote_commit", "UNKNOWN", "remote unavailable", "--remote", name,
