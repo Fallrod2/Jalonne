@@ -349,6 +349,45 @@ static struct output *unpublished_commits(const char *path, const char *root, in
     return NULL;
 }
 
+#define NEVER_CACHED "remote configured, but no cached remote branch for the current branch"
+
+/* Say why the current branch has no usable cached upstream, from configuration
+ * and cached refs only. They cannot show what a server holds. */
+static const char *unpushed(const char *path, int dirfd, const char *branch, char *upstream)
+{
+    static const char unusable[] = "no usable cached remote upstream";
+    const char *result = "cannot read remotes or cached remote branches";
+    size_t size = strlen(branch) + sizeof "refs/remotes/**/";
+    char *pattern = malloc(size);
+    struct output *o = malloc(sizeof *o);
+    if (!pattern || !o)
+        goto done;
+    /* Names only: an address can hold credentials. */
+    int rc = DEPARTURE_GIT(o, dirfd, path, "config", "--name-only", "--get-regexp",
+                           "^remote\\..*\\.(push)?url$");
+    if (rc == 1)
+        result = "no remote configured";
+    if (rc)
+        goto done;
+    /* A configured upstream can have another name. Only exit 2 proves absence. */
+    if (*upstream && strncmp(upstream, "refs/heads/", 11)) {
+        rc = DEPARTURE_GIT(o, dirfd, path, "show-ref", "--exists", upstream);
+        if (rc != 2) {
+            result = rc ? result : unusable;
+            goto done;
+        }
+    }
+    /* The same name under any remote may come from an earlier push. */
+    snprintf(pattern, size, "refs/remotes/**/%s", branch);
+    if (!DEPARTURE_GIT(o, dirfd, path, "for-each-ref", "--count=1", "--format=cached", pattern) &&
+        !o->warned)
+        result = o->len ? unusable : NEVER_CACHED;
+done:
+    free(pattern);
+    free(o);
+    return result;
+}
+
 /* What to add about the remote behind the current branch: nothing, the address of
  * its upstream, or that a remote which can hold its commits is a path. */
 enum remote_note { NO_NOTE, UPSTREAM_ADDRESS, LOCAL_PATH };
@@ -441,7 +480,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                                  "behind cached upstream";
             status = WARNING;
         } else {
-            current = "no usable cached remote upstream";
+            current = unpushed(path, dirfd, name, sep + 1);
         }
     }
     free(unpublished);

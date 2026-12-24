@@ -860,8 +860,53 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
                 f"{missing} without cached upstream")
         return text + (f", {elsewhere} on a cached remote branch" if elsewhere else "")
 
+    # Before the first push, say what is configured and cached, with or without the
+    # upstream that a clone of an empty server names. Never guess about the server.
+    never_cached = "remote configured, but no cached remote branch for the current branch"
+    unusable = "no usable cached remote upstream"
     git("switch", "-C", "main")
     commit("one")
+    tracking = sp.run(["git", "config", "--get-regexp", r"^branch\.main\."], env=env, cwd=repo,
+                      capture_output=True, timeout=15).returncode == 0
+    if not tracking:
+        git("config", "branch.main.remote", "origin")
+        git("config", "branch.main.merge", "refs/heads/main")
+    details(2, current_branch=never_cached)
+    git("config", "--remove-section", "branch.main")
+    details(2, current_branch=never_cached)
+    # A local upstream, then a ref of the same name that no remote fetches.
+    git("branch", "base")
+    git("branch", "--set-upstream-to=base")
+    details(2, current_branch=never_cached)
+    git("branch", "--unset-upstream")
+    git("branch", "-D", "base")
+    git("update-ref", "refs/remotes/team/lab/main", "HEAD")
+    details(2, current_branch=unusable)
+    git("update-ref", "-d", "refs/remotes/team/lab/main")
+    git("config", "--rename-section", "remote.origin", "saved.origin")
+    details(2, current_branch="no remote configured")
+    # Settings without an address do not make a remote.
+    git("config", "remote.origin.prune", "true")
+    details(2, current_branch="no remote configured")
+    git("config", "--remove-section", "remote.origin")
+    git("config", "--rename-section", "saved.origin", "remote.origin")
+    # Each failed query has its own message, even when another one succeeds.
+    shim = root / "shim"
+    shim.mkdir()
+    (shim / "git").write_text(
+        "#!/bin/sh\n"
+        'case " $* " in *"${FAIL_ON:-unset}"*) echo private-marker; exit 128 ;; esac\n'
+        f"exec '{shutil.which('git')}' \"$@\"\n")
+    (shim / "git").chmod(0o700)
+    path = env["PATH"]
+    env["PATH"] = f"{shim}{os.pathsep}{path}"
+    git("config", "branch.main.remote", "origin")
+    git("config", "branch.main.merge", "refs/heads/main")
+    for query in (" --name-only ", " refs/remotes/origin/main ", " refs/remotes/**/main "):
+        env["FAIL_ON"] = query
+        details(2, current_branch="cannot read remotes or cached remote branches")
+    del env["FAIL_ON"]
+    env["PATH"] = path
     commit("two")
     git("push", "-u", "origin", "main")
     # Merged branch without an upstream, then a branch pushed without -u.
@@ -869,7 +914,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     details(0, other_branches=summary(1, elsewhere=1))
     git("switch", "-c", "topic")
     commit("topic")
-    details(2, current_branch="no usable cached remote upstream")
+    details(2, current_branch=never_cached)
     git("switch", "main")
     details(2, other_branches=summary(2, missing=1, elsewhere=1))
     git("push", "origin", "topic")
@@ -960,7 +1005,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     git("config", "core.worktree", "../..")
     git("remote", "add", "origin", "../remote.git")
     git("commit", "--allow-empty", "-m", "only here")
-    details(2, current_branch="no usable cached remote upstream")
+    details(2, current_branch=never_cached)
     # A relative address still starts at that root.
     git("init", "--bare", published / "remote.git")
     git("push", "origin", "main")
