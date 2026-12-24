@@ -518,7 +518,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     lock = state / ".lock"
     for mode in (0o644, 0o400):
         lock.chmod(mode)
-        check(1, state="FAIL", history="PASS")
+        details = check(1, state="FAIL", history="PASS")
+        assert "in $XDG_STATE_HOME/jarvis, or ~/.local/state/jarvis by" in details["state"]
         run(binary, "pause", code=2)
     lock.chmod(0o600)
     alias = root / "lock-alias"
@@ -615,11 +616,16 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     plain = run(binary, "doctor", code=1)
     assert b"private-marker" not in plain.stdout and not plain.stderr
     db = state / "sessions.v1"
+    place = "$XDG_STATE_HOME/jarvis, or ~/.local/state/jarvis by default"
     db.chmod(0o644)
-    check(1, history="FAIL")
+    assert check(1, history="FAIL")["history"] == (
+        f"check sessions.v1 is a regular file you own, mode 0600, one link. It is in {place}")
     db.chmod(0o600)
     db.write_bytes(b"private-marker-invalid")
-    check(1, history="FAIL")
+    assert check(1, history="FAIL")["history"] == (
+        f"damaged or incompatible. Back up sessions.v1 in {place}. "
+        "Then use j forget --all to start over")
+    assert os.fsencode(root) not in run(binary, "doctor", code=1).stdout
     state.chmod(0o755)
     check(1, state="FAIL", history="SKIPPED")
     state.chmod(0o700)

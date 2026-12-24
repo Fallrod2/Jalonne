@@ -168,6 +168,15 @@ void operation_json(const struct operation *op)
         fputs(",\"operation\":null", stdout);
 }
 
+void submodules_json(int folders)
+{
+    /* The search stops at the first kind of problem, so the other is unknown. */
+    bool known = folders >= SUBMODULES_USABLE, bare = folders == SUBMODULE_NO_COMMIT;
+    bool loose = known && !bare && folders != SUBMODULES_USABLE;
+    printf(",\"submodule_files\":%s", !known ? "null" : loose ? "true" : "false");
+    printf(",\"submodule_no_commit\":%s", !known || loose ? "null" : bare ? "true" : "false");
+}
+
 /* Silent only when no operation is known to be unfinished. */
 static void operation_warning(const struct operation *op)
 {
@@ -176,6 +185,16 @@ static void operation_warning(const struct operation *op)
     char text[80];
     operation_text(op, sizeof text, text);
     printf("Warning  %s\n", text);
+}
+
+static void scan_warning(const struct session *s)
+{
+    const struct scan_cause *cause = scan_cause(s);
+    if (cause)
+        printf("Warning  %s\n", cause->why.text);
+    const char *folders = submodule_warning(s, 80);
+    if (folders)
+        printf("Warning  %s, run j departure\n", folders);
 }
 
 void conflict_label(const struct session *s, const char *gap, char text[32])
@@ -278,7 +297,7 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
     if (op)
         *op = (struct operation){0};
     if (state == SAVED_WORKTREE_AVAILABLE) {
-        int inspected = (op ? snapshot_at_fd : revision_at_fd)(now, o, worktree.fd, s->root);
+        int inspected = (op ? snapshot_folders : revision_at_fd)(now, o, worktree.fd, s->root);
         if (op && !inspected)
             pending_operation(op, o, worktree.fd);
         enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
@@ -333,6 +352,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
             fputs("null", stdout);
         printf(",\"changed\":%s", !available ? "null" : changed ? "true" : "false");
         operation_json(&op);
+        submodules_json(available ? now.submodules : SUBMODULES_UNKNOWN);
         puts("}");
     } else {
         char date[32];
@@ -349,6 +369,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
             fputs("   ", stdout);
             counts(&now);
             putchar('\n');
+            scan_warning(&now);
             operation_warning(&op);
             if (changed) {
                 fputs("Warning  Branch or commit changed since pause.", stdout);
@@ -516,7 +537,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
         free(o);
         return error_result(json, 2, CODE_GIT_OVERRIDE, message);
     }
-    int rc = snapshot(&s, o);
+    int rc = snapshot_folders(&s, o, -1, NULL);
     struct operation op = {0};
     if (!rc)
         pending_operation(&op, o, -1);
@@ -549,6 +570,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
         printf(",\"note_cleared\":%s,\"project_dropped\":%s",
                effect.note_cleared ? "true" : "false", effect.evicted ? "true" : "false");
         operation_json(&op);
+        submodules_json(s.submodules);
         puts("}");
     } else {
         fputs("Paused   ", stdout);
@@ -558,6 +580,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
         fputs("\n         ", stdout);
         counts(&s);
         puts("\nContext saved locally. Files stay here. Run j resume to return.");
+        scan_warning(&s);
         operation_warning(&op);
         if (effect.note_cleared)
             puts("Warning  Previous note cleared. Use --keep-note to retain a note.");
@@ -681,7 +704,7 @@ int workspace(int argc, char **argv)
             printf("Also erased %zu leftover session %s from interrupted saves.\n",
                    removed.leftovers, removed.leftovers == 1 ? "file" : "files");
         if (rc == HISTORY_LEFTOVERS)
-            puts("Warning  Left unsafe entries with temporary names in the state directory. "
+            puts("Warning  Left unsafe entries named .sessions.* in " STATE_PLACE ". "
                  "They may hold saved notes. Inspect and remove them yourself.");
         return removed.count || removed.unreadable || removed.leftovers ? changed_history() : 0;
     }

@@ -1143,7 +1143,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     (flags / "nested").mkdir()
     edited = flags / "*.c"
     git(flags, "update-index", "--assume-unchanged", "*.c")
-    receipt(2, cwd=flags, worktree="index flags may hide edits")
+    receipt(2, cwd=flags, worktree="index flags may hide edits, check git ls-files -v :/")
     edited.write_text("/* changed */\n")
     for cwd in (flags, flags / "nested"):
         checks = receipt(2, cwd=cwd, worktree="UNKNOWN")
@@ -1157,7 +1157,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     for cwd in (flags, flags / "nested"):
         receipt(1, cwd=cwd, staged="PASS", unstaged="WARNING")
     edited.unlink()
-    receipt(2, cwd=flags, worktree="index flags may hide edits")
+    receipt(2, cwd=flags, worktree="index flags may hide edits, check git ls-files -v :/")
     git(flags, "update-index", "--no-skip-worktree", "*.c")
     git(flags, "restore", "*.c")
     (flags / "outside").mkdir()
@@ -1183,7 +1183,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     receipt(1, cwd=flags, staged="WARNING", unstaged="PASS", untracked="PASS")
     (flags / "outside").mkdir()
     (flags / "outside/file").write_text("draft\n")
-    receipt(2, cwd=flags, worktree="files outside the sparse checkout")
+    receipt(2, cwd=flags, worktree="files outside the sparse checkout, run git status")
 
     # A submodule pointer belongs to the superproject, even with ignore = all.
     # Its files do not, and none of its filters or hooks can run.

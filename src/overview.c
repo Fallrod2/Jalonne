@@ -3,6 +3,7 @@
 #include "terminal.h"
 #include "workspace.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -129,7 +130,7 @@ static const char *reason(const struct observation *o)
     if (o->now.conflicts > 0)
         return "Merge conflicts";
     if (o->now.staged < 0)
-        return "Status unavailable";
+        return scan_cause(&o->now)->brief;
     if (!o->tracked)
         return "No cached counts";
     if (o->local < 0)
@@ -193,7 +194,8 @@ static int table(const struct history *h, const struct review *r, const struct s
         printf("  %-7s", sweep_status(r->codes[i]));
         if (why) {
             paint(v, NORMAL);
-            printf("  %s", reason(o));
+            const char *text = reason(o);
+            printf("  %c%s", toupper((unsigned char)*text), text + 1);
         }
         paint(v, NORMAL);
         putchar('\n');
@@ -253,9 +255,11 @@ static void details(const struct history *h, const struct review *r, const struc
     }
     char conflicts[32];
     conflict_label(s, v->width < 56 ? "  " : "   ", conflicts);
-    if (s->staged < 0)
-        snprintf(text, sizeof text, "%sStatus unavailable", conflicts);
-    else if (!s->staged && !s->modified && !s->untracked && !o->embedded &&
+    if (s->staged < 0) {
+        char cause[48];
+        scan_text(s, v->width - 13 - (int)strlen(conflicts), cause);
+        snprintf(text, sizeof text, "%s%s", conflicts, cause);
+    } else if (!s->staged && !s->modified && !s->untracked && !o->embedded &&
              !o->submodules && (!o->operation.kind || operation_pending(&o->operation)))
         operation_text(&o->operation, v->width - 13, text);
     else if (v->width < 56)
@@ -283,8 +287,11 @@ static void details(const struct history *h, const struct review *r, const struc
     else
         snprintf(text, sizeof text, "%.9s  unchanged", *s->head ? s->head : "unborn");
     line(v, "REVISION", text);
-    line(v, "IN REPO", s->conflicts > 0 ? "git status" : s->staged < 0 ? "j doctor" :
+    const struct scan_cause *cause = scan_cause(s);
+    line(v, "IN REPO", s->conflicts > 0 ? "git status" :
+         cause ? v->width < 54 ? cause->narrow : cause->next :
          !o->operation.kind || operation_pending(&o->operation) ? "j departure" :
+         s->hidden ? "git ls-files -v :/" :
          s->staged || s->modified || s->untracked ? "git status --short" :
          !o->tracked ? "j doctor" : o->embedded || o->submodules || o->local_modules ?
              "j departure" :

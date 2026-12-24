@@ -125,7 +125,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-reason-") as directory:
     probe = sp.run([real_git, "ls-files", "--sparse", "--format=%(objectname) %(path)"],
                    cwd=repo, env=env, capture_output=True, timeout=15)
     listed = not probe.returncode and not probe.stderr
-    check("deleted", "objects_unavailable", "changes unknown (Git scan failed)"
+    check("deleted", "objects_unavailable", "changes unknown (Git scan failed, check git status)"
           + ("" if listed else "   embedded repositories unknown   submodule folders unknown")
           + "   upstream unknown (alternate store unavailable)")
     store.unlink()
@@ -153,16 +153,16 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-reason-") as directory:
     attributes.write_text("* filter=PRIVATE_FILTER\n")
     (repo / "filtered").touch()
     check("deleted", "git_filters",
-          "changes unknown (Git filters, run j doctor)   0 ahead, 0 behind")
+          "changes unknown (Git filters block the scan, run git status if you trust the filter)   0 ahead, 0 behind")
     git(repo, "branch", "--unset-upstream")
-    check("deleted", "git_filters", "changes unknown (Git filters, run j doctor)"
+    check("deleted", "git_filters", "changes unknown (Git filters block the scan, run git status if you trust the filter)"
           "   upstream unknown (no cached remote upstream)")
     git(repo, "config", "--unset", "filter.PRIVATE_FILTER.clean")
     attributes.unlink()
     (repo / "filtered").unlink()
     git(repo, "branch", "--set-upstream-to=origin/main")
     for word in ("status", "config"):
-        check("deleted", "changes_unknown", "changes unknown (Git scan failed)   0 ahead, 0 behind",
+        check("deleted", "changes_unknown", "changes unknown (Git scan failed, check git status)   0 ahead, 0 behind",
               **wrapped, FAIL_IN="deleted", FAIL_ON=word)
 
     (repo / "tracked").touch()
@@ -172,7 +172,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-reason-") as directory:
     run(repo, binary, "pause", "PRIVATE_NOTE")
     git(repo, "update-index", "--assume-unchanged", "tracked")
     check("deleted", "index_flags",
-          "changes unknown (index flags may hide edits)   0 ahead, 0 behind")
+          "changes unknown (index flags may hide edits, check git ls-files -v :/)   0 ahead, 0 behind")
     git(repo, "update-index", "--no-assume-unchanged", "tracked")
     # An edit between the two scans.
     for args in (("--json",), ()):
@@ -192,7 +192,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-reason-") as directory:
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     run(repo, binary, "pause", "PRIVATE_NOTE")
     assert set(sweep(0)[0].values()) == {("CLEAN", None)}
-    check("deleted", "changes_unknown", "changes unknown (Git scan failed)"
+    check("deleted", "changes_unknown", "changes unknown (Git scan failed, check git status)"
           "   embedded repositories unknown   submodule folders unknown   0 ahead, 0 behind",
           **wrapped, FAIL_IN="deleted", FAIL_ON="ls-files")
     check("deleted", "query_failed", "embedded repositories unknown   0 ahead, 0 behind",

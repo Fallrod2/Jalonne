@@ -2,6 +2,9 @@
 
 ## 0.6.0 — Unreleased
 
+- Name the cause and a working next step in every command when local changes cannot be counted (#413).
+- Name the state file and its documented location when a message asks to back it up or repair it (#414).
+- Warn in pause, resume and the dashboard about submodule folders that Git cannot compare. Their JSON gains `submodule_files` and `submodule_no_commit` (#424).
 - Warn in receipt when a Git operation is unfinished or edits are held in an autostash (#423).
 - Stop taking a web page or an empty HTTPS reply as proof that a branch is missing. Receipt then reports UNKNOWN (#427).
 - Name different Git object formats in receipt (#428), and suggest `git ls-remote` when the remote is unavailable (#430).

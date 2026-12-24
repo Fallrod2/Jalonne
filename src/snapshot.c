@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "snapshot.h"
+#include "codes.h"
 #include "modules.h"
 #include "receipt.h"
 #include <dirent.h>
@@ -442,6 +443,7 @@ struct flag_scan {
     int directory;
     bool absent, assumed;
     bool outside; /* A collapsed directory of a sparse index exists on disk. */
+    bool present; /* A skip-worktree file exists on disk. */
     unsigned position;
     char tag;
     size_t length;
@@ -456,8 +458,10 @@ static void scan_skipped(struct flag_scan *scan)
     if (scan->length >= sizeof scan->path ||
         fstatat(scan->directory, scan->path, &st, AT_SYMLINK_NOFOLLOW))
         scan->absent = true;
+    else if (scan->path[scan->length - 1] == '/')
+        scan->outside = true;
     else
-        scan->outside |= scan->path[scan->length - 1] == '/';
+        scan->present = true;
 }
 
 static int scan_flags(void *context, const char *data, size_t len)
@@ -722,7 +726,9 @@ static int read_status(struct session *s, struct output *o, const char *path, in
     struct index_scan index = {.flags = {.directory = dirfd}, .links = in ? in->links : NULL};
     struct flag_scan flags = index.flags;
     if (dirfd < 0)
-        flags.directory = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        /* With links, the listing below names every path from the top. */
+        flags.directory = open(index.links ? s->root : path,
+                               O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (flags.directory < 0)
         return -1;
     index.flags.directory = flags.directory;
@@ -780,6 +786,10 @@ static int read_status(struct session *s, struct output *o, const char *path, in
     s->modified = scan.modified;
     s->untracked = scan.untracked;
     s->conflicts = scan.conflicts;
+    /* Only with sparse checkout does a plain git status compare such a file. */
+    s->hidden = flags.present && scan.modified &&
+        (SCAN_GIT(o, dirfd, path, "config", "--type=bool", "--get", "core.sparseCheckout") ||
+         strcmp(o->data, "true\n"));
     return 0;
 }
 
@@ -788,6 +798,7 @@ static int scan_worktree(struct session *s, struct output *o, const char *path, 
 {
     struct idle_filters idle = {0};
     s->staged = s->modified = s->untracked = s->conflicts = -1;
+    s->hidden = false;
     if (!scan_enabled)
         return s->scan = -1;
     int filters = SCAN_GIT(o, dirfd, path, FILTER_KEYS);
@@ -804,6 +815,44 @@ static int scan_worktree(struct session *s, struct output *o, const char *path, 
 int scan_changes(struct session *s, struct output *o, const char *path, const char *root)
 {
     return scan_worktree(s, o, path, -1, root, NULL);
+}
+
+const struct scan_cause *scan_cause(const struct session *s)
+{
+    static const struct scan_cause
+        filtered = {{CODE_GIT_FILTERS,
+                     "Git filters block the scan, run git status if you trust the filter"},
+                    "Git filters", "git status   /   if you trust the filter",
+                    "git status  (if trusted)"},
+        flagged = {{CODE_INDEX_FLAGS, "index flags may hide edits, check git ls-files -v :/"},
+                   "index flags", "git ls-files -v :/", "git ls-files -v :/"},
+        sparse = {{CODE_SPARSE_FILES, "files outside the sparse checkout, run git status"},
+                  "sparse files", "git status", "git status"},
+        stalled = {{CODE_CHANGES_UNKNOWN, "Git scan timed out, see JALONNE_GIT_TIMEOUT"},
+                   "Git timed out", "git status   /   see JALONNE_GIT_TIMEOUT", "git status"},
+        failed = {{CODE_CHANGES_UNKNOWN, "Git scan failed, check git status"},
+                  "scan failed", "git status", "git status"},
+        edited = {{CODE_CHANGED, "files changed during inspection"},
+                  "files changed", "git status", "git status"};
+    if (s->staged >= 0)
+        return NULL;
+    switch (s->scan) {
+    case 0: return &edited; /* A later scan gave other counts. */
+    case 1: return &filtered;
+    case 2: return &flagged;
+    case 3: return &sparse;
+    case -2: return &stalled;
+    default: return &failed;
+    }
+}
+
+void scan_text(const struct session *s, int room, char text[48])
+{
+    const struct scan_cause *cause = scan_cause(s);
+    const char *brief = cause ? cause->brief : "";
+    if (snprintf(text, 48, "changes unknown (%s)", brief) > room &&
+        snprintf(text, 48, "unknown, %s", brief) > room)
+        snprintf(text, 48, "%s", brief);
 }
 
 /* After HEAD^{commit} fails, distinguish an ID (0) from an unborn branch (1)
@@ -1141,14 +1190,20 @@ int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *r
     return observe_at_fd(s, o, dirfd, root, NULL);
 }
 
-int snapshot_at(struct session *s, struct output *o, const char *path)
+static int snapshot_in(struct session *s, struct output *o, const char *path,
+                       struct inspection *in)
 {
     memset(s, 0, sizeof *s);
     if (worktree_root(o, path, s->root, sizeof s->root) ||
         (*path == '/' && strcmp(path, s->root)))
         return -1;
     int rc = read_revision(s, o, path, -1);
-    return rc ? rc : read_changes(s, o, path, -1, NULL);
+    return rc ? rc : read_changes(s, o, path, -1, in);
+}
+
+int snapshot_at(struct session *s, struct output *o, const char *path)
+{
+    return snapshot_in(s, o, path, NULL);
 }
 
 int snapshot(struct session *s, struct output *o)
@@ -1805,7 +1860,8 @@ static int examine_folder(struct folder_scan *f, char *path, struct stat *folder
 {
     /* Git reports the link itself as deleted or changed when a part of its path
      * is missing, a symbolic link or a file. */
-    for (char *end = path; end;) {
+    char *end = path;
+    do {
         end = strchr(end, '/');
         if (end)
             *end = 0;
@@ -1818,7 +1874,7 @@ static int examine_folder(struct folder_scan *f, char *path, struct stat *folder
         }
         if (!S_ISDIR(folder->st_mode))
             return FOLDER_CLEAR;
-    }
+    } while (end);
     struct stat st;
     char *marker = f->markers[f->pending];
     size_t length = strlen(path);
@@ -2040,6 +2096,51 @@ void inspection_close(struct inspection *in)
 {
     free(in->links);
     in->links = NULL;
+}
+
+/* Whether anything already read or .gitmodules says that there are submodules. */
+static bool submodules_likely(const struct link_scan *links, int dirfd, const char *root)
+{
+    if (links && (links->used || *links->modules))
+        return true;
+    struct stat st;
+    int fd = dirfd >= 0 ? dirfd : open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    bool found = fd >= 0 && !fstatat(fd, ".gitmodules", &st, AT_SYMLINK_NOFOLLOW);
+    if (fd >= 0 && fd != dirfd)
+        close(fd);
+    return found;
+}
+
+int snapshot_folders(struct session *s, struct output *o, int dirfd, const char *root)
+{
+    struct inspection in = {.links = malloc(sizeof *in.links)};
+    if (in.links)
+        reset_links(in.links);
+    int rc = dirfd >= 0 ? observe_at_fd(s, o, dirfd, root, &in) : snapshot_in(s, o, ".", &in);
+    s->submodules = !rc && (in.listed || submodules_likely(in.links, dirfd, s->root)) ?
+        inspected_submodules(&in, o, dirfd, s->root, true) : SUBMODULES_UNCHECKED;
+    inspection_close(&in);
+    return rc;
+}
+
+const char *submodule_warning(const struct session *s, int room)
+{
+    const char *text = NO_SUBMODULE_COMMIT, *brief = "submodule without commit";
+    switch (s->submodules) {
+    case SUBMODULES_USABLE:
+    case SUBMODULES_UNCHECKED:
+        return NULL;
+    case SUBMODULES_UNKNOWN:
+        text = "submodule folders unavailable";
+        brief = "submodule folders unknown";
+        break;
+    case SUBMODULE_NO_COMMIT:
+        break;
+    default:
+        text = LOOSE_SUBMODULE_FILES;
+        brief = "submodule folder unusable";
+    }
+    return (int)strlen(text) > room ? brief : text;
 }
 
 bool inspection_same(const struct inspection *a, const struct inspection *b)

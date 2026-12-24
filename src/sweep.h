@@ -4,12 +4,6 @@
 #include "snapshot.h"
 #include <stdbool.h>
 
-/* Why evidence is missing: a value from codes.h for JSON and the same cause in
- * words for the plain report, NULL when there is nothing to add. */
-struct cause {
-    const char *code, *text;
-};
-
 struct observation {
     struct session now;
     struct operation operation;

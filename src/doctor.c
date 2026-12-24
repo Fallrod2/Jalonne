@@ -1,4 +1,5 @@
 #include "doctor.h"
+#include "codes.h"
 #include "alternates.h"
 #include "git.h"
 #include "receipt.h"
@@ -149,7 +150,8 @@ static void state_checks(struct report *r, int inside)
         errno = write_error;
         state_unwritable(r);
     } else if (!lock && lock_error == EACCES)
-        check(r, "state", FAIL, "check .lock is a regular file you own, mode 0600, one link");
+        check(r, "state", FAIL, "check .lock is a regular file you own, mode 0600, one link. "
+              "It is in " STATE_PLACE);
     else if (!lock && lock_error == ENOLCK)
         check(r, "state", FAIL, "filesystem without file locks, set XDG_STATE_HOME to a local disk");
     else if (!lock)
@@ -161,9 +163,16 @@ static void state_checks(struct report *r, int inside)
     struct history *h = malloc(sizeof *h);
     if (!h)
         check(r, "history", UNKNOWN, "insufficient memory");
-    else if (history_load(h))
-        check(r, "history", FAIL, "back up session data and check format, owner and 0600 mode");
-    else if (h->count)
+    else if (history_load(h)) {
+        const char *code = state_failure_code();
+        check(r, "history", FAIL, !strcmp(code, CODE_HISTORY_DAMAGED) ?
+              "damaged or incompatible. Back up sessions.v1 in " STATE_PLACE
+              ". Then use j forget --all to start over" :
+              !strcmp(code, CODE_STATE_UNSAFE) ?
+              "check sessions.v1 is a regular file you own, mode 0600, one link. "
+              "It is in " STATE_PLACE :
+              "cannot read sessions.v1 in " STATE_PLACE);
+    } else if (h->count)
         check(r, "history", PASS, "saved sessions readable");
     else
         check(r, "history", SKIPPED, "no saved sessions");
@@ -319,7 +328,8 @@ static bool worktree_checks(struct report *r, struct output *o)
     metadata_check(r, o);
     rc = GIT(o, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$");
     if (rc == 0)
-        check(r, "filters", WARNING, "clean/process filters can prevent passive status checks");
+        check(r, "filters", WARNING, "clean/process filters can prevent passive status checks. "
+              "If you trust them, run git status yourself");
     else if (rc == 1)
         check(r, "filters", PASS, "no external clean or process filters configured");
     else

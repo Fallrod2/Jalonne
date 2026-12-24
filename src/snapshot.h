@@ -146,6 +146,7 @@ int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *r
  * in such a folder can describe the outer repository instead. Git also reports
  * nothing about a repository there whose HEAD it cannot resolve. */
 enum submodule_folders {
+    SUBMODULES_UNCHECKED = -2, /* Not looked for. Only from snapshot_folders. */
     SUBMODULES_UNKNOWN = -1, /* A listing or a folder could not be read. */
     SUBMODULES_USABLE,       /* None. An empty or absent folder is not reported. */
     SUBMODULE_UNUSABLE,
@@ -163,6 +164,16 @@ enum submodule_folders unusable_submodules(struct output *o, int dirfd, const ch
 int inside_unusable_submodule(struct output *o, const char *root);
 /* The same when the caller has no root. Also 0 outside any worktree. */
 int started_in_unusable_submodule(struct output *o);
+/* As snapshot_at_fd, or as snapshot when dirfd is negative. Also sets s->submodules to
+ * what unusable_submodules finds, commits included, from the index listing of the scan.
+ * If the scan gave no complete listing, a project that shows no sign of submodules
+ * stays unchecked instead of costing another Git process. root is unused with a
+ * negative dirfd. */
+int snapshot_folders(struct session *s, struct output *o, int dirfd, const char *root);
+/* The warning about s->submodules, in shorter words if the full text needs more than
+ * room columns. The shortest takes 25. NULL without a problem or a check. */
+const char *submodule_warning(const struct session *s, int room);
+#define LOOSE_SUBMODULE_FILES "files in a submodule folder without a usable .git"
 #define NO_SUBMODULE_COMMIT "submodule repository without a readable commit"
 #define OUTER_PROJECT_ONLY \
     "submodule folder without a usable .git, Git only sees the outer project"
@@ -218,6 +229,23 @@ void snapshot_set_scan(bool enabled);
  * sparse checkout, -2 after a timeout, -1 if unavailable for another reason.
  * path can be nested in the worktree at root. */
 int scan_changes(struct session *s, struct output *o, const char *path, const char *root);
+/* Why evidence is missing: a value from codes.h for JSON and the same cause in
+ * words for the plain report, NULL when there is nothing to add. */
+struct cause {
+    const char *code, *text;
+};
+/* The words of every command for changes that could not be counted. */
+struct scan_cause {
+    struct cause why;   /* The text includes the next step. */
+    const char *brief;  /* At most 13 columns, without the next step. */
+    const char *next;   /* Works in any directory of the worktree. At most 40 columns. */
+    const char *narrow; /* The same in at most 25 columns. */
+};
+/* NULL when they were counted. Only for a session that a scan has filled. */
+const struct scan_cause *scan_cause(const struct session *s);
+/* Name the cause without the next step, in shorter words if the full text needs
+ * more than room columns. The shortest can still exceed it. */
+void scan_text(const struct session *s, int room, char text[48]);
 /* Count unmerged paths from the index alone, for when that scan gives no counts.
  * No filter runs. Sets conflicts to -1 if the index is unavailable. Uses dirfd
  * unless it is negative. */

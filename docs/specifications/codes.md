@@ -26,10 +26,10 @@ Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNO
 | `no_unique_project` | No saved project has this number or name, or several match the name. The exit status is 1. | Choose from `j recent`. |
 | `worktree_unavailable` | The saved worktree is missing, moved or cannot be opened. For `pause` and `resume --changes`, also when Git cannot use it, or when Git is missing or older than 2.45. | Check the path and run `git status` there. If the message names Git 2.45, run `j doctor`. |
 | `changed_during_inspection` | The worktree, its repository, its HEAD or its files changed or became unavailable while the command ran. | Run the command again. |
-| `git_filters` | Configured Git filters prevent a passive scan, so the changes were not counted. | Run `j doctor` there. |
-| `index_flags` | An index flag may hide an edit, so the changes were not counted. | Review `git ls-files -v` there. |
+| `git_filters` | Configured Git filters prevent a passive scan, so the changes were not counted. | If you trust the filter, run `git status` there. |
+| `index_flags` | An index flag may hide an edit, so the changes were not counted. | Review `git ls-files -v :/` there. |
 | `sparse_files` | Staged changes and files outside the sparse checkout prevent a passive scan. | Run `git status` there. |
-| `changes_unknown` | The scan for local changes failed. | Run `git status` there. |
+| `changes_unknown` | The scan for local changes failed or timed out. | Run `git status` there. After a timeout, raise the [Git time limit](../commands.md#git-time-limit). |
 | `submodule_unusable` | A [submodule folder](../departure.md#submodule-folders-without-a-usable-git) holds files but no usable `.git`, so Git never compares them. For `pause`, the command started inside it. | Copy the folder before any repair. |
 | `submodule_no_commit` | A submodule repository has [no commit that Git can read](../departure.md#submodule-repositories-without-a-commit), so Git reports no change for it. | Run `git log -1` in each submodule. Copy the folder before any repair. |
 | `submodule_address` | A `../` submodule url leads to this machine or elsewhere depending on the remote, or the remotes cannot be read. | Review the url with `git remote -v` and `.gitmodules`. |

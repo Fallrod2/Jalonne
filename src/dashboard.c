@@ -29,7 +29,7 @@ static int refresh(struct board *b)
         return -1;
     b->taken = (long long)time(NULL);
     b->history_error = history_load(&b->history) ? state_failure_code() : NULL;
-    b->repo = !snapshot(&b->here, o);
+    b->repo = !snapshot_folders(&b->here, o, -1, NULL);
     /* Never present the project around a damaged submodule as the current one. */
     if (b->repo && inside_unusable_submodule(o, b->here.root) > 0) {
         b->repo = false;
@@ -55,6 +55,7 @@ static void json_board(const struct board *b)
     else
         fputs("null", stdout);
     operation_json(&b->operation);
+    submodules_json(b->repo ? b->here.submodules : SUBMODULES_UNKNOWN);
     fputs(",\"cached_upstream\":", stdout);
     if (b->tracking)
         printf("{\"ahead\":%u,\"behind\":%u}", b->ahead, b->behind);
@@ -117,6 +118,14 @@ static void items(const struct screen *v, const char *text, int column)
     }
 }
 
+/* The line for submodule folders. The smallest terminal has room for one warning, so
+ * an unsettled operation comes first there. */
+static const char *folder_line(const struct board *b, const struct screen *v)
+{
+    return !b->repo || (v->interactive && v->rows < 15 && unsettled(&b->operation)) ? NULL :
+           submodule_warning(&b->here, v->width - (stacked(v) ? 3 : 13));
+}
+
 static void current(const struct board *b, const struct screen *v)
 {
     const struct session *s = &b->here;
@@ -156,11 +165,10 @@ static void current(const struct board *b, const struct screen *v)
     conflict_label(s, v->width >= 72 ? "   " : "  ", conflicts);
     if (s->staged < 0) {
         paint(v, REVIEW);
-        if (*conflicts) {
-            snprintf(changes, sizeof changes, "%sscan unavailable", conflicts);
-            items(v, changes, column);
-        } else
-            fputs(v->width >= 42 ? "scan unavailable" : "unknown", stdout);
+        char cause[48];
+        scan_text(s, v->width - column - 1 - (int)strlen(conflicts), cause);
+        snprintf(changes, sizeof changes, "%s%s", conflicts, cause);
+        items(v, changes, column);
     } else if (s->staged || s->modified || s->untracked) {
         paint(v, REVIEW);
         /* A conflict count needs room taken from the long labels. */
@@ -169,7 +177,7 @@ static void current(const struct board *b, const struct screen *v)
                  conflicts, s->staged, s->modified, s->untracked);
         items(v, changes, column);
     } else {
-        paint(v, unsettled(&b->operation) ? NORMAL : GOOD);
+        paint(v, unsettled(&b->operation) || b->here.submodules ? NORMAL : GOOD);
         fputs(v->width >= 39 ? "clean worktree" : "clean", stdout);
     }
     paint(v, NORMAL);
@@ -182,6 +190,13 @@ static void current(const struct board *b, const struct screen *v)
         field(text, room, false);
         paint(v, NORMAL);
         putchar('\n');
+    }
+    const char *folders = folder_line(b, v);
+    if (folders) {
+        printf("%*s", indent, "");
+        paint(v, b->here.submodules < 0 ? UNKNOWN_STYLE : REVIEW);
+        puts(folders);
+        paint(v, NORMAL);
     }
     label(v, "CACHED");
     if (b->tracking) {
@@ -220,7 +235,8 @@ static int projects(const struct board *b, const struct screen *v)
         puts(v->width >= 42 ? "            j pause \"Finish edge cases\"" : "            j pause \"Next step\"");
         return 0;
     }
-    int capacity = v->interactive ? v->rows - 13 : 5;
+    bool crowded = b->repo && unsettled(&b->operation) && folder_line(b, v);
+    int capacity = v->interactive ? v->rows - 13 - crowded : 5;
     if (capacity < 1)
         capacity = 1;
     size_t from = v->selected / capacity * capacity;
@@ -294,9 +310,10 @@ static void draw(const struct board *b, const struct screen *v)
     }
     rule(v);
     current(b, v);
-    /* An operation line takes the place of this blank one, so that the smallest
+    /* The first warning takes the place of this blank line, so that the smallest
      * terminal still fits and the selected row does not move. */
-    if (!v->interactive || !b->repo || !unsettled(&b->operation))
+    bool pending = b->repo && unsettled(&b->operation), folders = folder_line(b, v);
+    if (!v->interactive || (!pending && !folders))
         putchar('\n');
     int marker = projects(b, v);
     putchar('\n');
@@ -309,10 +326,14 @@ static void draw(const struct board *b, const struct screen *v)
         puts(b->history.count ? "j resume 1" : "cd to your project");
     else if (b->here.conflicts > 0 || operation_pending(&b->operation))
         puts("git status");
-    else if (b->here.staged < 0)
-        puts(v->width >= 43 ? "Review Git filters and status" : "j doctor");
-    else if (!b->operation.kind)
+    else if (b->here.submodules > 0)
         puts("j departure");
+    else if (b->here.staged < 0)
+        puts(v->width > 53 ? scan_cause(&b->here)->next : scan_cause(&b->here)->narrow);
+    else if (!b->operation.kind || b->here.submodules == SUBMODULES_UNKNOWN)
+        puts("j departure");
+    else if (b->here.hidden)
+        puts("git ls-files -v :/");
     else if (b->here.staged || b->here.modified || b->here.untracked)
         puts("git status --short");
     else if (b->tracking && (b->ahead || b->behind))
@@ -341,7 +362,7 @@ static void draw(const struct board *b, const struct screen *v)
                  "  d depart  r reload  q quit");
         /* Five lines precede the section, and a readable worktree adds one. */
         if (marker)
-            place_cursor(5 + b->repo + marker, 3);
+            place_cursor(5 + b->repo + (pending && folders) + marker, 3);
         else
             place_cursor(1, 1);
     }
@@ -449,6 +470,12 @@ static int load_detail(struct page *p, const struct session *s)
     if (p->state == SAVED_WORKTREE_AVAILABLE) {
         fputs("Current  ", out);
         write_counts(out, &p->now);
+        const struct scan_cause *cause = scan_cause(&p->now);
+        if (cause)
+            fprintf(out, "Warning  %s\n", cause->why.text);
+        const char *folders = submodule_warning(&p->now, 80);
+        if (folders)
+            fprintf(out, "Warning  %s\n", folders);
     }
     if (*s->note) {
         fputs("Note     ", out);

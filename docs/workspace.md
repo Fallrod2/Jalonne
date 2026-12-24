@@ -16,6 +16,8 @@ When Git is missing or older than 2.45, pause, resume, `resume --path` and `resu
 
 If the surrounding repository [ignores the current directory](departure.md#ignored-directory), the saved entry is that repository, not your directory. Plain output then adds a warning. JSON keeps the same shape and shows the saved root.
 
+If pause or resume cannot count the changes, the line shows `changes unknown` and a `Warning` line gives the [cause and next step](departure.md#when-changes-are-unknown). For resume, run the suggested command in that project.
+
 ## Unfinished Git operations
 
 A worktree can look clean while a merge, cherry-pick, revert, am or rebase is unfinished, and Git can still hold your earlier edits in an autostash. Pause and resume then add a warning with the same words as the [departure check](departure.md):
@@ -23,6 +25,14 @@ A worktree can look clean while a merge, cherry-pick, revert, am or rebase is un
     Warning  unfinished merge, edits held in autostash
 
 Run `git status` in that worktree, then finish or abort the operation. `operation state unavailable` means that Jalonne could not tell, not that nothing is pending. Without an unfinished operation, no line is added. The warning describes the worktree at the time of the command. It is not saved, so `recent` does not show it, and exit codes do not change. `resume --path` and `resume --changes` do not check for operations.
+
+## Submodule folders
+
+Git reports nothing about files in a [submodule folder without a usable `.git`](departure.md#submodule-folders-without-a-usable-git), or about a submodule repository without a readable commit, so a project can look clean while work there is in no repository. Pause and resume then add a warning with the words of the departure check:
+
+    Warning  files in a submodule folder without a usable .git, run j departure
+
+Like the warning above, it is not saved and does not change the exit code.
 
 ## Waiting for another writer
 
@@ -93,7 +103,7 @@ A pause or forget that was interrupted may have left temporary files in the stat
 
 ## Recover damaged history
 
-If the session file is truncated, modified or in an unknown format, pause, recent, resume and `forget` by number or name return 2 and leave it unchanged. `j doctor` reports a `history` failure.
+If the session file is truncated, modified or in an unknown format, pause, recent, resume and `forget` by number or name return 2 and leave it unchanged. `j doctor` reports a `history` failure and tells damage from a wrong owner, mode or file type.
 
 1. To keep the data, copy `$XDG_STATE_HOME/jarvis/sessions.v1`, or `$HOME/.local/state/jarvis/sessions.v1` when `XDG_STATE_HOME` is unset, to a private place outside any repository. A newer Jalonne may be able to read a file this version cannot.
 2. Run `j forget --all`. This erases all saved sessions and notes and cannot be undone.
@@ -119,7 +129,7 @@ Both commits must be available locally. Run the command from a normal shell. To 
 
 ## When storage fails
 
-Pause, recent, resume and forget exit 2 and name the cause when Jalonne can identify it. `j scan` names the cause on stderr when it refuses the state directory. See [scan messages](projects.md#when-a-scan-or-lookup-fails). Messages contain no paths or notes.
+Pause, recent, resume and forget exit 2 and name the cause when Jalonne can identify it. `j scan` names the cause on stderr when it refuses the state directory. See [scan messages](projects.md#when-a-scan-or-lookup-fails). Messages never contain notes or the real path. When you have to back up, fix or remove a state file, they name it and its documented place: `$XDG_STATE_HOME/jarvis, or ~/.local/state/jarvis by default`. That text is always the same, whatever your settings are. The directory is still called `jarvis`.
 
 | Cause | What to do |
 | --- | --- |
@@ -127,7 +137,7 @@ Pause, recent, resume and forget exit 2 and name the cause when Jalonne can iden
 | Filesystem without file locks | Some network homes offer no working locks. Pause and forget then change nothing, because a write without a lock could lose another update. Set `XDG_STATE_HOME` to an absolute directory on a local disk, and keep the same value for later commands. Entries saved earlier stay in the old directory. |
 | State directory inside the worktree or scan root | Common when your home directory is itself a Git repository. `j doctor` reports it from that worktree. Set `XDG_STATE_HOME` to an absolute directory outside it, and keep the same value for later commands. |
 | Symbolic link in the state path | Jalonne follows only [trusted links above the state directory](decisions/002-session-storage.md#symlinks-above-the-state-directory). The `jarvis` directory itself and its files cannot be links. If a link is refused, point `XDG_STATE_HOME`, or `HOME` if you use the default location, to the physical path. |
-| Unsafe or unwritable state | Check ownership, directory mode 0700, file mode 0600, file types, hard links and that the filesystem is writable. |
+| Unsafe or unwritable state | In the state directory, check ownership, directory mode 0700, file mode 0600, file types, hard links and that the filesystem is writable. |
 | Unset, empty, or relative `XDG_STATE_HOME` | Jalonne silently uses `$HOME/.local/state`. A quoted tilde such as `XDG_STATE_HOME='~/private'` stays literal, so it also uses the fallback. |
 | No usable state location | Set `XDG_STATE_HOME` to an absolute path without `..`, or set `HOME` to such a path to use the default below it. |
 | Damaged or incompatible history | Back up `sessions.v1`, then follow [recover damaged history](#recover-damaged-history). |
@@ -157,6 +167,8 @@ A successful `pause --json` also has two booleans beside `session`. Neither repe
 Both are always present. If they are missing, an older version saved the entry and did not check. A failure object has neither, even when its code is `saved_unconfirmed`.
 
 Successful `pause --json` and ordinary `resume --json` objects also have `operation`, the same object as in [sweep](sweep.md): `kind` names the unfinished operation or is `none`, and `autostash` is true while Git holds uncommitted edits outside the worktree and the stash list. It is null when the evidence is incomplete, including when `current` is null. The saved session never contains it.
+
+They also have `submodule_files` and `submodule_no_commit`, with the same values as in [sweep](sweep.md). The first is true when a submodule folder holds files without a usable `.git`, the second when a submodule repository has no readable commit. Null means that this was not checked or could not be established, including when `current` is null. The saved session never contains them.
 
 JSON strings keep printable UTF-8 characters as-is. Non-printable Unicode scalars above U+FFFF are escaped as UTF-16 surrogate pairs, so a conforming JSON decoder reconstructs the original scalar. This changes only the escaped representation; the version 1 objects and their fields are unchanged.
 

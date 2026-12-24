@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-failure-") as directory:
 
     same(b"j forget --all to start over.")
     (state / "sessions.v1").chmod(0o644)
-    same(b"file mode 0600.")
+    same(b"file mode 0600 of sessions.v1 and .lock in $XDG_STATE_HOME/jarvis, ")
     same(b"No usable state location. Set HOME or XDG_STATE_HOME", HOME="", XDG_STATE_HOME="")
     print("ok sweep keeps its JSON contract on global failure")
 
