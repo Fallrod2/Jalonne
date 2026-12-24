@@ -309,3 +309,11 @@ exec "$REAL_GIT" "$@"
         assert inspect(src, "receipt")["worktree"] == "UNKNOWN"
         assert 9 <= time.monotonic() - start < 15
         print("ok endless status stream timeout")
+        helper.write_text('#!/bin/sh\nfor a in "$@"; do [ "$a" = status ] && sleep 11; done\n'
+                          'exec "$REAL_GIT" "$@"\n')
+        result = sp.run([binary, "departure", "--json"], cwd=src, capture_output=True,
+                        env=dict(env, REAL_GIT=shutil.which("git"), JALONNE_GIT_TIMEOUT="30"),
+                        timeout=60)
+        checks = {c["id"]: c["status"] for c in json.loads(result.stdout)["checks"]}
+        assert {checks[i] for i in ("staged", "modified", "untracked")} == {"PASS"}, checks
+        print("ok slow status within a raised limit")

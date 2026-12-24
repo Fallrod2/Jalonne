@@ -29,3 +29,5 @@ Receipt follows Git's rules: the effective URL after `insteadOf`, every configur
 ## Checklists
 
 Use repeated --require flags for individual paths or --spec FILE for a [reviewed assignment checklist](rules.md). No tracked configuration grants permission to run commands. See the decisions on [format](decisions/001-configuration.md) and [diagnostics](decisions/004-checklist-diagnostics.md).
+
+Set `JALONNE_GIT_TIMEOUT` to raise or lower the [Git time limit](commands.md#git-time-limit).

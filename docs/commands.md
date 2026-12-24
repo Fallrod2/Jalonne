@@ -4,6 +4,14 @@ Run `j` for the offline dashboard or `j -h` for the command list. Every command 
 
 All commands return 2 if their standard output cannot be written. This includes a pipe that closes early, allowing shells with `pipefail` enabled to detect truncated output.
 
+## Git time limit
+
+Each Git call is stopped after ten seconds and the evidence it would have supplied stays unknown. If a large worktree, a network home or a cold disk needs longer, set `JALONNE_GIT_TIMEOUT` to a whole number of seconds from 1 to 600:
+
+    JALONNE_GIT_TIMEOUT=60 j departure
+
+The limit applies to each Git call, not to the whole command, so a command that makes several calls can take several times as long on a stalled filesystem. An unset or empty variable keeps ten seconds. Any other value returns 64 with a message on stderr and nothing on stdout. Help, `--version`, `init` and `completion` ignore the variable. In the interactive view, Escape, q and Ctrl-C still interrupt a check before its limit.
+
 ## Dashboard
 
     j [--plain | --json | -i]
@@ -56,7 +64,7 @@ A live receipt never prompts for a password, passphrase or new SSH host key. If 
 
 If Git's certificate checks are off for an HTTPS remote, `https_identity` is a WARNING (exit 1), even when `revision` says synchronized: the answer may come from another server. It is UNKNOWN (exit 2) when the settings that apply are unclear. [Trust your school's certificate](configuration.md#https-certificates) instead of turning the check off. With the check on, and for SSH, local and offline receipts, no line is added.
 
-When a Git call itself fails, the UNKNOWN check says so: Git check timed out (ten-second limit), Git output limit exceeded, Git could not start or Git process was killed. Git 2.45 or newer required means Git exited normally but rejected the version probe. Raw Git diagnostics are never shown.
+When a Git call itself fails, the UNKNOWN check says so: Git check timed out (see the [Git time limit](#git-time-limit)), Git output limit exceeded, Git could not start or Git process was killed. Git 2.45 or newer required means Git exited normally but rejected the version probe. Raw Git diagnostics are never shown.
 
 ### Git LFS and other filters
 

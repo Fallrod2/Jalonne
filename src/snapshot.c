@@ -15,6 +15,13 @@
 
 extern char **environ;
 
+static bool scan_enabled = true;
+
+void snapshot_set_scan(bool enabled)
+{
+    scan_enabled = enabled;
+}
+
 /* Git -C changes directories, but inherited repository paths still take
  * precedence. Refuse these before inspecting a separately saved worktree.
  * Never strip them globally, as current-worktree commands may depend on them. */
@@ -627,9 +634,13 @@ static int scan_worktree(struct session *s, struct output *o, const char *path, 
 {
     struct idle_filters idle = {0};
     s->staged = s->modified = s->untracked = -1;
+    if (!scan_enabled)
+        return s->scan = -1;
     int filters = SCAN_GIT(o, dirfd, path, FILTER_KEYS);
     if (filters == 0 && filters_idle(&idle, o, path, dirfd))
         filters = 1;
+    else if (git_last_failure() == GIT_TIMEOUT)
+        filters = -1; /* Unproven for lack of time. */
     s->scan = filters == 1 ? read_status(s, o, path, dirfd, &idle) : filters == 0 ? 1 : -1;
     return s->scan;
 }

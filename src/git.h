@@ -22,6 +22,9 @@ void git_set_cancel(int (*requested)(void));
 /* Replace the built-in SSH command for ls-remote only. The caller keeps the
  * string alive and clears it with NULL. It must already be non-interactive. */
 void git_set_ssh_command(const char *command);
+/* Time allowed to each later Git call, as whole seconds from 1 to 600. NULL or
+ * empty keeps the current limit, ten seconds by default. -1 if invalid. */
+int git_set_limit(const char *seconds);
 int git_run(struct output *out, char *const args[]);
 /* Why the latest run gave no usable Git exit status. No raw diagnostics.
  * GIT_REFUSED means that a stream consumer stopped a malformed reply. */

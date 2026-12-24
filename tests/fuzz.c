@@ -180,6 +180,12 @@ void git_set_ssh_command(const char *command)
     (void)command;
 }
 
+int git_set_limit(const char *seconds)
+{
+    (void)seconds;
+    return 0;
+}
+
 enum git_failure git_last_failure(void)
 {
     return GIT_COMPLETED;

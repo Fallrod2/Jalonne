@@ -209,6 +209,14 @@ for arg in "$@"; do
         mv "$HOME/starting" "$HOME/ready"
         exec yes '?? x'
     fi
+    if [ "$arg" = status ] && [ -n "$SLOW_STATUS" ]; then
+        echo status >> "$HOME/status_calls"
+        if [ "$SLOW_STATUS" = move ]; then
+            "$REAL_GIT" -C "$HOME/local" -c user.name=Fixture -c user.email=a@example.invalid \\
+                commit -q --allow-empty -m moved
+        fi
+        exec sleep 8
+    fi
     if [ "$arg" = diff-tree ]; then
         case "$DIFF" in
             stall) WAIT=open ;;
@@ -304,4 +312,42 @@ exec "$REAL_GIT" "$@"
             cancel_view(key, "status", cancel)
     # Stop at the last check, when nearly every departure row already exists.
     cancel_view(b"d", "worktree", b"\x1b", resize=True)
+
+    def limited(limit, *args, **extra):
+        return sp.run([binary, *args], env=dict(env, JALONNE_GIT_TIMEOUT=limit, **extra),
+                      cwd=project, capture_output=True, timeout=10)
+
+    for value in ("0", "601", "-1", "+5", " 5", "5s", "1.5", "ten", "9" * 30):
+        for command in (("receipt", "--json"), ("departure",), ("--json",),
+                        ("pause", "--", "--help")):
+            result = limited(value, *command)
+            assert result.returncode == 64 and not result.stdout, (value, command)
+            assert b"JALONNE_GIT_TIMEOUT" in result.stderr
+    for command in (("--version",), ("help",), ("receipt", "--help"), ("receipt", "-h"),
+                    ("init", "bash"), ("completion", "bash")):
+        assert limited("ten", *command).returncode == 0, command
+    for value in ("", "10", "600"):
+        assert limited(value, "receipt", "--json").returncode == 0, value
+    start = time.monotonic()
+    assert limited("1", "receipt", "--json", WAIT="open").returncode == 2
+    assert 0.9 <= time.monotonic() - start < 6, "Stalled Git outlived a one-second limit"
+    # A status that timed out runs once, while a moved HEAD is still reported.
+    for mode, moved in (("stall", None), ("move", "UNKNOWN")):
+        (tmp / "status_calls").unlink(missing_ok=True)
+        result = limited("1", "departure", "--json", SLOW_STATUS=mode)
+        checks = {c["id"]: c["status"] for c in json.loads(result.stdout)["checks"]}
+        assert result.returncode == 2
+        assert {checks[i] for i in ("staged", "modified", "untracked")} == {"UNKNOWN"}
+        assert checks.get("snapshot") == moved, checks
+        assert b"timed out, see JALONNE_GIT_TIMEOUT" in result.stdout
+        assert (tmp / "status_calls").read_text() == "status\n"
+    # Too little time to prove that a filter is unused is a timeout, not a selected filter.
+    sp.run([git, "-C", project, "config", "filter.unused.clean", "false"],
+           env=env, check=True, timeout=10)
+    (tmp / "stall---exclude-standard").touch()
+    result = limited("1", "departure", "--json")
+    assert result.returncode == 2 and b"timed out, see JALONNE_GIT_TIMEOUT" in result.stdout
+    (tmp / "stall---exclude-standard").unlink()
+    sp.run([git, "-C", project, "config", "--remove-section", "filter.unused"],
+           env=env, check=True, timeout=10)
     print("ok disabled prompts, local protocol limits, closed descriptors, signals and child reaping")

@@ -18,6 +18,7 @@
 static volatile sig_atomic_t interrupted;
 static int (*cancel_requested)(void);
 static const char *ssh_command;
+static int limit_ms = 10000;
 static enum git_failure failure;
 
 void git_set_ssh_command(const char *command)
@@ -33,6 +34,19 @@ enum git_failure git_last_failure(void)
 void git_set_cancel(int (*requested)(void))
 {
     cancel_requested = requested;
+}
+
+int git_set_limit(const char *seconds)
+{
+    if (!seconds || !*seconds)
+        return 0;
+    int value = 0;
+    for (; *seconds >= '0' && *seconds <= '9' && value <= 600; seconds++)
+        value = value * 10 + (*seconds - '0');
+    if (*seconds || value < 1 || value > 600)
+        return -1;
+    limit_ms = value * 1000;
+    return 0;
 }
 
 static int cancelled(void)
@@ -332,7 +346,7 @@ static int collect(pid_t pid, int fd, int errfd, struct output *out,
         int64_t now = millis();
         if (now < 0)
             break;
-        if (now - start >= 10000) {
+        if (now - start >= limit_ms) {
             failure = GIT_TIMEOUT;
             break;
         }
@@ -359,7 +373,7 @@ static int collect(pid_t pid, int fd, int errfd, struct output *out,
             continue;
         }
         /* Bound the race between testing interrupted and entering poll. */
-        int remaining = (int)(10000 - (now - start));
+        int remaining = (int)(limit_ms - (now - start));
         int ready = poll(p, 2, remaining < 100 ? remaining : 100);
         if (ready == 0)
             continue;
