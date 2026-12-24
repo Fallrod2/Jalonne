@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import resource
 import shutil
 import subprocess as sp
 import sys
@@ -570,6 +571,29 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     assert trace.read_text().count('"event":"start"') == few
     trace.unlink()
     del env["GIT_TRACE2_EVENT"]
+    # Work grows with the settings, not with branches times settings.
+    many = tmp / "many-branches"
+    git(tmp, "clone", server, many)
+    base = git(many, "rev-parse", "HEAD")
+    work = git(many, "commit-tree", base + "^{tree}", "-p", base, "-m", "work")
+    names = [f"b{i:05}" for i in range(9000)]
+    (many / ".git/packed-refs").write_text("# pack-refs with: peeled fully-peeled sorted \n" + "".join(
+        f"{work if name == names[-1] else base} refs/heads/{name}\n" for name in names))
+    with (many / ".git/config").open("a") as config:
+        for name in reversed(names):
+            config.write(f'[branch "{name}"]\nremote=origin\nmerge=refs/heads/main\n')
+
+    def cpu(code, status):
+        used = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime
+        beside(code, status, cwd=many, revision="synchronized")
+        return resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime - used
+
+    tracking = cpu(1, "WARNING")
+    settings = many / ".git/config"
+    text = settings.read_text()  # The same work for Git, without any candidate.
+    settings.write_text(text.replace("merge=refs/heads/main", "merge=refs/heads/none"))
+    control = cpu(0, None)
+    assert tracking < 2 * control + 1, (tracking, control)
     # A settings section without its branch, and older branches, hide no work.
     tip = git(away, "rev-parse", topic)
     git(away, "update-ref", "-d", "refs/heads/" + topic)

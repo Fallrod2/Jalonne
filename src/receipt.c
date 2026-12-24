@@ -594,32 +594,71 @@ static enum relation relate(struct output *o, char *local, char *live)
            !strcmp(o->data, "false\n") ? DIVERGENT : UNCLEAR;
 }
 
-/* Whether a branch has the target as its upstream, in a git config -z reply with
- * the remote and merge settings of all branches. The last remote counts. */
-static bool tracks(const struct output *config, const char *branch, size_t length,
-                   const struct destination *dst)
+struct upstream {
+    const char *branch, *value;
+    bool merge;
+};
+
+static int upstream_order(const void *left, const void *right)
 {
-    bool merge = false, remote = false;
-    for (size_t i = 0; i < config->len; i += strlen(config->data + i) + 1) {
-        const char *key = config->data + i;
-        if (strncmp(key, "branch.", 7) || strncmp(key + 7, branch, length))
+    const struct upstream *a = left, *b = right;
+    int order = strcmp(a->branch, b->branch);
+    /* Names point into one reply, so their addresses keep the file order. */
+    return order ? order : (a->branch > b->branch) - (a->branch < b->branch);
+}
+
+static int upstream_name(const void *name, const void *item)
+{
+    return strcmp(name, ((const struct upstream *)item)->branch);
+}
+
+/* List the branches that have the target as their upstream, sorted by name, from a
+ * git config -z reply with the remote and merge settings of all branches. The last
+ * remote counts. The result points into the modified reply. NULL without memory. */
+static struct upstream *tracking(struct output *config, const struct destination *dst,
+                                 size_t *count)
+{
+    size_t lines = 1, used = 0;
+    for (size_t i = 0; i < config->len; i += strlen(config->data + i) + 1)
+        lines++;
+    struct upstream *found = malloc(lines * sizeof *found);
+    *count = 0;
+    if (!found)
+        return NULL;
+    for (size_t i = 0; i < config->len;) {
+        char *key = config->data + i, *value = strchr(key, '\n');
+        i += strlen(key) + 1;
+        if (!value || strncmp(key, "branch.", 7))
             continue;
-        key += 7 + length;
-        if (!strncmp(key, ".remote\n", 8))
-            remote = !strcmp(key + 8, dst->remote);
-        else if (!strncmp(key, ".merge\n", 7))
-            merge |= !strcmp(key + 7, dst->ref);
+        *value++ = 0;
+        char *item = strrchr(key, '.');
+        if (item < key + 7)
+            continue;
+        *item++ = 0;
+        found[used++] = (struct upstream){key + 7, value, !strcmp(item, "merge")};
     }
-    return merge && remote;
+    qsort(found, used, sizeof *found, upstream_order);
+    for (size_t i = 0; i < used;) {
+        const char *branch = found[i].branch;
+        bool merge = false, remote = false;
+        for (; i < used && !strcmp(found[i].branch, branch); i++)
+            if (found[i].merge)
+                merge |= !strcmp(found[i].value, dst->ref);
+            else
+                remote = !strcmp(found[i].value, dst->remote);
+        if (merge && remote)
+            found[(*count)++].branch = branch;
+    }
+    return found;
 }
 
 /* The branches that other rows cover: the current one and the one named by the
  * target. */
-static bool covered(const char *branch, size_t length, const struct destination *dst)
+static bool covered(const char *branch, const struct destination *dst)
 {
     const char *const names[] = {dst->branch, dst->ref};
     for (size_t i = 0; i < 2; i++)
-        if (strlen(names[i]) == length + 11 && !strncmp(names[i] + 11, branch, length))
+        if (!strncmp(names[i], "refs/heads/", 11) && !strcmp(names[i] + 11, branch))
             return true;
     return false;
 }
@@ -635,7 +674,7 @@ static const char *other_branches(struct output *o, const struct destination *ds
     static const char unclear[] = "insufficient history for another local branch";
     char format[128];
     const char *problem = NULL;
-    size_t expected = 0, seen = 0;
+    size_t count, expected = 0, seen = 0;
     bool diverged = false;
     struct output *config = malloc(sizeof *config);
     *state = UNKNOWN;
@@ -646,13 +685,13 @@ static const char *other_branches(struct output *o, const struct destination *ds
         free(config);
         return rc == 1 ? NULL : why("branch settings unreadable");
     }
-    for (size_t i = 0; i < config->len; i += strlen(config->data + i) + 1) {
-        const char *key = config->data + i, *end = strchr(key, '\n');
-        if (!end || end - key < 13 || strncmp(end - 6, ".merge", 6) || strcmp(end + 1, dst->ref))
-            continue;
-        size_t length = (size_t)(end - key) - 13;
-        expected += !covered(key + 7, length, dst) && tracks(config, key + 7, length, dst);
+    struct upstream *branches = tracking(config, dst, &count);
+    if (!branches) {
+        free(config);
+        return "out of memory";
     }
+    for (size_t i = 0; i < count; i++)
+        expected += !covered(branches[i].branch, dst);
     if (!expected)
         goto done;
     /* "AHEAD BEHIND" of the advertised commit, empty for an unreadable tip. */
@@ -673,7 +712,8 @@ static const char *other_branches(struct output *o, const struct destination *ds
         *end = 0;
         i += (size_t)(end - record) + 1;
         name++;
-        if (covered(name, strlen(name), dst) || !tracks(config, name, strlen(name), dst))
+        if (covered(name, dst) ||
+            !bsearch(name, branches, count, sizeof *branches, upstream_name))
             continue;
         seen++;
         if (*record == '0')
@@ -699,6 +739,7 @@ static const char *other_branches(struct output *o, const struct destination *ds
     if (*state == WARNING)
         problem = "another local branch that tracks the target has commits absent from it";
 done:
+    free(branches);
     free(config);
     return problem;
 }
