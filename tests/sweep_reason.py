@@ -127,12 +127,17 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-reason-") as directory:
 
     # Unknown changes come before the upstream. The plain report shows both.
     git(repo, "config", "filter.PRIVATE_FILTER.clean", "false")
+    attributes = repo / ".git/info/attributes"
+    attributes.write_text("* filter=PRIVATE_FILTER\n")
+    (repo / "filtered").touch()
     check("deleted", "git_filters",
           "changes unknown (Git filters, run j doctor)   0 ahead, 0 behind")
     git(repo, "branch", "--unset-upstream")
     check("deleted", "git_filters", "changes unknown (Git filters, run j doctor)"
           "   upstream unknown (no cached remote upstream)")
     git(repo, "config", "--unset", "filter.PRIVATE_FILTER.clean")
+    attributes.unlink()
+    (repo / "filtered").unlink()
     git(repo, "branch", "--set-upstream-to=origin/main")
     for word in ("status", "config"):
         check("deleted", "changes_unknown", "changes unknown (Git scan failed)   0 ahead, 0 behind",
