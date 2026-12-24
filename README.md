@@ -4,7 +4,7 @@
 
 Jalonne is a small C17 terminal tool for developers and students who move between Git projects and machines. Find the right checkout, recover your next step and spot local changes before you leave. When a deadline matters, check the exact revision a Git server advertises.
 
-[Homebrew](docs/distribution.md#homebrew) · [Download v0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
+[Homebrew](docs/distribution.md#homebrew) · [Download v0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
 
 ![Review three paused projects with local edits, a matching cached upstream and missing tracking](docs/demo/sweep.svg)
 
@@ -18,11 +18,11 @@ make
 ./j -i
 ```
 
-**A clean checkout, a successful push and a missing Makefile?** Run `make demo-receipt` with Python 3.9+ in the development checkout. Compare a submission tag with the newer `main` branch in a disposable local remote. [See the expected results](docs/quickstart.md#one-command-two-revisions).
+**A clean checkout, a successful push and a missing Makefile?** Run `make demo-receipt` with Python 3.9+ in a source checkout. Compare a submission tag with the newer `main` branch in a disposable local remote. [See the expected results](docs/quickstart.md#one-command-two-revisions).
 
-**Try it with sample projects.** Run `make demo` in a terminal, in the development version press **c** to see [what changed since the pause](docs/demo/changes.svg), then **Esc** to return. Press **s** to review three disposable worktrees, then **f** to show only alerts. Open a note with **Enter**. Press **q** to quit and discard the demo. This works without an install or a network.
+**Try it with sample projects.** Run `make demo` in a terminal, press **c** to see [what changed since the pause](docs/demo/changes.svg), then **Esc** to return. Press **s** to review three disposable worktrees, then **f** to show only alerts. Open a note with **Enter**. Press **q** to quit and discard the demo. This works without an install or a network.
 
-In your own trusted worktrees, use the arrow keys to browse, **Enter** for a note, **d** to inspect the current repository and **q** to quit. Use `./j --plain` over a small SSH terminal. Run `make test` before installing. Check for an existing `j` command, then run `make install` for `~/.local/bin/j` without sudo. See [verified archives, updates and removal](docs/distribution.md).
+In your own trusted worktrees, use the arrow keys to browse, **Enter** for a note, **d** to inspect the current repository and **q** to quit. Use `./j --plain` over a small SSH terminal. Run `make test` before installing. Check for an existing `j` command, then run `make install` for `~/.local/bin/j` without sudo. See [verified archives, updates and removal](docs/distribution.md). On an Intel Mac, build from source: there is no native archive for it.
 
 ## One day with Jalonne
 
@@ -38,18 +38,18 @@ In your own trusted worktrees, use the arrow keys to browse, **Enter** for a not
 
 These commands work offline. No daemon, account, AI service or telemetry. Cached upstreams can be stale. Notes and paths stay in [unencrypted private files](docs/privacy.md). Only use Git checks in trusted clones.
 
-### In development: 0.6.0
+### What’s new in 0.6.0
 
-Version 0.6.0 is not released yet. The v0.5.0 download and the Homebrew formula do not include these commands. Build the sources with `make` and run `./j` from the checkout. Both commands use a project saved with `j pause`. Here its folder is named `api`.
+Check or remove one project saved with `j pause`, from any folder. Here its folder is named `api`.
 
 ```sh
-./j departure --project api
-./j forget --project api
+j departure --project api
+j forget --project api
 ```
 
-The first command [checks that project](docs/departure.md) without changing directory. The second [removes its saved session and note](docs/workspace.md#forget-one-saved-session). Your files stay in place. If the name starts with a dash, write `--project=-lab`. In `./j -i`, press **c** to see the paths changed in commits since the pause.
+The first command [checks that project](docs/departure.md) without changing directory. The second [removes its saved session and note](docs/workspace.md#forget-one-saved-session). Your files stay in place. If the name starts with a dash, write `--project=-lab`. In `j -i`, press **c** to see the paths changed in commits since the pause. Read the [changes and upgrade notes](CHANGELOG.md) before you update a script. The Homebrew formula moves to a new release in a separate step after publication, so check `j --version`.
 
-### What’s new in 0.5.0
+### Compare committed paths
 
 See which paths differ between the commit saved by `j pause` and the current local HEAD. After making or pulling commits, run either command from any directory.
 

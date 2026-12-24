@@ -2,9 +2,12 @@
 
 Help someone return to work and decide what needs attention before leaving a machine. A misleading success near a deadline blocks the affected feature. The [research and prioritization matrix](docs/research/ecosystem.md) explains the choices and what could change them.
 
-## In development for 0.6.0
+## Shipped in [0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0)
 
-- Remove a saved session by exact project name without reopening the worktree.
+- Check one paused project from any folder, and remove its saved session by name without reopening the worktree.
+- Page through the paths changed in commits since a pause from the dashboard.
+- Warn about more hand-in mistakes, and report unreadable or damaged Git data as incomplete instead of clean.
+- Give scripts stable JSON error codes and causes for incomplete sweep rows.
 
 ## Shipped in [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0)
 

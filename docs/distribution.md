@@ -1,12 +1,12 @@
 # Installation and distribution
 
-Jalonne runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) for the seven downloads listed in the [reviewed manifest](releases/v0.5.0/SHA256SUMS). For a source build, choose `jalonne-0.5.0-source.tar.gz`. GitHub also generates separate source snapshots.
+Jalonne runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) for seven downloads and their reviewed manifest, `SHA256SUMS`: native archives for Linux x86_64, Linux arm64 and Apple Silicon Macs, two Debian packages, the source archive and the Homebrew formula. There is no native archive for Intel Macs, so [build from source](#install-from-source) there. For a source build, choose `jalonne-0.6.0-source.tar.gz`. GitHub also generates separate source snapshots.
 
 Compare the release checksums with the copy in the signed Git commit from a trusted checkout. This records the reviewed bytes. It does not certify the build environment. The macOS binaries lack Developer ID signing and notarization. Prefer a local source build on macOS. See the [Homebrew instructions](#homebrew) below.
 
 ## Name and compatibility
 
-Jalonne 0.5.0 keeps the `j` command, session and index paths and checklist format. The installer accepts both new native archives and [0.2.0 downloads](https://github.com/Fallrod2/Jalonne/releases/tag/v0.2.0) with their original filenames. Older checksums are available for [0.4.0](releases/v0.4.0/SHA256SUMS), [0.3.0](releases/v0.3.0/SHA256SUMS) and [0.2.0](releases/v0.2.0/SHA256SUMS).
+Jalonne 0.6.0 keeps the `j` command, session and index paths and checklist format. The installer accepts both new native archives and [0.2.0 downloads](https://github.com/Fallrod2/Jalonne/releases/tag/v0.2.0) with their original filenames. Older checksums are available for [0.5.0](releases/v0.5.0/SHA256SUMS), [0.4.0](releases/v0.4.0/SHA256SUMS), [0.3.0](releases/v0.3.0/SHA256SUMS) and [0.2.0](releases/v0.2.0/SHA256SUMS).
 
 The Debian package is now `jalonne-cli`. Both packages provide `/usr/bin/j`. If you installed `jarvis-cli` from this project, remove it before installing the new package. Saved sessions stay in your home directory.
 
@@ -14,7 +14,7 @@ If you cloned the repository before the move, check `git remote -v` privately. O
 
 ## Install from source
 
-Use a C17 compiler and GNU Make on Linux or macOS. The Makefile uses GNU syntax. Run `make --version` and check for “GNU Make”. If your platform installs GNU Make as `gmake`, check `gmake --version` and use `gmake` for the documented make commands. Tests require Python 3.9+. CI [does not test](ci.md#floors-not-tested-in-ci) these minimum versions or musl. Verify the chosen commit with the maintainer, then run these commands from its checkout.
+Use a C17 compiler and GNU Make on Linux or macOS. The Makefile uses GNU syntax. Run `make --version` and check for “GNU Make”. If your platform installs GNU Make as `gmake`, check `gmake --version` and use `gmake` for the documented make commands. Tests require Python 3.9+. CI also tests with [musl, Git 2.45 and Python 3.9](ci.md#minimum-versions). Verify the chosen commit with the maintainer, then run these commands from its checkout.
 
     make
     make test
@@ -79,9 +79,9 @@ The installer verifies the archive before processing it and only writes the exec
 
 ## Minimum platform versions
 
-These limits apply to staged native candidates from the current source. The published v0.5.0 archives predate them and record no minimum. Source and Homebrew builds use the toolchain of the building host.
+These limits apply to the native downloads of 0.6.0. The v0.5.0 archives predate them and record no minimum. Source and Homebrew builds use the toolchain of the building host.
 
-- macOS: 13.0 or newer on Apple Silicon. Testing and staging for Intel Macs are paused. `scripts/dist.py` pins `MACOSX_DEPLOYMENT_TARGET`, and staging checks it with `otool -l`. Tests run on macOS 15 only, so startup on macOS 13 and 14 has not been verified.
+- macOS: 13.0 or newer on Apple Silicon. Testing and staging for Intel Macs are paused, so this release has no Intel archive and source builds there are not tested. `scripts/dist.py` pins `MACOSX_DEPLOYMENT_TARGET`, and staging checks it with `otool -l`. Tests run on macOS 15 only, so startup on macOS 13 and 14 has not been verified.
 - Linux: glibc 2.34 or newer on x86_64 and arm64. Staging checks the required symbol versions with `readelf -V` and fails above this ceiling. There is no musl archive. Build from source on older or musl systems.
 
 A local `make dist` also targets macOS 13.0 but does not enforce the glibc ceiling. Check it with `python3 -B scripts/release.py floor linux PATH_TO_J`. The installer does not check these minimums, so run `j --version` after installing. Git 2.45 or newer is still required.
@@ -169,7 +169,7 @@ This method needs no maintainer signing key. The signature covers the manifest c
 
 ## Homebrew
 
-The [stable formula](../Formula/jalonne.rb) uses the source release and the digest from the reviewed manifest. Check for an existing `j` command with `type -a j` before installing. Review the [trust implications of taps](https://docs.brew.sh/Taps) and the formula before using Homebrew. Adding this tap lets Homebrew fetch updates from this project.
+The [stable formula](../Formula/jalonne.rb) uses a source release and the digest from its reviewed manifest. It moves to a new release in a separate step after publication, so check the version it installs. Check for an existing `j` command with `type -a j` before installing. Review the [trust implications of taps](https://docs.brew.sh/Taps) and the formula before using Homebrew. Adding this tap lets Homebrew fetch updates from this project.
 
 If you installed the former formula, check `brew list --formula --full-name` and `brew tap` first. Only if the old package is installed, remove it with `brew uninstall jarvis` after confirming its identity. Remove its old tap with `brew untap fallrod2/jarvis` if still registered. Then use the commands below. Both versions install `j`. Never force an overwrite when another package owns that command.
 
