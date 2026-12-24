@@ -36,6 +36,8 @@ Text pasted from a PDF or a web page can carry characters that you cannot see. A
 - Joiners are needed in Persian, in Indic scripts and in emoji. Variation selectors and tags (U+180B to U+180D, U+180F, U+FE00 to U+FE0F, U+E0000 to U+E0FFF) are needed in emoji, Mongolian and some Japanese names. Both are valid after a visible character other than a dot or a slash.
 - An operand that contains a joiner, a selector or a Unicode space is compared by appearance: joiners and selectors are ignored and every space counts as an ordinary one, in the rule and in committed names. `forbid TP 1` typed with a no-break space therefore rejects a committed `TP 1`. Any other operand is compared byte for byte.
 
+These comparisons do not fold letter case or normalize composed and decomposed Unicode. For example, a composed `é` (U+00E9) and an `e` followed by a combining accent (U+0065 U+0301) can look identical but have different bytes. From the repository root, use `git ls-tree -r --name-only -z HEAD | od -An -tx1c` to inspect the committed path bytes. A literal `forbid` result of `PASS` rules out the spelling matched by that rule. It does not rule out other Unicode spellings that look the same.
+
 Retype the operand by hand to remove an unwanted character. A real name that contains a refused character can only be excluded through its parent directory or a `*.` suffix without that character. `require` and `executable` accept all these characters and report `FAIL` unless a file has that exact name.
 
 ### Other invalid input
