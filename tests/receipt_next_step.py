@@ -93,10 +93,112 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     git(shallow, "fetch", "--depth", "1", "origin", "main")
     assert hint("revision", "FAIL", "different", code=2, cwd=shallow) == text
 
+    # The target is not the branch in HEAD, so pushing would send other work or nothing.
+    def elsewhere(row, *args, detached=False, **more):
+        text = hint("revision", "FAIL", row, *args, **more)
+        assert text.startswith("HEAD is on no branch" if detached else
+                               "another branch is checked out"), text
+        assert "push" not in text and "pull" not in text and "feature" not in text, text
+        return text
+
+    main = ("--branch", "main")
+    git(repo, "fetch", "origin")
+    git(repo, "branch", "saved")
+    for detached in (False, True):
+        git(repo, "switch", *(["--detach"] if detached else ["-c", "feature"]), "origin/main",
+            *([] if detached else ["--no-track"]))
+        git(repo, "commit", "--allow-empty", "-m", "unfinished")
+        text = elsewhere("ahead", *main, detached=detached)
+        assert ("before you leave them" if detached else "--branch") in text, text
+        git(repo, "reset", "--hard", "saved")
+        assert elsewhere("divergent", *main, detached=detached) == text
+        git(repo, "reset", "--hard", first)
+        assert "switch to the branch you submit" in elsewhere("behind", *main, detached=detached)
+        assert "resubmission" not in hint("revision", "FAIL", "behind", "--tag", "later")
+        git(repo, "reset", "--hard", "origin/main")
+        assert hint("revision", "PASS", "synchronized", *main) is None
+        git(shallow, "switch", *(["--detach"] if detached else ["-c", "feature"]))
+        elsewhere("different", *main, detached=detached, code=2, cwd=shallow)
+
+    # A branch that tracks the target is pushed there only if a setting says so.
+    git(repo, "switch", "feature")
+    git(repo, "commit", "--allow-empty", "-m", "unfinished")
+    git(repo, "branch", "--set-upstream-to=origin/main")
+    elsewhere("ahead")
+    elsewhere("ahead", *main)
+    usual = "push your latest commits"
+    for key, value in (("push.default", "upstream"),
+                       ("remote.origin.push", "refs/heads/feature:refs/heads/main")):
+        git(repo, "config", key, value)
+        for args in ((), main):
+            assert usual in hint("revision", "FAIL", "ahead", *args), (key, args)
+        git(repo, "config", "--unset", key)
+    git(repo, "config", "remote.origin.push", "refs/heads/saved:refs/heads/main")
+    elsewhere("ahead")
+    git(repo, "config", "--unset", "remote.origin.push")
+    git(repo, "push", "origin", "feature~1:refs/heads/feature")
+    assert usual in hint("revision", "FAIL", "ahead", "--branch", "feature")
+    git(repo, "branch", "--unset-upstream")
+
+    # The team merged a branch and deleted it on the server. A push would restore it.
+    def departure(status, detail, code):
+        report = json.loads(run(repo, BIN, "departure", "--json", code=code))
+        found, = [c for c in report["checks"] if c["id"] == "current_branch"]
+        assert (found["status"], found["detail"]) == (status, detail), report
+
+    def dropped(*args):
+        text = hint("remote_commit", "FAIL", "ref not advertised", *args)
+        assert "merged and deleted" in text and "check the main branch" in text, text
+
+    gone = "cached upstream is gone, the branch may have been merged and deleted"
+    git(repo, "tag", "-d", "handin")  # Its commit is on every remote branch anyway.
+    git(repo, "switch", "-C", "main", "origin/main")
+    git(repo, "branch", "-D", "feature", "saved")
+    git(repo, "push", "origin", "--delete", "feature")
+    for squash in (True, False):
+        git(repo, "switch", "-C", "main", "origin/main")
+        git(repo, "switch", "-c", "topic")
+        git(repo, "commit", "--allow-empty", "-m", "topic")
+        assert "push that branch" in hint("remote_commit", "FAIL", "ref not advertised")
+        never = "remote configured, but no cached remote branch for the current branch"
+        departure("UNKNOWN", never, 2)
+        git(repo, "push", "-u", "origin", "topic")
+        git(other, "fetch", "origin")
+        git(other, "reset", "--hard", "origin/main")
+        if squash:  # An empty commit stands in for the squashed changes.
+            git(other, "commit", "--allow-empty", "-m", "squashed")
+        else:
+            git(other, "merge", "--no-ff", "-m", "merged", "origin/topic")
+        git(other, "push", "origin", "main", ":topic")
+        dropped()
+        departure("PASS", "matches cached upstream", 0)  # Not fetched yet.
+        git(repo, "fetch", "--prune", "origin")
+        dropped()
+        if squash:
+            departure("UNKNOWN", gone, 2)
+        else:
+            departure("PASS", "commits on a cached remote branch", 1)  # main is behind
+        git(repo, "switch", "main")
+        dropped("--branch", "topic")
+        git(repo, "branch", "-D", "topic")
+        assert "push that branch" in hint("remote_commit", "FAIL", "ref not advertised",
+                                          "--branch", "topic")
+
+    # The clone of an empty server names an upstream that was never there.
+    git(root, "init", "--bare", "-b", "main", root / "empty.git")
+    git(root, "clone", root / "empty.git", root / "new")
+    git(root / "new", "commit", "--allow-empty", "-m", "first")
+    assert git(root / "new", "config", "branch.main.merge") == "refs/heads/main"
+    text = hint("remote_commit", "FAIL", "ref not advertised", cwd=root / "new")
+    assert "push that branch" in text, text
+    repo_now, repo = repo, root / "new"
+    departure("UNKNOWN", never, 2)
+    repo = repo_now
+
     # A tag can lead to something other than a commit.
     git(repo, "tag", "tree", "HEAD^{tree}")
     git(repo, "push", "origin", "refs/tags/tree")
     text = hint("revision", "FAIL", "different", "--tag", "tree", code=2)
     assert "does not lead to a commit" in text, text
     assert hint("revision", "SKIPPED", "no comparison", "--offline", code=2) is None
-    print("ok receipt names the next step for branches and tags")
+    print("ok receipt names the next step for branches, tags and another checkout")

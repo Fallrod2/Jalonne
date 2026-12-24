@@ -93,6 +93,18 @@ The `revision` words describe your local HEAD as seen against the commit on the 
 | `divergent` | Both sides have commits that the other lacks. | Review the server's commits, integrate them with a merge or a rebase of your unpushed commits, then push. | Compare both commits. The tag does not contain your HEAD. |
 | `different` | The commits differ, but your clone lacks the history to say more. | Run `git fetch origin main`, or `git fetch --unshallow` in a shallow clone, then run receipt again. | Fetch the exact tag ref as described above, then run receipt again. |
 
+The branch column assumes that the target is the branch you have checked out. If another one is checked out, for example with `j receipt --branch main` on a feature branch, `git push origin main` sends your local `main`, not your work: Git answers `Everything up-to-date`, or sends other commits. The hint then says so instead:
+
+| `revision` | On another branch | On a detached HEAD |
+| --- | --- | --- |
+| `ahead`, `divergent` | Merge your work into the target branch the way your team does, for example with a pull request. To check the feature branch itself, run `j receipt --branch NAME` with its name on the server. | Finish any rebase. Otherwise keep the commits with `git switch -c NAME` before you leave them. |
+| `behind` | Your branch adds nothing to the target. Switch to the branch you submit, for example `git switch main`, then run receipt again. | Finish any rebase, then switch to the branch you submit. |
+| `different` | Switch to the branch you submit and run receipt again. It then says what to fetch. | As for `ahead`. |
+
+This also applies to a branch started with `git switch -c NAME origin/main`, which has `main` as its upstream but which a plain `git push` refuses to send there. If a push refspec or `push.default=upstream` does send it to the target, the first table applies. A `--tag` target always uses the first table.
+
+After `ref not advertised`, the hint can say that the branch may have been merged and deleted. The server had it before: your clone still holds its cached ref, or a local branch names it as upstream beside other cached branches of that remote. Teams often delete a branch once a pull request is merged, and pushing it again brings it back. Run `git fetch origin`, look for your work in `origin/main` and check that branch instead with `j receipt --branch main` from an updated `main`. Push the old branch only if work is missing. Receipt cannot tell a merge from another deletion.
+
 Replace `origin`, `main` and `submission` with your remote, branch and tag. Run `git fetch origin` before you read `origin/main`. If a push is rejected, the server has commits that you lack: fetch and review them. Do not force the push, because that can delete a teammate's work. Do not move a published tag either. If it lacks a correction, follow the resubmission rules of your course.
 
 ### Different fetch and push addresses

@@ -431,15 +431,15 @@ static void evidence_free(struct evidence *e)
     places_free(&e->places);
 }
 
-/* Commits of local branches that no cached remote branch contains, or NULL
- * when that cannot be established. A tip absent from the list is published, so
- * stay in path: from the root, Git could discover and list another repository.
- * hosted leaves out the remotes that are a path. */
+/* Commits of local branches, or at most one of head if it is not NULL, that no
+ * cached remote branch contains. NULL when that cannot be established. A tip
+ * absent from the list is published, so stay in path: from the root, Git could
+ * discover and list another repository. hosted leaves out the remotes that are a path. */
 static struct output *unpublished_commits(const struct evidence *e, const char *path,
-                                          int dirfd, bool hosted)
+                                          int dirfd, bool hosted, const char *head)
 {
     struct output *list = e->known ? malloc(sizeof *list) : NULL;
-    char *args[GLOBS * (EXCLUDES + 1) + 7];
+    char *args[GLOBS * (EXCLUDES + 1) + 8];
     size_t n = 0;
     if (!list)
         return NULL;
@@ -448,7 +448,9 @@ static struct output *unpublished_commits(const struct evidence *e, const char *
         args[n++] = (char *)path;
     }
     args[n++] = "rev-list";
-    args[n++] = "--branches";
+    if (head)
+        args[n++] = "-1";
+    args[n++] = head ? (char *)head : "--branches";
     args[n++] = "--not";
     for (size_t i = 0; i < e->count; i++) {
         if (hosted && e->folder[i])
@@ -469,13 +471,16 @@ static struct output *unpublished_commits(const struct evidence *e, const char *
 
 #define NEVER_CACHED "remote configured, but no cached remote branch for the current branch"
 
+#define UPSTREAM_GONE "cached upstream is gone, the branch may have been merged and deleted"
+
 /* Say why the current branch has no usable cached upstream, from configuration
  * and cached refs only. They cannot show what a server holds. */
-static const char *unpushed(const char *path, int dirfd, const char *branch, char *upstream)
+static const char *unpushed(const char *path, int dirfd, const char *branch, char *upstream,
+                            const char *remote)
 {
     static const char unusable[] = "no usable cached remote upstream";
     const char *result = "cannot read remotes or cached remote branches";
-    size_t size = strlen(branch) + sizeof "refs/remotes/**/";
+    size_t size = strlen(branch) + strlen(remote) + sizeof "refs/remotes/**/";
     char *pattern = malloc(size);
     struct output *o = malloc(sizeof *o);
     if (!pattern || !o)
@@ -494,6 +499,16 @@ static const char *unpushed(const char *path, int dirfd, const char *branch, cha
             result = rc ? result : unusable;
             goto done;
         }
+        /* The clone of an empty server also has an upstream without a cached ref,
+         * but no other cached branch of that remote. */
+        snprintf(pattern, size, "refs/remotes/%s/", remote);
+        if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref", "--count=1", "--format=cached",
+                          pattern))
+            goto done;
+        if (o->len) {
+            result = UPSTREAM_GONE;
+            goto done;
+        }
     }
     /* The same name under any remote may come from an earlier push. */
     snprintf(pattern, size, "refs/remotes/**/%s", branch);
@@ -504,6 +519,45 @@ done:
     free(pattern);
     free(o);
     return result;
+}
+
+/* Say what else holds the commit of a detached HEAD. Without complete evidence, or
+ * during an operation that moves HEAD itself, claim nothing. The number of Git calls
+ * does not follow the branches. Overwrites o. listed tells that no branch is
+ * missing. published and unsaved tell where the commit was, or was not, found. */
+static const char *detached(struct output *o, const struct session *s, const char *path,
+                            int dirfd, bool listed, struct evidence *evidence,
+                            bool *published, bool *unsaved)
+{
+    static const char neutral[] = "detached HEAD";
+    struct operation op;
+    if (pending_operation(&op, o, dirfd) || !op.kind || operation_pending(&op))
+        return neutral;
+    if (!evidence->read)
+        read_evidence(evidence, path, s->root, dirfd);
+    struct output *list = unpublished_commits(evidence, path, dirfd, false, s->head);
+    *published = list && !list->len;
+    /* A remote that was not compared or not counted could hold the commit. */
+    bool certain = list && !list->warned && !evidence->unjudged && listed &&
+                   evidence->count < GLOBS;
+    free(list);
+    if (*published)
+        return "detached HEAD, commits on a cached remote branch";
+    static char *const kinds[] = {"--branches", "--tags"};
+    static const char *const found[] = {
+        "detached HEAD, commits on a local branch but no cached remote branch",
+        "detached HEAD, commits on a local tag but no branch",
+    };
+    for (size_t i = 0; certain && i < 2; i++) {
+        certain = !DEPARTURE_GIT(o, dirfd, path, "rev-list", "-1", (char *)s->head, "--not",
+                                 kinds[i], "--");
+        *unsaved = certain && i;
+        if (certain && !o->len)
+            return found[i];
+        certain = certain && !o->warned;
+    }
+    *unsaved = certain;
+    return certain ? "detached HEAD, commits on no branch" : neutral;
 }
 
 /* What to add about the remote behind the current branch: nothing, that its
@@ -572,7 +626,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             read_evidence(evidence, path, s->root, dirfd);
         if (!equal && !older) {
             if (!unpublished && complete && evidence->read && !failed)
-                failed = !(unpublished = unpublished_commits(evidence, path, dirfd, false));
+                failed = !(unpublished = unpublished_commits(evidence, path, dirfd, false,
+                                                              NULL));
             published = unpublished && !strstr(unpublished->data, tip);
         }
         /* A diverged branch still lacks commits from its upstream. */
@@ -585,7 +640,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             other++;
             review |= published && evidence->nearby;
             if (review && complete && !compared) {
-                unhosted = unpublished_commits(evidence, path, dirfd, true);
+                unhosted = unpublished_commits(evidence, path, dirfd, true, NULL);
                 compared = true;
             }
             if (review && (!unhosted || strstr(unhosted->data, tip))) {
@@ -625,7 +680,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                                  "behind cached upstream";
             status = WARNING;
         } else {
-            current = unpushed(path, dirfd, name, sep + 1);
+            current = unpushed(path, dirfd, name, sep + 1, source);
         }
     }
     /* A cut history can hide a merge base, so only unequal tips are certain. */
@@ -636,6 +691,11 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     size_t variants = 0;
     for (size_t i = 0; !current && all_listed && i < names.count; i++)
         variants += case_variant(names.items[i], s->branch);
+    bool published = false, unsaved = false;
+    if (!current && !damaged && complete && s->head[0] && !s->branch[0])
+        current = detached(o, s, path, dirfd, all_listed, evidence, &published, &unsaved);
+    if (published && evidence->nearby)
+        note = LOCAL_PATH;
     if (!current)
         current = damaged ? "commit unavailable" :
                   variants == 1 ? CASE_DIFFERS :
@@ -644,6 +704,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     /* Git can omit damaged refs from a successful list. Never pass on absence. */
     enum state clear = damaged ? UNKNOWN : PASS;
     check(r, "current_branch", status == PASS ? clear : status, current);
+    if (unsaved)
+        hint(r, status, "Keep them with git switch -c NAME before you switch to another branch");
     free(names.items);
     char summary[256];
     int n = !complete && (ahead || behind) ?

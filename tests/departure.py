@@ -1099,6 +1099,55 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     shutil.rmtree(published / "remote.git")
     repo = published
 
+    # On a detached HEAD, say what else holds the commit. Only a switch would lose it.
+    on_remote = "detached HEAD, commits on a cached remote branch"
+    on_local = "detached HEAD, commits on a local branch but no cached remote branch"
+    on_tag = "detached HEAD, commits on a local tag but no branch"
+    on_none = "detached HEAD, commits on no branch"
+    advice = "Keep them with git switch -c NAME before you switch to another branch"
+
+    def loose(text, hinted=False, **expected):
+        found = check(2, current_branch="UNKNOWN", **expected)
+        assert found["current_branch"] == text, found
+        plain = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True,
+                       timeout=15)
+        lines = plain.stdout.decode().splitlines()
+        row, = [i for i, line in enumerate(lines) if "current_branch" in line]
+        assert plain.returncode == 2 and lines[row].endswith(text), lines
+        assert (lines[row + 1].strip() == advice) == hinted, lines
+        return found
+
+    git("switch", "--detach", "origin/main")
+    # The remotes are folders, as for a branch published there.
+    assert "one remote is a local path" in loose(on_remote)["upstream_remote"]
+    git("switch", "--detach", "origin/main~1")
+    loose(on_remote)
+    commit("loose")
+    assert "upstream_remote" not in loose(on_none, True)
+    git("branch", "keeper")
+    loose(on_local)
+    git("branch", "-D", "keeper")
+    git("tag", "keeper")
+    loose(on_tag, True)
+    git("tag", "-d", "keeper")
+    # A failed query, a missing branch or an uncompared remote proves nothing.
+    env["PATH"] = f"{shim}{os.pathsep}{path}"
+    for query in (" --not --glob=", " --not --branches", " --not --tags"):
+        env["FAIL_ON"] = query
+        loose("detached HEAD")
+    del env["FAIL_ON"]
+    env["PATH"] = path
+    broken = repo / ".git/refs/heads/broken"
+    broken.write_text("")
+    loose("detached HEAD", other_branches="UNKNOWN")
+    broken.unlink()
+    # An unfinished rebase has its own line.
+    stop("rebase", "--exec", "false", "origin/main")
+    loose("detached HEAD", operation="WARNING")
+    git("rebase", "--abort")
+    loose(on_none, True)
+    git("switch", "main")
+
     # core.bare=true in an ordinary clone still leaves files to inspect.
     git("worktree", "add", root / "beside", "feature")
     git("branch", "--set-upstream-to=backup/feature", "feature")
@@ -1111,3 +1160,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     repo = root / "shallow"
     git("branch", "--no-track", "copy")
     check(2, other_branches="UNKNOWN", history="UNKNOWN")
+    git("switch", "--detach")
+    check(2, current_branch="UNKNOWN", history="UNKNOWN")
+    details(2, current_branch="detached HEAD")
+    git("commit", "--allow-empty", "-m", "cut")
+    details(2, current_branch="detached HEAD")

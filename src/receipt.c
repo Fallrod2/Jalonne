@@ -558,16 +558,41 @@ static bool miscased(struct output *o, const char *ref)
     return variants == 1;
 }
 
+/* Whether a missing remote branch was probably there before: its cached ref is left,
+ * or a branch still names it as upstream. The clone of an empty server names one
+ * too, but has no cached branch of that remote. */
+static bool known_before(struct output *o, const char *remote, const char *ref,
+                         const char *branch)
+{
+    char cached[2 * WIDTH + 16];
+    const char *const names[] = {branch, ref};
+    snprintf(cached, sizeof cached, "refs/remotes/%s/%s", remote, ref + 11);
+    if (!GIT(o, "show-ref", "--exists", cached))
+        return true;
+    for (size_t i = 0; i < 2; i++) {
+        char source[WIDTH] = "", merge[WIDTH] = "", *name = (char *)names[i] + 11;
+        if (!*names[i] || !setting(o, name, "remote", source) || strcmp(source, remote) ||
+            !setting(o, name, "merge", merge) || strcmp(merge, ref))
+            continue;
+        snprintf(cached, sizeof cached, "refs/remotes/%s/", remote);
+        return !GIT(o, "for-each-ref", "--count=1", "--format=cached", cached) && o->len;
+    }
+    return false;
+}
+
 /* Report that the remote has no such ref. Pushing a branch sends no tag.
  * branch is the full ref in HEAD: under a wrong name, pushing it is no help. */
-static void unadvertised(struct report *r, struct output *o, const char *ref,
-                         const char *branch, bool tag)
+static void unadvertised(struct report *r, struct output *o, const char *remote,
+                         const char *ref, const char *branch, bool tag)
 {
     if (!strcmp(branch, ref) && miscased(o, ref)) {
         check(r, "remote_commit", FAIL, "ref not advertised; " CASE_DIFFERS);
         return;
     }
     r->hint = tag ? "check the tag name, push that tag by name, then run receipt again" :
+              known_before(o, remote, ref, branch) ?
+                    "the branch may have been merged and deleted; check the main branch, "
+                    "and push it again only if its work is missing there" :
                     "check the branch name, push that branch, then run receipt again";
     check(r, "remote_commit", FAIL, "ref not advertised");
 }
@@ -587,7 +612,7 @@ static bool advertised(struct report *r, struct output *o, char *remote, const c
     if (rc) {
         *absent = rc == 2;
         if (*absent)
-            unadvertised(r, o, ref, branch, tag_ref);
+            unadvertised(r, o, remote, ref, branch, tag_ref);
         else
             check(r, "remote_commit", UNKNOWN, why("remote unavailable"));
         return false;
@@ -643,7 +668,7 @@ static bool advertised(struct report *r, struct output *o, char *remote, const c
     }
     if (valid && !tag_ref && !bases && !strays) {
         *absent = true; /* Only HEAD, or refs that share its name, matched. */
-        unadvertised(r, o, ref, branch, false);
+        unadvertised(r, o, remote, ref, branch, false);
         return false;
     }
     if (!valid || bases != 1 || tags > 1 ||
@@ -903,10 +928,43 @@ static void head_tag(struct report *r, struct output *o, const char *local)
               "local tag on HEAD not checked; run j receipt --tag NAME");
 }
 
-/* Name the next safe action for each relation of HEAD to a branch or tag. Never
- * suggest a forced push or moving a published tag. */
-static const char *next_step(enum relation relation, bool tag)
+/* Whether a push refspec, or push.default=upstream, sends the current branch to a
+ * target of another name. Unreadable settings count as no. */
+static bool pushes_to(struct output *o, struct destination *dst)
 {
+    char key[WIDTH + 32], mode[WIDTH] = "", remote[WIDTH] = "", merge[WIDTH] = "";
+    snprintf(key, sizeof key, "remote.%s.push", dst->remote);
+    int rc = GIT(o, "config", "--null", "--get-all", key);
+    for (size_t pos = 0; !rc && pos < o->len; pos += strlen(o->data + pos) + 1)
+        /* A refspec for another source redirects from neither name. */
+        if (redirects(o->data + pos, dst->branch, dst->branch) &&
+            !redirects(o->data + pos, dst->branch, dst->ref))
+            return true;
+    return rc == 1 && setting(o, NULL, "push.default", mode) &&
+           (!strcmp(mode, "upstream") || !strcmp(mode, "tracking")) &&
+           setting(o, dst->branch + 11, "remote", remote) && !strcmp(remote, dst->remote) &&
+           setting(o, dst->branch + 11, "merge", merge) && !strcmp(merge, dst->ref);
+}
+
+/* Name the next safe action for each relation of HEAD to a branch or tag. Never
+ * suggest a forced push, moving a published tag, or a push to the target while
+ * HEAD is elsewhere: it would send the wrong commits or none. */
+static const char *next_step(struct output *o, struct destination *dst,
+                             enum relation relation)
+{
+    static const char merge_first[] = "another branch is checked out; merge its commits "
+                                      "into the target first, or check it with --branch";
+    static const char switch_first[] = "another branch is checked out; switch to the branch "
+                                       "you submit, then run receipt again";
+    static const char keep_first[] = "HEAD is on no branch; finish any rebase, or put its "
+                                     "commits on a branch before you leave them";
+    static const char *const elsewhere[][2] = {
+        [BEHIND] = {switch_first, "HEAD is on no branch; finish any rebase, then switch to "
+                                  "the branch you submit"},
+        [AHEAD] = {merge_first, keep_first},
+        [DIVERGENT] = {merge_first, keep_first},
+        [UNCLEAR] = {switch_first, keep_first},
+    };
     static const char *const steps[][2] = {
         [BEHIND] = {"review the server's commits, then update your branch",
                     "the tag has later commits than HEAD; review them first"},
@@ -917,10 +975,15 @@ static const char *next_step(enum relation relation, bool tag)
         [UNCLEAR] = {"fetch missing history and review the server's commits before you push",
                      "fetch missing history and review the tagged commit first"},
     };
+    bool tag = !strncmp(dst->ref, "refs/tags/", sizeof "refs/tags/" - 1);
+    bool detached = !*dst->branch;
+    if (!tag && strcmp(dst->branch, dst->ref) && (detached || !pushes_to(o, dst)))
+        return elsewhere[relation][detached];
     return steps[relation][tag];
 }
 
-static void compare(struct report *r, struct output *o, char *local, char *live, bool tag)
+static void compare(struct report *r, struct output *o, char *local, char *live,
+                    struct destination *dst)
 {
     if (!strcmp(local, live)) {
         check(r, "revision", PASS, "synchronized");
@@ -928,7 +991,7 @@ static void compare(struct report *r, struct output *o, char *local, char *live,
         return;
     }
     enum relation relation = relate(o, local, live);
-    r->hint = next_step(relation, tag);
+    r->hint = next_step(o, dst, relation);
     if (relation == BEHIND) {
         check(r, "revision", FAIL, "behind");
         check(r, "unpushed", PASS, "none");
@@ -1197,11 +1260,11 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
             check(r, "expected_commit", PASS, "matches advertised commit");
     }
     if (has_head && commit)
-        compare(r, o, local, live, opt->tag);
+        compare(r, o, local, live, &initial);
     else {
         bool different = known && has_head && strcmp(local, live);
         if (different && !typed) /* Another type of object already failed. */
-            r->hint = next_step(UNCLEAR, opt->tag);
+            r->hint = next_step(o, &initial, UNCLEAR);
         else if (different)
             r->hint = "check the ref name; it does not lead to a commit";
         check(r, "revision", different ? FAIL : SKIPPED,
