@@ -39,8 +39,12 @@ def refused(cwd, doctor=True, **extra):
         assert not run(cwd, *args, code=2, **extra)
     assert (history.read_bytes() if history.exists() else None) == before
     if doctor:
-        found = checks(cwd, "doctor", 1, **extra)
-        assert found["worktree"] == "FAIL" and "remotes" not in found, found
+        # Newer Git versions refuse some damage themselves instead of going up.
+        blocked = sp.run(["git", "rev-parse", "--git-dir"], cwd=cwd, env={**env, **extra},
+                         capture_output=True, timeout=15).returncode == 128
+        found = checks(cwd, "doctor", 2 if blocked else 1, **extra)
+        assert found["worktree"] == ("UNKNOWN" if blocked else "FAIL"), found
+        assert "remotes" not in found, found
     proc = sp.run([binary, "--json"], cwd=cwd, env={**env, **extra}, capture_output=True, timeout=15)
     board = json.loads(proc.stdout)
     assert board["current"] is None and board["cached_upstream"] is None, board
