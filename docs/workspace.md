@@ -109,6 +109,12 @@ Pause, recent, resume and forget exit 2 and name the cause when Jalonne can iden
 
 Other failures keep the general advice to check state permissions and format. With `--json`, the failure object names the same cause as a [stable code](specifications/codes.md). See [privacy](privacy.md#saved-sessions) for the storage rules.
 
+If the entry was saved or removed but standard output cannot be written, for example on a full disk, a closed descriptor or a pipe that closed early, pause and forget exit 2 and print one line on standard error:
+
+    j: Saved history was changed, but the result could not be printed. Check j recent before retrying.
+
+Do not repeat `j forget 1` before that check, because position 1 now holds another project. The line never contains a path or a note. It is absent when nothing changed, as after `j forget --all` with no saved session.
+
 ## Automation
 
 Pause, ordinary resume and recent accept `--json`. Their version 1 objects contain respectively `session`, `session` with `current` and `changed`, or `sessions`. The current snapshot and recent list omit notes. An empty branch means detached HEAD. An empty head means no commit. Counts are -1 when unavailable, including when an [index flag](privacy.md) could hide an edit. Changed concerns the branch and commit only. When the saved root is unavailable, current and changed are null. When there is no result, they print an [error object](#json-errors).

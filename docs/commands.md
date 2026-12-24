@@ -2,7 +2,7 @@
 
 Run `j` for the offline dashboard or `j -h` for the command list. Every command accepts `-h` or `--help` as its only argument. For example, `j receipt -h` and `j receipt --help` print the same help and exit 0. Combining a help request with other options, as in `j receipt -h --json`, returns 64.
 
-All commands return 2 if their standard output cannot be written. This includes a pipe that closes early, allowing shells with `pipefail` enabled to detect truncated output.
+All commands return 2 if their standard output cannot be written. This includes a pipe that closes early, allowing shells with `pipefail` enabled to detect truncated output. Pause and forget then also say on standard error that [saved history was changed](workspace.md#when-storage-fails).
 
 In scripts, use `--json` and match the [stable error codes](#json-errors) instead of message text.
 
