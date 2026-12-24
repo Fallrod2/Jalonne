@@ -77,17 +77,27 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-env-") as tmp:
         ("GIT_CONFIG_VALUE_17", "private-marker"),
     ):
         overrides = {name: str(value), "GIT_TRACE2_EVENT": str(trace)}
+        # Numbered names are reported by their fixed prefix only.
+        shown = name.rstrip("0123456789")
+        shown = (shown + "*" if shown != name else name).encode()
         for args in (("resume",), ("resume", "--path"), ("resume", "--json"),
                      ("resume", "--project", "saved", "--changes", "--json"),
                      ("sweep",), ("sweep", "--json")):
             proc = run(home, binary, *args, extra=overrides, code=2)
             assert b"private-marker" not in proc.stdout + proc.stderr
+            assert str(git_dir).encode() not in proc.stdout + proc.stderr
             if "--json" not in args:
                 assert not proc.stdout and b"overrides" in proc.stderr
+                assert shown in proc.stderr and b"private history" not in proc.stderr
             elif args[0] == "resume":
-                assert "overrides" in json.loads(proc.stdout)["error"]
+                error = json.loads(proc.stdout)["error"]
+                assert "overrides" in error and shown.decode() in error
             else:
                 assert json.loads(proc.stdout)["projects"] is None
+                assert shown in proc.stderr
+        proc = run(home, binary, "departure", "--project", "saved", "--json",
+                   extra=overrides, code=2)
+        assert shown in proc.stdout and b"private-marker" not in proc.stdout
         assert trace.read_bytes() == trace_before, "an unsafe session reached Git"
         assert db.read_bytes() == before
 
@@ -210,4 +220,37 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-env-") as tmp:
         extra={**hook_env, "ELSEWHERE": str(other)})
     assert (home / "hooks/jarvis/sessions.v1").read_bytes() == kept
     assert db.read_bytes() == before
+
+    # A wrapper that dispatches on its own name must behave the same for the
+    # current directory and saved projects, through absolute or relative PATH.
+    shim, links = home / "shim", home / "links"
+    shim.mkdir()
+    links.mkdir()
+    real = shutil.which("git", path=env["PATH"])
+    (shim / "dispatch").write_text(
+        f'#!/bin/sh\n[ "$(basename "$0")" = git ] || exit 127\nexec "{real}" "$@"\n')
+    (shim / "dispatch").chmod(0o700)
+    (links / "git").symlink_to("../shim/dispatch")
+    for cwd, entry in ((saved, str(links)), (saved, "../links"), (links, "")):
+        wrapped = {"PATH": entry + os.pathsep + env["PATH"]}
+        def departure(path, *args):
+            return sp.run([binary, "departure", *args, "--json"], cwd=path,
+                          env={**env, **wrapped}, capture_output=True, timeout=15)
+        named = departure(cwd, "--project", "saved")
+        assert b"Git worktree unavailable" not in named.stdout, named.stdout
+        if cwd == saved:
+            here = departure(cwd)
+            assert (here.returncode, here.stdout) == (named.returncode, named.stdout)
+        swept = sp.run([binary, "sweep", "--json"], cwd=cwd, env={**env, **wrapped},
+                       capture_output=True, timeout=15)
+        plain = sp.run([binary, "sweep", "--json"], cwd=cwd, env=env,
+                       capture_output=True, timeout=15)
+        assert swept.returncode == plain.returncode
+        reports = [json.loads(proc.stdout) for proc in (swept, plain)]
+        for report in reports:
+            for project in report["projects"]:
+                # The time of each observation can differ between both runs.
+                assert project["current"].pop("saved") > 0
+        assert reports[0] == reports[1]
+    print("ok saved projects run the PATH Git wrapper under its own name")
     print("ok saved session Git override isolation and current index compatibility")

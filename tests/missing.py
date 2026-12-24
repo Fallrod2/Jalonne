@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     path = f"{wrapper}{os.pathsep}{env['PATH']}"
     only_case = [(*c[:3], c[3] if c[3] == CASE else None) for c in rules]
     broken = dict(PATH=path, REPLY="")
-    for command in ("ls-files", "--absolute-git-dir"):
+    for command in ("ls-files -z -t", "--absolute-git-dir"):
         extra = dict(broken, BROKEN=command)
         assert rows(*local, code=1, extra=extra) == only_case
         assert rows(*receipt, code=1, extra=extra) == only_case[:len(expected)]
@@ -168,3 +168,22 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     assert proc.returncode == 2 and rule["hint"] == UNCOMMITTED
     assert others[0]["id"] == "snapshot" and not any("hint" in c for c in others)
     print("ok failed lookups and inherited paths leave results unchanged")
+
+    # Looking up a name would expand a sparse index, and Git then writes tree
+    # objects. Only the reason that the listing itself proves remains.
+    repo = tmp / "sparse"
+    git("init", "-q", "-b", "main", repo, cwd=tmp)
+    put("in/file")
+    put("out/file")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    git("sparse-checkout", "set", "--cone", "--sparse-index", "in")
+    put("in/new")
+    git("add", "in/new")
+    put("out/new")
+    spec.write_text("jarvis-spec 1\nrequire in/new\nrequire out/new\nrequire IN/file\n")
+    objects = sorted((repo / ".git/objects").rglob("*"))
+    assert [c[2:] for c in rows(*local, code=1)] == [
+        ("in/new", None), ("out/new", None), ("IN/file", CASE)]
+    assert sorted((repo / ".git/objects").rglob("*")) == objects
+    print("ok no lookup in a sparse index")

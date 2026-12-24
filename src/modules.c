@@ -13,11 +13,6 @@ struct setting {
     bool url;
 };
 
-struct declaration {
-    const char *path;
-    bool usable;
-};
-
 static int setting_order(const void *left, const void *right)
 {
     const struct setting *a = left, *b = right;
@@ -48,10 +43,8 @@ static bool usable_name(const char *name)
     }
 }
 
-/* Read a git config -z --list reply as Git reads .gitmodules: the last path and
- * url of each name count, and a clone needs both. The result points into the
- * modified reply and is sorted by path, with an unusable declaration first. */
-static struct declaration *declarations(struct output *o, size_t *count)
+/* The last path and url of each name count, as when Git reads .gitmodules. */
+struct declaration *submodule_declarations(struct output *o, size_t *count)
 {
     static const char *const text[] = {"path", "url", "update", "branch", "ignore"};
     size_t lines = 1, used = 0;
@@ -144,7 +137,7 @@ int undeclared_links(struct output *o, char *commit, size_t links)
     struct declaration *found = NULL;
     size_t count = 0, declared = 0, used = 0;
     if (modules && !recorded_modules(modules, commit))
-        found = declarations(modules, &count);
+        found = submodule_declarations(modules, &count);
     bool ok = found;
     char *paths[LINK_BATCH];
     for (size_t i = 0; ok && i < count; i++) {

@@ -152,6 +152,42 @@ with tempfile.TemporaryDirectory(prefix="jalonne-named-") as tmp:
     clean.rename(replacement)
     parked.rename(clean)
 
+    # Rewriting a linked worktree's .git file in place keeps its inode while
+    # later Git children read a clean twin instead of the unpushed commit.
+    source = root / "gitfile-source"
+    gitfile_lab = root / "private-gitfile"
+    git(root, "clone", seed, source)
+    git(source, "worktree", "add", "--track", "-b", "topic", gitfile_lab, "origin/main")
+    git(gitfile_lab, "commit", "--allow-empty", "-m", "unpushed")
+    twin_remote = root / "twin-remote"
+    twin = root / "twin"
+    twin_linked = root / "twin-linked"
+    git(root, "init", "--bare", "-b", "main", twin_remote)
+    git(gitfile_lab, "push", twin_remote, "topic")
+    git(root, "clone", "--no-checkout", twin_remote, twin)
+    git(twin, "worktree", "add", "--track", "-b", "topic", twin_linked, "origin/topic")
+    run(gitfile_lab, "pause", "secret-note")
+    stable = report(root, 1, "--project", gitfile_lab.name)
+    assert stable["current_branch"] == "WARNING" and "repository" not in stable
+    marker = gitfile_lab / ".git"
+    original, inode = marker.read_bytes(), marker.stat().st_ino
+    wrapper.write_text(
+        "#!/usr/bin/env python3\n"
+        "from pathlib import Path\n"
+        "import subprocess\n"
+        "import sys\n"
+        f"code = subprocess.run([{real_git!r}, *sys.argv[1:]]).returncode\n"
+        "if 'status' in sys.argv:\n"
+        f"    Path({str(marker)!r}).write_bytes(Path({str(twin_linked / '.git')!r}).read_bytes())\n"
+        "sys.exit(code)\n"
+    )
+    drift = report(root, 2, "--project", gitfile_lab.name,
+                   PATH=f"{wrapper_dir}{os.pathsep}{env['PATH']}")
+    assert drift["repository"] == "UNKNOWN" and drift["current_branch"] == "PASS"
+    assert marker.stat().st_ino == inode and marker.read_bytes() != original
+    run(root, "forget", "--project", gitfile_lab.name)
+    assert before == run(root, "recent", "--json")
+
     dirty.rename(root / "moved")
     assert report(clean, 2, *target)["repository"] == "UNKNOWN"
     dirty.symlink_to(clean, target_is_directory=True)

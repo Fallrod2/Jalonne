@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess as sp
 import sys
 import tempfile
+import unicodedata
 
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -23,10 +24,16 @@ def files():
             if p.is_file() and not p.is_symlink()}
 
 
-def check(code, cwd=None, **expected):
+def check(code, cwd=None, locked=None, mode=0, **expected):
     before = files()
-    proc = sp.run([binary, "departure", "--json"], env=env, cwd=cwd or repo,
-                  capture_output=True, timeout=15)
+    if locked:
+        locked.chmod(mode)
+    try:
+        proc = sp.run([binary, "departure", "--json"], env=env, cwd=cwd or repo,
+                      capture_output=True, timeout=15)
+    finally:
+        if locked:
+            locked.chmod(0o700)
     after = files()
     if after != before:
         # Distinguish metadata churn from worktree writes without logging paths or bytes.
@@ -39,8 +46,124 @@ def check(code, cwd=None, **expected):
     checks = {c["id"]: c["status"] for c in report["checks"]}
     assert checks["live_remote"] == "SKIPPED"
     for key, state in expected.items():
-        assert checks[key] == state, report
+        assert checks.get(key) == state, report
     print("departure", expected)
+    return {c["id"]: c["detail"] for c in report["checks"]}
+
+
+def stop(*args, cwd=None):
+    """Run a Git command expected to leave its operation unfinished."""
+    proc = sp.run(["git", "-c", "maintenance.auto=false", *args], env=env, cwd=cwd or repo,
+                  stdin=sp.DEVNULL, capture_output=True, timeout=15)
+    assert proc.returncode, args
+
+
+def side_commit(cwd, parent="HEAD"):
+    # A tree-identical commit without a branch keeps every other check clean.
+    return sp.run(["git", "commit-tree", "HEAD^{tree}", "-p", parent, "-m", "private-marker"],
+                  env=env, cwd=cwd, check=True, capture_output=True, timeout=15).stdout.decode().strip()
+
+
+def operations():
+    """Unfinished work with an index and worktree that both match HEAD."""
+    side = side_commit(repo)
+    merge = ("merge", "--autostash", "--no-commit", "--no-ff", "-s", "ours", side)
+    assert check(0, operation="PASS")["operation"] == "none"
+    trace = root / "events"
+    sp.run([binary, "departure"], env={**env, "GIT_TRACE2_EVENT": str(trace)}, cwd=repo,
+           check=True, capture_output=True, timeout=15)
+    # Only the stash lookup asks about a ref while no operation state exists.
+    names = [event["name"] for event in map(json.loads, trace.read_text().splitlines())
+             if event["event"] == "cmd_name"]
+    assert names.count("show-ref") == 1, names
+    marker.write_text("draft\n")
+    git(*merge)
+    assert marker.read_text() == "base\n"
+    detail = check(1, operation="WARNING", modified="PASS", stash="PASS")["operation"]
+    assert detail == "unfinished merge, edits held in autostash"
+    git("merge", "--abort")
+    assert marker.read_text() == "draft\n"
+    git("restore", "private-marker")
+
+    stop("cherry-pick", side, side_commit(repo, side))
+    assert "unfinished cherry-pick," in check(1, operation="WARNING", staged="PASS")["operation"]
+    git("reset")
+    # The queued pick remains after CHERRY_PICK_HEAD is gone.
+    assert "cherry-pick or revert," in check(1, operation="WARNING")["operation"]
+    git("cherry-pick", "--quit")
+    git("revert", "--no-commit", side)
+    assert "unfinished revert," in check(1, operation="WARNING", staged="PASS")["operation"]
+    git("revert", "--quit")
+
+    patch = root / "patch"
+    patch.write_text("From: Fixture <test@example.invalid>\nSubject: patch\n\n---\n"
+                     "--- a/private-marker\n+++ b/private-marker\n"
+                     "@@ -1 +1 @@\n-absent\n+changed\n")
+    stop("am", patch)
+    assert "unfinished am," in check(1, operation="WARNING", modified="PASS")["operation"]
+    git("am", "--abort")
+
+    marker.write_text("draft\n")
+    stop("rebase", "--autostash", "--root", "--exec", "false")
+    detail = check(2, operation="WARNING", current_branch="UNKNOWN", stash="PASS")["operation"]
+    assert detail == "unfinished rebase, edits held in autostash"
+    git("rebase", "--abort")
+    assert marker.read_text() == "draft\n"
+    git("restore", "private-marker")
+
+    # The apply backend keeps the same state in another directory.
+    git("switch", "--detach")
+    marker.write_text("other\n")
+    git("commit", "-am", "other")
+    other = side_commit(repo)
+    git("switch", "--detach", "main")
+    marker.write_text("local\n")
+    git("commit", "-am", "local")
+    marker.write_text("draft\n")
+    stop("rebase", "--apply", "--autostash", other)
+    assert (repo / ".git/rebase-apply").is_dir()
+    detail = check(2, operation="WARNING", stash="PASS")["operation"]
+    assert detail == "unfinished rebase, edits held in autostash"
+    git("rebase", "--abort")
+    git("restore", "private-marker")
+    git("switch", "main")
+
+    # Present but unreadable state is incomplete evidence, not a clean result.
+    for name in ("CHERRY_PICK_HEAD", "rebase-apply"):
+        damaged = repo / ".git" / name
+        damaged.touch()
+        check(2, operation="UNKNOWN")
+        damaged.unlink()
+
+    # Each linked worktree owns its operation state.
+    linked = root / "linked"
+    git("worktree", "add", "--detach", linked)
+    (linked / "private-marker").write_text("draft\n")
+    git("-C", linked, *merge)
+    (linked / "nested").mkdir()
+    for cwd in (linked, linked / "nested"):
+        detail = check(2, cwd=cwd, operation="WARNING", modified="PASS")["operation"]
+        assert detail == "unfinished merge, edits held in autostash"
+    check(1, operation="PASS", worktrees="WARNING")
+    git("-C", linked, "merge", "--abort")
+    git(*merge)
+    check(2, cwd=linked, operation="PASS")
+    check(1, operation="WARNING")
+    git("merge", "--abort")
+    git("worktree", "remove", "--force", linked)
+
+    # Reftable keeps these refs out of the Git directory.
+    tables = root / "tables"
+    git("init", "--ref-format=reftable", "-b", "main", tables)
+    (tables / "private-marker").write_text("base\n")
+    git("-C", tables, "add", ".")
+    git("-C", tables, "commit", "-m", "base")
+    check(2, cwd=tables, operation="PASS", stash="PASS")
+    side = side_commit(tables)
+    stop("cherry-pick", side, cwd=tables)
+    assert not (tables / ".git/CHERRY_PICK_HEAD").exists()
+    assert "unfinished cherry-pick," in check(2, cwd=tables, operation="WARNING")["operation"]
+    check(0, operation="PASS", stash="PASS")
 
 
 with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
@@ -57,6 +180,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     check(2, current_branch="UNKNOWN")
     marker = repo / "private-marker"
     marker.write_text("base\n")
+    tracked = repo / "private-marker-tracked"
+    tracked.mkdir()
+    (tracked / "file").write_text("base\n")
     git("add", ".")
     git("commit", "-m", "base")
     check(2, current_branch="UNKNOWN")
@@ -68,12 +194,285 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     check(0, current_branch="PASS", other_branches="PASS", stash="PASS", worktrees="PASS")
     plain = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True, timeout=15)
     assert plain.returncode == 0 and b"cached refs may be stale" in plain.stdout
+
+    def check_tags(code, state, total, outside, other):
+        check(code, current_branch="PASS", other_branches="PASS", tags=state)
+        text = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True, timeout=15)
+        assert text.returncode == code and b"private-marker" not in text.stdout
+        assert (f"{total} total, {outside} outside cached remote branches, "
+                f"{other} without a commit").encode() in text.stdout, text.stdout
+        assert (b"Cannot tell if a tag was pushed" in text.stdout) == bool(total)
+
+    check_tags(0, "PASS", 0, 0, 0)
+    git("tag", "private-marker-cached")
+    git("tag", "-a", "-m", "private-marker", "private-marker-cached-annotated")
+    check_tags(0, "PASS", 2, 0, 0)
+    git("commit", "--allow-empty", "-m", "tagged only")
+    git("tag", "private-marker-light")
+    git("reset", "--hard", "HEAD~")
+    check_tags(1, "WARNING", 3, 1, 0)
+    git("tag", "-a", "-m", "private-marker", "private-marker-annotated", "private-marker-light")
+    git("tag", "-a", "-m", "private-marker", "private-marker-nested", "private-marker-annotated")
+    check_tags(1, "WARNING", 5, 3, 0)
+    # Any cached remote branch counts, not only an upstream.
+    git("update-ref", "refs/remotes/origin/side", "private-marker-light")
+    check_tags(0, "PASS", 5, 0, 0)
+    git("update-ref", "-d", "refs/remotes/origin/side")
+    git("tag", "-d", "private-marker-light", "private-marker-annotated", "private-marker-nested")
+    git("tag", "private-marker-blob", "HEAD:private-marker")
+    git("tag", "-a", "-m", "private-marker", "private-marker-tree", "HEAD^{tree}")
+    # Neither can be compared with a branch, but nothing is wrong with them.
+    check_tags(1, "WARNING", 4, 0, 2)
+    git("tag", "-d", "private-marker-blob", "private-marker-tree")
+    # More commits behind one tag than fit in a bounded reply.
+    sp.run(["git", "fast-import", "--quiet"], env=env, cwd=repo, check=True, timeout=30,
+           input=b"".join(b"commit refs/tags/private-marker-long\ncommitter F <f@example.invalid> "
+                          b"%d +0000\ndata 1\nx\n" % (1700000000 + i) for i in range(26000)))
+    check_tags(1, "WARNING", 3, 1, 0)
+    git("tag", "-d", "private-marker-long")
+    # Git omits a tag it cannot read, with or without a warning.
+    git("tag", "private-marker/one")
+    folder = repo / ".git/refs/tags/private-marker"
+    if os.geteuid():
+        folder.chmod(0)
+        try:
+            check(2, tags="UNKNOWN", other_branches="PASS")
+        finally:
+            folder.chmod(0o700)
+    (folder / "one").rename(folder / "o..e")
+    check(2, tags="UNKNOWN", other_branches="PASS")
+    (folder / "o..e").unlink()
+    folder.rmdir()
+    # A pruned default branch leaves a dangling symbolic ref. It holds no evidence.
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone")
+    check_tags(0, "PASS", 2, 0, 0)
+    git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+    broken = repo / ".git" / "refs" / "tags" / "private-marker-broken"
+    for content in ("malformed\n", "1" * 40 + "\n"):
+        broken.write_text(content)
+        check(2, tags="UNKNOWN")
+    broken.unlink()
+    git("tag", "-d", "private-marker-cached", "private-marker-cached-annotated")
     usage = sp.run([binary, "departure", "--push"], env=env, cwd=repo,
                    capture_output=True, timeout=15)
     assert usage.returncode == 64 and not usage.stdout
-    git("config", "filter.example.clean", "touch SHOULD_NOT_RUN")
+
+    # Git exits 0 after skipping a directory it cannot read. Root reads them all.
+    if os.geteuid():
+        hidden = repo / "private-marker-hidden"
+        hidden.mkdir()
+        (hidden / "work").touch()
+        check(1, untracked="WARNING")
+        check(2, locked=hidden, untracked="UNKNOWN", conflicts="PASS")
+        (hidden / "work").unlink()
+        hidden.rmdir()
+        (tracked / "file").write_text("draft\n")
+        check(1, modified="WARNING", untracked="PASS")
+        # Listing without search permission leaves only a "path: error" line.
+        for mode in (0, 0o400):
+            check(2, locked=tracked, mode=mode, modified="UNKNOWN")
+        git("checkout", "--", ".")
+
+    # These diagnostics do not mean that Git missed anything.
+    (repo / ".gitattributes").write_text("!private-marker text\n* eol=crlf bad=%\n%x y\n")
+    (repo / ".gitignore").symlink_to("private-marker")
+    git("config", "core.safecrlf", "warn")
+    env["GIT_TRACE"] = "1"
+    noisy = sp.run(["git", "status", "--porcelain"], env=env, cwd=repo,
+                   capture_output=True, check=True, timeout=15).stderr
+    assert b"Negative patterns" in noisy and b"symbolic links" in noisy and b"trace:" in noisy
+    marker.write_text("BASE\n")
+    check(1, modified="WARNING", untracked="WARNING")
+    del env["GIT_TRACE"]
+    git("config", "--unset", "core.safecrlf")
+    (repo / ".gitattributes").unlink()
+    (repo / ".gitignore").unlink()
+    git("checkout", "--", ".")
+
+    # Neither do these warnings about settings, ambiguous names and tracing.
+    def warned(text, undo=(), **extra):
+        previous = dict(env)
+        env.update(extra)
+        err = sp.run(["git", "status", "--porcelain"], env=dict(env, LC_ALL="C"), cwd=repo,
+                     capture_output=True, check=True, timeout=15).stderr
+        assert text in err, text
+        check(1, staged="PASS", modified="WARNING", untracked="PASS")
+        env.clear()
+        env.update(previous)
+        if undo:
+            git(*undo)
+
+    marker.write_text("draft\n")
+    for key, value, text in (
+            ("core.fsyncObjectFiles", "true", b"is deprecated"),
+            ("core.fsync", "future", b"core.fsync component"),
+            ("core.fsyncMethod", "future", b"core.fsyncMethod value"),
+            ("diff.submodule", "future", b"diff.submodule"),
+            ("diff.dirstat", "future", b"diff.dirstat")):
+        git("config", key, value)
+        warned(text, ("config", "--unset", key))
+    git("tag", "HEAD")
+    warned(b"is ambiguous", ("tag", "-d", "HEAD"))
+    warned(b"for tracing", GIT_TRACE=str(repo / "missing/trace"))
+    warned(b"unknown trace value", GIT_TRACE="future")
+    # Git 2.45 can ignore a relative entry silently.
+    trusted = root / "trusted"
+    trusted.write_text("[safe]\n\tdirectory = relative\n\tdirectory = *\n")
+    warned(b"", GIT_CONFIG_GLOBAL=str(trusted), GIT_TEST_ASSUME_DIFFERENT_OWNER="1")
+    git("config", "core.sparseCheckout", "true")
+    git("config", "core.sparseCheckoutCone", "true")
+    sparse = repo / ".git/info/sparse-checkout"
+    for patterns, text in (("!private-marker-tracked/file\n", b"unrecognized pattern"),
+                           ("!/private-marker-tracked/\n", b"unrecognized negative pattern"),
+                           ("!/*/\n/a/\n!/a/*/\n/a/\n", b"is repeated")):
+        git("checkout", "--", "private-marker")
+        sparse.write_text("/*\n" + patterns)
+        git("read-tree", "-mu", "HEAD")
+        # Git reads the patterns only to compare contents, so keep the size.
+        marker.write_text("BASE\n")
+        warned(text)
+    sparse.write_text("/*\n")
+    git("read-tree", "-mu", "HEAD")
+    git("config", "--unset", "core.sparseCheckout")
+    git("config", "--unset", "core.sparseCheckoutCone")
+    git("checkout", "--", ".")
+
+    # Git follows links in .git/info, so a loop there hides attributes.
+    attributes = repo / ".git/info/attributes"
+    attributes.symlink_to("attributes")
     check(2, modified="UNKNOWN")
+    attributes.unlink()
+
+    # An invented parent must not make an unpushed commit look published.
+    git("commit", "--allow-empty", "-m", "unpushed")
+    ahead = check(1, current_branch="WARNING")["current_branch"]
+    assert ahead == "ahead of cached upstream"
+    grafts = repo / ".git/info/grafts"
+    commits = sp.run(["git", "rev-parse", "origin/main", "HEAD"], env=env, cwd=repo,
+                     capture_output=True, check=True, timeout=15).stdout.split()
+    # Swap both commits. A loop would leave the result to their dates.
+    grafts.write_bytes(b" ".join(commits) + b"\n" + commits[1] + b"\n")
+    assert check(1, current_branch="WARNING")["current_branch"] == ahead
+    env["GIT_GRAFT_FILE"] = str(grafts)
+    assert check(1, current_branch="WARNING")["current_branch"] == ahead
+    del env["GIT_GRAFT_FILE"]
+    grafts.unlink()
+    git("reset", "--hard", "origin/main")
+
+    operations()
+
+    # Git exits 0 after omitting evidence it cannot read. Never call that clean.
+    heads = repo / ".git/refs/heads"
+    (heads / "leftover.lock").touch()
+    check(0, other_branches="PASS")
+    (heads / "leftover.lock").unlink()
+    git("branch", "private-marker/one", "--track", "origin/main")
+    loose = heads / "private-marker/one"
+    tip = loose.read_bytes()
+    check(0, other_branches="PASS")
+    for damaged in (b"", b"0" * 40 + b"\n", b"ref: refs/heads/private-marker/none\n"):
+        loose.write_bytes(damaged)
+        check(2, current_branch="PASS", other_branches="UNKNOWN", worktrees="PASS")
+    loose.write_bytes(tip)
+    if os.geteuid():
+        loose.parent.chmod(0)
+        try:
+            check(2, current_branch="PASS", other_branches="UNKNOWN", worktrees="PASS")
+        finally:
+            loose.parent.chmod(0o700)
+    # A linked branch file is one entry. A linked directory is never followed,
+    # as nested links could expand without end.
+    link = heads / "private-marker/link"
+    link.symlink_to("one")
+    git("branch", "--set-upstream-to=origin/main", "private-marker/link")
+    check(0, other_branches="PASS")
+    link.unlink()
+    link.symlink_to(root / "outside")
+    (root / "outside").mkdir()
+    check(2, other_branches="UNKNOWN")
+    chain = [root / "outside", *(root / f"outside-{i}" for i in range(79))]
+    for i, (source, target) in enumerate(zip(chain, chain[1:])):
+        target.mkdir()
+        # Git stops at the kernel link limit before the expanding part.
+        for name in ("a",) if i < 42 else ("a", "b"):
+            (source / name).symlink_to(target)
+    check(2, other_branches="UNKNOWN")
+    link.unlink()
+    git("config", "--remove-section", "branch.private-marker/link")
+    # Empty directories are harmless up to the depth limit.
+    deep = heads.joinpath(*["d"] * 64)
+    deep.mkdir(parents=True)
+    check(0, other_branches="PASS")
+    (deep / "d").mkdir()
+    check(2, other_branches="UNKNOWN")
+    (heads / "d").rename(root / "deep")
+    # Git on macOS lists the composed spelling of a decomposed file name.
+    # Elsewhere both sides use the stored bytes and this is a plain match.
+    decomposed = unicodedata.normalize("NFD", "private-marker-\u00e9/\u00e9t\u00e9")
+    git("branch", decomposed, "--track", "origin/main")
+    stored = heads / decomposed
+    composed = heads / unicodedata.normalize("NFC", decomposed)
+    if sys.platform == "darwin":
+        # Git may have stored the composed form. Recreate both levels decomposed.
+        composed.unlink()
+        composed.parent.rmdir()
+        stored.parent.mkdir()
+        stored.write_bytes(tip)
+    check(0, other_branches="PASS")
+    stored.write_bytes(b"")
+    check(2, other_branches="UNKNOWN")
+    stored.write_bytes(tip)
+    git("branch", "-D", decomposed)
+    # A broken loose ref hides the packed one. Healthy packed refs need no file.
+    git("pack-refs", "--all")
+    assert not loose.exists()
+    check(0, other_branches="PASS")
+    loose.parent.mkdir(exist_ok=True)
+    loose.touch()
+    check(2, other_branches="UNKNOWN")
+    loose.unlink()
+    # A packed branch has no file, but Git warns when it skips its broken name.
+    packed = repo / ".git/packed-refs"
+    healthy = packed.read_bytes()
+    packed.write_bytes(healthy.replace(b"private-marker/one", b"private-marker/o..e"))
+    check(2, other_branches="UNKNOWN")
+    packed.write_bytes(healthy)
+    git("branch", "-D", "private-marker/one")
+    nested = repo / "nested"
+    nested.mkdir()
+    for name in ("private-marker-a", "private-marker-b"):
+        git("worktree", "add", "--detach", root / name)
+    entry = repo / ".git/worktrees/private-marker-a/gitdir"
+    target = entry.read_bytes()
+    entry.write_bytes(b"")
+    check(2, other_branches="PASS", worktrees="UNKNOWN")
+    git("worktree", "remove", root / "private-marker-b")
+    for cwd in (repo, nested, root / "private-marker-a"):
+        check(2, cwd=cwd, worktrees="UNKNOWN")
+    entry.unlink()
+    check(2, worktrees="UNKNOWN")
+    entry.write_bytes(target)
+    check(1, worktrees="WARNING")
+    git("worktree", "remove", root / "private-marker-a")
+    nested.rmdir()
+    check(0, other_branches="PASS", worktrees="PASS")
+    # Reftable stores no branch files. Its placeholder is not a damaged ref.
+    tables = root / "reftable"
+    git("clone", "--ref-format=reftable", root / "disconnected.git", tables)
+    check(0, cwd=tables, current_branch="PASS", other_branches="PASS", worktrees="PASS")
+    git("config", "filter.example.clean", "touch SHOULD_NOT_RUN")
+    detail = check(2, modified="UNKNOWN")
+    for key in ("staged", "modified", "untracked"):
+        assert detail[key] == "Git filters block the scan, run j doctor"
     git("config", "--unset", "filter.example.clean")
+    # A failing status is not a filter problem.
+    index = repo / ".git/index"
+    saved_index = index.read_bytes()
+    index.write_bytes(b"private-marker")
+    detail = check(2, modified="UNKNOWN")
+    for key in ("staged", "modified", "untracked"):
+        assert detail[key] == "Git scan failed, check git status"
+    index.write_bytes(saved_index)
     git("switch", "--detach")
     check(2, current_branch="UNKNOWN")
     git("switch", "main")
@@ -85,10 +484,48 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     check(1, staged="WARNING", modified="WARNING")
     git("stash", "push", "-m", "private-marker")
     check(1, stash="WARNING")
+    # A present but unreadable stash is recoverable work, not an empty list.
+    ref = repo / ".git/refs/stash"
+    valid = ref.read_bytes()
+    for damaged in (b"", b"malformed\n", b"1" * 40 + b"\n"):
+        ref.write_bytes(damaged)
+        check(2, stash="UNKNOWN", modified="PASS")
+    ref.write_bytes(valid)
+    check(1, stash="WARNING")
     git("stash", "drop")
+    check(0, stash="PASS")
     git("worktree", "add", "--detach", root / "linked")
     check(1, worktrees="WARNING")
     git("worktree", "remove", root / "linked")
+
+    def detail(cwd=None):
+        proc = sp.run([binary, "departure", "--json"], env=env, cwd=cwd or repo,
+                      check=False, capture_output=True, timeout=15)
+        report = json.loads(proc.stdout)
+        found = next(c for c in report["checks"] if c["id"] == "worktrees")
+        assert proc.returncode == report["exit_code"] and found["status"] == "WARNING", report
+        return found["detail"]
+
+    inspect = "inspect other worktrees with git worktree list"
+    stale = "other entries look stale, check git worktree list before git worktree prune"
+    gone, away = root / "gone", root / "away"
+    git("worktree", "add", "--detach", gone)
+    gone.rename(away)  # Like an unmounted disk: the checkout still exists.
+    assert detail() == stale
+    assert b"gone" in sp.run(["git", "worktree", "list"], env=env, cwd=repo, check=True,
+                             capture_output=True, timeout=15).stdout  # Never pruned.
+    # A moved checkout is itself prunable while the main one still needs a look.
+    assert detail(cwd=away) == inspect
+    git("worktree", "add", "--detach", root / "linked")
+    assert detail() == inspect
+    git("worktree", "remove", root / "linked")
+    away.rename(gone)
+    git("worktree", "lock", gone)
+    gone.rename(away)
+    assert detail() == inspect  # Git never marks a locked entry prunable.
+    away.rename(gone)
+    git("worktree", "unlock", gone)
+    git("worktree", "remove", gone)
     git("switch", "-c", "private-marker", "--no-track")
     check(2, current_branch="UNKNOWN")
     marker.write_text("side\n")
@@ -109,3 +546,192 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     nested.mkdir()
     (nested / "new").touch()
     check(1, cwd=nested, conflicts="FAIL", untracked="WARNING")
+
+    # Index flags hide edits from a plain git status.
+    git("clone", root / "disconnected.git", root / "flags")
+    repo = root / "flags"
+    marker, nested = repo / "private-marker", repo / "nested"
+    nested.mkdir()
+    git("update-index", "--assume-unchanged", "private-marker")
+    detail = check(2, modified="UNKNOWN")
+    assert detail["modified"] == "index flags may hide edits, check git ls-files -v"
+    marker.write_text("draft\n")
+    check(2, cwd=nested, staged="UNKNOWN", modified="UNKNOWN", untracked="UNKNOWN")
+    git("update-index", "--no-assume-unchanged", "private-marker")
+    git("restore", "private-marker")
+    git("update-index", "--skip-worktree", "private-marker")
+    check(0, modified="PASS")
+    marker.write_text("draft\n")
+    check(1, modified="WARNING")
+    marker.unlink()
+    check(2, modified="UNKNOWN")
+    git("update-index", "--no-skip-worktree", "private-marker")
+    git("restore", "private-marker")
+    # A sparse checkout leaves files absent on purpose.
+    (repo / "outside").mkdir()
+    (repo / "outside/file").write_text("base\n")
+    git("add", "outside")
+    git("commit", "-m", "outside")
+    git("push")
+    git("sparse-checkout", "set", "--cone", "nested")
+    assert not (repo / "outside/file").exists()
+    check(0, modified="PASS")
+    (repo / "outside").mkdir()
+    (repo / "outside/file").write_text("draft\n")
+    check(1, modified="WARNING")
+
+    # Submodule pointers count. Edits inside a submodule stay out of scope.
+    git("clone", root / "disconnected.git", root / "parent")
+    repo = root / "parent"
+    git("init", "module")
+    git("-C", "module", "commit", "--allow-empty", "-m", "base")
+    (repo / ".gitmodules").write_text('[submodule "module"]\n\tpath = module\n\turl = ../module\n')
+    git("add", ".gitmodules", "module")
+    check(1, staged="WARNING", modified="PASS")
+    git("commit", "-m", "module")
+    git("push")
+    (repo / "module/draft").touch()
+    check(0, staged="PASS", modified="PASS", untracked="PASS")
+    git("-C", "module", "commit", "--allow-empty", "-m", "advance")
+    check(1, staged="PASS", modified="WARNING")
+    git("add", "module")
+    check(1, staged="WARNING", modified="PASS")
+
+    # After git add, an embedded repository is only a link in the outer index.
+    # Its quoted name checks that raw paths are compared and never printed.
+    repo = root / "outer"
+    repo.mkdir()
+    inner = 'private-marker "inner"'
+    git("init", "-b", "main", repo / inner)
+    git("-C", inner, "commit", "--allow-empty", "-m", "inner work")
+    git("init", "-b", "main")
+    (repo / "nested").mkdir()
+    (repo / "nested" / "file").touch()
+    git("add", "nested")
+    git("commit", "-m", "base")
+    git("init", "--bare", root / "outer.git")
+    git("remote", "add", "origin", root / "outer.git")
+    git("push", "-u", "origin", "main")
+    check(1, untracked="WARNING")
+    git("add", inner)
+    check(1, embedded_repos="WARNING")
+    check(1, cwd=repo / "nested", embedded_repos="WARNING")
+
+    def publish():
+        git("commit", "-m", "outer work")
+        git("push")
+
+    def declare(text):
+        (repo / ".gitmodules").write_text(text)
+        git("add", ".gitmodules")
+        publish()
+
+    publish()
+    check(1, embedded_repos="WARNING", current_branch="PASS")
+    trace = root / "trace"
+    plain = sp.run([binary, "departure"], env=dict(env, GIT_TRACE2_EVENT=str(trace)),
+                   cwd=repo, capture_output=True, timeout=15)
+    assert plain.returncode == 1 and b"private-marker" not in plain.stdout
+    assert b"embedded Git repository" in plain.stdout
+    events = trace.read_text()
+    assert '"event":"start"' in events and '"event":"child_start"' not in events
+
+    # Only .gitmodules itself declares the submodule, and a clone needs a url.
+    path = "\tpath = " + json.dumps(inner) + "\n"
+    url = "\turl = ../inner\n"
+    declared = '[submodule "lib"]\n' + path + url
+    (root / "included").write_text(declared)
+    declare('[submodule "other"]\n\tpath = other\n\tpath\n[submodule]\n' + path +
+            f'[include]\n\tpath = {root / "included"}\n')
+    check(1, embedded_repos="WARNING")
+    # Git refuses each of these in a clone, so the files would still be missing.
+    for unusable in (
+            '[submodule "lib"]\n' + path,
+            declared + "\turl =\n",
+            declared + "\turl\n",
+            declared + "\tpath = other\n",
+            '[submodule "lib"]\n' + path + "\turl = -x\n",
+            '[submodule "a/../lib"]\n' + path + url,
+            declared + '[submodule "other"]\n' + path,
+            declared + '[submodule "other"]\n\tpath\n'):
+        declare(unusable)
+        check(1, embedded_repos="WARNING", current_branch="PASS")
+    # The last path counts, and Git ignores a value that looks like an option.
+    declare('[submodule "lib"]\n\tpath = other\n' + path +
+            '[submodule "a..b"]\n\tpath = a\n[submodule "lib"]\n' + url + "\turl = -x\n")
+    check(0, embedded_repos=None)
+    declare(declared)
+    check(0, embedded_repos=None)
+    declare(declared + "[broken\n")
+    check(2, embedded_repos="UNKNOWN")
+    # An ignored declaration stays on this machine.
+    git("rm", "--cached", ".gitmodules")
+    (repo / ".git" / "info" / "exclude").write_text(".gitmodules\n")
+    (repo / ".gitmodules").write_text(declared)
+    publish()
+    check(1, embedded_repos="WARNING", untracked="PASS")
+
+    # A path listing over the 1 MiB reply limit is still read completely.
+    deep = repo / ("d" * 220) / ("e" * 220)
+    deep.mkdir(parents=True)
+    for i in range(1600):
+        (deep / f"{i:0220}").touch()
+    git("add", ".")
+    publish()
+    check(1, embedded_repos="WARNING")
+    git("add", "--force", ".gitmodules")
+    publish()
+    check(0, embedded_repos=None)
+    git("rm", "--cached", inner)
+    (repo / inner).rename(root / "moved")
+    publish()
+    check(0, embedded_repos=None)
+
+    # A sparse index can hide a link inside a collapsed directory. Finding it must
+    # not expand the index, because Git would then write tree objects.
+    (repo / "out").mkdir()
+    (repo / "out/file").touch()
+    git("add", "out")
+    publish()
+    head = sp.run(["git", "rev-parse", "HEAD"], env=env, cwd=repo, check=True,
+                  capture_output=True, timeout=15).stdout.decode().strip()
+    git("update-index", "--add", "--cacheinfo", f"160000,{head},out/link")
+    git("commit", "-m", "link")
+    git("push")
+    git("reset", "--hard", "HEAD~")
+    git("sparse-checkout", "set", "--cone", "--sparse-index", "nested")
+    check(1, embedded_repos=None, current_branch="WARNING")
+    git("merge", "--ff-only", "origin/main")
+    (repo / "nested/new").touch()
+    git("add", "nested/new")
+    listing = sp.run(["git", "ls-files", "--sparse", "--stage"], env=env, cwd=repo,
+                     check=True, capture_output=True, timeout=15).stdout
+    assert b"040000" in listing and b"160000" not in listing
+    objects = sorted((repo / ".git/objects").rglob("*"))
+    check(1, embedded_repos="WARNING", staged="WARNING", conflicts="PASS")
+    assert sorted((repo / ".git/objects").rglob("*")) == objects
+    # Git expands the index to compare a file in a collapsed directory, and the
+    # staged change then needs a new tree. Report that instead of writing it.
+    outside = repo / "out/file"
+    outside.parent.mkdir()
+    outside.write_text("draft\n")
+    for cwd in (repo, repo / "nested"):
+        detail = check(2, cwd=cwd, embedded_repos="WARNING", conflicts="PASS", staged="UNKNOWN",
+                       modified="UNKNOWN", untracked="UNKNOWN")
+        assert detail["staged"] == "files outside the sparse checkout, run git status"
+    assert sorted((repo / ".git/objects").rglob("*")) == objects
+    # An index-writing command records that the file exists. Then all is counted.
+    git("add", "nested/new")
+    git("commit", "-m", "new")
+    detail = check(1, staged="PASS", modified="WARNING", untracked="PASS")
+    assert detail["modified"] == "1"
+    # Without a staged change, expanding the collapsed index writes nothing.
+    outside.unlink()
+    outside.parent.rmdir()
+    git("sparse-checkout", "reapply")
+    outside.parent.mkdir()
+    outside.write_text("draft\n")
+    objects = sorted((repo / ".git/objects").rglob("*"))
+    detail = check(1, staged="PASS", modified="WARNING", untracked="PASS")
+    assert detail["modified"] == "1"
+    assert sorted((repo / ".git/objects").rglob("*")) == objects

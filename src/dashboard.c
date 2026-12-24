@@ -531,7 +531,7 @@ static int browse(struct board *b, struct screen *v)
             if (!small && key != 'w')
                 page.first = key == 'j' ? page.next : page.previous;
             continue;
-        } else if (key == 'd' && !small && b->repo)
+        } else if (key == 'd' && !small && (b->repo || *b->here.root))
             view = DEPARTURE;
         else if (key == 'j' && v->selected + 1 < b->history.count)
             v->selected++;
