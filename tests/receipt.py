@@ -957,8 +957,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
 
     inside = (f"././{MARKER}",)
     beside_remote = (f"../{MARKER}.git", f"./../{MARKER}.git")
-    on_machine = (f"/srv/{MARKER}", f"file:///srv/{MARKER}", MARKER, f"dir/{MARKER}:lib")
-    hosted = (f"https://example.invalid/{MARKER}", f"git@example.invalid:{MARKER}/lib.git")
+    on_machine = (f"/srv/{MARKER}", f"file:///srv/{MARKER}", MARKER, f"dir/{MARKER}:lib",
+                  f"C:/{MARKER}", f"d:\\\\{MARKER}")
+    hosted = (f"https://example.invalid/{MARKER}", f"git@example.invalid:{MARKER}/lib.git", f"c:{MARKER}/lib")
     server_url = tmp / "links.git"
     stand_in = tmp / "network-git"
     stand_in.mkdir()

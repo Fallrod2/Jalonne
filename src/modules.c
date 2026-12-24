@@ -101,6 +101,14 @@ bool local_url(const char *url)
     return !strncmp(url, "file://", 7) || !colon || (slash && slash < colon);
 }
 
+/* Git for Windows records such a path as it is. Elsewhere Git takes the letter for
+ * a host name, which no hosted repository has. */
+static bool drive_path(const char *url)
+{
+    return ((*url >= 'a' && *url <= 'z') || (*url >= 'A' && *url <= 'Z')) &&
+           url[1] == ':' && (url[2] == '/' || url[2] == '\\');
+}
+
 /* Judge the recorded url as another clone would. url.*.insteadOf rewriting is a
  * setting of this machine and does not travel with the submission. */
 unsigned submodule_source(const char *url)
@@ -110,7 +118,7 @@ unsigned submodule_source(const char *url)
         inside = true;
     if (!strncmp(url, "../", 3))
         return SOURCE_BESIDE;
-    return inside || local_url(url) ? SOURCE_LOCAL : 0;
+    return inside || local_url(url) || drive_path(url) ? SOURCE_LOCAL : 0;
 }
 
 /* Git starts a ../ url from the address of the remote, or from the repository itself
