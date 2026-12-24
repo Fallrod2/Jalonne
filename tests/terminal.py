@@ -577,18 +577,48 @@ with tempfile.TemporaryDirectory(prefix="jarvis-cursor-") as tmp:
         on("p02", size, b"\x1b")
         on("p02", size, b"\x1b")
 
+    def split(size, change):
+        """Send an arrow key in pieces, as a slow SSH link can."""
+        on("p12", size)
+        # Each frame shows that the wait for the rest of the sequence was over.
+        for key in (b"\x1b", b"[", b"B", b"\x1b", b"O", b"A"):
+            on("p12", size, key)
+        on("p11", size, b"j")
+        corner("RESUME   p11", size, b"\r")
+        for key in (b"\x1b", b"[", b"B"):
+            on("p11", size, key)
+
+        # A resize between the pieces does not end the wait. A loaded machine can
+        # still deliver the last piece too late, which moves nothing: try again.
+        for _ in range(10):
+            os.write(master, b"\x1b")
+            time.sleep(0.02)
+            change(*size)
+            time.sleep(0.01)
+            os.write(master, b"[B")
+            data = b""
+            while select.select([master], [], [], 0.3)[0]:
+                data += os.read(master, 8192)
+            if b"p10" in data.rsplit(b"\x1b[2J", 1)[-1].split(b">", 1)[1].split(b"\r\n")[0]:
+                break
+        else:
+            raise AssertionError(data[-500:])
+        on("p10", size, b"\x1b")
+
     follow(home, empty)
     for n in range(13):
         repo = home / f"p{n:02}"
         sp.run(["git", "init", "-q", "-b", "main", repo], env=env, check=True)
         sp.run([binary, "pause"], cwd=repo, env=env, capture_output=True, check=True)
     follow(home, views)
+    follow(home, split)
     # A readable worktree adds a line above the list. An unreadable one does not.
     follow(repo, moves)
     follow(repo, moves, GIT_TEST_ASSUME_DIFFERENT_OWNER="1")
     os.close(master)
     os.close(slave)
-    print("ok cursor on the selection after moving, paging and resizing the list and sweep")
+    print("ok cursor on the selection after moving, paging and resizing the list and sweep, "
+          "and arrow keys in pieces")
 
 # In a pipeline or a key binding, j -i < /dev/tty reads the controlling terminal.
 # macOS poll rejects that device although it accepts the terminal behind it.

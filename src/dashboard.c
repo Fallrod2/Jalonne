@@ -499,7 +499,7 @@ static int browse(struct board *b, struct screen *v)
             key = terminal_key();
         } while (key >= 0 && view != LIST && key != 'q' && key != 27 &&
                  key != '\n' && key != 'w' && key != 'r' && key != 'j' && key != 'k');
-        if (key == 'q' || key < 0 || (key == 27 && view == LIST))
+        if (key == 'q' || key < 0)
             break;
         bool changes = key == 'c' && b->history.count;
         if ((key == 's' || changes) && !small && !b->history_error && view == LIST) {
@@ -528,9 +528,11 @@ static int browse(struct board *b, struct screen *v)
                 break;
             view = LIST;
         } else if (key == 27 || key == '\n') {
+            /* Escape does nothing here. On a slow link it can be the start of an
+             * arrow key whose other bytes come after the wait in terminal_key. */
             if (view != LIST)
                 view = LIST;
-            else if (b->history.count && !small)
+            else if (key == '\n' && b->history.count && !small)
                 view = DETAIL;
         } else if (view != LIST) {
             if (!small && key != 'w')
