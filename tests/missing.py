@@ -12,6 +12,11 @@ MARKER = "FAKE_PRIVATE_MARKER"
 CASE = "this revision has the path with different letter case"
 IGNORED = "in the working tree, but ignored by Git and not in this revision"
 UNCOMMITTED = "in the working tree, but not in this revision"
+DIRECTORY = "this revision has a directory with this name; require a file inside it"
+LINK = "this revision has a symbolic link with this name, not a regular file"
+MODULE = "this revision has a submodule with this name, not a regular file"
+MODE = "this revision has the file without the executable bit"
+COMMITTED = (CASE, DIRECTORY, LINK, MODULE, MODE)  # Proved by the commit alone.
 if not __debug__:
     raise RuntimeError("Run with Python assertions enabled")
 
@@ -63,7 +68,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         (repo / name).write_text(text)
 
     # Case variants live in other directories, so any file system can hold them.
-    for name in ("makefile", "Src/main.c", "plain.sh", "module/file"):
+    for name in ("makefile", "Src/main.c", "plain.sh", "notes.md", "module/file"):
         put(name)
     (repo / "Readme").symlink_to("makefile")
     (repo / "turned").symlink_to("makefile")
@@ -76,6 +81,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     git("update-index", "--add", "--cacheinfo", f"100644,{module},Case/a")
     git("update-index", "--add", "--cacheinfo", f"120000,{module},case/a")
     git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},module")
+    git("update-index", "--add", "--cacheinfo", f"120000,{module},link.sh")
+    git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},linked")
+    git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},sub")
     git("commit", "-qm", "fixture")
     git("clone", "-q", "--bare", repo, tmp / "remote.git", cwd=tmp)
     git("remote", "add", "origin", tmp / "remote.git")
@@ -100,18 +108,22 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         "folder": None, "pointer": None, "alias/deep/plan.txt": None, "nested/inner": None,
         "module/file": None,
         # The exact name is there as another kind of entry.
-        "Readme": None, "case/a": None, "Src": None, "turned": None,
+        "Readme": LINK, "case/a": LINK, "Src": DIRECTORY, "turned": LINK, "sub": MODULE,
     }
     spec = tmp / "hand.rules"
     spec.write_text("jarvis-spec 1\n" + "".join(f"require {name}\n" for name in expected) +
                     "executable plain.sh\nexecutable PLAIN.sh\nexecutable run.sh\n"
-                    "forbid Case\nforbid *.o\n")
+                    "executable Case\nexecutable link.sh\nexecutable linked\n"
+                    "forbid *.md\nforbid *.o\n")
     put("run.sh")
     rules = [("required_file", "FAIL", name, hint) for name, hint in expected.items()] + [
-        ("executable_file", "FAIL", "plain.sh", None),
+        ("executable_file", "FAIL", "plain.sh", MODE),
         ("executable_file", "FAIL", "PLAIN.sh", CASE),
         ("executable_file", "FAIL", "run.sh", UNCOMMITTED),
-        ("forbidden_path", "FAIL", "Case", None), ("forbidden_path", "PASS", "*.o", None)]
+        ("executable_file", "FAIL", "Case", DIRECTORY),
+        ("executable_file", "FAIL", "link.sh", LINK),
+        ("executable_file", "FAIL", "linked", MODULE),
+        ("forbidden_path", "FAIL", "*.md", None), ("forbidden_path", "PASS", "*.o", None)]
     index = (repo / ".git/index").read_bytes()
     local = ("spec", "check", spec)
     assert rows(*local, code=1) == rules
@@ -123,6 +135,18 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     assert rows("receipt", "--spec", spec, code=1) == rules
     assert (repo / ".git/index").read_bytes() == index
     print("ok letter case, ignored and uncommitted reasons")
+
+    # A mode that Git does not compare can look executable here with a clean status.
+    git("config", "core.fileMode", "false")
+    (repo / "plain.sh").chmod(0o755)
+    assert "plain.sh" not in git("status", "--short")
+    assert rows(*local, code=1) == rules
+    assert rows("receipt", "--spec", spec, code=1) == rules
+    git("config", "--unset", "core.fileMode")
+    # Naming a file below makes ls-tree open the directory instead of listing it.
+    assert rows("receipt", "--require", "Src", "--require", "Src/main.c", code=1) == [
+        ("required_file", "FAIL", "Src", DIRECTORY),
+        ("required_file", "PASS", "Src/main.c", None)]
 
     # A lookup that fails removes reasons only. It never changes a result.
     wrapper = tmp / "wrapper"
@@ -136,18 +160,19 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         f"exec '{shutil.which('git')}' \"$@\"\n")
     (wrapper / "git").chmod(0o700)
     path = f"{wrapper}{os.pathsep}{env['PATH']}"
-    only_case = [(*c[:3], c[3] if c[3] == CASE else None) for c in rules]
+    from_commit = [(*c[:3], c[3] if c[3] in COMMITTED else None) for c in rules]
     broken = dict(PATH=path, REPLY="")
     for command in ("ls-files -z -t", "rev-parse --show-toplevel --absolute-git-dir"):
         extra = dict(broken, BROKEN=command)
-        assert rows(*local, code=1, extra=extra) == only_case
-        assert rows(*receipt, code=1, extra=extra) == only_case[:len(expected)]
+        assert rows(*local, code=1, extra=extra) == from_commit
+        assert rows(*receipt, code=1, extra=extra) == from_commit[:len(expected)]
     # When the ignore lookup fails, an ignored file is not called uncommitted. Only
     # the staged file keeps its reason, which the first lookup proved.
     extra = dict(broken, BROKEN="--ignored")
     found = rows(*local, code=1, extra=extra)
     assert without_hints(found) == without_hints(rules)
-    staged_only = [(*c[:3], c[3] if c[3] == CASE or c[2] == "staged.c" else None) for c in rules]
+    staged_only = [(*c[:3], c[3] if c[3] in COMMITTED or c[2] == "staged.c" else None)
+                   for c in rules]
     assert found == staged_only
     for reply in ("another\\0", "report.pdf", "report.pdf\\0NOTES", "\\0"):
         extra["REPLY"] = reply
@@ -157,12 +182,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     for reply in ("H NOTES", "? NOTES\\0H", "H NOTES\\0NOTES\\0", "H NOTES\\0x staged.c\\0",
                   "H NOTES\\0? \\0", "H NOTES\\0\\0"):
         extra["REPLY"] = reply
-        assert rows(*local, code=1, extra=extra) == only_case, reply
+        assert rows(*local, code=1, extra=extra) == from_commit, reply
     # Another spelling, a second record or an unusual state gives no reason.
     for reply in ("H notes\\0", "H NOTES\\0? NOTES\\0", "M NOTES\\0", "S NOTES\\0",
                   "H NOTES/x\\0", "H NOTES\\0H NOTES/x\\0"):
         extra["REPLY"] = reply
-        assert rows(*local, code=1, extra=extra) == only_case, reply
+        assert rows(*local, code=1, extra=extra) == from_commit, reply
     # --require proves absence by path. Without a whole listing, only case is lost.
     no_case = [(*c[:3], None if c[3] == CASE else c[3]) for c in rules[:len(expected)]]
     for reply in ("", "garbage\\0", f"100644 blob {'a' * 40}\\tMAKEFILE"):
@@ -170,10 +195,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         found = rows(*receipt, code=1, extra=extra)
         assert found == no_case, [pair for pair in zip(found, no_case) if pair[0] != pair[1]]
         assert all(c[1] == "UNKNOWN" and not c[3] for c in rows(*local, code=2, extra=extra))
+    # A cut reply about the paths themselves proves nothing, not even their kind.
+    extra = dict(PATH=path, BROKEN="ls-tree -z", REPLY=f"040000 tree {'a' * 40}\\tSrc")
+    assert rows("receipt", "--require", "Src", code=2, extra=extra) == [
+        ("required_file", "UNKNOWN", "Src", None)]
     # Inherited repository paths could describe another working tree.
     extra = dict(GIT_DIR=str(repo / ".git"), GIT_WORK_TREE=str(repo))
-    assert rows(*local, code=1, extra=extra) == only_case
-    assert rows(*local, code=1, cwd=tmp / "remote.git") == only_case
+    assert rows(*local, code=1, extra=extra) == from_commit
+    assert rows(*local, code=1, cwd=tmp / "remote.git") == from_commit
     # The hint of the last rule does not reach the row that follows it.
     spec.write_text("jarvis-spec 1\nrequire NOTES\n")
     other = git("commit-tree", "-m", "other", "HEAD^{tree}")

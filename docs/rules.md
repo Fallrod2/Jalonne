@@ -81,6 +81,10 @@ A failed `require` or `executable` rule can be followed by one hint when the rea
 - `this revision has the path with different letter case`: the commit holds `makefile` and the rule asks for `Makefile`. Only the letters A to Z are compared this way. Use `git mv` to rename the file, then commit.
 - `in the working tree, but ignored by Git and not in this revision`: an ignore rule hides the file from `git status`. Use `git add -f FILE` if it belongs in the submission.
 - `in the working tree, but not in this revision`: the file was never committed, or not in this revision. Add, commit and push as needed.
+- `this revision has a directory with this name; require a file inside it`: a rule needs a file, such as `src/main.c` instead of `src`.
+- `this revision has a symbolic link with this name, not a regular file`: commit the file itself, or name the file that the link points to.
+- `this revision has a submodule with this name, not a regular file`: files inside a submodule belong to another repository and cannot satisfy a rule.
+- `this revision has the file without the executable bit`: run `git update-index --chmod=+x FILE`, then commit. This also works with `core.fileMode=false`, where Git ignores `chmod +x`.
 
 A hint never changes a result. It never names another file. No hint means that no reason was certain. `j receipt` gives the same hints for its rules and for `--require`.
 

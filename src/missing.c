@@ -37,13 +37,28 @@ static bool complete(const struct output *listing, size_t width)
     return true;
 }
 
-/* True for an entry with the exact name, as something else: give no reason. */
+/* The modes that tree_record accepts. A regular file with the executable bit
+ * satisfies every requirement, so it explains nothing. */
+const char *entry_hint(const char *record)
+{
+    if (!strncmp(record, "040000 ", 7))
+        return "this revision has a directory with this name; require a file inside it";
+    if (!strncmp(record, "120000 ", 7))
+        return "this revision has a symbolic link with this name, not a regular file";
+    if (!strncmp(record, "160000 ", 7))
+        return "this revision has a submodule with this name, not a regular file";
+    if (!strncmp(record, "100644 ", 7))
+        return "this revision has the file without the executable bit";
+    return NULL;
+}
+
+/* True for an entry with the exact name, which failed for its kind or mode. */
 static bool listed(const struct output *listing, const char *path, const char **hint)
 {
     for (size_t pos = 0; pos < listing->len; pos += strlen(listing->data + pos) + 1) {
         const char *record = listing->data + pos, *name = strchr(record, '\t') + 1;
         if (!strcmp(name, path)) {
-            *hint = NULL;
+            *hint = entry_hint(record);
             return true;
         }
         if ((!strncmp(record, "100644 ", 7) || !strncmp(record, "100755 ", 7)) &&

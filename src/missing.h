@@ -5,6 +5,9 @@
 
 enum { MISSING_LIMIT = 64 };
 
+/* Why the entry of a validated ls-tree record fails a requirement for its exact
+ * path, or NULL. A 100644 file can only fail an executable rule. */
+const char *entry_hint(const char *record);
 /* Give one certain, fixed reason for each non-NULL path that failed, or NULL.
  * At most MISSING_LIMIT paths, for a fixed number of Git calls. After one that
  * timed out, no later call queries Git again. No file is opened. The caller must
