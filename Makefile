@@ -75,6 +75,7 @@ TEST_SCRIPTS = \
 	tests/departure_unknown.py \
 	tests/terminal_escape.py \
 	tests/ownership.py \
+	tests/deleted_folder.py \
 	tests/named_departure.py \
 	tests/nested_damage.py \
 	tests/departure_transition.py \

@@ -123,7 +123,13 @@ static void current(const struct board *b, const struct screen *v)
     label(v, "NOW");
     if (b->failed) {
         puts("Git worktree unavailable");
-        puts(v->width < 64 ? "            Git inspection failed." :
+        if (folder_gone())
+            puts(v->width < 64 ? "            Folder deleted/replaced.\n"
+                                 "            Enter the project again." :
+                                 "            The current folder was deleted or replaced.\n"
+                                 "            Enter the project folder again.");
+        else
+            puts(v->width < 64 ? "            Git inspection failed." :
              *s->root ? "            Inspection failed. Cannot read branch or commit." :
                         "            Inspection failed. Check Git and repository access.");
         return;

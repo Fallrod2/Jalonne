@@ -25,7 +25,7 @@ static const char *unresolved(struct report *r, struct output *o)
     if (rc) {
         /* Plain output only, so that JSON members stay as they are. */
         if (!r->json && rc == 128 && repository_possible())
-            r->hint = REFUSED_HINT;
+            r->hint = folder_gone() ? GONE_HINT : REFUSED_HINT;
         return "Git worktree unavailable";
     }
     return "local commit unavailable";

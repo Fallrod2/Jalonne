@@ -523,7 +523,8 @@ static int pause_project(const char *note, bool json, bool keep_note)
     bool ignored = !rc && !json && directory_ignored(o, s.root) == 1;
     bool outer = !rc && inside_unusable_submodule(o, s.root) > 0;
     bool unsupported = rc && !*s.root && git_unsupported(o);
-    bool refused = rc && !*s.root && !unsupported && repository_refused(o, -1);
+    bool gone = rc && !*s.root && folder_gone();
+    bool refused = rc && !*s.root && !gone && !unsupported && repository_refused(o, -1);
     free(o);
     if (outer)
         return error_result(json, 2, CODE_SUBMODULE, "This submodule folder has no usable .git. "
@@ -531,6 +532,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
     if (rc)
         return error_result(json, 2, CODE_WORKTREE_UNAVAILABLE, *s.root ?
             "Cannot read the current branch or commit. Saved context is unchanged." :
+            gone ? GONE_SENTENCE " Saved context is unchanged." :
             unsupported ? GIT_REQUIRED_SENTENCE " Saved context is unchanged." :
             refused ? REFUSED_SENTENCE " Saved context is unchanged." :
             "Run j pause in a trusted Git worktree.");
