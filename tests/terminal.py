@@ -395,6 +395,19 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
 
     browse((14, 38), resized)
 
+    # An intact directory whose commit cannot be read is not called unavailable.
+    head = repo / ".git" / "HEAD"
+    intact = head.read_bytes()
+    head.write_text("1" * 40 + "\n")
+
+    def unreadable(proc):
+        pages(size, frame(size, b"\r"),
+              ("RESUME   project", old, "Warning  Current commit unreadable."))
+
+    for size in SIZES[:3]:
+        browse(size, unreadable)
+    head.write_bytes(intact)
+
     # A missing worktree keeps its warning above the same note.
     repo.rename(home / "moved")
     repo = home / "moved"
