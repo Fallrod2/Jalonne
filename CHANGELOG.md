@@ -196,6 +196,8 @@
 - Name in `j doctor` the version of a too old Git, or say that none was found (#361). Do not ask to install Git when it cannot start, for example with a broken user configuration (#382). Receipt and `j spec check` follow the same rule (#391).
 - Do not suggest in departure pruning a worktree that may belong to Windows Git (#363).
 - Point to `j doctor` in departure, receipt, `j spec check` and `j pause` when Git refuses to open a repository (#366).
+- Select a bare repository only when it is named with `GIT_DIR`. `j spec check` started inside a bare repository now needs it, and a `.bare` directory below a `.git` is UNKNOWN without it.
+- Always run the standard upload-pack for a local remote in a live receipt, and do not query an HTTPS remote when the repository's settings would save cookies.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
