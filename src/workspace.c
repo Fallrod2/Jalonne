@@ -421,6 +421,17 @@ static int storage_error(bool json, const char *action)
 static const char busy[] =
     "Another process is still updating saved history. Nothing changed. Try again later.";
 
+/* Without the result, the exit code looks like a failed save. A second
+ * "forget 1" would then remove another project. */
+static int changed_history(void)
+{
+    if (fflush(stdout) != EOF && !ferror(stdout))
+        return 0;
+    fputs("j: Saved history was changed, but the result could not be printed. "
+          "Check j recent before retrying.\n", stderr);
+    return 2;
+}
+
 static int pause_project(const char *note, bool json, bool keep_note)
 {
     struct session s;
@@ -467,7 +478,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
         if (effect.evicted)
             puts("Warning  Project limit reached. Dropped the oldest entry and any note it had.");
     }
-    return 0;
+    return changed_history();
 }
 
 int workspace(int argc, char **argv)
@@ -580,7 +591,7 @@ int workspace(int argc, char **argv)
         if (rc == HISTORY_LEFTOVERS)
             puts("Warning  Left unsafe entries with temporary names in the state directory. "
                  "They may hold saved notes.");
-        return 0;
+        return removed.count || removed.unreadable || removed.leftovers ? changed_history() : 0;
     }
     struct history *h = malloc(sizeof *h);
     if (!h)

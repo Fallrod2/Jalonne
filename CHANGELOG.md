@@ -90,6 +90,7 @@
 - Return exit 2 from `resume` when the current changes cannot be read, for example with a global Git LFS filter or a damaged index. The note and revision are still shown, and `--path` is unaffected (#184).
 - Give up after 10 seconds with exit 2 when another process holds the history lock, instead of waiting silently (#142).
 - Let `j forget --all` clear a damaged history (#133) and erase temporary files left by an interrupted save, which could keep notes on disk (#132).
+- Say on standard error that saved history was changed when `pause` or `forget` cannot print its result. The exit code stays 2 (#209).
 - Name the project that `j forget` removed, report how many entries `--all` removed, and name the storage failure when a removal fails (#203).
 - Suggest the next commands in `sweep` and `resume` when a branch or commit changed since the pause (#201).
 - Name the compared project in `j resume --changes` (#202).
