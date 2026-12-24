@@ -124,14 +124,14 @@ Depuis la version 0.3.0, `j pause --keep-note` actualise les compteurs sans effa
 | Question | Commande | Ce que tu obtiens |
 | --- | --- | --- |
 | Quels projets ai-je laissés en cours ? | `j sweep` | Un contrôle hors ligne des projets mis en pause, sans afficher tes notes. |
-| Qu’est-ce que je laisse dans ce dépôt ? | `j departure` | Les changements locaux, conflits, branches, modifications mises de côté avec `git stash` et autres copies de travail à examiner. |
+| Qu’est-ce que je laisse dans ce dépôt ? | `j departure` | Les changements locaux, conflits, branches, tags, opérations Git inachevées (merge, rebase, etc.), modifications mises de côté avec `git stash`, autres copies de travail et un dossier courant ignoré par Git. |
 | Quel commit le serveur annonce-t-il ? | `j receipt --remote origin --branch main` | Une comparaison en direct avec la branche indiquée. |
 
 Le tableau de bord, `j sweep` et `j departure` s’appuient sur les informations locales. Le cache Git peut être obsolète. `j sweep` ne parcourt pas tous les projets de l’index. Pour automatiser ces contrôles, utilise `j sweep --json` ou `j departure --json`. Consulte les guides des [sessions](../workspace.md) et du [départ](../departure.md).
 
 Sous WSL, si `j departure` signale que tous les fichiers texte sont modifiés après un clonage avec Git pour Windows, vérifie les fins de ligne avec `git ls-files --eol`. La mention `i/lf` avec `w/crlf` indique que l’index utilise LF et la copie de travail CRLF. Sauvegarde d’abord tes vraies modifications. Ne fais pas de commit juste pour effacer l’alerte. Utilise une seule installation de Git par copie de travail. Pour travailler sous WSL, crée un clone séparé dans ton dossier personnel Linux avec Git sous WSL.
 
-`j departure` et `j sweep` laissent de côté les fichiers ignorés par Git et le contenu des sous-modules. `j sweep` ignore aussi les autres branches et les mises de côté (`git stash`). Pour les examiner, lance `j departure` dans la copie de travail concernée.
+`j departure`, `j sweep` et `j receipt` laissent de côté les fichiers ignorés par Git et le contenu des sous-modules. Pour lister les fichiers ignorés, lance `git status --ignored`. `j sweep` ignore aussi les autres branches et les mises de côté (`git stash`). Pour les examiner, lance `j departure` dans la copie de travail concernée.
 
 | Résultat de `j sweep` | Signification |
 | --- | --- |
@@ -213,9 +213,32 @@ Dans `--require` et dans la liste de règles, les chemins partent de la racine d
 
 La validation contrôle la syntaxe. Le reçu vérifie les [règles](../rules.md) sans lancer la compilation ni les tests du projet. **Seule la plateforme d’évaluation peut confirmer l’acceptation du rendu.**
 
-Pour `j receipt`, le code de sortie **0** indique qu’aucun problème n’a été relevé parmi les contrôles effectués. **1** signale un échec ou un avertissement. **2** indique un résultat incomplet et peut aussi accompagner un échec. **64** signale des arguments invalides. Lis chaque ligne, en particulier `UNKNOWN` (information manquante) et `SKIPPED` (contrôle ignoré).
+Pour `j receipt`, le code de sortie **0** indique qu’aucun contrôle effectué n’a signalé d’échec, d’avertissement ni d’information manquante. Lis quand même les lignes `SKIPPED` : elles peuvent signaler un point à vérifier toi-même. **1** signale un échec ou un avertissement. **2** indique un résultat incomplet et peut aussi accompagner un échec. **64** signale des arguments invalides. Lis chaque ligne, en particulier `UNKNOWN` (information manquante) et `SKIPPED` (contrôle ignoré ou simple signalement). Voir les [lignes à lire](#les-lignes-qui-demandent-une-action).
 
 Dans la version de développement 0.6.0, `j forget --project api` efface la session et la note du projet sélectionné. Les fichiers restent en place. Si le nom est absent ou désigne plusieurs sessions, aucune entrée n’est supprimée.
+
+### Les lignes qui demandent une action
+
+Ces lignes n’apparaissent que s’il y a quelque chose à signaler, sauf `ignored_files`, toujours présente dans un reçu. La plupart viennent de la version de développement 0.6.0. Les lignes `SKIPPED` ne changent pas le code de sortie : il peut rester **0**. `WARNING` donne le code 1 et `UNKNOWN` le code 2.
+
+| Ligne | Commande et résultat | Signification et prochaine étape |
+| --- | --- | --- |
+| `ignored_files` | `receipt` : `SKIPPED` | Les fichiers ignorés par Git ne sont pas examinés. Lance `git status --ignored` et ajoute `--require` pour chaque fichier attendu. |
+| `head_tag` | `receipt` sans `--tag` : `SKIPPED` | Un tag local désigne ton commit, mais il n’a pas été vérifié, ou les tags sont illisibles (`git fsck` montre les dégâts). Si le rendu se fait par tag, lance `j receipt --tag NOM`. |
+| `local_remote` | `receipt` : `SKIPPED` | L’adresse du remote est un dossier : ton travail est peut-être resté sur cette machine. Vérifie l’adresse avec `git remote -v` et compare-la avec les consignes. |
+| `server_head` | `receipt` sur une branche : `SKIPPED` | Ton push est arrivé, mais un clone ordinaire donnera un dossier vide. Vérifie le nom de la branche dans les consignes et demande au responsable du serveur laquelle il relève. |
+| `lfs_content` | `receipt` : `SKIPPED` | Un fichier demandé n’est qu’un pointeur Git LFS, ou ce point n’a pas pu être vérifié. [Vérifie le contenu dans un nouveau clone](../commands.md#git-lfs-and-other-filters). |
+| `local_branch` | `receipt` sur une branche : `WARNING` ou `UNKNOWN` | Une autre branche locale liée à la cible a des commits absents du serveur, ou la comparaison est impossible, même si `revision` affiche `synchronized`. Cherche-la avec `git branch -vv`, puis intègre ou envoie son travail s’il fait partie du rendu. |
+| `local_tag` | `receipt --tag` : `WARNING` ou `UNKNOWN` | Le tag local diffère de celui du serveur ou est illisible. Décide quel commit tu veux rendre avant de toucher à un tag. Ne déplace pas un tag publié. |
+| `https_identity` | `receipt` : `WARNING` ou `UNKNOWN` | La vérification du certificat HTTPS est désactivée ou son réglage est ambigu. [Fais confiance au certificat de ton école](../configuration.md#https-certificates) au lieu de désactiver la vérification. |
+| `outside_links` | `receipt`, `departure` : `WARNING` ou `UNKNOWN` | Un lien symbolique enregistré sort du dépôt, ou les liens n’ont pas tous pu être vérifiés. [Remplace le lien par les fichiers](../departure.md#links-that-leave-the-repository), puis fais un commit et un push. |
+| `embedded_repos` | `receipt`, `departure` : `WARNING` ou `UNKNOWN` | Un dépôt Git imbriqué est enregistré sans ses fichiers, ou ce point n’a pas pu être vérifié. Suis le [guide des dépôts imbriqués](../departure.md#embedded-git-repositories). |
+| `local_submodules` | `receipt`, `departure` : `WARNING` (`UNKNOWN` possible avec `departure`) | L’adresse d’un sous-module ne fonctionne que sur ta machine ou dans ton dépôt. Publie ce dépôt, lance `git submodule set-url CHEMIN ADRESSE`, puis fais un commit et un push. Voir [les sous-modules locaux](../departure.md#submodules-on-this-machine). |
+| `submodule_files` | `receipt`, `departure` : `UNKNOWN` | Un dossier de sous-module contient des fichiers sans `.git` utilisable, ou les dossiers sont illisibles. Copie d’abord ce dossier ailleurs, car `git submodule update` peut [remplacer tes modifications](../departure.md#submodule-folders-without-a-usable-git). |
+| `submodule_commit` | `receipt`, `departure` : `UNKNOWN` | Git ne peut lire aucun commit dans un dépôt de sous-module. Copie le dossier avant toute réparation, puis lance `git log -1` dans chaque sous-module pour [le trouver](../departure.md#submodule-repositories-without-a-commit). |
+| `history` | `departure` : `UNKNOWN` | L’historique est incomplet ou n’a pas pu être vérifié. C’est le cas de tout clone superficiel (shallow) : `git fetch --unshallow` récupère l’historique complet depuis le serveur. |
+
+La [référence du reçu](../specifications/receipt.md#check-reference) et la [référence du départ](../departure.md#check-reference) décrivent chaque ligne en anglais.
 
 ### Quand la révision diffère
 
