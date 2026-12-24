@@ -14,6 +14,7 @@
 struct board {
     struct history history;
     struct session here;
+    struct operation operation; /* No kind without a readable worktree. */
     long long taken;
     bool repo, failed, tracking;
     const char *history_error; /* Code from codes.h, NULL when readable. */
@@ -32,6 +33,8 @@ static int refresh(struct board *b)
     if (b->repo && !*b->here.head)
         b->repo = GIT(o, "rev-parse", "--verify", "--quiet", "HEAD") == 1;
     b->failed = !b->repo && (*b->here.root || !worktree_absent(o));
+    if (b->repo)
+        pending_operation(&b->operation, o, -1);
     b->tracking = b->repo && *b->here.head && *b->here.branch &&
         !cached_counts(o, ".", &b->ahead, &b->behind);
     free(o);
@@ -45,6 +48,7 @@ static void json_board(const struct board *b)
         current_json(&b->here);
     else
         fputs("null", stdout);
+    operation_json(&b->operation);
     fputs(",\"cached_upstream\":", stdout);
     if (b->tracking)
         printf("{\"ahead\":%u,\"behind\":%u}", b->ahead, b->behind);
@@ -67,6 +71,12 @@ static const char *status(const struct session *s)
 {
     return s->staged < 0 ? "unknown" :
            s->staged || s->modified || s->untracked ? "edits" : "clean";
+}
+
+/* Work to finish, or missing evidence that there is none. */
+static bool unsettled(const struct operation *op)
+{
+    return !op->kind || operation_pending(op);
 }
 
 static void current(const struct board *b, const struct screen *v)
@@ -111,11 +121,20 @@ static void current(const struct board *b, const struct screen *v)
                  conflicts, s->staged, s->modified, s->untracked);
         field(changes, v->width - 25, false);
     } else {
-        paint(v, GOOD);
+        paint(v, unsettled(&b->operation) ? NORMAL : GOOD);
         fputs(v->width >= 39 ? "clean worktree" : "clean", stdout);
     }
     paint(v, NORMAL);
     putchar('\n');
+    if (unsettled(&b->operation)) {
+        char text[80];
+        operation_text(&b->operation, v->width - 13, text);
+        fputs("            ", stdout);
+        paint(v, b->operation.kind ? REVIEW : UNKNOWN_STYLE);
+        field(text, v->width - 13, false);
+        paint(v, NORMAL);
+        putchar('\n');
+    }
     label(v, "CACHED");
     if (b->tracking) {
         char counts[64];
@@ -205,7 +224,10 @@ static void draw(const struct board *b, const struct screen *v)
     }
     rule(v);
     current(b, v);
-    putchar('\n');
+    /* An operation line takes the place of this blank one, so that the smallest
+     * terminal still fits and the selected row does not move. */
+    if (!v->interactive || !b->repo || !unsettled(&b->operation))
+        putchar('\n');
     int marker = projects(b, v);
     putchar('\n');
     label(v, "NEXT");
@@ -213,10 +235,12 @@ static void draw(const struct board *b, const struct screen *v)
         puts(*b->here.root ? "j doctor   /   git fsck" : "j doctor");
     else if (!b->repo)
         puts(b->history.count ? "j resume 1" : "cd to your project");
-    else if (b->here.conflicts > 0)
+    else if (b->here.conflicts > 0 || operation_pending(&b->operation))
         puts("git status");
     else if (b->here.staged < 0)
         puts(v->width >= 43 ? "Review Git filters and status" : "j doctor");
+    else if (!b->operation.kind)
+        puts("j departure");
     else if (b->here.staged || b->here.modified || b->here.untracked)
         puts("git status --short");
     else if (b->tracking && (b->ahead || b->behind))
@@ -266,6 +290,7 @@ struct page {
     FILE *review, *rest;
     unsigned alerts, unknown;
     struct session now;
+    struct operation operation;
     enum saved_worktree_state state;
     char *text;
     size_t first, next, previous;
@@ -336,7 +361,7 @@ static int load_detail(struct page *p, const struct session *s)
     struct output *o = malloc(sizeof *o);
     if (!o)
         return -1;
-    p->state = session_now(s, &p->now, o, false);
+    p->state = session_now(s, &p->now, o, &p->operation);
     free(o);
     size_t length;
     FILE *out = open_memstream(&p->text, &length);
@@ -432,10 +457,22 @@ static int detail_header(const struct page *p, const struct history *h,
     putchar('\n');
     revision("Saved", s, v);
     bool available = p->state == SAVED_WORKTREE_AVAILABLE;
+    int used = 2;
     if (available) {
         revision("Now", &p->now, v);
+        used++;
+        if (unsettled(&p->operation)) {
+            char text[80];
+            operation_text(&p->operation, v->width - 10, text);
+            paint(v, p->operation.kind ? REVIEW : UNKNOWN_STYLE);
+            fputs("Warning  ", stdout);
+            field(text, v->width - 10, false);
+            paint(v, NORMAL);
+            putchar('\n');
+            used++;
+        }
         if (!strcmp(s->head, p->now.head) && !strcmp(s->branch, p->now.branch))
-            return 3;
+            return used;
     }
     paint(v, REVIEW);
     fputs(!available && *p->now.root ? "Warning  Current commit unreadable." :
@@ -444,7 +481,7 @@ static int detail_header(const struct page *p, const struct history *h,
                           "Warning  Branch or commit changed.", stdout);
     paint(v, NORMAL);
     putchar('\n');
-    return available ? 4 : 3;
+    return used + 1;
 }
 
 static int departure_header(const struct page *p, const struct history *h,

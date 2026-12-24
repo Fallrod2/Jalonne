@@ -58,6 +58,7 @@ TEST_SCRIPTS = \
 	tests/changes.py \
 	tests/resume_drift.py \
 	tests/resume_inspection.py \
+	tests/unfinished.py \
 	tests/linked_git.py \
 	tests/dashboard.py \
 	tests/dashboard_changes.py \

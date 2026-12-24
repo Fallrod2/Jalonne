@@ -497,11 +497,7 @@ static void operation(struct report *r, struct output *o, int dirfd)
         check(r, "operation", UNKNOWN, "operation state unavailable");
         return;
     }
-    if (!strcmp(op.kind, "none"))
-        strcpy(detail, op.autostash ? "edits held in autostash" : "none");
-    else
-        snprintf(detail, sizeof detail, "unfinished %s, %s", op.kind,
-                 op.autostash ? "edits held in autostash" : "review git status");
+    operation_text(&op, sizeof detail, detail);
     check(r, "operation", operation_pending(&op) ? WARNING : PASS, detail);
 }
 

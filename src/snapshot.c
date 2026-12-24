@@ -304,6 +304,27 @@ bool operation_pending(const struct operation *op)
     return op->kind && (op->autostash || strcmp(op->kind, "none"));
 }
 
+void operation_text(const struct operation *op, int room, char text[80])
+{
+    if (!op->kind) {
+        strcpy(text, room < 27 ? "operation unknown" : "operation state unavailable");
+        return;
+    }
+    if (!strcmp(op->kind, "none")) {
+        strcpy(text, !op->autostash ? "none" :
+                     room < 23 ? "autostash pending" : "edits held in autostash");
+        return;
+    }
+    int n = snprintf(text, 80, "unfinished %s, %s", op->kind,
+                     op->autostash ? "edits held in autostash" : "review git status");
+    if (n > room)
+        n = snprintf(text, 80, "unfinished %s%s", op->kind,
+                     op->autostash ? ", autostash pending" : "");
+    /* Name the hidden edits first, so that clipping cannot remove them. */
+    if (n > room && op->autostash)
+        snprintf(text, 80, "autostash pending, %s", op->kind);
+}
+
 bool valid_oid(const char *s)
 {
     size_t n = strlen(s);

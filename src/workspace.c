@@ -144,6 +144,25 @@ void current_json(const struct session *s)
     printf(",\"conflicts\":%d}", s->conflicts);
 }
 
+void operation_json(const struct operation *op)
+{
+    if (op->kind)
+        printf(",\"operation\":{\"kind\":\"%s\",\"autostash\":%s}", op->kind,
+               op->autostash ? "true" : "false");
+    else
+        fputs(",\"operation\":null", stdout);
+}
+
+/* Silent only when no operation is known to be unfinished. */
+static void operation_warning(const struct operation *op)
+{
+    if (op->kind && !operation_pending(op))
+        return;
+    char text[80];
+    operation_text(op, sizeof text, text);
+    printf("Warning  %s\n", text);
+}
+
 void conflict_label(const struct session *s, const char *gap, char text[32])
 {
     *text = 0;
@@ -236,19 +255,25 @@ static int error_result(bool json, int result, const char *code, const char *mes
 }
 
 enum saved_worktree_state session_now(const struct session *s, struct session *now,
-                                     struct output *o, bool revision_only)
+                                     struct output *o, struct operation *op)
 {
     struct saved_worktree worktree;
     enum saved_worktree_state state = saved_worktree_open(&worktree, s->root);
     *now->root = 0;
+    if (op)
+        *op = (struct operation){0};
     if (state == SAVED_WORKTREE_AVAILABLE) {
-        int inspected = (revision_only ? revision_at_fd : snapshot_at_fd)(now, o, worktree.fd,
-                                                                          s->root);
+        int inspected = (op ? snapshot_at_fd : revision_at_fd)(now, o, worktree.fd, s->root);
+        if (op && !inspected)
+            pending_operation(op, o, worktree.fd);
         enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
         state = after != SAVED_WORKTREE_AVAILABLE ? after :
                 inspected ? SAVED_WORKTREE_ERROR : SAVED_WORKTREE_AVAILABLE;
-        if (after != SAVED_WORKTREE_AVAILABLE)
+        if (after != SAVED_WORKTREE_AVAILABLE) {
             *now->root = 0;
+            if (op)
+                *op = (struct operation){0};
+        }
         saved_worktree_close(&worktree);
     }
     return state;
@@ -263,10 +288,11 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
         return error_result(json, 2, CODE_GIT_OVERRIDE, message);
     }
     struct session now = {0};
+    struct operation op = {0};
     struct output *o = malloc(sizeof *o);
     if (!o)
         return error_result(json, 2, CODE_OTHER, "Out of memory.");
-    enum saved_worktree_state state = session_now(s, &now, o, path_only);
+    enum saved_worktree_state state = session_now(s, &now, o, path_only ? NULL : &op);
     free(o);
     bool available = state == SAVED_WORKTREE_AVAILABLE;
     int unavailable = state == SAVED_WORKTREE_UNAVAILABLE;
@@ -290,7 +316,9 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
             current_json(&now);
         else
             fputs("null", stdout);
-        printf(",\"changed\":%s}\n", !available ? "null" : changed ? "true" : "false");
+        printf(",\"changed\":%s", !available ? "null" : changed ? "true" : "false");
+        operation_json(&op);
+        puts("}");
     } else {
         char date[32];
         local_date(s->saved, date);
@@ -305,21 +333,23 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
             revision(&now);
             fputs("   ", stdout);
             counts(&now);
+            putchar('\n');
+            operation_warning(&op);
             if (changed) {
-                fputs("\nWarning  Branch or commit changed since pause.", stdout);
+                fputs("Warning  Branch or commit changed since pause.", stdout);
                 /* A comparison needs a commit at both ends. */
                 if (*s->head && *now.head)
                     printf("\nInspect  j resume %zu --changes", number);
-                fputs("\nRecord   j pause --keep-note from that checkout (keeps the note)", stdout);
+                puts("\nRecord   j pause --keep-note from that checkout (keeps the note)");
             }
         } else
-            fputs(*now.root ? "\nWarning  Current branch or commit unreadable. Try git fsck there." :
-                              "\nWarning  Saved worktree unavailable.", stdout);
+            puts(*now.root ? "\nWarning  Current branch or commit unreadable. Try git fsck there." :
+                             "\nWarning  Saved worktree unavailable.");
         if (*s->note) {
-            fputs("\nNote     ", stdout);
+            fputs("Note     ", stdout);
             write_note(stdout, s->note);
+            putchar('\n');
         }
-        putchar('\n');
     }
     if (available)
         return !path_only && now.staged < 0 ? 2 : 0;
@@ -459,6 +489,9 @@ static int pause_project(const char *note, bool json, bool keep_note)
         return error_result(json, 2, CODE_GIT_OVERRIDE, message);
     }
     int rc = snapshot(&s, o);
+    struct operation op = {0};
+    if (!rc)
+        pending_operation(&op, o, -1);
     bool ignored = !rc && !json && directory_ignored(o, s.root) == 1;
     free(o);
     if (rc)
@@ -475,8 +508,10 @@ static int pause_project(const char *note, bool json, bool keep_note)
     if (json) {
         fputs("{\"schema\":1,\"session\":", stdout);
         session_json(&s, true);
-        printf(",\"note_cleared\":%s,\"project_dropped\":%s}\n",
+        printf(",\"note_cleared\":%s,\"project_dropped\":%s",
                effect.note_cleared ? "true" : "false", effect.evicted ? "true" : "false");
+        operation_json(&op);
+        puts("}");
     } else {
         fputs("Paused   ", stdout);
         write_string(project_name(&s), false);
@@ -485,6 +520,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
         fputs("\n         ", stdout);
         counts(&s);
         puts("\nContext saved locally. Files stay here. Run j resume to return.");
+        operation_warning(&op);
         if (effect.note_cleared)
             puts("Warning  Previous note cleared. Use --keep-note to retain a note.");
         if (effect.evicted)

@@ -14,6 +14,8 @@ void write_note(FILE *out, const char *note);
 void session_json(const struct session *s, bool note);
 /* A session observed now, without its note. Adds the unsaved conflict count. */
 void current_json(const struct session *s);
+/* The operation member, after a comma. Null without complete evidence. */
+void operation_json(const struct operation *op);
 /* "1 conflict" followed by gap, or empty when none are known. */
 void conflict_label(const struct session *s, const char *gap, char text[32]);
 void recent_json(const struct history *h);
@@ -36,9 +38,11 @@ const char *load_changes(const struct session *s, struct changed_paths *paths);
  * its code from codes.h. */
 const char *show_changes(const struct session *s, bool json, const char **code);
 /* Inspect the saved root now. The caller first checks saved_git_allowed().
- * now->root is empty unless Git reports the saved root and it stayed in place. */
+ * now->root is empty unless Git reports the saved root and it stayed in place.
+ * A null op stops at the branch and commit. Otherwise op->kind is NULL unless
+ * the worktree is available and its operation state is readable. */
 enum saved_worktree_state session_now(const struct session *s, struct session *now,
-                                     struct output *o, bool revision_only);
+                                     struct output *o, struct operation *op);
 /* number is the one-based session position named in suggested commands. */
 int show_session(const struct session *s, size_t number, bool json, bool path_only);
 

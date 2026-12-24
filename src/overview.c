@@ -248,6 +248,9 @@ static void details(const struct history *h, const struct review *r, const struc
     conflict_label(s, v->width < 56 ? "  " : "   ", conflicts);
     if (s->staged < 0)
         snprintf(text, sizeof text, "%sStatus unavailable", conflicts);
+    else if (!s->staged && !s->modified && !s->untracked && !o->embedded &&
+             (!o->operation.kind || operation_pending(&o->operation)))
+        operation_text(&o->operation, v->width - 13, text);
     else if (v->width < 56)
         snprintf(text, sizeof text, "%sS%d  M%d  ?%d%s", conflicts,
                  s->staged, s->modified, s->untracked, o->embedded > 0 ? "  embedded" : "");
