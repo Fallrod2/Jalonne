@@ -1,6 +1,7 @@
 """Files in a submodule folder without a usable .git belong to no repository.
 
-Git then answers for the outer project and never mentions them."""
+Git then answers for the outer project and never mentions them. It is just as
+silent about a repository there whose HEAD leads to no commit."""
 import json
 import os
 from pathlib import Path
@@ -32,21 +33,27 @@ def checks(cwd, *args, code, **extra):
     return {item["id"]: (item["status"], item["detail"]) for item in report["checks"]}
 
 
+def submodules(found):
+    return {name: found[name] for name in ("submodule_files", "submodule_commit") if name in found}
+
+
 def outer(code=0, detail=None, row="CLEAN", **extra):
     """The outer project from its top, a plain folder and its saved entry."""
-    wanted = ("UNKNOWN", detail) if detail else None
+    name = "submodule_commit" if detail == bare else "submodule_files"
+    wanted = {name: ("UNKNOWN", detail)} if detail else {}
     for cwd in (top, top / "plain"):
         for command in ("departure", "receipt"):
             found = checks(cwd, command, code=code, **extra)
-            assert found.get("submodule_files") == wanted, (command, found)
+            assert submodules(found) == wanted, (command, found)
             assert "FAIL" not in {status for status, _ in found.values()}, found
     found = checks(root, "departure", "--project", "outer", code=code, **extra)
-    assert found.get("submodule_files") == wanted, found
+    assert submodules(found) == wanted, found
     # Run from the folder: a saved project never depends on the current directory.
     cwd = folder if folder.is_dir() and os.access(folder, os.X_OK) else root
     saved, = json.loads(run(cwd, "sweep", "--json", code=code, **extra))["projects"]
     assert saved["status"] == row and saved["current"], saved
-    assert saved["submodule_files"] is (False if not detail else True if detail == loose else None)
+    assert (saved["submodule_files"], saved["submodule_no_commit"]) == {
+        None: (False, False), loose: (True, None), bare: (False, True)}.get(detail, (None, None))
 
 
 def refused(cwd):
@@ -91,6 +98,7 @@ def described(cwd, name, code=0):
 
 
 loose = "files in a submodule folder without a usable .git"
+bare = "submodule repository without a readable commit"
 unread = "submodule folders unavailable"
 outside = "submodule folder without a usable .git, Git only sees the outer project"
 with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
@@ -201,6 +209,75 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     marker.unlink()
     marker.write_bytes(usable)
     print("ok empty, damaged and dangling .git")
+
+    # HEAD names a branch without a commit, or a commit that cannot be read. Git
+    # still reports a clean link: it could not compare anything.
+    present = git(folder, "rev-parse", "HEAD").strip()
+    kept = store / "objects" / present[:2] / present[2:]
+    # A program configured in the submodule must not run, even to fetch a commit.
+    ran, program = root / "ran", root / "program"
+    program.write_text(f"#!/bin/sh\necho >> '{ran}'\nexit 1\n")
+    program.chmod(0o700)
+    config = (store / "config").read_bytes()
+    with (store / "config").open("a") as file:
+        file.write(f"[core]\n\tfsmonitor = {program}\n\tsshCommand = {program}\n"
+                   f"\tpager = {program}\n\talternateRefsCommand = {program}\n"
+                   f"\tgitProxy = {program}\n\thooksPath = {root}\n"
+                   f"[alias]\n\trev-parse = !{program}\n[credential]\n\thelper = {program}\n"
+                   f"[diff]\n\texternal = {program}\n"
+                   f"[filter \"any\"]\n\tclean = {program}\n\tprocess = {program}\n"
+                   f"[remote \"origin\"]\n\tpromisor = true\n\tuploadpack = {program}\n")
+    outer()
+    kept.rename(root / "kept")
+    assert not git(top, "status", "--porcelain", "--ignore-submodules=dirty")
+    outer(2, bare, "UNKNOWN")
+    (root / "kept").rename(kept)
+    (store / "HEAD").write_text("ref: refs/heads/none\n")
+    assert not git(top, "status", "--porcelain", "--ignore-submodules=dirty")
+    outer(2, bare, "UNKNOWN")
+    assert not ran.exists(), "a program configured by a submodule ran"
+    (store / "config").write_bytes(config)
+    assert b"git log -1" in run(top, "departure", code=2)
+    assert bare.encode() in run(root, "sweep", code=2)
+    # The outer repository has this branch, and Git must not look for it there.
+    (store / "HEAD").write_text("ref: refs/heads/only-outside\n")
+    git(top, "branch", "only-outside")
+    common = dict(GIT_DIR=str(top / ".git"), GIT_WORK_TREE=str(top),
+                  GIT_COMMON_DIR=str(top / ".git"), GIT_OBJECT_DIRECTORY=str(top / ".git/objects"))
+    assert submodules(checks(top, "departure", code=2, **common)) == {
+        "submodule_commit": ("UNKNOWN", bare)}
+    git(top, "branch", "-D", "only-outside")
+    (store / "HEAD").write_bytes(head)
+    assert not submodules(checks(top, "departure", code=0, **common))
+    # Its work tree setting does not matter to Git here either.
+    git(top, "config", "--file", store / "config", "core.worktree", "../absent")
+    outer()
+    (store / "config").write_bytes(config)
+    # A repository started in the folder of a submodule that was never fetched.
+    folder.rename(away)
+    folder.mkdir()
+    git(folder, "init", "-b", "main")
+    outer(2, bare, "UNKNOWN")
+    (folder / "draft").touch()
+    outer(2, bare, "UNKNOWN")
+    assert checks(folder, "departure", code=2)["untracked"][0] == "WARNING"
+    # An edit in the outer project does not turn the answer into a review.
+    (top / "note").touch()
+    saved, = json.loads(run(root, "sweep", "--json", code=2))["projects"]
+    assert saved["status"] == "UNKNOWN" and saved["submodule_no_commit"] is True, saved
+    (top / "note").unlink()
+    # With a commit it is an ordinary difference again.
+    git(folder, "commit", "--allow-empty", "-m", "first")
+    outer(1, row="REVIEW")
+    shutil.rmtree(folder)
+    away.rename(folder)
+    # Changes inside a healthy submodule stay excluded.
+    (folder / "src/lib.c").write_text("again\n")
+    (folder / "draft").touch()
+    git(folder, "add", "draft")
+    outer()
+    git(folder, "reset", "--hard")
+    print("ok submodule repositories without a readable commit")
 
     # A nested submodule belongs to the one around it, whose contents are excluded.
     nested = (deep / ".git").read_bytes()
@@ -318,7 +395,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
                     "    case $MODE$arg in\n"
                     f"    drift--resolve-git-dir) '{shutil.which('git')}' \"$@\"; code=$?\n"
                     f"        rm -f '{top / names[0] / '.git'}'; exit $code;;\n"
-                    f"    *--resolve-git-dir) echo >> '{calls}'; [ $MODE = many ]; exit;;\n"
+                    f"    filled--resolve-git-dir) touch '{top / names[0] / 'draft'}';;\n"
+                    f"    unborn--resolve-git-dir) '{shutil.which('git')}' \"$@\"; code=$?\n"
+                    f"        echo 'ref: refs/heads/none' > '{store / 'HEAD'}'; exit $code;;\n"
+                    f"    broken--git-dir={names[-2]}/.git) exit 125;;\n"
+                    f"    cut--git-dir={names[-2]}/.git) printf {commit[:-1]}; exit;;\n"
+                    f"    fail--resolve-git-dir|many--resolve-git-dir) echo >> '{calls}'; [ $MODE = many ]; exit;;\n"
                     f"    many--full-name) exec cat '{listing}';;\n"
                     "    esac\n"
                     "done\n"
@@ -330,6 +412,13 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
         found = checks(top, "receipt", code=2, PATH=path, MODE=mode)
         assert found["submodule_files"] == ("UNKNOWN", unread), found
         assert calls.read_text() == "\n" * most, mode
+    for mode in ("broken", "cut"):
+        for command in ("departure", "receipt"):
+            found = checks(top, command, code=2, PATH=path, MODE=mode)
+            detail = unread if command == "departure" or mode == "cut" else "Git could not start"
+            assert submodules(found) == {"submodule_files": ("UNKNOWN", detail)}, found
+        saved, = json.loads(run(root, "sweep", "--json", code=2, PATH=path, MODE=mode))["projects"]
+        assert saved["submodule_files"] is None and saved["submodule_no_commit"] is None, saved
     # A .git lost after the first look must not leave a clean result.
     first = top / names[0]
     (first / "draft").touch()
@@ -340,8 +429,21 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
         (first / ".git").write_bytes(lost)
     saved, = json.loads(run(root, "sweep", "--json", code=2, PATH=path, MODE="drift"))["projects"]
     assert saved["status"] == "UNKNOWN" and saved["submodule_files"] is True, saved
+    # Started in an empty folder that receives its first file meanwhile.
+    for command in ("departure", "receipt"):
+        (first / "draft").unlink()
+        found = checks(first, command, code=2, PATH=path, MODE="filled")
+        assert found["snapshot"][0] == "UNKNOWN", found
     (first / ".git").write_bytes(lost)
     (first / "draft").unlink()
+    # The same for a HEAD that loses its commit.
+    for command in ("departure", "receipt"):
+        found = checks(top, command, code=2, PATH=path, MODE="unborn")
+        assert submodules(found) == {"submodule_commit": ("UNKNOWN", bare)}, found
+        (store / "HEAD").write_bytes(head)
+    saved, = json.loads(run(root, "sweep", "--json", code=2, PATH=path, MODE="unborn"))["projects"]
+    assert saved["status"] == "UNKNOWN" and saved["submodule_no_commit"] is True, saved
+    (store / "HEAD").write_bytes(head)
     print("ok many submodules, failed checks and a change during inspection")
 
     # Without a declaration the same files are just as invisible.

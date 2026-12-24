@@ -91,6 +91,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     git("init", "-q", repo / "nested")
     put("nested/inner")
     git("init", "-q", repo / "module")  # Otherwise Git cannot see the file at all.
+    # Without a commit there, receipt could not compare the submodule.
+    git("commit", "-q", "--allow-empty", "-m", "module", cwd=repo / "module")
 
     expected = {
         "Makefile": CASE, "src/main.c": CASE, "SRC/MAIN.C": CASE,

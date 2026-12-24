@@ -655,7 +655,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     struct session s = {0};
     int snapshot = dirfd >= 0 ? snapshot_at_fd(&s, o, dirfd, path) :
                                 snapshot_at(&s, o, path);
-    enum submodule_folders folders = *s.root ? unusable_submodules(o, dirfd, s.root) :
+    enum submodule_folders folders = *s.root ? unusable_submodules(o, dirfd, s.root, false) :
                                                SUBMODULES_USABLE;
     if (folders == SUBMODULE_HERE) {
         check(r, "repository", UNKNOWN, OUTER_PROJECT_ONLY);
@@ -763,14 +763,22 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
               stale ? "other entries look stale, check git worktree list before git worktree prune" :
               more ? "inspect other worktrees with git worktree list" : "current only");
 
+    struct session after = {0};
+    int final = damaged ? 0 : dirfd >= 0 ? snapshot_at_fd(&after, o, dirfd, path) :
+                                           snapshot_at(&after, o, path);
+    /* Git also stops comparing a submodule damaged meanwhile. Look for commits
+     * only now, so that one pass covers every scan above. */
+    enum submodule_folders last = folders ? SUBMODULES_USABLE :
+                                  unusable_submodules(o, dirfd, s.root, true);
+    if (last == SUBMODULE_NO_COMMIT) {
+        check(r, "submodule_commit", UNKNOWN, NO_SUBMODULE_COMMIT);
+        hint(r, UNKNOWN, "Run git log -1 in each submodule, copy the folder before any repair");
+    } else if (last == SUBMODULES_UNKNOWN)
+        check(r, "submodule_files", UNKNOWN, "submodule folders unavailable");
     if (damaged)
         return;
-    struct session after = {0};
-    int final = dirfd >= 0 ? snapshot_at_fd(&after, o, dirfd, path) :
-                             snapshot_at(&after, o, path);
-    /* Git also stops comparing the files of a submodule damaged meanwhile. */
     if (final || !same_snapshot(&s, &after) ||
-        (!folders && unusable_submodules(o, dirfd, s.root)))
+        last == SUBMODULE_UNUSABLE || last == SUBMODULE_HERE)
         check(r, "snapshot", UNKNOWN, "worktree changed during inspection");
 }
 

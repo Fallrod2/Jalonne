@@ -53,14 +53,15 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     else
         obs->why = stores ? upstream_reason(s, o, worktree.fd) : "alternate store unavailable";
     obs->embedded = embedded_repositories(o, worktree.fd, saved->root);
-    obs->submodules = unusable_submodules(o, worktree.fd, saved->root);
-    if (pending_operation(&obs->operation, o, worktree.fd) || s->staged < 0 ||
-        !obs->tracked || obs->local < 0 || obs->embedded < 0)
+    bool blocked = pending_operation(&obs->operation, o, worktree.fd) || s->staged < 0 ||
+        !obs->tracked || obs->local < 0 || obs->embedded < 0;
+    bool review = obs->changed || obs->ahead || obs->behind || s->staged || s->modified ||
+        s->untracked || obs->embedded || operation_pending(&obs->operation);
+    /* A row that can still be clean gets the slower look for commits at the end. */
+    obs->submodules = unusable_submodules(o, worktree.fd, saved->root, blocked || review);
+    if (blocked || obs->submodules) /* Git saw no edit in what it never compared. */
         goto done;
-    if (obs->submodules) /* Git saw no edit in files that it never compared. */
-        goto done;
-    if (obs->changed || obs->ahead || obs->behind || s->staged || s->modified ||
-        s->untracked || obs->embedded || operation_pending(&obs->operation)) {
+    if (review) {
         result = 1;
         goto done;
     }
@@ -68,6 +69,7 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
      * branch and commit check stays last to cover this scan as well. */
     struct session again;
     int failed = snapshot_at_fd(&again, o, worktree.fd, saved->root);
+    obs->submodules = unusable_submodules(o, worktree.fd, saved->root, true);
     if (failed || again.staged || again.modified || again.untracked) {
         obs->now.staged = obs->now.modified = obs->now.untracked = -1;
         obs->now.conflicts = failed ? -1 : again.conflicts;
@@ -76,7 +78,6 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
             mixed = moved;
         goto done;
     }
-    obs->submodules = unusable_submodules(o, worktree.fd, saved->root);
     /* A .git damaged meanwhile makes Git answer from a repository above it. */
     if (!saved_root_selected(o, worktree.fd, saved->root))
         mixed = moved;
@@ -134,7 +135,11 @@ static void row(const struct session *s, const struct observation *obs,
             fputs(",\"operation\":null", stdout);
         printf(",\"embedded_repos\":%s", !obs->available || obs->embedded < 0 ? "null" :
                obs->embedded ? "true" : "false");
-        printf(",\"submodule_files\":%s}", !obs->available || obs->submodules < 0 ? "null" :
+        /* The search stops at the first kind of problem, so the other is unknown. */
+        bool loose = obs->submodules == SUBMODULE_UNUSABLE;
+        bool known = obs->available && obs->submodules >= 0;
+        printf(",\"submodule_files\":%s", !known ? "null" : loose ? "true" : "false");
+        printf(",\"submodule_no_commit\":%s}", !known || loose ? "null" :
                obs->submodules ? "true" : "false");
         return;
     }
@@ -162,6 +167,7 @@ static void row(const struct session *s, const struct observation *obs,
                                   "   embedded repository without its files", stdout);
     if (obs->submodules)
         fputs(obs->submodules < 0 ? "   submodule folders unknown" :
+              obs->submodules == SUBMODULE_NO_COMMIT ? "   " NO_SUBMODULE_COMMIT :
               "   files in a submodule folder without a usable .git", stdout);
     if (obs->tracked)
         printf("   %u ahead, %u behind%s", obs->ahead, obs->behind,

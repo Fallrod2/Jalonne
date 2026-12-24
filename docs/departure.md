@@ -48,13 +48,19 @@ An absent folder, an empty one and one with only empty directories keep their us
 
 Jalonne stops reading a folder at its first file and lets Git say whether a `.git` leads to a repository. An unreadable folder, more than 4096 submodules with a `.git`, or more than 100000 entries without a file give submodule_files UNKNOWN with `submodule folders unavailable`. The folders are examined again at the end. If one became unusable meanwhile, departure and receipt add snapshot UNKNOWN and a sweep row is UNKNOWN.
 
+### Submodule repositories without a commit
+
+A submodule folder can also hold a repository whose HEAD leads to no commit that Git can read: after `git init` in the folder, on a new orphan branch, or when its objects are lost. The outer Git then has nothing to compare and reports no change. Departure and receipt add submodule_commit UNKNOWN with `submodule repository without a readable commit`, a sweep row is UNKNOWN, and all of them exit 2. No path is printed. Run `git log -1` in each submodule to find it, and copy the folder before any repair.
+
+With a readable commit the usual rules apply: a commit other than the recorded one counts as modified, while edits and new files inside the submodule stay out of scope. This check runs last, after every scan it covers, and only if every `.git` is usable. It starts one short Git process per submodule that has a `.git`, from the outer project, with the submodule's hooks and file system monitor disabled and without fetching anything. That took about 0.7 seconds of processor time for 400 submodules on a Linux laptop. It stops at the first submodule without a commit, and the limit of 4096 applies. If the check itself fails, the report shows submodule_files UNKNOWN with `submodule folders unavailable`.
+
 ## Embedded Git repositories
 
 If you create or clone a repository inside another one, `git add` records only a link to its current commit, without its files. The outer repository then looks clean and can be pushed while that work stays on this machine. When the index holds such a link and the recorded `.gitmodules` declares no usable submodule at that path, the report adds embedded_repos WARNING. A clone needs both a path and a nonempty url, read the way Git reads them. It prints no path. Use `git ls-files --stage :/` and look for mode 160000.
 
 To put the files in the outer repository, run `git rm --cached DIR`, move the inner `.git` directory outside the project, then add the directory again. To keep two repositories, publish the inner one and declare it with `git submodule add`.
 
-This check reads the index and never runs Git in the inner repository. A submodule declared in `.gitmodules` adds no line, and its contents and unpushed commits stay outside scope. An unreadable, unmerged or malformed recorded `.gitmodules` gives embedded_repos UNKNOWN. The size of the index does not matter as long as each Git command finishes within ten seconds. With a sparse index, links inside collapsed directories are found too, without expanding the index.
+This check reads the index and never runs Git in the inner repository. Another one asks whether the [HEAD there leads to a commit](#submodule-repositories-without-a-commit). A submodule declared in `.gitmodules` adds no line, and its contents and unpushed commits stay outside scope. An unreadable, unmerged or malformed recorded `.gitmodules` gives embedded_repos UNKNOWN. The size of the index does not matter as long as each Git command finishes within ten seconds. With a sparse index, links inside collapsed directories are found too, without expanding the index.
 
 ## Ignored directory
 
