@@ -90,10 +90,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-resume-drift-") as directory:
     assert b"private-replacement-file" not in raw
     restore()
 
-    # Path lookup performs the same inspection and must not print a path once
+    # Path lookup stops at the commit and must not print a path once
     # that inspection observes a persistent replacement.
     raw = run(caller, binary, "resume", "--path", code=1, PATH=path,
-              SWAP_TRIGGER="status")
+              SWAP_TRIGGER="head")
     assert not raw and swapped.exists() and (parked / "private-original-work").is_file()
     restore()
 

@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess as sp
 import sys
@@ -136,5 +137,28 @@ with tempfile.TemporaryDirectory(prefix="jalonne-resume-inspection-") as directo
     run(caller, binary, "resume")
     (target / ".git/index").write_bytes(b"corrupt")
     unknown_counts()
+
+    # Path lookup never starts the scan, so a stalled one cannot delay it. Every
+    # other form still reports the counts, or their absence.
+    (target / ".git/index").unlink()
+    git(target, "reset", "-q")
+    (target / "edit").touch()
+    calls = root / "calls"
+    slow_dir = root / "slow-git"
+    slow_dir.mkdir()
+    (slow_dir / "git").write_text(
+        "#!/bin/sh\n"
+        f"printf '%s\\n' \"$*\" >> {shlex.quote(str(calls))}\n"
+        "case \" $* \" in *' status '*) sleep 30;; esac\n"
+        f"exec {shlex.quote(real_git)} \"$@\"\n")
+    (slow_dir / "git").chmod(0o700)
+    slow_path = str(slow_dir) + os.pathsep + env["PATH"]
+    assert run(caller, binary, "resume", "--path", PATH=slow_path).stdout == \
+        os.fsencode(target) + b"\n"
+    commands = calls.read_text()
+    assert "--show-toplevel" in commands and "HEAD^{commit}" in commands, commands
+    assert "status" not in commands and "config" not in commands, commands
+    assert json.loads(run(caller, binary, "resume", "--json").stdout)["current"]["untracked"] == 1
+    assert b"0 staged  0 modified  1 untracked" in run(caller, binary, "resume").stdout
 
     print("ok resume distinguishes Git failure from unavailable saved roots")

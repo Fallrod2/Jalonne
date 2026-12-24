@@ -18,7 +18,7 @@ def run(*args, code=0):
 
 
 def files():
-    return {p.relative_to(root): (p.stat().st_mode, p.read_bytes() if p.is_file() else None)
+    return {p.relative_to(root): (p.lstat().st_mode, p.read_bytes() if p.is_file() else None)
             for p in root.rglob("*")}
 
 
@@ -122,11 +122,23 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "elif '--show-toplevel' in args:\n"
         "    command = 'toplevel'\n"
         "    reply = os.fsencode(os.path.dirname(os.path.abspath(__file__))) + b'\\n'\n"
+        "elif 'diff-index' in args:\n"
+        "    raise SystemExit(int(os.environ.get('DOCTOR_METADATA', '0')))\n"
+        "elif 'symbolic-ref' in args:\n"
+        "    command = 'head'\n"
+        "    reply = b'refs/heads/private-marker\\n'\n"
+        "elif 'show-ref' in args:\n"
+        "    raise SystemExit(int(os.environ.get('DOCTOR_REF', '125')))\n"
+        "elif 'ls-files' in args:\n"
+        "    raise SystemExit(0)\n"
+        "elif '--absolute-git-dir' in args:\n"
+        "    command = 'selected'\n"
+        "    reply = os.fsencode(os.getcwd()) + b'\\n'\n"
         "elif 'config' in args:\n"
         "    raise SystemExit(1)\n"
-        "elif args[-1:] == ['remote']:\n"
+        "elif args[-2:] == ['remote', '-v']:\n"
         "    command = 'remote'\n"
-        "    reply = b'origin\\n'\n"
+        "    reply = b'origin\\tprivate-marker (fetch)\\norigin\\tprivate-marker (push)\\n'\n"
         "elif '@{upstream}' in args:\n"
         "    command = 'upstream'\n"
         "    reply = b'refs/remotes/origin/main\\n'\n"
@@ -150,11 +162,21 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "    elif variant == 'false':\n"
         "        reply = b'false\\n'\n"
         "    elif variant == 'multiple':\n"
-        "        reply = b'origin\\nsecond\\n'\n"
+        "        reply += reply.replace(b'origin', b'second')\n"
+        "    elif variant == 'filtered':\n"
+        "        reply = reply.replace(b'(fetch)', b'(fetch) [blob:none]')\n"
+        "    elif variant == 'no_url':\n"
+        "        reply = b'origin\\t\\n'\n"
+        "    elif variant == 'empty_url':\n"
+        "        reply = b'origin\\t (fetch)\\norigin\\t (push)\\n'\n"
+        "    elif variant == 'push_only':\n"
+        "        reply = b'origin\\t\\norigin\\tprivate-marker (push)\\n'\n"
         "    elif variant == 'local':\n"
         "        reply = b'refs/heads/main\\n'\n"
         "    elif variant == 'empty_remote_ref':\n"
         "        reply = b'refs/remotes/\\n'\n"
+        "    elif variant == 'elsewhere':\n"
+        "        reply = os.fsencode(os.path.dirname(os.path.abspath(__file__))) + b'\\n'\n"
         "    elif variant == 'absent':\n"
         "        raise SystemExit(128)\n"
         "os.write(1, reply)\n"
@@ -164,15 +186,20 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     env["PATH"] = str(shim_dir) + os.pathsep + original_path
     short = ["git", "state", "history"]
     worktree_short = ["git", "worktree", "state", "history"]
-    full = ["git", "worktree", "filters", "remotes", "upstream", "state", "history"]
+    full = ["git", "worktree", "metadata", "filters", "remotes", "upstream", "state", "history"]
     for target, order in (("version", short), ("worktree", worktree_short),
-                          ("upstream", full)):
+                          ("selected", worktree_short), ("upstream", full)):
         env["DOCTOR_TARGET"] = target
+        name = {"version": "git", "selected": "worktree"}.get(target, target)
         for variant in ("no_lf", "multiline", "nul", "empty"):
             env["DOCTOR_VARIANT"] = variant
-            check(2, order=order, **{target if target != "version" else "git": "UNKNOWN"})
+            check(2, order=order, **{name: "UNKNOWN"})
+    # The selected repository must be found on the way up.
+    env["DOCTOR_TARGET"] = "selected"
+    env["DOCTOR_VARIANT"] = "elsewhere"
+    check(2, order=worktree_short, worktree="UNKNOWN")
     env["DOCTOR_TARGET"] = "remote"
-    for variant in ("no_lf", "nul", "blank_line"):
+    for variant in ("no_lf", "multiline", "nul", "blank_line"):
         env["DOCTOR_VARIANT"] = variant
         check(2, order=full, remotes="UNKNOWN")
 
@@ -191,8 +218,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     env["DOCTOR_VARIANT"] = "false"
     check(order=worktree_short, git="PASS", worktree="SKIPPED")
     env["DOCTOR_TARGET"] = "remote"
-    env["DOCTOR_VARIANT"] = "empty"
-    check(1, order=full, remotes="WARNING")
+    for variant in ("empty", "no_url", "empty_url", "push_only"):
+        env["DOCTOR_VARIANT"] = variant
+        check(1, order=full, remotes="WARNING")
+    env["DOCTOR_VARIANT"] = "filtered"
+    check(order=full, remotes="PASS")
     env["DOCTOR_VARIANT"] = "multiple"
     check(1, order=full, remotes="WARNING")
     env["DOCTOR_TARGET"] = "upstream"
@@ -203,12 +233,34 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     check(2, order=full, upstream="UNKNOWN")
     env.pop("DOCTOR_TARGET")
     env.pop("DOCTOR_VARIANT")
+
+    # A Git error fails and a failed probe or unexpected status is unknown.
+    for metadata, ref, code, status in (
+            ("1", "125", 2, "UNKNOWN"), ("125", "125", 2, "UNKNOWN"),
+            ("128", "0", 1, "FAIL"), ("128", "1", 1, "FAIL"),
+            ("128", "2", 0, "PASS"), ("128", "125", 2, "UNKNOWN")):
+        env.update(DOCTOR_METADATA=metadata, DOCTOR_REF=ref)
+        check(code, order=full, metadata=status)
+    env.update(DOCTOR_METADATA="128", DOCTOR_REF="2", DOCTOR_TARGET="head")
+    for variant in ("no_lf", "multiline", "nul", "empty"):
+        env["DOCTOR_VARIANT"] = variant
+        check(2, order=full, metadata="UNKNOWN")
+    for name in ("DOCTOR_METADATA", "DOCTOR_REF", "DOCTOR_TARGET", "DOCTOR_VARIANT"):
+        env.pop(name)
     env["PATH"] = original_path
 
     project = root / "private-marker-repo"
     run("git", "init", "-b", "private-marker-branch", project)
     cwd = project
-    check(1, worktree="PASS", filters="PASS", remotes="WARNING", upstream="WARNING")
+    index = project / ".git" / "index"
+    check(1, worktree="PASS", metadata="PASS", filters="PASS", remotes="WARNING",
+          upstream="WARNING")
+    index.write_bytes(b"private-marker-garbage")
+    check(1, metadata="FAIL")
+    index.unlink()
+    (project / "private-marker-file").write_text("private-marker\n")
+    run("git", "add", "private-marker-file")
+    check(1, metadata="PASS")
     run("git", "-c", "user.name=Sample", "-c", "user.email=a@example.invalid",
         "commit", "--allow-empty", "-m", "private-marker")
     remote = root / "private-marker-remote"
@@ -217,7 +269,172 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     run("git", "fetch", "origin")
     run("git", "branch", "--set-upstream-to=origin/private-marker-branch")
     remote.rename(root / "disconnected")
+    check(metadata="PASS", remotes="PASS", upstream="PASS")
+
+    # Git passes over an unusable .git and describes the repository above it.
+    nested = project / "private-marker-nested"
+    deep = nested / "deep"
+    run("git", "init", nested)
+    deep.mkdir()
+    marker, away = nested / ".git", root / "private-marker-away"
+    for cwd in (nested, deep):
+        check(1, order=full, worktree="PASS", remotes="WARNING")
+        for name in ("HEAD", "objects", "refs"):
+            (marker / name).rename(away)
+            check(1, order=worktree_short, worktree="FAIL")
+            plain = run(binary, "doctor", code=1)
+            assert b"FAIL     worktree" in plain.stdout and b".git" in plain.stdout
+            assert b"private-marker" not in plain.stdout and not plain.stderr
+            env["GIT_DIR"] = str(project / ".git")
+            check(1, worktree="PASS", environment="WARNING")
+            del env["GIT_DIR"]
+            away.rename(marker / name)
+        head = (marker / "HEAD").read_bytes()
+        (marker / "HEAD").write_bytes(b"private-marker-garbage\n")
+        check(1, order=worktree_short, worktree="FAIL")
+        (marker / "HEAD").write_bytes(head)
+    cwd = marker / "refs"
+    (marker / "HEAD").rename(away)
+    check(1, order=worktree_short, worktree="FAIL")
+    away.rename(marker / "HEAD")
+    cwd = deep
+    marker.rename(away)
+    marker.symlink_to(root / "private-marker-absent")
+    check(1, order=worktree_short, worktree="FAIL")
+    marker.unlink()
+
+    # Ordinary directories, links and .git files still select their repository.
+    check(order=full, worktree="PASS", remotes="PASS")
+    marker.mkdir()  # Git ignores an empty directory
+    check(order=full, worktree="PASS", remotes="PASS")
+    marker.rmdir()
+    marker.symlink_to(away)
+    check(1, order=full, worktree="PASS", remotes="WARNING")
+    marker.unlink()
+    marker.write_text(f"gitdir: {away}\n")  # as in a submodule
+    check(1, order=full, worktree="PASS", remotes="WARNING")
+    marker.unlink()
+    linked = project / "private-marker-linked"
+    cwd = project
+    run("git", "worktree", "add", "-b", "private-marker-side", linked)
+    cwd = linked
+    check(1, order=full, worktree="PASS", remotes="PASS", upstream="WARNING")
+    cwd = project
+    run("git", "worktree", "remove", linked)
+
+    # Git lists a remote for any key. Only a URL makes it a destination.
+    config = root / "private-marker-config"
+    config.write_text("[remote \"origin\"]\n\tprune = true\n")
+    env["GIT_CONFIG_GLOBAL"] = str(config)
     check(remotes="PASS", upstream="PASS")
+    run("git", "config", "--unset", "remote.origin.url")
+    check(1, remotes="WARNING", upstream="PASS")
+    plain = run(binary, "doctor", code=1)
+    assert b"private-marker" not in plain.stdout and not plain.stderr
+    run("git", "config", "remote.origin.url", remote)
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+
+    # Several remotes are fine while plain receipt follows the upstream.
+    alternate = "private-marker-alternate"
+    (root / "disconnected").rename(remote)
+    run("git", "remote", "add", alternate, root / "private-marker-absent")
+    run("git", "checkout", "-b", "private-marker-work", "--track",
+        "origin/private-marker-branch")
+    details = check(remotes="PASS", upstream="PASS")
+    assert "--" not in details["remotes"]
+    run(binary, "receipt")
+    run(binary, "receipt", "--remote", "origin", code=1)
+    for key in ("remote.pushDefault", "branch.private-marker-work.pushRemote"):
+        run("git", "config", key, alternate)
+        details = check(1, remotes="WARNING", upstream="PASS")
+        assert "--remote" in details["remotes"] and "--branch" in details["remotes"]
+        run(binary, "receipt", code=2)
+        run("git", "config", key, "origin")
+        check(remotes="PASS")
+        run("git", "config", "--unset", key)
+    # The selected remote needs a URL, whatever the other one has.
+    run("git", "config", "--unset", "remote.origin.url")
+    check(1, remotes="WARNING", upstream="PASS")
+    run("git", "config", "remote.origin.url", remote)
+    run("git", "config", "--unset", f"remote.{alternate}.url")
+    check(remotes="PASS", upstream="PASS")
+    run("git", "branch", "--unset-upstream")
+    details = check(1, remotes="WARNING", upstream="WARNING")
+    assert "--remote" in details["remotes"] and "--branch" in details["remotes"]
+    run("git", "checkout", "--detach")
+    check(1, remotes="WARNING", upstream="WARNING")
+    run("git", "checkout", "private-marker-branch")
+    run("git", "remote", "remove", alternate)
+    remote.rename(root / "disconnected")
+
+    # Damage that makes departure and sweep incomplete cannot look healthy.
+    original = index.read_bytes()
+    index.write_bytes(b"private-marker-garbage")
+    check(1, metadata="FAIL", upstream="PASS")
+    plain = run(binary, "doctor", code=1)
+    assert b"FAIL     metadata" in plain.stdout
+    assert b"private-marker" not in plain.stdout and not plain.stderr
+    index.write_bytes(original)
+    if os.geteuid():  # root ignores file modes
+        index.chmod(0)
+        run(binary, "departure", code=2)
+        assert run(binary, "doctor", code=1).stdout.count(b"FAIL ") == 1
+        index.chmod(0o600)
+    for name in ("HEAD^{tree}", "HEAD"):
+        oid = run("git", "rev-parse", name).stdout.decode().strip()
+        lost = project / ".git" / "objects" / oid[:2] / oid[2:]
+        lost.rename(root / "lost")
+        check(1, metadata="FAIL")
+        run(binary, "departure", code=2)
+        (root / "lost").rename(lost)
+    # A staged change listed first must not hide a missing subtree after it.
+    (project / "private-marker-tree").mkdir()
+    (project / "private-marker-tree" / "file").write_text("one\n")
+    run("git", "add", "private-marker-tree")
+    run("git", "-c", "user.name=Sample", "-c", "user.email=a@example.invalid",
+        "commit", "-m", "private-marker")
+    oid = run("git", "rev-parse", "HEAD:private-marker-tree").stdout.decode().strip()
+    (project / "a-staged").write_text("one\n")
+    (project / "private-marker-tree" / "file").write_text("two\n")
+    run("git", "add", ".")
+    check(metadata="PASS")
+    lost = project / ".git" / "objects" / oid[:2] / oid[2:]
+    lost.rename(root / "lost")
+    run(binary, "departure", code=2)
+    check(1, metadata="FAIL")
+    (root / "lost").rename(lost)
+    run("git", "reset", "--hard", "HEAD~1")
+
+    # Trees that a partial clone has not fetched are unknown, not damaged.
+    source = root / "disconnected"
+    run("git", "-C", source, "config", "uploadpack.allowFilter", "true")
+    partial = root / "private-marker-partial"
+    run("git", "clone", "--no-checkout", "--filter=tree:0", source.as_uri(), partial)
+    cwd = partial
+    check(2, metadata="UNKNOWN", remotes="PASS", upstream="PASS")
+    partial_index = cwd / ".git" / "index"
+    partial_index.write_bytes(b"private-marker-garbage")
+    check(1, metadata="FAIL")
+    partial_index.unlink()
+    head = cwd / ".git" / "refs" / "heads" / "private-marker-branch"
+    original = head.read_bytes()
+    head.write_bytes(b"1" * 40 + b"\n")
+    check(1, metadata="FAIL")
+    head.write_bytes(original)
+    run("git", "read-tree", "HEAD")
+    check(metadata="PASS")
+    cwd = project
+
+    run("git", "checkout", "--detach")
+    check(1, metadata="PASS", upstream="WARNING")
+    run("git", "checkout", "private-marker-branch")
+    ref = project / ".git" / "refs" / "heads" / "private-marker-branch"
+    original = ref.read_bytes()
+    ref.write_bytes(b"private-marker\n")
+    check(1, metadata="FAIL")
+    ref.write_bytes(original)
+    check(metadata="PASS")
+
     run(binary, "pause", "private-marker-note")
     check(history="PASS", state="PASS")
 
@@ -319,7 +536,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
 
     run("git", "remote", "add", "private-marker-alternate", remote)
     run("git", "config", "filter.private-marker.clean", "touch SHOULD_NOT_RUN")
-    check(1, filters="WARNING", remotes="WARNING")
+    check(1, filters="WARNING", remotes="PASS")
     plain = run(binary, "doctor", code=1)
     assert b"private-marker" not in plain.stdout and not plain.stderr
     db = state / "sessions.v1"

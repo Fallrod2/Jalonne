@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "projects.h"
+#include "names.h"
 #include "workspace.h"
 
 #include <dirent.h>
@@ -364,27 +365,27 @@ static int load(struct catalog *c, bool clear)
     return close(dir) ? stop(c, INDEX_IO) : result;
 }
 
-static int fold(unsigned char c)
+static unsigned fold(unsigned c)
 {
     return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
 }
 
-static int fuzzy(const char *text, const char *query)
+static int fuzzy(const char *text, const char *query, bool either)
 {
-    const char *q = query;
+    unsigned q = fold(name_unit(&query, either)), t;
     bool prefix = true;
-    for (const char *t = text; *t; t++) {
-        if (!*q)
+    while ((t = fold(name_unit(&text, either)))) {
+        if (!q)
             return prefix ? 3 : 1;
-        if (fold(*q) == fold(*t))
-            q++;
+        if (q == t)
+            q = fold(name_unit(&query, either));
         else
             prefix = false;
     }
-    return *q ? 0 : (prefix ? 4 : 1);
+    return q ? 0 : (prefix ? 4 : 1);
 }
 
-static int rank_path(const char *root, const char *path, const char *query)
+static int rank_path(const char *root, const char *path, const char *query, bool either)
 {
     const char *base = strrchr(path, '/') + 1;
     const char *relative = path + strlen(root);
@@ -392,20 +393,20 @@ static int rank_path(const char *root, const char *path, const char *query)
     if (!query)
         return 1;
     if (*query == '/')
-        return !strcmp(path, query) ? 10 : 0;
+        return same_name(path, query, either) ? 10 : 0;
     if (strchr(query, '/')) {
         /* Whole trailing components, as history_project matches them. */
-        size_t n = strlen(path), len = strlen(query);
-        if (n > len && path[n - len - 1] == '/' && !strcmp(path + n - len, query))
+        const char *suffix = name_suffix(path, query);
+        if (suffix && same_name(suffix, query, either))
             return 10;
-        /* Equal length and all characters matched: same suffix, other case. */
-        if (n > len && path[n - len - 1] == '/' && fuzzy(path + n - len, query) == 4)
+        /* All characters matched up to the end: same suffix, other case. */
+        if (suffix && fuzzy(suffix, query, either) == 4)
             return 9;
     }
-    if (!strcmp(base, query))
+    if (same_name(base, query, either))
         return 9;
-    int score = fuzzy(base, query);
-    return score ? score + 4 : fuzzy(relative, query);
+    int score = fuzzy(base, query, either);
+    return score ? score + 4 : fuzzy(relative, query, either);
 }
 
 /* Reopen every component without following links. Reject paths that the
@@ -437,15 +438,25 @@ static bool usable(const char *path)
     return !close(fd) && repo == 1;
 }
 
-static int display(struct catalog *c, const char *query, bool json, bool go)
+/* Move the matches to the front. Without any, no entry has changed. */
+static size_t rank_all(struct catalog *c, const char *query, bool either)
 {
     size_t matches = 0;
     for (size_t i = 0; i < c->count; i++) {
         const char *path = c->entries[i].path;
-        int score = rank_path(c->root, path, query);
+        int score = rank_path(c->root, path, query, either);
         if (score)
             c->entries[matches++] = (struct match){path, score};
     }
+    return matches;
+}
+
+static int display(struct catalog *c, const char *query, bool json, bool go)
+{
+    size_t matches = rank_all(c, query, false);
+    /* Bytes first: a query that already matches keeps its result. */
+    if (query && !matches)
+        matches = rank_all(c, query, true);
     qsort(c->entries, matches, sizeof *c->entries, compare);
     if (go) {
         if (!matches || (matches > 1 && c->entries[0].score == c->entries[1].score)) {

@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 #include "doctor.h"
 #include "git.h"
+#include "receipt.h"
 #include "report.h"
 #include "snapshot.h"
 #include "store.h"
@@ -132,7 +133,7 @@ static void state_checks(struct report *r, int inside)
         } else if (!absolute_variable("XDG_STATE_HOME") && !absolute_variable("HOME"))
             check(r, "state", FAIL, "set HOME or XDG_STATE_HOME to an absolute path");
         else
-            check(r, "state", FAIL, "verify state directory owner, 0700 mode and no symlinks");
+            check(r, "state", FAIL, "verify owner, 0700 mode and path symlinks, or set XDG_STATE_HOME to a physical path");
         check(r, "history", SKIPPED, "no readable state directory");
         return;
     }
@@ -165,6 +166,103 @@ static void state_checks(struct report *r, int inside)
     else
         check(r, "history", SKIPPED, "no saved sessions");
     free(h);
+}
+
+/* Return 1 when HEAD names a branch without a ref, 0 when it does not and -1
+ * when that is unknown. A damaged ref or a missing commit is not unborn. */
+static int unborn(struct output *o)
+{
+    char ref[4096];
+    size_t length;
+    int rc = GIT(o, "symbolic-ref", "--quiet", "HEAD");
+    if (rc)
+        return rc == 1 || rc == 128 ? 0 : -1;
+    if (!complete_line(o, &length) || length >= sizeof ref)
+        return -1;
+    memcpy(ref, o->data, length);
+    ref[length] = '\0';
+    rc = GIT(o, "show-ref", "--exists", ref);
+    return rc == 2 ? 1 : rc == 0 || rc == 1 ? 0 : -1;
+}
+
+/* A partial clone can lack HEAD trees until Git fetches them, which passive
+ * checks never do. Its index and HEAD commit are still expected locally. */
+static bool trees_not_fetched(struct output *o)
+{
+    return !GIT(o, "config", "--name-only", "--get-regexp",
+                "^(extensions\\.partialclone|remote\\..*\\.promisor)$") &&
+           !GIT(o, "cat-file", "-e", "HEAD^{commit}") &&
+           !GIT(o, "ls-files", "--sparse", "--", ".git");
+}
+
+/* Compare the index with the HEAD tree, as Git status does, without reading
+ * any worktree file. Differences are normal: only the ability to read counts.
+ * Avoid --quiet, which stops at the first difference and can miss damage. */
+static void metadata_check(struct report *r, struct output *o)
+{
+    int rc = GIT(o, "diff-index", "--cached", "--no-patch", "HEAD", "--");
+    if (rc == 128) {
+        int state = unborn(o);
+        if (state < 0)
+            rc = -1;
+        else if (state) /* No tree yet. Read the index, listing no entry. */
+            rc = GIT(o, "ls-files", "--sparse", "--", ".git");
+        else if (trees_not_fetched(o)) {
+            check(r, "metadata", UNKNOWN, "partial clone lacks HEAD trees, not fetched by doctor");
+            return;
+        }
+    }
+    if (rc == 0)
+        check(r, "metadata", PASS, "Git can open the index and HEAD, contents not verified");
+    else if (rc == 128)
+        check(r, "metadata", FAIL, "Git cannot read the index or HEAD tree, see git status");
+    else
+        check(r, "metadata", UNKNOWN, "index and HEAD tree inspection incomplete");
+}
+
+/* Count the remotes in the output of git remote -v, and those with a fetch
+ * URL. Git also lists a remote known only by another key, such as a global
+ * prune setting. A name restricts both counts to that remote. */
+static bool usable_remotes(const struct output *o, const char *name,
+                           size_t *listed, size_t *usable)
+{
+    static const char push[] = " (push)";
+    size_t lines;
+    *listed = *usable = 0;
+    if (!complete_lines(o, &lines))
+        return false;
+    for (const char *line = o->data; lines; lines--) {
+        const char *end = strchr(line, '\n');
+        const char *url = memchr(line, '\t', (size_t)(end - line));
+        if (!url)
+            return false;
+        url++;
+        size_t name_length = (size_t)(url - line) - 1;
+        bool match = !name || (strlen(name) == name_length &&
+                               !memcmp(line, name, name_length));
+        size_t length = (size_t)(end - url);
+        bool fetch = length < sizeof push - 1 ||
+                     memcmp(end - (sizeof push - 1), push, sizeof push - 1);
+        /* An empty URL leaves nothing or only Git's " (fetch)" suffix. */
+        if (fetch && match) {
+            (*listed)++;
+            *usable += length && *url != ' ';
+        }
+        line = end + 1;
+    }
+    return true;
+}
+
+/* Tell whether receipt without options follows the current upstream to a
+ * remote with a URL. A different push remote needs an explicit choice. */
+static bool upstream_selects(struct output *o)
+{
+    char remote[RECEIPT_REMOTE];
+    size_t length, listed, usable;
+    return !GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}") &&
+           complete_line(o, &length) && !strncmp(o->data, "refs/remotes/", 13) &&
+           receipt_remote(o, remote) && !GIT(o, "remote", "-v") &&
+           usable_remotes(o, remote, &listed, &usable) && usable;
 }
 
 /* Length of the closest GIT_CEILING_DIRECTORIES entry above cwd, plus one, or
@@ -246,7 +344,56 @@ static bool repository_marker(void)
     }
 }
 
-/* Return whether Git confirmed that the current directory is in a worktree. */
+static bool same_file(const struct stat *a, const struct stat *b)
+{
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
+}
+
+/* Git passes over a .git entry it cannot use and selects a repository above
+ * it. Return 1 if there is one between the current directory and the selected
+ * repository, 0 if not and -1 when that is unknown. Git stops with an error at
+ * an invalid .git file, so a regular file here is the one it selected. An empty
+ * directory is no repository. */
+static int unusable_marker(struct output *o)
+{
+    static const char marker[] = "/.git";
+    char path[4096 + sizeof marker];
+    struct stat selected, st;
+    size_t length;
+    /* An explicit choice, not a search. */
+    if (getenv("GIT_DIR"))
+        return 0;
+    if (GIT(o, "rev-parse", "--absolute-git-dir") || !complete_line(o, &length))
+        return -1;
+    o->data[length] = '\0';
+    if (stat(o->data, &selected) || !getcwd(path, 4096) || path[0] != '/')
+        return -1;
+    length = path[1] ? strlen(path) : 0;
+    for (;;) {
+        /* The current directory can be inside the selected Git directory. */
+        if (stat(path, &st))
+            return -1;
+        if (same_file(&st, &selected))
+            return 0;
+        memcpy(path + length, marker, sizeof marker);
+        if (lstat(path, &st)) {
+            if (errno != ENOENT)
+                return -1;
+        } else if (stat(path, &st))
+            return 1; /* dangling or looping link */
+        else if (S_ISREG(st.st_mode) || same_file(&st, &selected))
+            return 0;
+        else if (!S_ISDIR(st.st_mode) || !empty_directory(path))
+            return 1;
+        if (!length)
+            return -1; /* never met the selected repository */
+        while (path[--length] != '/') {}
+        path[length ? length : 1] = '\0';
+    }
+}
+
+/* Return whether Git confirmed that the current directory is in a worktree of
+ * the nearest repository. */
 static bool worktree_checks(struct report *r, struct output *o)
 {
     int rc = GIT(o, "rev-parse", "--is-inside-work-tree");
@@ -266,7 +413,16 @@ static bool worktree_checks(struct report *r, struct output *o)
               "no accessible worktree, retry in a trusted clone");
         return false;
     }
+    /* Later checks would describe the wrong project. */
+    int unusable = unusable_marker(o);
+    if (unusable) {
+        check(r, "worktree", unusable > 0 ? FAIL : UNKNOWN, unusable > 0 ?
+              "nearest .git is unusable, Git selects a repository above it" :
+              "cannot confirm which repository Git selects");
+        return false;
+    }
     check(r, "worktree", PASS, "inside a Git worktree");
+    metadata_check(r, o);
     rc = GIT(o, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$");
     if (rc == 0)
         check(r, "filters", WARNING, "clean/process filters prevent passive status checks");
@@ -275,18 +431,21 @@ static bool worktree_checks(struct report *r, struct output *o)
     else
         check(r, "filters", UNKNOWN, "cannot inspect filter configuration");
 
-    rc = GIT(o, "remote");
-    size_t remotes;
+    rc = GIT(o, "remote", "-v");
+    size_t remotes, usable;
     if (rc)
         check(r, "remotes", UNKNOWN, "cannot list remotes");
-    else if (!complete_lines(o, &remotes))
+    else if (!usable_remotes(o, NULL, &remotes, &usable))
         check(r, "remotes", UNKNOWN, "cannot list remotes");
-    else if (!remotes)
-        check(r, "remotes", WARNING, "no remote configured for receipt");
-    else if (remotes > 1)
-        check(r, "remotes", WARNING, "multiple remotes, select one with j receipt --remote NAME");
-    else
+    else if (!usable)
+        check(r, "remotes", WARNING, "no remote with a URL configured for receipt");
+    else if (remotes == 1)
         check(r, "remotes", PASS, "one configured remote, connectivity untested");
+    else if (upstream_selects(o))
+        check(r, "remotes", PASS, "upstream selects one of several, connectivity untested");
+    else
+        check(r, "remotes", WARNING,
+              "several remotes, use j receipt --remote NAME with --branch BRANCH or --tag TAG");
 
     rc = GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}");
     line = !rc && complete_line(o, &length);
