@@ -477,6 +477,7 @@ bool rules_check(const struct rules *rules, struct report *r, struct output *o,
                  char *commit, bool show_lines)
 {
     enum state results[RULE_LIMIT];
+    _Static_assert(RULE_LIMIT <= MISSING_LIMIT, "hints cover every rule");
     const char *missing[RULE_LIMIT], *hints[RULE_LIMIT] = {NULL};
     for (size_t i = 0; i < RULE_LIMIT; i++)
         results[i] = UNKNOWN;

@@ -677,9 +677,10 @@ static enum state accented(struct output *o, char *live, char *path)
 static void required(struct report *r, struct output *o, char *live, struct options *opt)
 {
     enum { BATCH = 16 };
+    _Static_assert(MAX_PATHS <= MISSING_LIMIT, "hints cover every path");
     enum state states[MAX_PATHS];
     const char *missing[MAX_PATHS] = {NULL}, *hints[MAX_PATHS] = {NULL};
-    bool any = false;
+    bool any = false, stalled = false;
     for (size_t first = 0; first < opt->count; first += BATCH) {
         size_t count = opt->count - first;
         if (count > BATCH)
@@ -712,9 +713,10 @@ static void required(struct report *r, struct output *o, char *live, struct opti
                 missing[first + j] = paths[j];
                 any = true;
             }
+            stalled = stalled || git_last_failure() == GIT_TIMEOUT;
         }
     }
-    if (any) {
+    if (any && !stalled) { /* A reason is not worth another time limit. */
         bool listed = !GIT(o, "ls-tree", "-r", "-t", "-z", "--full-tree", live);
         missing_hints(listed ? o : NULL, strlen(live), missing, hints, opt->count);
     }

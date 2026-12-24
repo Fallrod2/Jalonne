@@ -142,13 +142,27 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         extra = dict(broken, BROKEN=command)
         assert rows(*local, code=1, extra=extra) == only_case
         assert rows(*receipt, code=1, extra=extra) == only_case[:len(expected)]
-    # When the ignore lookup fails, stop: an ignored file is not called uncommitted.
+    # When the ignore lookup fails, an ignored file is not called uncommitted. Only
+    # the staged file keeps its reason, which the first lookup proved.
     extra = dict(broken, BROKEN="--ignored")
     found = rows(*local, code=1, extra=extra)
     assert without_hints(found) == without_hints(rules)
-    assert not any(c[3] in (IGNORED, UNCOMMITTED) for c in found if c[2] != "NOTES")
-    extra["REPLY"] = "another\\0"
-    assert IGNORED not in [c[3] for c in rows(*local, code=1, extra=extra)]
+    staged_only = [(*c[:3], c[3] if c[3] == CASE or c[2] == "staged.c" else None) for c in rules]
+    assert found == staged_only
+    for reply in ("another\\0", "report.pdf", "report.pdf\\0NOTES", "\\0"):
+        extra["REPLY"] = reply
+        assert rows(*local, code=1, extra=extra) == staged_only, reply
+    # One malformed record discards the whole first reply.
+    extra = dict(broken, BROKEN="ls-files -z -t")
+    for reply in ("H NOTES", "? NOTES\\0H", "H NOTES\\0NOTES\\0", "H NOTES\\0x staged.c\\0",
+                  "H NOTES\\0? \\0", "H NOTES\\0\\0"):
+        extra["REPLY"] = reply
+        assert rows(*local, code=1, extra=extra) == only_case, reply
+    # Another spelling, a second record or an unusual state gives no reason.
+    for reply in ("H notes\\0", "H NOTES\\0? NOTES\\0", "M NOTES\\0", "S NOTES\\0",
+                  "H NOTES/x\\0", "H NOTES\\0H NOTES/x\\0"):
+        extra["REPLY"] = reply
+        assert rows(*local, code=1, extra=extra) == only_case, reply
     # --require proves absence by path. Without a whole listing, only case is lost.
     no_case = [(*c[:3], None if c[3] == CASE else c[3]) for c in rules[:len(expected)]]
     for reply in ("", "garbage\\0", f"100644 blob {'a' * 40}\\tMAKEFILE"):
@@ -168,6 +182,68 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     rule, *others = json.loads(proc.stdout)["checks"][1:]
     assert proc.returncode == 2 and rule["hint"] == UNCOMMITTED
     assert others[0]["id"] == "snapshot" and not any("hint" in c for c in others)
+    # The same few processes explain one file and the largest list, and each name
+    # gets the reason that it gets alone. git runs from a wrapper that logs it.
+    log = tmp / "calls"
+    (wrapper / "git").write_text(
+        "#!/bin/sh\n"
+        f"echo \"$*\" >> '{log}'\n"
+        "case \" $* \" in *\" $STALL \"*) exec sleep 30 ;; esac\n"
+        f"exec '{shutil.which('git')}' \"$@\"\n")
+
+    def calls(*args, code=1, **extra):
+        log.write_text("")
+        proc = run(BIN, *args, "--json", extra={"PATH": path, "STALL": "none", **extra})
+        assert proc.returncode == code, (args, proc)
+        found = [(c["detail"], c.get("hint")) for c in json.loads(proc.stdout)["checks"]
+                 if c["id"] in ("required_file", "executable_file")]
+        return found, log.read_text().splitlines()
+
+    spaced = {"many/with space.c": UNCOMMITTED, "many/\u00e9t\u00e9.c": UNCOMMITTED,
+              "many/with space.pdf": IGNORED, "many/\u00e9t\u00e9.pdf": IGNORED}
+    for name in spaced:
+        put(name)
+    names = {**{n: h for n, h in expected.items() if h or n in ("nested/inner", "folder")},
+             **spaced}
+    for i in range(64 - len(names)):
+        name = f"many/file{i}" + (".pdf" if i % 3 == 0 else ".c")
+        put(name)
+        names[name] = IGNORED if i % 3 == 0 else UNCOMMITTED
+        if i % 3 == 1:
+            git("add", name)
+    assert len(names) == 64
+
+    def printed(name):
+        return name.encode().decode("latin-1")
+
+    def check_list(chosen):
+        spec.write_text("jarvis-spec 1\n" + "".join(f"require {n}\n" for n in chosen),
+                        encoding="utf-8")
+        found, used = calls(*local)
+        assert found == [(printed(n), names[n]) for n in chosen], found
+        return used
+
+    singles = [n for n in names if not n.startswith("many/file")] + ["many/file0.pdf", "many/file1.c"]
+    counts = {n: len(check_list([n])) for n in singles}
+    assert len(check_list(list(names))) == max(counts.values()), counts
+    ascii_names = [n for n in names if n.isascii()]
+    one = calls("receipt", "--require", "many/file0.pdf")[1]
+    found, many = calls("receipt", *(part for n in ascii_names for part in ("--require", n)))
+    assert found == [(n, names[n]) for n in ascii_names]
+    # Whether the paths exist in the commit is asked for 16 of them at a time.
+    explain = [[c for c in used if " ls-files -z " in c and "many/" in c] for used in (one, many)]
+    assert [len(x) for x in explain] == [2, 2], explain
+    assert len(many) == len(one) + (len(ascii_names) - 1) // 16
+
+    # After a stalled call no other lookup starts, in either set of paths.
+    both = ("receipt", "--require", "report.pdf", "--require", "NOTES", "--spec", spec)
+    spec.write_text("jarvis-spec 1\nrequire NOTES\nrequire report.pdf\n")
+    for stalled, code in (("ls-files -z -t", 1), ("--ignored", 1), ("-r -t", 2)):
+        found, used = calls(*both, code=code, JALONNE_GIT_TIMEOUT="1", STALL=stalled)
+        assert len(found) == 4 and not any(hint for _, hint in found), found
+        first = next(i for i, c in enumerate(used) if stalled in c)
+        assert not [c for c in used[first + 1:] if " ls-files -z " in c and "NOTES" in c], used
+    print("ok constant number of processes and one stalled lookup")
     print("ok failed lookups and inherited paths leave results unchanged")
 
     # Looking up a name would expand a sparse index, and Git then writes tree
