@@ -16,6 +16,7 @@
 - Recheck the departure snapshot before reporting success so a persistent branch, commit or worktree-count transition leaves evidence incomplete.
 - Pin sweep and interactive review to each opened worktree so a path replacement cannot produce a clean result.
 - Pin resume, path lookup and committed-path comparison to the opened saved worktree so a path replacement cannot mix or disclose evidence from another checkout.
+- Show printable UTF-8 file names unchanged in plain `j resume --changes` output. Control characters, bidirectional controls and invalid bytes stay escaped, and JSON is unchanged (#261).
 - Keep `offline: true` in sweep JSON when session inspection cannot start.
 - Keep session and project-index writes available when a crashed writer left its PID-named temporary file, without deleting the collision.
 - Skip one file lookup per regular file or symbolic link in `j scan` when the file system already reports the entry type. The index is unchanged (#270).
