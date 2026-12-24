@@ -781,8 +781,16 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     snapshot_set_scan(true);
     /* Git also stops comparing the files of a submodule damaged meanwhile. */
     if (final || !same_snapshot(&s, &after) ||
-        (!folders && unusable_submodules(o, dirfd, s.root)))
+        (!folders && unusable_submodules(o, dirfd, s.root))) {
         check(r, "snapshot", UNKNOWN, "worktree changed during inspection");
+        return;
+    }
+    /* Last, to cover the closing scan. If .git was damaged meanwhile, Git answered
+     * from a repository above it. */
+    char root_now[sizeof s.root];
+    if (dirfd >= 0 ? !saved_root_selected(o, dirfd, path) :
+                     worktree_root(o, path, root_now, sizeof root_now) || strcmp(s.root, root_now))
+        check(r, "snapshot", UNKNOWN, "repository changed or unavailable during inspection");
 }
 
 static void inspect_saved(struct report *r, struct output *o, const char *project)

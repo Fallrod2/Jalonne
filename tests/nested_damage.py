@@ -255,6 +255,32 @@ with tempfile.TemporaryDirectory(prefix="jarvis-nested-") as home:
                    SECOND=str(root / "second"))
     assert found["untracked"] == "PASS" and found["snapshot"] == "UNKNOWN", found
     assert away.exists() and (saved / "new.c").exists()
+    away.rename(saved / ".git/HEAD")
+    (saved / "new.c").unlink()
+
+    # The repository check is last. The same edit and damage before any of the final
+    # Git calls, that check included, never give a clean result.
+    calls = root / "calls"
+    late.write_text("#!/bin/sh\n"
+                    f"n=$(($(cat '{calls}') + 1)); echo $n > '{calls}'\n"
+                    f"if [ $n = $AT ]; then touch '{saved}/new.c'; mv '{saved}/.git/HEAD' '{away}'; fi\n"
+                    f"exec '{shutil.which('git')}' \"$@\"\n")
+    for cwd, args in ((saved, ("receipt",)), (saved, ("departure",)),
+                      (root, ("departure", "--project", "saved")), (root, ("sweep",))):
+        calls.write_text("0\n")
+        run(cwd, *args, "--json", PATH=path, AT="0")
+        total = int(calls.read_text())
+        for at in range(total - 7, total + 1):
+            calls.write_text("0\n")
+            report = json.loads(run(cwd, *args, "--json", code=2, PATH=path, AT=str(at)))
+            if args[0] == "sweep":
+                row, = report["projects"]
+                assert row["current"] is None and row["reason"] == "changed_during_inspection", row
+            else:
+                assert report["checks"][-1]["id"] == "snapshot", (at, report)
+            away.rename(saved / ".git/HEAD")
+            (saved / "new.c").unlink()
+        print("refused damage before each final call of", *args)
 
     # Without evidence of what Git selected, nothing is reported.
     plain, shim = root / "plain", root / "shim/git"

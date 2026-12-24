@@ -132,7 +132,7 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         goto done;
     }
     /* Count again so an edit saved after the first scan cannot look clean. The
-     * branch and commit check stays last to cover this scan as well. */
+     * checks below follow it to cover this scan as well. */
     struct session again;
     int failed = snapshot_at_fd(&again, o, worktree.fd, saved->root);
     if (failed || again.staged || again.modified || again.untracked) {
@@ -145,13 +145,16 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         goto done;
     }
     obs->submodules = unusable_submodules(o, worktree.fd, saved->root);
-    /* A .git damaged meanwhile makes Git answer from a repository above it. */
+    /* Never report a clean result across a branch or commit transition. */
+    if (!obs->submodules)
+        obs->upstream = revision_cause(s, o, worktree.fd);
+    /* Last, to cover every answer above. If .git was damaged meanwhile, Git gave
+     * them from a repository above it. */
     if (!saved_root_selected(o, worktree.fd, saved->root))
         mixed = &moved;
     else if (obs->submodules) /* Damaged since the first look. */
         goto done;
-    /* Never report a clean result across a branch or commit transition. */
-    else if ((obs->upstream = revision_cause(s, o, worktree.fd)))
+    else if (obs->upstream)
         obs->tracked = false;
     else
         result = 0;
