@@ -73,6 +73,7 @@ TEST_SCRIPTS = \
 	tests/overview.py \
 	tests/departure.py \
 	tests/departure_unknown.py \
+	tests/terminal_escape.py \
 	tests/ownership.py \
 	tests/named_departure.py \
 	tests/nested_damage.py \

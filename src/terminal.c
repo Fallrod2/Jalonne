@@ -204,15 +204,18 @@ static int leaves(int c)
 }
 
 /* Read the rest of a sequence after ESC. Consume it whole, so that its last
- * bytes are never read as keys. */
+ * bytes are never read as keys. Several Escapes in a row count as one. */
 static int escape_key(void)
 {
-    for (int alone = 27;; alone = 0) {
+    for (int pauses = 0;;) {
         int c = next_byte(60);
         if (c == TIMEOUT)
-            return alone;
+            return 27;
+        /* A held key repeats before the wait ends. Do not wait for its release. */
+        if (c == 27 && !wait_input(0) && ++pauses == 4)
+            return 27;
         if (c != '[' && c != 'O' && c != 27)
-            return c < 0 ? -1 : 0;
+            return c < 0 || leaves(c) ? -1 : 0;
         /* No key starts with ESC[ alone, but a slow connection can split a
          * paste marker there. */
         bool csi = c == '[';

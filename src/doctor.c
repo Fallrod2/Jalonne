@@ -216,7 +216,11 @@ static void metadata_check(struct report *r, struct output *o)
             return;
         }
     }
-    if (rc == 0)
+    /* Git skips a damaged commit-graph or multi-pack-index and still exits 0.
+     * The other checks treat such a reply as incomplete. */
+    if (rc == 0 && o->warned)
+        check(r, "metadata", UNKNOWN, "Git printed an error but could continue, see git status");
+    else if (rc == 0)
         check(r, "metadata", PASS, "Git can open the index and HEAD, contents not verified");
     else if (rc == 128)
         check(r, "metadata", FAIL, "Git cannot read the index or HEAD tree, see git status");
