@@ -279,8 +279,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
                (f"./{MARKER}", f"{MARKER}/", f"/{MARKER}", f"../{MARKER}", f"a//{MARKER}")]
     refused += [((f"--require={path}",), path_form) for path in
                 ("", f"./{MARKER}", f"{MARKER}/", f"/{MARKER}", f"--{MARKER}/../x", f"--{MARKER}//x")]
+    refused += [((f"{option}={value}", *rest), f"{option} needs a space before its value, not =")
+                for option in ("--remote", "--branch", "--tag", "--spec", "--expect")
+                for value in (MARKER, f"{MARKER}=x", "") for rest in ((), ("x",))]
     refused += [((f"{option}={MARKER}", "x"), "unknown option or unexpected value")
-                for option in ("--remote", "--branch", "--tag", "--spec", "--expect", "--offline", "--json")]
+                for option in ("--offline", "--json", "--bran", "--branches", "--")]
     refused += [(("--require", "Makefile") * 64 + ("--require=--x",), "--require can be used at most 64 times"),
                 (("--require=Makefile",) * 65, "--require can be used at most 64 times")]
     refused += [(("--remote", value), remote_form) for value in

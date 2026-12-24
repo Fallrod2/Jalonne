@@ -922,6 +922,15 @@ static bool set_option(struct options *opt, const char *arg, char *value, bool a
         if (!strcmp(arg, names[i]))
             slot = slots[i];
     if (!slot && !path) {
+        size_t length = strcspn(arg, "=");
+        for (size_t i = 0; arg[length] && i < sizeof names / sizeof *names; i++)
+            if (strlen(names[i]) == length && !strncmp(arg, names[i], length)) {
+                fprintf(stderr,
+                        "Invalid arguments: %s needs a space before its value, not =. "
+                        "See j receipt --help.\n",
+                        names[i]);
+                return false;
+            }
         fprintf(stderr, "Invalid arguments: %s. See j receipt --help.\n",
                 strcmp(arg, "--help") ? "unknown option or unexpected value" : "use --help alone");
         return false;
