@@ -61,6 +61,8 @@ int terminal_open(void)
     struct sigaction action = {.sa_handler = notify};
     sigemptyset(&action.sa_mask);
     for (; installed < sizeof signals / sizeof *signals; installed++) {
+        /* A resize must not fail a blocked write. poll still returns early. */
+        action.sa_flags = signals[installed] == SIGWINCH ? SA_RESTART : 0;
         if (sigaction(signals[installed], &action, &previous[installed])) {
             terminal_close();
             return -1;
@@ -135,6 +137,11 @@ int terminal_key(void)
     if (c == 'B')
         return 'j';
     return c == -1 ? -1 : 0;
+}
+
+int terminal_stopped(void)
+{
+    return stopped;
 }
 
 int terminal_poll(void)
