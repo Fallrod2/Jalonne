@@ -33,9 +33,7 @@ static bool resolve_commit_at_fd(struct output *o, int dirfd, const char *id,
 /* A moved checkout must not silently resolve to a parent repository. */
 static bool current_head(struct output *o, int dirfd, const char *root, char head[65])
 {
-    char observed[sizeof ((struct session *)0)->root];
-    return !GIT_AT(o, dirfd, "rev-parse", "--show-toplevel") &&
-           read_line(o, observed, sizeof observed) && !strcmp(observed, root) &&
+    return saved_root_selected(o, dirfd, root) &&
            resolve_commit_at_fd(o, dirfd, NULL, head);
 }
 

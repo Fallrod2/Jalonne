@@ -12,6 +12,10 @@ void write_text(FILE *out, const char *text, bool json);
 /* Plain text with each saved line indented under a nine-column label. */
 void write_note(FILE *out, const char *note);
 void session_json(const struct session *s, bool note);
+/* A session observed now, without its note. Adds the unsaved conflict count. */
+void current_json(const struct session *s);
+/* "1 conflict" followed by gap, or empty when none are known. */
+void conflict_label(const struct session *s, const char *gap, char text[32]);
 void recent_json(const struct history *h);
 void local_date(long long saved, char date[32]);
 const char *project_name(const struct session *s);

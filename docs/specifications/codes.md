@@ -8,7 +8,7 @@ A failed `--json` command names its cause with a short code. Match the code in s
 {"schema":1,"error":"Cannot save private history. No space left, or a disk quota or file size limit was reached.","error_code":"no_space"}
 ```
 
-Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNOWN, and otherwise a code from the same list. When several causes apply, it names the first of these: the worktree itself, unknown changes, unknown upstream counts, an unknown operation or embedded repository (`query_failed`). The plain report names the same causes in words.
+Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNOWN, and otherwise a code from the same list. When several causes apply, it names the first of these: the worktree itself, an unavailable object store, unknown changes, unknown upstream counts, an unknown operation, upstream address or embedded repository (`query_failed`). The plain report names the same causes in words.
 
 **Scripts must accept codes that are not in this list.** A later version can add one, even for a case that is `other` today. Treat an unknown code like `other`. A listed code is never renamed, removed or given another meaning. Check the exit status first: a code never changes it.
 
@@ -24,7 +24,7 @@ Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNO
 | `git_override` | An inherited Git variable could select another repository. | Unset the variable that the message names. See [Git overrides](../privacy.md#saved-sessions). |
 | `no_unique_project` | No saved project has this number or name, or several match the name. The exit status is 1. | Choose from `j recent`. |
 | `worktree_unavailable` | The saved worktree is missing, moved or cannot be opened. For `pause` and `resume --changes`, also when Git cannot use it. | Check the path and run `git status` there. |
-| `changed_during_inspection` | The worktree, its HEAD or its files changed while the command ran. | Run the command again. |
+| `changed_during_inspection` | The worktree, its repository, its HEAD or its files changed or became unavailable while the command ran. | Run the command again. |
 | `git_filters` | Configured Git filters prevent a passive scan, so the changes were not counted. | Run `j doctor` there. |
 | `index_flags` | An index flag may hide an edit, so the changes were not counted. | Review `git ls-files -v` there. |
 | `sparse_files` | Staged changes and files outside the sparse checkout prevent a passive scan. | Run `git status` there. |
@@ -32,6 +32,7 @@ Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNO
 | `no_commit` | The current branch has no commit yet, or had none at pause. | Commit, then pause again. |
 | `detached_head` | HEAD names no branch, so there is no upstream to compare. | Switch to a branch. |
 | `shallow_history` | The clone is shallow, so ahead and behind counts would be unreliable. | Run `git fetch --unshallow`. |
+| `objects_unavailable` | The clone [borrows history](../departure.md#borrowed-history) from an object store that is unavailable, so its commits may be unreadable. | Run `j doctor` there. Restore the store before you copy or delete the clone. |
 | `no_cached_upstream` | The branch has no remote upstream, or the remote-tracking ref of its upstream is not in this clone. | Run `git fetch`, or set an upstream with `git branch --set-upstream-to`. |
 | `query_failed` | A Git query or file check failed, timed out or gave an unusable reply. | Run the command again, then try `git status` there. |
 | `other` | No more specific cause was established. | Read the message. `scan`, `find` and `sweep` print it on standard error. |

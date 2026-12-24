@@ -22,6 +22,7 @@
 #define CODE_NO_COMMIT "no_commit"
 #define CODE_DETACHED "detached_head"
 #define CODE_SHALLOW "shallow_history"
+#define CODE_OBJECTS "objects_unavailable"
 #define CODE_NO_UPSTREAM "no_cached_upstream"
 #define CODE_QUERY_FAILED "query_failed"
 #define CODE_OTHER "other"

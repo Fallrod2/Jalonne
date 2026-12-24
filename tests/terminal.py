@@ -375,7 +375,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
 
     # Conflicting evidence stays first and counted on every page.
     git("stash", "-q")
-    git("branch", "alone")
+    git("branch", "alone", git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "unpublished"))
     git("tag", "published")
 
     def mixed(proc):

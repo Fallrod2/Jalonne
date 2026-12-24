@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "sweep.h"
+#include "alternates.h"
 #include "codes.h"
 #include "snapshot.h"
 #include "workspace.h"
@@ -18,6 +19,7 @@ static const struct cause
     unreadable = {CODE_QUERY_FAILED, "worktree unavailable (Git query failed)"},
     replaced = {CODE_CHANGED, "worktree changed during inspection"},
     unchecked = {CODE_QUERY_FAILED, "cannot recheck worktree"},
+    moved = {CODE_CHANGED, "repository changed or unavailable during inspection"},
     head_moved = {CODE_CHANGED, "HEAD changed during inspection"},
     filtered = {CODE_GIT_FILTERS, "Git filters, run j doctor"},
     flagged = {CODE_INDEX_FLAGS, "index flags may hide edits"},
@@ -27,6 +29,7 @@ static const struct cause
     no_commit = {CODE_NO_COMMIT, "no local commit"},
     detached = {CODE_DETACHED, "detached HEAD"},
     shallow = {CODE_SHALLOW, "shallow history"},
+    no_store = {CODE_OBJECTS, "alternate store unavailable"},
     no_upstream = {CODE_NO_UPSTREAM, "no cached remote upstream"},
     query_failed = {CODE_QUERY_FAILED, "Git query failed"},
     not_established = {CODE_OTHER, NULL};
@@ -95,6 +98,7 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         return 2;
     }
     int result = 2;
+    const struct cause *mixed = NULL; /* Why the observation may combine two repositories. */
     obs->available = !snapshot_at_fd(&obs->now, o, worktree.fd, saved->root);
     if (!obs->available) {
         obs->worktree = &unreadable;
@@ -103,13 +107,17 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     const struct session *s = &obs->now;
     obs->changes = changes_cause(s);
     obs->changed = strcmp(s->branch, saved->branch) || strcmp(s->head, saved->head);
-    obs->tracked = *s->head && *s->branch &&
+    /* Without every store, equal tips do not show that the history is readable. */
+    bool stores = alternates_available(o, worktree.fd);
+    obs->tracked = stores && *s->head && *s->branch &&
         !cached_counts_at_fd(o, worktree.fd, &obs->ahead, &obs->behind);
-    if (!obs->tracked)
-        obs->upstream = upstream_cause(s, o, worktree.fd);
+    if (obs->tracked)
+        obs->local = upstream_is_local(o, worktree.fd, NULL, s->branch);
+    else
+        obs->upstream = stores ? upstream_cause(s, o, worktree.fd) : &no_store;
     obs->embedded = embedded_repositories(o, worktree.fd, saved->root);
     if (pending_operation(&obs->operation, o, worktree.fd) || s->staged < 0 ||
-        !obs->tracked || obs->embedded < 0)
+        !obs->tracked || obs->local < 0 || obs->embedded < 0)
         goto done;
     if (obs->changed || obs->ahead || obs->behind || s->staged || s->modified ||
         s->untracked || obs->embedded || operation_pending(&obs->operation)) {
@@ -122,22 +130,28 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     int failed = snapshot_at_fd(&again, o, worktree.fd, saved->root);
     if (failed || again.staged || again.modified || again.untracked) {
         obs->now.staged = obs->now.modified = obs->now.untracked = -1;
+        obs->now.conflicts = failed ? -1 : again.conflicts;
         obs->now.scan = failed ? -1 : again.scan;
         obs->changes = changes_cause(s);
+        if (failed && !saved_root_selected(o, worktree.fd, saved->root))
+            mixed = &moved;
         goto done;
     }
+    /* A .git damaged meanwhile makes Git answer from a repository above it. */
+    if (!saved_root_selected(o, worktree.fd, saved->root))
+        mixed = &moved;
     /* Never report a clean result across a branch or commit transition. */
-    obs->upstream = revision_cause(s, o, worktree.fd);
-    if (obs->upstream)
+    else if ((obs->upstream = revision_cause(s, o, worktree.fd)))
         obs->tracked = false;
     else
         result = 0;
 done:;
-    /* The observation may combine two repositories. Keep only the cause. */
     enum saved_worktree_state after = saved_worktree_unchanged(&worktree, saved->root);
-    if (after != SAVED_WORKTREE_AVAILABLE) {
+    if (after != SAVED_WORKTREE_AVAILABLE)
+        mixed = after == SAVED_WORKTREE_UNAVAILABLE ? &replaced : &unchecked;
+    if (mixed) { /* Keep only the cause. */
         memset(obs, 0, sizeof *obs);
-        obs->worktree = after == SAVED_WORKTREE_UNAVAILABLE ? &replaced : &unchecked;
+        obs->worktree = mixed;
         result = 2;
     }
     saved_worktree_close(&worktree);
@@ -146,16 +160,18 @@ done:;
 
 static const char *reason(const struct observation *obs)
 {
+    /* An unavailable object store can also make the scan fail. */
     const struct cause *first = obs->worktree ? obs->worktree :
+                                obs->upstream == &no_store ? obs->upstream :
                                 obs->changes ? obs->changes : obs->upstream;
-    if (!first && (!obs->operation.kind || obs->embedded < 0))
+    if (!first && (!obs->operation.kind || obs->local < 0 || obs->embedded < 0))
         first = &query_failed;
     return first ? first->code : CODE_OTHER;
 }
 
-static void unknown(const char *evidence, const struct cause *cause)
+static void unknown(const char *evidence, const char *conflicts, const struct cause *cause)
 {
-    printf("   %s", evidence);
+    printf("   %s%s", conflicts, evidence);
     if (cause && cause->text)
         printf(" (%s)", cause->text);
 }
@@ -170,7 +186,7 @@ static void row(const struct session *s, const struct observation *obs,
         session_json(s, false);
         fputs(",\"current\":", stdout);
         if (obs->available)
-            session_json(&obs->now, false);
+            current_json(&obs->now);
         else
             fputs("null", stdout);
         printf(",\"changed\":%s,\"cached_upstream\":",
@@ -179,6 +195,8 @@ static void row(const struct session *s, const struct observation *obs,
             printf("{\"ahead\":%u,\"behind\":%u}", obs->ahead, obs->behind);
         else
             fputs("null", stdout);
+        printf(",\"upstream_local_path\":%s", !obs->tracked || obs->local < 0 ? "null" :
+               obs->local ? "true" : "false");
         if (obs->operation.kind)
             printf(",\"operation\":{\"kind\":\"%s\",\"autostash\":%s}",
                    obs->operation.kind, obs->operation.autostash ? "true" : "false");
@@ -200,18 +218,22 @@ static void row(const struct session *s, const struct observation *obs,
     }
     if (obs->changed)
         fputs("   revision changed", stdout);
+    char conflicts[32];
+    conflict_label(&obs->now, ", ", conflicts);
     if (obs->now.staged < 0)
-        unknown("changes unknown", obs->changes);
+        unknown("changes unknown", conflicts, obs->changes);
     else if (obs->now.staged || obs->now.modified || obs->now.untracked)
-        printf("   %d staged, %d modified, %d new", obs->now.staged,
+        printf("   %s%d staged, %d modified, %d new", conflicts, obs->now.staged,
                obs->now.modified, obs->now.untracked);
     if (obs->embedded)
         fputs(obs->embedded < 0 ? "   embedded repositories unknown" :
                                   "   embedded repository without its files", stdout);
     if (obs->tracked)
-        printf("   %u ahead, %u behind", obs->ahead, obs->behind);
+        printf("   %u ahead, %u behind%s", obs->ahead, obs->behind,
+               obs->local < 0 ? "   upstream address unknown" :
+               obs->local ? "   upstream is a local path" : "");
     else
-        unknown("upstream unknown", obs->upstream);
+        unknown("upstream unknown", "", obs->upstream);
     if (!obs->operation.kind)
         fputs("   operation unknown", stdout);
     else if (strcmp(obs->operation.kind, "none"))

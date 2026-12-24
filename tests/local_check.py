@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -99,6 +100,100 @@ def commit():
     return git("rev-parse", "HEAD")
 
 
+def nested(outer, fmt):
+    """Git passes over a damaged .git. The commit of the repository above is no evidence."""
+    def create(path, *options):
+        path.mkdir(parents=True)
+        run("git", "init", "-q", "-b", "main", "--object-format=" + fmt, *options, cwd=path)
+        (path / "sub").mkdir()
+        for name in ("Makefile", "test runner", "sub/kept", path.name):
+            (path / name).touch(0o755)
+        run("git", "add", ".", cwd=path)
+        run("git", *identity, "commit", "-qm", "fixture", cwd=path)
+
+    def head(path):
+        return run("git", "rev-parse", "HEAD", cwd=path).strip().decode()
+
+    def healthy(path, expected=None):
+        # From a subdirectory, and from the repository itself.
+        commit = expected or head(path)
+        options = {"gitlink": commit == above}  # The outer project has a submodule.
+        for cwd in (path, path / "sub"):
+            rows = check(cwd=cwd, **options)
+            assert all(c["status"] == "PASS" for c in rows)
+            assert rows[0]["detail"] == commit
+            assert check("--commit", commit, cwd=cwd, **options) == rows
+
+    def damaged(*directories):
+        for cwd in directories:
+            # Git itself succeeds here, with the outer commit.
+            assert head(cwd) == above
+            unknown(cwd=cwd)
+            unknown("--commit", above, cwd=cwd)
+            for args in ((), ("--commit", above)):
+                plain = run(binary, "spec", "check", spec, *args, code=2, cwd=cwd)
+                assert b"UNKNOWN" in plain and b"PASS" not in plain and above.encode() not in plain
+
+    identity = ("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "-c", "maintenance.auto=false")
+    create(outer)
+    inner, module, linked = outer / "inner", outer / "module", outer / "linked"
+    separate, newline = outer / "separate", outer / "new\nline"
+    create(inner)
+    create(module)
+    run("git", "submodule", "--quiet", "add", "./module", "module", cwd=outer)
+    run("git", "submodule", "--quiet", "absorbgitdirs", cwd=outer)
+    assert (module / ".git").is_file()
+    run("git", *identity, "commit", "-qm", "submodule", cwd=outer)
+    run("git", "worktree", "add", "-q", "--detach", linked, cwd=inner)
+    create(separate, "--separate-git-dir=" + str(outer.with_name(outer.name + "-store")))
+    create(newline)
+    above = head(outer)
+    assert above not in map(head, (inner, module, linked, separate, newline))
+    for path in (outer, inner, module, linked, separate, newline):
+        healthy(path)
+    marker, away = inner / ".git", outer.with_name(outer.name + "-away")
+    # The search can also start inside the repository, as in a bare one.
+    assert check(cwd=marker / "refs") == check(cwd=inner)
+    for name in ("HEAD", "objects"):
+        (marker / name).rename(away)
+        damaged(inner, inner / "sub")
+        away.rename(marker / name)
+        healthy(inner)
+    # Damage or repair during the check, just before one Git command.
+    shim = outer.with_name(outer.name + "-shim") / "git"
+    shim.parent.mkdir()
+    path = env["PATH"]
+    for source, target, command in ((marker / "HEAD", away, "HEAD^{commit}"),
+                                    (away, marker / "HEAD", "--absolute-git-dir")):
+        shim.write_text(f"#!{sys.executable}\nimport os, sys\n"
+                        f"if {command!r} in sys.argv and os.path.exists({str(source)!r}):\n"
+                        f"    os.rename({str(source)!r}, {str(target)!r})\n"
+                        f"os.execv({shutil.which('git')!r}, sys.argv)\n")
+        shim.chmod(0o700)
+        env["PATH"] = f"{shim.parent}{os.pathsep}{path}"
+        report = json.loads(run(binary, "spec", "check", spec, "--json", code=2, cwd=inner))
+        env["PATH"] = path
+        assert target.exists() and report["checks"][-1]["status"] == "UNKNOWN"
+    healthy(inner)
+    marker.rename(away)
+    marker.symlink_to("absent")
+    damaged(inner)
+    # An explicit choice is not a search.
+    env["GIT_DIR"] = str(outer / ".git")
+    healthy(inner, above)
+    del env["GIT_DIR"]
+    marker.unlink()
+    # Without .git, or with an empty one, this is a directory of the outer project.
+    healthy(inner, above)
+    marker.mkdir()
+    healthy(inner, above)
+    marker.rmdir()
+    away.rename(marker)
+    healthy(inner)
+    print("ok damaged nested .git is UNKNOWN, healthy layouts are unchanged", fmt)
+
+
 with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
     tmp = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_GLOBAL=os.devnull,
@@ -145,6 +240,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
         expected = f"Invalid arguments: {message}. See j spec check --help.\n"
         assert proc.stderr.decode() == expected, (args, proc.stderr)
     for fmt in ("sha1", "sha256"):
+        nested(tmp / (fmt + "-outer"), fmt)
         repo = tmp / fmt
         repo.mkdir()
         git("init", "-q", "-b", "main", "--object-format=" + fmt)

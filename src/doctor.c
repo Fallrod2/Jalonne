@@ -1,17 +1,15 @@
-#define _XOPEN_SOURCE 700
 #include "doctor.h"
+#include "alternates.h"
 #include "git.h"
 #include "receipt.h"
 #include "report.h"
 #include "snapshot.h"
 #include "store.h"
-#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 static bool complete_line(const struct output *o, size_t *length)
@@ -265,133 +263,6 @@ static bool upstream_selects(struct output *o)
            usable_remotes(o, remote, &listed, &usable) && usable;
 }
 
-/* Length of the closest GIT_CEILING_DIRECTORIES entry above cwd, plus one, or
- * zero without one. As in Git, entries are resolved until an empty one, cwd
- * itself is no ceiling, and relative or unresolvable entries are ignored. */
-static size_t discovery_ceiling(const char *cwd)
-{
-    size_t closest = 0, n;
-    bool literal = false;
-    for (const char *entry = getenv("GIT_CEILING_DIRECTORIES"); entry;
-         entry = entry[n] ? entry + n + 1 : NULL) {
-        n = strcspn(entry, ":");
-        if (!n)
-            literal = true;
-        if (*entry != '/')
-            continue;
-        char *copy = strndup(entry, n);
-        char *resolved = copy && !literal ? realpath(copy, NULL) : NULL;
-        const char *ceiling = literal ? copy : resolved;
-        if (ceiling) {
-            size_t length = strlen(ceiling);
-            if (ceiling[length - 1] == '/')
-                length--;
-            if (!strncmp(cwd, ceiling, length) && cwd[length] == '/' &&
-                cwd[length + 1] && length + 1 > closest)
-                closest = length + 1;
-        }
-        free(resolved);
-        free(copy);
-    }
-    return closest;
-}
-
-static bool empty_directory(const char *path)
-{
-    DIR *dir = opendir(path);
-    if (!dir)
-        return false;
-    struct dirent *entry;
-    do {
-        errno = 0;
-        entry = readdir(dir);
-    } while (entry && (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")));
-    bool empty = !entry && !errno;
-    return !closedir(dir) && empty;
-}
-
-/* Git exits 128 both outside a repository and when it refuses or cannot read
- * one. Look for .git where Git would, up to a ceiling or filesystem boundary.
- * Return false only when every candidate is known to be absent or an empty
- * directory, which Git also passes over. */
-static bool repository_marker(void)
-{
-    static const char marker[] = "/.git";
-    char path[4096 + sizeof marker];
-    struct stat st;
-    if (!getcwd(path, 4096) || path[0] != '/' || stat(path, &st))
-        return true;
-    dev_t device = st.st_dev;
-    /* Any value lifts the boundary: at worst this inspects more parents. */
-    bool across = getenv("GIT_DISCOVERY_ACROSS_FILESYSTEM") != NULL;
-    size_t ceiling = discovery_ceiling(path);
-    size_t length = path[1] ? strlen(path) : 0;
-    for (;;) {
-        memcpy(path + length, marker, sizeof marker);
-        if (lstat(path, &st) ? errno != ENOENT :
-            !S_ISDIR(st.st_mode) || !empty_directory(path))
-            return true;
-        if (!length)
-            return false;
-        while (path[--length] != '/') {}
-        if (length < ceiling)
-            return false;
-        path[length ? length : 1] = '\0';
-        if (stat(path, &st))
-            return true;
-        if (!across && st.st_dev != device)
-            return false;
-    }
-}
-
-static bool same_file(const struct stat *a, const struct stat *b)
-{
-    return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
-}
-
-/* Git passes over a .git entry it cannot use and selects a repository above
- * it. Return 1 if there is one between the current directory and the selected
- * repository, 0 if not and -1 when that is unknown. Git stops with an error at
- * an invalid .git file, so a regular file here is the one it selected. An empty
- * directory is no repository. */
-static int unusable_marker(struct output *o)
-{
-    static const char marker[] = "/.git";
-    char path[4096 + sizeof marker];
-    struct stat selected, st;
-    size_t length;
-    /* An explicit choice, not a search. */
-    if (getenv("GIT_DIR"))
-        return 0;
-    if (GIT(o, "rev-parse", "--absolute-git-dir") || !complete_line(o, &length))
-        return -1;
-    o->data[length] = '\0';
-    if (stat(o->data, &selected) || !getcwd(path, 4096) || path[0] != '/')
-        return -1;
-    length = path[1] ? strlen(path) : 0;
-    for (;;) {
-        /* The current directory can be inside the selected Git directory. */
-        if (stat(path, &st))
-            return -1;
-        if (same_file(&st, &selected))
-            return 0;
-        memcpy(path + length, marker, sizeof marker);
-        if (lstat(path, &st)) {
-            if (errno != ENOENT)
-                return -1;
-        } else if (stat(path, &st))
-            return 1; /* dangling or looping link */
-        else if (S_ISREG(st.st_mode) || same_file(&st, &selected))
-            return 0;
-        else if (!S_ISDIR(st.st_mode) || !empty_directory(path))
-            return 1;
-        if (!length)
-            return -1; /* never met the selected repository */
-        while (path[--length] != '/') {}
-        path[length ? length : 1] = '\0';
-    }
-}
-
 /* Return whether Git confirmed that the current directory is in a worktree of
  * the nearest repository. */
 static bool worktree_checks(struct report *r, struct output *o)
@@ -401,24 +272,28 @@ static bool worktree_checks(struct report *r, struct output *o)
     bool line = !rc && complete_line(o, &length);
     bool inside = line && length == sizeof "true" - 1 &&
                   !memcmp(o->data, "true", length);
-    if (rc == 128 && repository_marker()) {
+    if (rc == 128 && repository_possible()) {
         check(r, "worktree", UNKNOWN,
               "possible repository Git cannot open, check its ownership and metadata");
         return false;
     }
-    if (!inside) {
-        bool absent = rc == 128 || (line && length == sizeof "false" - 1 &&
-                                    !memcmp(o->data, "false", length));
-        check(r, "worktree", absent ? SKIPPED : UNKNOWN,
+    bool outside = line && length == sizeof "false" - 1 && !memcmp(o->data, "false", length);
+    if (!inside && !outside) {
+        check(r, "worktree", rc == 128 ? SKIPPED : UNKNOWN,
               "no accessible worktree, retry in a trusted clone");
         return false;
     }
-    /* Later checks would describe the wrong project. */
-    int unusable = unusable_marker(o);
+    /* Later checks would describe the wrong project. The repository above a damaged
+     * one can also be bare. */
+    int unusable = unusable_marker(o, ".");
     if (unusable) {
         check(r, "worktree", unusable > 0 ? FAIL : UNKNOWN, unusable > 0 ?
               "nearest .git is unusable, Git selects a repository above it" :
               "cannot confirm which repository Git selects");
+        return false;
+    }
+    if (outside) {
+        check(r, "worktree", SKIPPED, "no accessible worktree, retry in a trusted clone");
         return false;
     }
     check(r, "worktree", PASS, "inside a Git worktree");
@@ -430,6 +305,14 @@ static bool worktree_checks(struct report *r, struct output *o)
         check(r, "filters", PASS, "no external clean or process filters configured");
     else
         check(r, "filters", UNKNOWN, "cannot inspect filter configuration");
+
+    /* A row appears only when history is not known to be complete. */
+    rc = GIT(o, "rev-parse", "--is-shallow-repository");
+    line = !rc && complete_line(o, &length);
+    if (line && length == 4 && !memcmp(o->data, "true", length))
+        check(r, "clone", WARNING, "shallow clone, ahead or behind counts unavailable");
+    else if (!line || length != 5 || memcmp(o->data, "false", length))
+        check(r, "clone", UNKNOWN, "cannot tell whether history is complete");
 
     rc = GIT(o, "remote", "-v");
     size_t remotes, usable;
@@ -458,6 +341,8 @@ static bool worktree_checks(struct report *r, struct output *o)
         check(r, "upstream", UNKNOWN, "cannot inspect local tracking configuration");
     else
         check(r, "upstream", PASS, "cached tracking ref present, possibly stale");
+    if (!alternates_available(o, -1))
+        check(r, "objects", UNKNOWN, ALTERNATES_UNAVAILABLE);
     return true;
 }
 

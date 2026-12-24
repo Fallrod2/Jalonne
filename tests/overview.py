@@ -155,6 +155,7 @@ def exercise(narrow):
                 overview = read_frame(b"s")
                 expected = [("alpha", "REVIEW"), ("beta", "CLEAN"), ("gamma", "UNKNOWN")]
                 rows(overview, expected)
+                assert ("0 behind  local" if narrow else "0 behind   local path") in overview
                 if narrow:
                     # Fixture names are ASCII. Decorative box characters occupy one cell.
                     assert len(overview.splitlines()) < height, overview

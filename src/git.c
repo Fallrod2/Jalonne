@@ -199,6 +199,9 @@ static void child(int fd[2], int err[2], int dirfd, const char *executable,
      * Grafts invent ancestry like replacement refs. Name a file that cannot
      * exist, as Git prints a deprecation hint for any graft file it can open. */
     if (unsetenv("GIT_CONFIG") ||
+        /* Commands choose their pathspecs. Some refuse these inherited modes. */
+        unsetenv("GIT_GLOB_PATHSPECS") || unsetenv("GIT_NOGLOB_PATHSPECS") ||
+        unsetenv("GIT_ICASE_PATHSPECS") ||
         setenv("GIT_GRAFT_FILE", "/dev/null/none", 1) ||
         setenv("GIT_TERMINAL_PROMPT", "0", 1) ||
         setenv("GIT_ASKPASS", "/bin/false", 1) ||

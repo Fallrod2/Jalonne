@@ -36,6 +36,8 @@ The process suite exercises closed descriptors, inherited signal policies, inter
 
 The signal suite uses a Git stand-in that starts a helper in its own process group. It interrupts j while the stand-in stalls and also sends an oversized reply, then checks that neither process survives. A stand-in that kills itself after a complete status, ls-remote or rev-list reply must lead to incomplete evidence. In a pseudo-terminal, SIGINT, SIGHUP, SIGQUIT, SIGTSTP, Ctrl-Z and Ctrl-backslash must end the dashboard and restore the terminal settings.
 
+Run `python3 -B tests/ignore_case.py ./j` to check names that differ only by case. On a case-sensitive filesystem it sets a contradictory `core.ignoreCase` and primes the untracked cache. A second hard link to a gitfile stands in for the probe result of a case-insensitive volume. On such a volume, it checks case-only renames and a new file instead.
+
 Run `python3 -B tests/ssh_command.py ./j` to check which SSH command a live receipt runs. A local stand-in records its arguments and serves a disposable bare repository, without network access.
 
 `tests/idle_filters.py` configures filters whose programs create a marker file, then selects them through each attribute source, including attributes and filters added between the proof and status. The marker must never appear.
@@ -56,9 +58,11 @@ For an optional Linux Memcheck pass, run `make -B CFLAGS="-O2 -g" j` then `pytho
 
 Run `python3 -B tests/changes.py ./j` to compare paused and current commits offline. It covers both Git object formats, detached HEAD, rename pairs, type changes, terminal controls and missing objects. The process suite checks malformed or oversized replies, HEAD movement and interruption during the comparison.
 
-Run `python3 -B tests/missing.py ./j` to check the hints of missing required files in both reports, including failed lookups that must leave results unchanged. Run `python3 -B tests/local_check.py ./j` to check offline rules in SHA-1 and SHA-256 repositories. It covers staged changes, detached HEAD, subdirectories, missing objects, exact commit selection and index preservation. The mock Git adapter rejects unexpected Git commands and simulates movement of HEAD and malformed tree metadata.
+Run `python3 -B tests/missing.py ./j` to check the hints of missing required files in both reports, including failed lookups that must leave results unchanged. Run `python3 -B tests/local_check.py ./j` to check offline rules in SHA-1 and SHA-256 repositories. It covers staged changes, detached HEAD, subdirectories, missing objects, exact commit selection and index preservation. It also damages a nested repository and compares healthy ones, a submodule, a linked worktree and a separate Git directory. The mock Git adapter rejects unexpected Git commands and simulates movement of HEAD and malformed tree metadata.
 
 Run `python3 -B tests/linked_git.py ./j` to check saved worktrees whose `.git` is a symbolic link. It replaces the link, its target or the worktree while resume, sweep and departure inspect them, and requires every result to be unavailable or UNKNOWN.
+
+The [alternates tests](../tests/alternates.py) move a borrowed object store away and check that reachable, partial and shallow clones raise no alert.
 
 The receipt suite checks a prior commit against a later synchronized checkout, an annotated tag, a non-commit tag, an inaccessible object and a SHA-256 repository. It moves lightweight and annotated tags on either side of a local remote to compare them with the clone. Also run `python3 -B tests/distribution.py` from a committed checkout for archive and installer checks. The distribution fixture verifies that staged and local files, replacement refs and inherited Git repository selectors cannot redirect the packaged snapshot away from the repository containing the packager. See [performance](audit/performance.md) for the separate paired benchmark.
 

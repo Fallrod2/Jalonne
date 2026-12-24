@@ -60,7 +60,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-transition-") as dire
         f"real = {real_git!r}\n"
         f"side = {side!r}\n"
         f"done = Path({str(transitioned)!r})\n"
-        "if '--is-shallow-repository' in sys.argv and not done.exists():\n"
+        "late = 'refs/stash' in sys.argv and not done.exists()\n"
+        "if late and 'LATE_CONFLICT' in os.environ:\n"
+        "    subprocess.run([real, 'update-index', '--index-info'], check=True,\n"
+        "                   input=os.environ['LATE_CONFLICT'].encode())\n"
+        "    done.write_text('done')\n"
+        "elif late:\n"
         "    subprocess.run([real, 'update-ref', 'refs/heads/private-side', side],\n"
         "                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
         "    subprocess.run([real, 'symbolic-ref', 'HEAD', 'refs/heads/private-side'],\n"
@@ -93,4 +98,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-transition-") as dire
     departure(repo)
     restore()
     departure(caller, "--project", "private-saved-worktree")
-    print("ok departure rejects a persistent branch and HEAD transition")
+    restore()
+
+    # With filters configured, only the index can show a late conflict.
+    git(repo, "config", "filter.fixture.clean", "cat")
+    (repo / "file").touch()
+    blob = git(repo, "hash-object", "-w", "--no-filters", "file")
+    late = "".join(f"100644 {blob} {stage}\tfile\n" for stage in (1, 2, 3))
+    proc = run(repo, binary, "departure", "--json", code=2, PATH=wrapped_path, LATE_CONFLICT=late)
+    checks = {item["id"]: item["status"] for item in json.loads(proc.stdout)["checks"]}
+    assert checks["conflicts"] == "PASS" and checks["snapshot"] == "UNKNOWN", checks
+    print("ok departure rejects a persistent branch, HEAD or conflict transition")

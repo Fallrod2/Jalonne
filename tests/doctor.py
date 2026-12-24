@@ -136,6 +136,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "elif '--absolute-git-dir' in args:\n"
         "    command = 'selected'\n"
         "    reply = os.fsencode(os.getcwd()) + b'\\n'\n"
+        "elif '--is-shallow-repository' in args:\n"
+        "    command = 'clone'\n"
+        "    reply = b'false\\n'\n"
         "elif 'config' in args:\n"
         "    raise SystemExit(1)\n"
         "elif args[-2:] == ['remote', '-v']:\n"
@@ -144,6 +147,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "elif '@{upstream}' in args:\n"
         "    command = 'upstream'\n"
         "    reply = b'refs/remotes/origin/main\\n'\n"
+        "elif args[-2:] == ['--git-path', 'objects']:\n"
+        "    command = 'objects'\n"
+        "    reply = b'\\n.\\n'\n"
         "else:\n"
         "    raise SystemExit(125)\n"
         "if command == target:\n"
@@ -200,6 +206,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     env["DOCTOR_TARGET"] = "selected"
     env["DOCTOR_VARIANT"] = "elsewhere"
     check(2, order=worktree_short, worktree="UNKNOWN")
+    env["DOCTOR_TARGET"] = "objects"
+    for variant in ("no_lf", "multiline", "nul", "empty"):
+        env["DOCTOR_VARIANT"] = variant
+        check(2, order=full[:6] + ["objects"] + full[6:], objects="UNKNOWN")
     env["DOCTOR_TARGET"] = "remote"
     for variant in ("no_lf", "multiline", "nul", "blank_line"):
         env["DOCTOR_VARIANT"] = variant
@@ -210,6 +220,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     for variant in ("no_lf", "multiline", "nul", "empty", "absent"):
         env["DOCTOR_VARIANT"] = variant
         check(2, order=full, worktree="PASS", state="UNKNOWN", history="SKIPPED")
+
+    # Complete history adds no row. Anything unclear must not look complete.
+    env["DOCTOR_TARGET"] = "clone"
+    clone = full[:4] + ["clone"] + full[4:]
+    for variant in ("no_lf", "multiline", "nul", "empty", "local", "absent"):
+        env["DOCTOR_VARIANT"] = variant
+        check(2, order=clone, clone="UNKNOWN")
 
     # Complete command-specific formats retain their established meanings.
     env["DOCTOR_TARGET"] = "version"

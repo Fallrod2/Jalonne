@@ -56,6 +56,8 @@ def sweep(code=2, **extra):
 
 
 def check(name, reason, text, **extra):
+    if "address unknown" not in text: # The fixture tracks a remote that is a path.
+        text = text.replace("0 behind", "0 behind   upstream is a local path")
     rows, plain = sweep(**extra)
     assert rows[name] == ("UNKNOWN", reason), rows
     assert plain[name].endswith(f"  {name}   {text}"), plain[name]
@@ -112,9 +114,22 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-reason-") as directory:
     check("deleted", "no_cached_upstream", "upstream unknown (no cached remote upstream)")
     git(repo, "branch", "--set-upstream-to=origin/main")
 
+    # The counts are known but nothing says whether the upstream is on this machine.
+    check("deleted", "query_failed", "0 ahead, 0 behind   upstream address unknown",
+          **wrapped, FAIL_IN="deleted", FAIL_ON="remote")
+    store = repo / ".git/objects/info/alternates"
+    store.write_text("/PRIVATE_STORE/absent\n")
+    check("deleted", "objects_unavailable", "changes unknown (Git scan failed)"
+          "   upstream unknown (alternate store unavailable)")
+    store.unlink()
+
+    # Equal commits need no history. Different ones do.
     head = git(repo, "rev-parse", "HEAD")
     (repo / ".git/shallow").write_text(head + "\n")
-    check("deleted", "shallow_history", "upstream unknown (shallow history)")
+    assert set(sweep(0)[0].values()) == {("CLEAN", None)}
+    git(repo, "commit", "-q", "--allow-empty", "-m", "cut")
+    check("deleted", "shallow_history", "revision changed   upstream unknown (shallow history)")
+    git(repo, "reset", "-q", "--hard", head)
     (repo / ".git/shallow").unlink()
 
     git(repo, "switch", "-q", "--detach")

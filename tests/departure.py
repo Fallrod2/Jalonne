@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -15,8 +16,8 @@ if not __debug__:
 def git(*args):
     # Fixture writers must finish before the byte-for-byte comparison starts.
     # Limit this setting to setup commands so the binary sees normal Git defaults.
-    sp.run(["git", "-c", "maintenance.auto=false", *args], env=env, cwd=repo,
-           check=True, capture_output=True, timeout=15)
+    return sp.run(["git", "-c", "maintenance.auto=false", *args], env=env, cwd=repo,
+                  check=True, capture_output=True, timeout=15).stdout
 
 
 def files():
@@ -531,7 +532,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     git("worktree", "unlock", gone)
     git("worktree", "remove", gone)
     git("switch", "-c", "private-marker", "--no-track")
-    check(2, current_branch="UNKNOWN")
+    check(0, current_branch="PASS")
     marker.write_text("side\n")
     git("commit", "-am", "side")
     git("switch", "main")
@@ -550,6 +551,68 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     nested.mkdir()
     (nested / "new").touch()
     check(1, cwd=nested, conflicts="FAIL", untracked="WARNING")
+
+    # Dotfile setups keep the repository in a subdirectory of its worktree.
+    # The conflict must come from the same index as the other checks.
+    outer = root / "around"
+    shutil.copytree(repo, outer / "inner")
+    git("-C", outer / "inner", "config", "core.worktree", "../..")
+    check(1, cwd=outer / "inner", conflicts="FAIL", untracked="WARNING")
+    # Once the parent has its own repository, only GIT_DIR selects the other one.
+    git("init", "-b", "main", outer)
+    checks = check(2, cwd=outer / "inner", repository="UNKNOWN")
+    assert set(checks) == {"live_remote", "scope", "repository"}, checks
+    env["GIT_DIR"] = str(outer / "inner" / ".git")
+    check(1, cwd=outer, conflicts="FAIL", untracked="WARNING")
+    del env["GIT_DIR"]
+    git("merge", "--abort")
+
+    # A copied checkout can keep an absolute core.worktree naming the original.
+    git("switch", "private-marker")
+    (nested / "new").unlink()
+    check(1, current_branch="PASS", modified="PASS", untracked="PASS")
+    copy = root / "copy"
+    shutil.copytree(repo, copy)
+    git("-C", copy, "config", "core.worktree", repo)
+    (copy / "private-marker").write_text("unsaved\n")
+    (copy / "nested" / "new").touch()
+    for cwd in (copy, copy / "nested"):
+        checks = check(2, cwd=cwd, repository="UNKNOWN")
+        assert set(checks) == {"live_remote", "scope", "repository"}, checks
+    git("-C", copy, "config", "core.worktree", copy)
+    check(1, cwd=copy / "nested", modified="WARNING", untracked="WARNING")
+
+    # The original can contain the copy and ignore it, hiding both edits.
+    shutil.copytree(copy, repo / "backup")
+    git("-C", repo / "backup", "config", "core.worktree", repo)
+    exclude = repo / ".git" / "info" / "exclude"
+    rules = exclude.read_text()
+    exclude.write_text(rules + "/backup/\n")
+    shutil.copy(exclude, repo / "backup" / ".git" / "info" / "exclude")
+    check(1, current_branch="PASS", modified="PASS", untracked="PASS")
+    for cwd in (repo / "backup", repo / "backup" / "nested"):
+        check(2, cwd=cwd, repository="UNKNOWN")
+    git("-C", repo / "backup", "config", "--unset", "core.worktree")
+    check(1, cwd=repo / "backup", modified="WARNING", untracked="WARNING")
+
+    # Explicit Git variables follow the same rule as core.worktree.
+    env.update(GIT_DIR=str(repo / ".git"), GIT_WORK_TREE=str(repo))
+    check(2, cwd=copy, repository="UNKNOWN")
+    check(1, cwd=nested, current_branch="PASS", modified="PASS")
+    del env["GIT_DIR"], env["GIT_WORK_TREE"]
+
+    # A submodule sets core.worktree itself. Linked worktrees use a .git file.
+    git("-c", "protocol.file.allow=always", "submodule", "add", root / "disconnected.git", "module")
+    module = repo / "module"
+    assert git("-C", module, "config", "core.worktree")
+    (module / "sub").mkdir()
+    check(0, cwd=module, current_branch="PASS", untracked="PASS")
+    check(0, cwd=module / "sub", current_branch="PASS", untracked="PASS")
+    linked = root / "linked"
+    git("worktree", "add", linked, "main")
+    (linked / "sub").mkdir()
+    (linked / "sub" / "new").touch()
+    check(1, cwd=linked / "sub", untracked="WARNING", worktrees="WARNING", modified="PASS")
 
     # Index flags hide edits from a plain git status.
     git("clone", root / "disconnected.git", root / "flags")
@@ -583,6 +646,14 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     (repo / "outside").mkdir()
     (repo / "outside/file").write_text("draft\n")
     check(1, modified="WARNING")
+    # Expanding a sparse index would write a tree object for the staged file.
+    (repo / "outside/file").unlink()
+    (repo / "outside").rmdir()
+    git("sparse-checkout", "set", "--cone", "--sparse-index", "nested")
+    assert b"outside/\n" in git("ls-files", "--sparse")
+    (repo / "nested/new").touch()
+    git("add", "nested/new")
+    check(1, staged="WARNING", modified="PASS", conflicts="PASS")
 
     # Submodule pointers count. Edits inside a submodule stay out of scope.
     git("clone", root / "disconnected.git", root / "parent")
@@ -739,3 +810,176 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     detail = check(1, staged="PASS", modified="WARNING", untracked="PASS")
     assert detail["modified"] == "1"
     assert sorted((repo / ".git/objects").rglob("*")) == objects
+
+    # A bare hub has no checkout. Only linked worktrees can hold files.
+    repo = root
+    hub, first, second = root / "hub.git", root / "first", root / "second"
+    git("clone", "--bare", root / "disconnected.git", hub)
+    git("-C", hub, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    git("-C", hub, "fetch", "origin")
+    git("-C", hub, "worktree", "add", first, "main")
+    git("-C", first, "branch", "--set-upstream-to=origin/main")
+    check(0, cwd=first, worktrees="PASS")
+    git("-C", hub, "worktree", "add", "--detach", second)
+    check(1, cwd=first, worktrees="WARNING")
+    # The hub does not hide that the only other checkout is gone.
+    second.rename(root / "gone")
+    stale = check(1, cwd=first, worktrees="WARNING")["worktrees"]
+    assert stale.startswith("other entries look stale"), stale
+    (root / "gone").rename(second)
+    # A checkout that Git does not list must not hide the one linked worktree.
+    git("-C", hub, "worktree", "remove", second)
+    loose = root / "loose"
+    loose.mkdir()
+    env.update(GIT_DIR=str(hub), GIT_WORK_TREE=str(loose))
+    git("reset", "--hard")
+    check(1, cwd=loose, worktrees="WARNING")
+    del env["GIT_DIR"], env["GIT_WORK_TREE"]
+
+    # Only commits contained in a cached remote branch count as published.
+    server, fork = root / "server.git", root / "fork.git"
+    for bare in (server, fork):
+        sp.run(["git", "init", "--bare", "-b", "main", bare], env=env,
+               check=True, capture_output=True, timeout=15)
+    repo = root
+    git("clone", server, root / "published")
+    repo = root / "published"
+
+    def commit(name):
+        (repo / name).write_text("private-marker\n")
+        git("add", name)
+        git("commit", "-m", name)
+
+    def details(code, **expected):
+        found = check(code)
+        for key, text in expected.items():
+            assert found[key] == text, found
+
+    def summary(total, ahead=0, behind=0, missing=0, elsewhere=0):
+        text = (f"{total} total, {ahead} ahead or divergent, {behind} behind, "
+                f"{missing} without cached upstream")
+        return text + (f", {elsewhere} on a cached remote branch" if elsewhere else "")
+
+    git("switch", "-C", "main")
+    commit("one")
+    commit("two")
+    git("push", "-u", "origin", "main")
+    # Merged branch without an upstream, then a branch pushed without -u.
+    git("branch", "merged", "HEAD~1")
+    details(0, other_branches=summary(1, elsewhere=1))
+    git("switch", "-c", "topic")
+    commit("topic")
+    details(2, current_branch="no usable cached remote upstream")
+    git("switch", "main")
+    details(2, other_branches=summary(2, missing=1, elsewhere=1))
+    git("push", "origin", "topic")
+    details(0, other_branches=summary(2, elsewhere=2))
+    git("switch", "topic")
+    details(0, current_branch="commits on a cached remote branch")
+    # One more commit is on no remote branch.
+    commit("local")
+    details(2, current_branch="no usable cached remote upstream")
+    git("reset", "--hard", "HEAD~1")
+    # Upstream deleted after a merge.
+    git("branch", "--set-upstream-to=origin/topic")
+    git("switch", "main")
+    git("merge", "--ff-only", "topic")
+    git("push", "origin", "main")
+    git("push", "origin", "--delete", "topic")
+    details(0, other_branches=summary(2, elsewhere=2))
+    git("branch", "-D", "merged", "topic")
+
+    # Fork workflow: the upstream is origin/main and the push goes elsewhere.
+    git("remote", "add", "fork", fork)
+    git("switch", "-c", "feature", "--track", "origin/main")
+    commit("feature")
+    details(1, current_branch="ahead of cached upstream")
+    git("push", "fork", "feature")
+    details(0, current_branch="commits on a cached remote branch")
+    git("switch", "main")
+    details(0, other_branches=summary(1, elsewhere=1))
+    # The upstream moves on: nothing is unpublished but the branch is behind.
+    commit("newer")
+    git("push", "origin", "main")
+    details(1, other_branches=summary(1, behind=1))
+    git("switch", "feature")
+    details(1, current_branch="behind upstream, local commits on a cached remote branch")
+    commit("unpushed")
+    details(1, current_branch="diverged from cached upstream")
+    git("switch", "main")
+    details(1, other_branches=summary(1, ahead=1))
+    # A graft must not turn an unpublished commit into a published one.
+    ids = [sp.run(["git", "rev-parse", ref], env=env, cwd=repo, check=True,
+                  capture_output=True, timeout=15).stdout.decode().strip()
+           for ref in ("origin/main", "feature")]
+    grafts = repo / ".git" / "info" / "grafts"
+    grafts.write_text(" ".join(ids) + "\n")
+    details(1, other_branches=summary(1, ahead=1))
+    grafts.unlink()
+
+    # Refs that no configured remote fetches are not evidence of publication.
+    def config(*args):
+        git("config", *args)
+
+    unpublished = summary(1, missing=1)
+    git("branch", "--unset-upstream", "feature")
+    git("update-ref", "refs/remotes/backup/feature", "feature")
+    details(2, other_branches=unpublished)
+    git("switch", "feature")
+    details(2, current_branch="no usable cached remote upstream")
+    git("switch", "main")
+    git("remote", "add", "backup", "https://example.invalid/backup.git")
+    details(0, other_branches=summary(1, elsewhere=1))
+    # A refspec for one ref covers that ref only.
+    config("remote.backup.fetch", "+refs/heads/feature:refs/remotes/backup/feature")
+    details(0, other_branches=summary(1, elsewhere=1))
+    config("remote.backup.fetch", "+refs/heads/f:refs/remotes/backup")
+    details(2, other_branches=unpublished)
+    config("remote.backup.fetch", "+refs/heads/*:refs/cached/backup/*")
+    details(2, other_branches=unpublished)
+    config("remote.backup.fetch", "+refs/heads/*:refs/remotes/backup/*")
+    # A remote that is this repository is no other copy.
+    git("worktree", "add", "--detach", root / "side")
+    for url in (".", str(repo), f"file://{repo}/.git", str(root / "side"),
+                str(root / "side" / ".git")):
+        config("remote.backup.url", url)
+        details(2, other_branches=unpublished)
+    config("remote.backup.url", "self:x")
+    details(1, other_branches=summary(1, elsewhere=1))
+    config("url...insteadOf", "self:x")
+    details(2, other_branches=unpublished)
+    git("worktree", "remove", root / "side")
+    config("remote.backup.url", str(fork))
+    details(0, other_branches=summary(1, elsewhere=1))
+
+    # The root of a dotfile setup has no .git, so Git would find another repository
+    # from there. Its remote branches say nothing about commits made here.
+    published, repo = repo, repo / "home" / "dotfiles"
+    repo.mkdir(parents=True)
+    git("init", "-b", "main")
+    git("config", "core.worktree", "../..")
+    git("remote", "add", "origin", "../remote.git")
+    git("commit", "--allow-empty", "-m", "only here")
+    details(2, current_branch="no usable cached remote upstream")
+    # A relative address still starts at that root.
+    git("init", "--bare", published / "remote.git")
+    git("push", "origin", "main")
+    details(0, current_branch="commits on a cached remote branch")
+    git("config", "remote.origin.url", "dotfiles")
+    details(2, current_branch="no usable cached remote upstream")
+    shutil.rmtree(repo.parent)
+    shutil.rmtree(published / "remote.git")
+    repo = published
+
+    # core.bare=true in an ordinary clone still leaves files to inspect.
+    git("worktree", "add", root / "beside", "feature")
+    git("branch", "--set-upstream-to=backup/feature", "feature")
+    config("core.bare", "true")
+    check(1, cwd=root / "beside", other_branches="PASS", worktrees="WARNING")
+
+    # Shallow history never relaxes a verdict.
+    repo = root
+    git("clone", "--depth=1", "--no-single-branch", "file://" + str(server), root / "shallow")
+    repo = root / "shallow"
+    git("branch", "--no-track", "copy")
+    check(2, other_branches="UNKNOWN", history="UNKNOWN")

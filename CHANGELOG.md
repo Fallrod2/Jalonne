@@ -139,6 +139,17 @@
 - Say in resume and in the saved context view that the current commit is unreadable, instead of calling an intact worktree unavailable (#226).
 - Say in sweep that local tags are not inspected, even for CLEAN projects, and that departure checks them (#227).
 - Look for Git and SSH in absolute PATH entries only. Relative and empty entries, such as `.` or one left by an unset variable, are skipped (#299).
+- Report new files whose names differ from tracked files only by case when `core.ignoreCase` contradicts the filesystem.
+- Refuse a checkout whose `core.worktree` or `GIT_WORK_TREE` names a directory elsewhere, or a parent that is another repository's checkout. Departure and receipt report UNKNOWN; `j pause` saves nothing and returns 2.
+- Warn and return at least 1 in departure and receipt when the surrounding repository ignores the current directory. `j pause` prints a warning. Run receipt from the project root if you start it in an ignored build directory.
+- Stop alerting in departure for branch commits that a cached branch of any configured remote already contains, and for the bare repository behind linked worktrees.
+- Agree on shallow clones across commands. Equal commits match in departure, sweep and the dashboard; departure no longer claims ahead, behind or diverged from cut history. Doctor names a shallow clone and returns 1.
+- Say in departure and sweep when the cached upstream is a local path or `file://` remote, without printing it or changing the exit code. Sweep JSON gains `upstream_local_path`.
+- Show unmerged paths as conflicts in receipt, sweep, pause, resume and the dashboard, even when the worktree scan is unavailable. JSON gains a receipt `conflicts` check and a `conflicts` field on current snapshots; existing counts are unchanged.
+- Report UNKNOWN in departure, doctor and sweep when an object store the clone borrows from, as with `git clone --reference` or `--shared`, is unavailable.
+- Refuse in departure, receipt, pause, resume, sweep, the dashboard and `j spec check` to describe an outer repository when a nearer `.git` is damaged (#231, #297).
+- Confirm in receipt and sweep, after the last scan, that Git still uses the same repository (#231).
+- Detect in doctor and the dashboard a damaged clone below a bare repository, and follow Git's `GIT_CEILING_DIRECTORIES` rules in the dashboard.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

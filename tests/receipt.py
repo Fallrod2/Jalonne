@@ -532,6 +532,26 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     checks = receipt(0, "--require", "*.c", cwd=literal, required_file="PASS")
     assert checks["required_file"]["detail"] == "*.c"
 
+    # A copied checkout can keep an absolute core.worktree naming the original.
+    copy = tmp / "copy"
+    shutil.copytree(literal, copy)
+    git(copy, "config", "core.worktree", literal)
+    (copy / "*.c").write_text("/* edited */\n")
+    (copy / "sub").mkdir()
+    (copy / "sub" / "new").touch()
+    for cwd in (copy, copy / "sub"):
+        checks = receipt(2, cwd=cwd, repository="UNKNOWN")
+        assert set(checks) == {"repository"}
+        assert checks["repository"]["detail"] == "Git worktree unavailable"
+    # The original can contain the copy and ignore it.
+    shutil.copytree(copy, literal / "backup")
+    for checkout in (literal, literal / "backup"):
+        (checkout / ".git" / "info" / "exclude").write_text("/backup/\n")
+    receipt(0, cwd=literal, repository="literal", unstaged="PASS", untracked="PASS")
+    receipt(2, cwd=literal / "backup", repository="UNKNOWN")
+    git(copy, "config", "--unset", "core.worktree")
+    receipt(1, cwd=copy / "sub", repository="copy", unstaged="WARNING", untracked="WARNING")
+
     # A remote that shares the inspected refs says nothing about a submission.
     bare, own, linked = tmp / "r.git", tmp / "own", tmp / "linked"
     git(tmp, "init", "--bare", "-b", "main", bare)
@@ -609,12 +629,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         assert "local_remote" not in receipt(2, "--offline", cwd=own, remote="PASS")
     git(own, "config", "--unset", "url.ssh://example.invalid/.insteadOf")
 
-    # Git resolves a relative URL from the caller's directory outside the worktree.
+    # Git would resolve a relative URL from the caller's directory outside the
+    # worktree. Receipt never describes a worktree from there.
     (tmp / "elsewhere/deep").mkdir(parents=True)
     env.update(GIT_DIR=str(own / ".git"), GIT_WORK_TREE=str(own))
-    for url, code in (("../../own", 2), ("../../r.git", 1)):
+    for url, relative, code in (("../../own", "../own", 2), ("../../r.git", "../r.git", 1)):
         origin(url)
-        receipt(code, cwd=tmp / "elsewhere/deep", remote="UNKNOWN" if code == 2 else "PASS")
+        assert set(receipt(2, cwd=tmp / "elsewhere/deep", repository="UNKNOWN")) == {"repository"}
+        origin(relative)
+        receipt(code, cwd=own / "sub", remote="UNKNOWN" if code == 2 else "PASS")
     del env["GIT_DIR"], env["GIT_WORK_TREE"]
 
     # upload-pack ignores a missing work tree, so identity must ignore it too.
@@ -629,8 +652,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
 
     # A relative inherited work tree does not resolve from the remote directory.
     origin(bare)
-    env.update(GIT_DIR="../../elsewhere/../own/.git", GIT_WORK_TREE="../../elsewhere/../own")
-    receipt(1, cwd=tmp / "elsewhere/deep", remote="PASS", revision="ahead")
+    env.update(GIT_DIR="../../own/.git", GIT_WORK_TREE="../../own")
+    receipt(1, cwd=own / "sub", remote="PASS", revision="ahead")
     del env["GIT_DIR"], env["GIT_WORK_TREE"]
 
     # upload-pack also drops an inherited common directory.
@@ -714,10 +737,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         receipt(2, "--offline", cwd=bundled, remote=refused)
     plain = run(bundled, BIN, "receipt")
     assert plain.returncode == 2 and MARKER.encode() not in plain.stdout + plain.stderr
-    # Outside the worktree, Git resolves a relative bundle from the caller.
+    # Explicit variables do not change where a relative bundle starts.
     env.update(GIT_DIR=str(bundled / ".git"), GIT_WORK_TREE=str(bundled))
-    git(bundled, "remote", "set-url", "origin", "../../" + bundle.name)
-    receipt(2, cwd=tmp / "elsewhere/deep", remote=refused, revision="SKIPPED")
+    git(bundled, "remote", "set-url", "origin", "../" + bundle.name)
+    receipt(2, cwd=bundled / "sub", remote=refused, revision="SKIPPED")
+    receipt(2, cwd=tmp / "elsewhere/deep", repository="UNKNOWN")
     del env["GIT_DIR"], env["GIT_WORK_TREE"]
     # Git itself cannot read a bundle through file://.
     git(bundled, "remote", "set-url", "origin", bundle.as_uri())

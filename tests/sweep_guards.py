@@ -98,6 +98,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-guards-") as directory:
 
     case, repo = paused("shallow", "--depth", "1")
     assert git(repo, "rev-parse", "--is-shallow-repository") == "true"
+    # Equal commits need no history. Any other relation does.
+    row = sweep(case, 0)
+    assert not row["changed"] and row["cached_upstream"] == {"ahead": 0, "behind": 0}, row
+    git(repo, "update-ref", "refs/remotes/origin/main", child_commit(repo))
     row = sweep(case, 2)
     assert not row["changed"] and row["cached_upstream"] is None, row
     print("ok sweep suppresses cached counts on shallow history")
