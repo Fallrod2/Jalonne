@@ -11,6 +11,7 @@ struct observation {
     unsigned ahead, behind;
     int local; /* See upstream_is_local. Meaningful only when tracked. */
     int embedded; /* See embedded_repositories. */
+    enum submodule_folders submodules;
     const char *why; /* Fixed text for !tracked, NULL when no cause is known. */
 };
 

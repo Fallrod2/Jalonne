@@ -195,6 +195,13 @@ def exercise(narrow):
                     embedded = read_frame(b"r")
                     rows(embedded, [("alpha", "REVIEW")])
                     rows(embedded, [("alpha", "Embedded Git repo")])
+                    # A file there is invisible to Git, so the row becomes UNKNOWN.
+                    (home / "alpha" / "inner" / "draft").touch()
+                    unusable = read_frame(b"r")
+                    rows(unusable, [("alpha", "UNKNOWN")])
+                    rows(unusable, [("alpha", "Submodule unusable")])
+                    assert "submodule" in unusable and "inner" not in unusable, unusable
+                    assert max(map(len, unusable.splitlines())) < width, unusable
                     assert "JALONNE" in read_frame(ESC)
                 read_frame(b"q", end=b"\x1b[?1049l")
                 assert proc.wait(timeout=5) == 0

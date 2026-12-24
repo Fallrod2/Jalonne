@@ -19,7 +19,9 @@ if not __debug__:
 
 
 def run(cwd, *args, code=0, **extra):
-    result = sp.run(args, cwd=cwd, env={**env, **extra}, stdin=sp.DEVNULL,
+    # Background maintenance must not outlive setup and change a later byte snapshot.
+    argv = ["git", "-c", "maintenance.auto=false", *args[1:]] if args[0] == "git" else args
+    result = sp.run(argv, cwd=cwd, env={**env, **extra}, stdin=sp.DEVNULL,
                     capture_output=True, timeout=10)
     assert result.returncode == code, (args, result.returncode, result.stderr)
     return result

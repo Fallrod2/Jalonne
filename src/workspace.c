@@ -456,7 +456,11 @@ static int pause_project(const char *note, bool json, bool keep_note)
     }
     int rc = snapshot(&s, o);
     bool ignored = !rc && !json && directory_ignored(o, s.root) == 1;
+    bool outer = !rc && inside_unusable_submodule(o, s.root);
     free(o);
+    if (outer)
+        return error_result(json, 2, "This submodule folder has no usable .git. "
+                            "Saved context is unchanged.");
     if (rc)
         return error_result(json, 2, *s.root ?
             "Cannot read the current branch or commit. Saved context is unchanged." :

@@ -53,8 +53,11 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     else
         obs->why = stores ? upstream_reason(s, o, worktree.fd) : "alternate store unavailable";
     obs->embedded = embedded_repositories(o, worktree.fd, saved->root);
+    obs->submodules = unusable_submodules(o, worktree.fd, saved->root);
     if (pending_operation(&obs->operation, o, worktree.fd) || s->staged < 0 ||
         !obs->tracked || obs->local < 0 || obs->embedded < 0)
+        goto done;
+    if (obs->submodules) /* Git saw no edit in files that it never compared. */
         goto done;
     if (obs->changed || obs->ahead || obs->behind || s->staged || s->modified ||
         s->untracked || obs->embedded || operation_pending(&obs->operation)) {
@@ -73,9 +76,12 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
             mixed = moved;
         goto done;
     }
+    obs->submodules = unusable_submodules(o, worktree.fd, saved->root);
     /* A .git damaged meanwhile makes Git answer from a repository above it. */
     if (!saved_root_selected(o, worktree.fd, saved->root))
         mixed = moved;
+    else if (obs->submodules) /* Damaged since the first look. */
+        goto done;
     /* Never report a clean result across a branch or commit transition. */
     else if (GIT_AT(o, worktree.fd, "symbolic-ref", "--quiet", "HEAD") ||
         o->len != strlen(s->branch) + 12 || strncmp(o->data, "refs/heads/", 11) ||
@@ -126,8 +132,10 @@ static void row(const struct session *s, const struct observation *obs,
                    obs->operation.kind, obs->operation.autostash ? "true" : "false");
         else
             fputs(",\"operation\":null", stdout);
-        printf(",\"embedded_repos\":%s}", !obs->available || obs->embedded < 0 ? "null" :
+        printf(",\"embedded_repos\":%s", !obs->available || obs->embedded < 0 ? "null" :
                obs->embedded ? "true" : "false");
+        printf(",\"submodule_files\":%s}", !obs->available || obs->submodules < 0 ? "null" :
+               obs->submodules ? "true" : "false");
         return;
     }
     printf("%-8s  j resume %-2zu   ", status, number);
@@ -152,6 +160,9 @@ static void row(const struct session *s, const struct observation *obs,
     if (obs->embedded)
         fputs(obs->embedded < 0 ? "   embedded repositories unknown" :
                                   "   embedded repository without its files", stdout);
+    if (obs->submodules)
+        fputs(obs->submodules < 0 ? "   submodule folders unknown" :
+              "   files in a submodule folder without a usable .git", stdout);
     if (obs->tracked)
         printf("   %u ahead, %u behind%s", obs->ahead, obs->behind,
                obs->local < 0 ? "   upstream address unknown" :

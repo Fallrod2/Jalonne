@@ -127,6 +127,7 @@
 - Say in departure and sweep when the cached upstream is a local path or `file://` remote, without printing it or changing the exit code. Sweep JSON gains `upstream_local_path`.
 - Show unmerged paths as conflicts in receipt, sweep, pause, resume and the dashboard, even when the worktree scan is unavailable. JSON gains a receipt `conflicts` check and a `conflicts` field on current snapshots; existing counts are unchanged.
 - Report UNKNOWN in departure, doctor and sweep when an object store the clone borrows from, as with `git clone --reference` or `--shared`, is unavailable.
+- Keep background Git maintenance out of test fixtures (#293), and run the test scripts in parallel with `make -j test` (#294), also in CI.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

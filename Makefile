@@ -36,61 +36,77 @@ j-link-owners: tests/link_owners.h $(SRC) $(HEADERS) VERSION
 unit: j-mock
 	python3 -B tests/mock.py ./j-mock
 
-test: j j-state-faults j-link-owners unit demo-receipt
-	python3 -B tests/receipt.py ./j
-	python3 -B tests/advertisement_validation.py ./j
-	python3 -B tests/reply_faults.py ./j
-	python3 -B tests/target_drift.py ./j
-	python3 -B tests/receipt_worktree_drift.py ./j
-	python3 -B tests/workspace.py ./j
-	python3 -B tests/json_unicode.py ./j
-	python3 -B tests/named_sessions.py ./j
-	python3 -B tests/forget_project.py ./j
-	python3 -B tests/git_settings.py ./j
-	python3 -B tests/changes.py ./j
-	python3 -B tests/resume_drift.py ./j
-	python3 -B tests/resume_inspection.py ./j
-	python3 -B tests/linked_git.py ./j
-	python3 -B tests/dashboard.py ./j
-	python3 -B tests/dashboard_changes.py ./j
-	python3 -B tests/terminal.py ./j
-	python3 -B tests/overview.py ./j
-	python3 -B tests/departure.py ./j
-	python3 -B tests/departure_unknown.py ./j
-	python3 -B tests/named_departure.py ./j
-	python3 -B tests/nested_damage.py ./j
-	python3 -B tests/departure_transition.py ./j
-	python3 -B tests/departure_drift.py ./j
-	python3 -B tests/ignored_directory.py ./j
-	python3 -B tests/shallow.py ./j
-	python3 -B tests/local_upstream.py ./j
-	python3 -B tests/conflicts.py ./j
-	python3 -B tests/alternates.py ./j
-	python3 -B tests/rules.py ./j
-	python3 -B tests/local_check.py ./j
-	python3 -B tests/missing.py ./j
-	python3 -B tests/safety.py ./j
-	python3 -B tests/ignore_case.py ./j
-	python3 -B tests/process.py ./j
-	python3 -B tests/signals.py ./j
-	python3 -B tests/ssh_command.py ./j
-	python3 -B tests/https_certificate.py ./j
-	python3 -B tests/broken_pipe.py ./j
-	python3 -B tests/projects.py ./j
-	python3 -B tests/stored_formats.py ./j
-	python3 -B tests/state_temp_recovery.py ./j
-	python3 -B tests/state_file_limit.py ./j
-	python3 -B tests/state_faults.py ./j-state-faults
-	python3 -B tests/state_umask.py ./j
-	python3 -B tests/state_links.py ./j ./j-link-owners
-	python3 -B tests/doctor.py ./j
-	python3 -B tests/shell.py ./j
-	python3 -B tests/sweep.py ./j
-	python3 -B tests/sweep_drift.py ./j
-	python3 -B tests/sweep_guards.py ./j
-	python3 -B tests/sweep_failure.py ./j
-	python3 -B tests/push_destination.py ./j
-	python3 -B tests/saved_env.py ./j
+# One script per line, in the order a serial `make test` runs them. Each runs as
+# the target test-NAME, possibly at the same time as the others under `make -j`:
+# it must write only to its own temporary directory. Leave out
+# tests/distribution.py, which fails if anything changes the checkout meanwhile.
+TEST_SCRIPTS = \
+	tests/receipt.py \
+	tests/advertisement_validation.py \
+	tests/reply_faults.py \
+	tests/target_drift.py \
+	tests/receipt_worktree_drift.py \
+	tests/workspace.py \
+	tests/json_unicode.py \
+	tests/named_sessions.py \
+	tests/forget_project.py \
+	tests/git_settings.py \
+	tests/changes.py \
+	tests/resume_drift.py \
+	tests/resume_inspection.py \
+	tests/linked_git.py \
+	tests/submodule_folder.py \
+	tests/dashboard.py \
+	tests/dashboard_changes.py \
+	tests/terminal.py \
+	tests/overview.py \
+	tests/departure.py \
+	tests/departure_unknown.py \
+	tests/named_departure.py \
+	tests/nested_damage.py \
+	tests/departure_transition.py \
+	tests/departure_drift.py \
+	tests/ignored_directory.py \
+	tests/shallow.py \
+	tests/local_upstream.py \
+	tests/conflicts.py \
+	tests/alternates.py \
+	tests/rules.py \
+	tests/local_check.py \
+	tests/missing.py \
+	tests/safety.py \
+	tests/ignore_case.py \
+	tests/process.py \
+	tests/signals.py \
+	tests/ssh_command.py \
+	tests/https_certificate.py \
+	tests/broken_pipe.py \
+	tests/projects.py \
+	tests/stored_formats.py \
+	tests/state_temp_recovery.py \
+	tests/state_file_limit.py \
+	tests/state_faults.py \
+	tests/state_umask.py \
+	tests/state_links.py \
+	tests/doctor.py \
+	tests/shell.py \
+	tests/sweep.py \
+	tests/sweep_drift.py \
+	tests/sweep_guards.py \
+	tests/sweep_failure.py \
+	tests/push_destination.py \
+	tests/saved_env.py \
+
+TEST_TARGETS = $(TEST_SCRIPTS:tests/%.py=test-%)
+TEST_BINARIES = ./j
+test-state_faults: TEST_BINARIES = ./j-state-faults
+test-state_links: TEST_BINARIES = ./j ./j-link-owners
+
+.PHONY: $(TEST_TARGETS)
+test: j j-state-faults j-link-owners unit demo-receipt $(TEST_TARGETS)
+
+$(TEST_TARGETS): test-%: tests/%.py j j-state-faults j-link-owners
+	python3 -B $< $(TEST_BINARIES)
 
 clean:
 	rm -f j j-mock j-state-faults j-link-owners j-fuzz
