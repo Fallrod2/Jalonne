@@ -60,6 +60,8 @@ If `remote_commit` or `revision` fails, a hint names the [next step](#next-step-
 
 If the remote answers but does not advertise the ref, for example after a forgotten tag push, `remote_commit` is FAIL, the path and checklist checks are SKIPPED and the exit code is 1. These checks stay UNKNOWN (exit 2) with `--offline`, an unreachable remote or an advertised commit missing from your clone.
 
+If the server's default branch does not exist, receipt adds `server_head` SKIPPED. This happens when a server repository was created with `master` as its default and you push `main`. Your push is there, but a plain `git clone` gives an empty folder until someone names the branch. Compare the branch name with the instructions, and ask the person who runs the server which one they collect. Receipt does not guess: a default branch that exists adds no line, even if it is not the one you pushed. The exit code does not change.
+
 SKIPPED never means passed. Exit 1 covers this case as well as plain warnings, so a script must not continue on exit 1 as if the rules had been checked. Require exit 0, or PASS for each rule in the JSON.
 
 Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure or warning. Exit 2 takes precedence for incomplete evidence or output failure. Usage errors return 64 and print to stderr. Option values starting with two hyphens are rejected to prevent a missing argument from consuming --offline. Inspect all checks even when the exit code is 2.

@@ -479,7 +479,7 @@ static bool receivable(struct report *r, const char *root, const char *url)
 /* ls-remote patterns also match the trailing components of longer ref names. */
 static bool suffixed(const char *name, size_t length, const char *ref, size_t ref_len)
 {
-    if (length <= ref_len + 5 || memcmp(name, "refs/", 5) ||
+    if (length < ref_len + 5 || memcmp(name, "refs/", 5) ||
         name[length - ref_len - 1] != '/' ||
         memcmp(name + length - ref_len, ref, ref_len))
         return false;
@@ -504,19 +504,23 @@ static bool advertised(struct report *r, struct output *o, char *remote,
 {
     char peeled[WIDTH + 4];
     snprintf(peeled, sizeof peeled, "%s^{}", ref);
-    int rc = GIT(o, "ls-remote", "--exit-code", "--", remote, ref, peeled);
+    bool tag_ref = !strncmp(ref, "refs/tags/", sizeof "refs/tags/" - 1);
+    /* For a branch, also ask in the same query what a plain clone checks out. */
+    int rc = GIT(o, "ls-remote", "--exit-code", "--", remote, ref, peeled,
+                 tag_ref ? NULL : "HEAD");
     if (rc) {
         *absent = rc == 2;
         if (*absent)
-            unadvertised(r, !strncmp(ref, "refs/tags/", 10));
+            unadvertised(r, tag_ref);
         else
             check(r, "remote_commit", UNKNOWN, why("remote unavailable"));
         return false;
     }
     char base[65] = "", tag[65] = "";
     size_t ref_len = strlen(ref), peeled_len = strlen(peeled), pos = 0;
-    bool tag_ref = !strncmp(ref, "refs/tags/", sizeof "refs/tags/" - 1);
-    unsigned bases = 0, tags = 0;
+    unsigned bases = 0, tags = 0, heads = 0;
+    size_t width = 0;
+    bool strays = false; /* Longer names that end with the requested ref. */
     bool valid = o->len > 0;
     while (valid && pos < o->len) {
         const char *line = o->data + pos;
@@ -549,10 +553,22 @@ static bool advertised(struct report *r, struct output *o, char *remote,
             valid = ++tags == 1;
             if (valid)
                 strcpy(tag, oid);
-        } else
-            valid = suffixed(name, name_len, ref, ref_len) ||
-                    suffixed(name, name_len, peeled, peeled_len);
+        } else if (!tag_ref && name_len == 4 && !memcmp(name, "HEAD", 4))
+            valid = ++heads == 1;
+        else if (suffixed(name, name_len, ref, ref_len) ||
+                 suffixed(name, name_len, peeled, peeled_len))
+            strays = true;
+        else
+            valid = !tag_ref && suffixed(name, name_len, "HEAD", 4);
+        if (!tag_ref && width && oid_len != width)
+            valid = false;
+        width = oid_len;
         pos = (size_t)(end - o->data) + 1;
+    }
+    if (valid && !tag_ref && !bases && !strays) {
+        *absent = true; /* Only HEAD, or refs that share its name, matched. */
+        unadvertised(r, false);
+        return false;
     }
     if (!valid || bases != 1 || tags > 1 ||
         (tags && strlen(tag) != strlen(base))) {
@@ -562,6 +578,9 @@ static bool advertised(struct report *r, struct output *o, char *remote,
     strcpy(dest, tags ? tag : base);
     strcpy(tag_object, tags ? base : "");
     check(r, "remote_commit", PASS, dest);
+    if (!tag_ref && !heads)
+        check(r, "server_head", SKIPPED,
+              "a plain clone selects no branch; check the branch name in the instructions");
     return true;
 }
 

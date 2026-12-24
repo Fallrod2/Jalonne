@@ -469,12 +469,14 @@ static bool fuzz_tree(struct input *in, bool mutated)
 static const struct seed advertisement_seeds[] = {
     SEED(A "\trefs/heads/main\n"),
     SEED(B "\trefs/tags/v1\n" A "\trefs/tags/v1^{}\n"),
+    SEED(B "\tHEAD\n" A "\trefs/heads/main\n" B "\trefs/remotes/origin/HEAD\n"),
 };
 
 static bool fuzz_advertisement(struct input *in, bool mutated)
 {
-    unsigned tag = pick(COUNT(advertisement_seeds));
-    load_seed(in, &advertisement_seeds[tag]);
+    unsigned which = pick(COUNT(advertisement_seeds));
+    bool tag = which == 1;
+    load_seed(in, &advertisement_seeds[which]);
     if (mutated)
         mutate(in);
     advertisement_reply = in;
