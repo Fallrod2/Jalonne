@@ -5,6 +5,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import shlex
 import signal
 import struct
 import subprocess as sp
@@ -601,22 +602,20 @@ with tempfile.TemporaryDirectory(prefix="jarvis-cursor-") as tmp:
         for key in (b"\x1b", b"[", b"B"):
             on("p11", size, key)
 
-        # A resize between the pieces does not end the wait. A loaded machine can
-        # still deliver the last piece too late, which moves nothing: try again.
-        for _ in range(10):
-            os.write(master, b"\x1b")
-            time.sleep(0.02)
-            change(*size)
-            time.sleep(0.01)
-            os.write(master, b"[B")
-            data = b""
-            while select.select([master], [], [], 0.3)[0]:
-                data += os.read(master, 8192)
-            if b"p10" in data.rsplit(b"\x1b[2J", 1)[-1].split(b">", 1)[1].split(b"\r\n")[0]:
-                break
-        else:
-            raise AssertionError(data[-500:])
-        on("p10", size, b"\x1b")
+        # Once the prefix is complete, a missing final byte is ignored.
+        for prefix in (b"\x1b[", b"\x1bO"):
+            on("p11", size, prefix)
+            on("p11", size, b"B")
+        on("p10", size, b"\x1bOB")
+
+    # Interrupt the wait at precise offsets without racing the PTY scheduler.
+    probe = home / "terminal-wait"
+    flags = ["-std=c17"]
+    if sys.platform == "darwin":
+        flags.append("-D_DARWIN_C_SOURCE")
+    sp.run([*shlex.split(os.environ.get("CC") or "cc"), *flags,
+            Path(__file__).with_name("terminal_wait.c"), "-o", probe], check=True, timeout=60)
+    sp.run([probe], input=b"\x1b[B\x1b", check=True, timeout=5)
 
     follow(home, empty)
     for n in range(13):
