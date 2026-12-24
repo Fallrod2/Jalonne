@@ -44,7 +44,22 @@ Invalid input, duplicate operands and a required path matching a forbidden opera
 
 ## Finding a mistake
 
-A message such as `Invalid spec at line 7: duplicate path.` points to the second occurrence. Count blank lines and comments when locating it. LF and CRLF each end one line. For conflicting rules, check earlier requirements and forbidden paths, including parent directories. The parser stops at the first error.
+A message such as `Invalid spec at line 7: duplicate path, see line 4.` gives the refused line, then the earlier one. Count blank lines and comments when locating them. LF and CRLF each end one line. `conflicting rules, see line 4` means that both rules cannot pass together: line 4 can also name a parent directory. The parser stops at the first error.
+
+A refused path or pattern has one of these reasons. The message never repeats your text.
+
+| Reason | What to write |
+| --- | --- |
+| `space at edge of path` | One space after the keyword and none at the end of the line. |
+| `leading slash in path` | `Makefile`, not `/Makefile`. Paths start at the repository root. |
+| `trailing slash in path` | `forbid build`, not `forbid build/`. |
+| `backslash in path` | `src/build`, not `src\build`. |
+| `unsupported wildcard, only forbid *.SUFFIX is accepted` | One line per file. Only `forbid *.o` and similar suffixes are patterns. |
+| `empty, . or .. component in path` | `Makefile`, not `./Makefile`, and one slash between names. |
+| `path longer than 4095 bytes` | A shorter path. |
+| `missing operand` | A path after the keyword. |
+
+A `forbid` rule can also be refused for the [unseen characters](#unseen-characters), quotes and trailing comments described above.
 
 A missing header or empty rule set can have no specific offending line. Unreadable, oversized and unsuitable files share a generic diagnostic. Check the regular file requirement, permissions and size before retrying.
 

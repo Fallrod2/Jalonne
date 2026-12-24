@@ -10,21 +10,33 @@
 
 static const char *const ids[] = {"required_file", "executable_file", "forbidden_path"};
 
-static bool valid_operand(const struct rule *rule)
+/* NULL for a valid operand, else one fixed reason that never repeats it. */
+static const char *operand_error(const struct rule *rule)
 {
+    static const char wildcard[] = "unsupported wildcard, only forbid *.SUFFIX is accepted";
     const char *s = rule->path;
-    if (!rule->len || rule->len > 4095 || *s == ' ' || s[rule->len - 1] == ' ')
-        return false;
+    if (!rule->len)
+        return "missing operand";
+    if (rule->len > 4095)
+        return "path longer than 4095 bytes";
+    if (*s == ' ' || s[rule->len - 1] == ' ')
+        return "space at edge of path";
+    if (strchr(s, '\\'))
+        return "backslash in path";
     if (*s == '*' && rule->kind == FORBID)
-        return s[1] == '.' && s[2] && !strpbrk(s + 2, "/*?[]\\");
-    if (strpbrk(s, "*?[]\\"))
-        return false;
+        return s[1] == '.' && s[2] && !strpbrk(s + 2, "/*?[]") ? NULL : wildcard;
+    if (strpbrk(s, "*?[]"))
+        return wildcard;
+    if (*s == '/')
+        return "leading slash in path";
     for (;;) {
         size_t n = strcspn(s, "/");
+        if (!*s)
+            return "trailing slash in path";
         if (!n || (n == 1 && *s == '.') || (n == 2 && !strncmp(s, "..", 2)))
-            return false;
+            return "empty, . or .. component in path";
         if (!s[n])
-            return true;
+            return NULL;
         s += n + 1;
     }
 }
@@ -205,7 +217,8 @@ static bool conflicts(const struct rule *required, const struct rule *other)
     return other->kind == FORBID && matches(other, required->path, required->len);
 }
 
-static const char *add_rule(struct rules *rules, char *line)
+/* For a duplicate or a conflict, earlier receives the line of the other rule. */
+static const char *add_rule(struct rules *rules, char *line, size_t *earlier)
 {
     if (rules->count == RULE_LIMIT)
         return "too many rules";
@@ -232,15 +245,18 @@ static const char *add_rule(struct rules *rules, char *line)
         return "space or invisible character at edge of forbid rule";
     if (hidden_inside(item))
         return "invisible character in forbid rule";
-    if (!valid_operand(item))
-        return "invalid path or pattern";
+    const char *error = operand_error(item);
+    if (error)
+        return error;
     for (size_t i = 0; i < rules->count; i++) {
         const struct rule *other = &rules->entries[i];
+        *earlier = other->line;
         if (!strcmp(item->path, other->path))
             return item->kind == other->kind ? "duplicate path" : "conflicting rules";
         if (conflicts(item, other) || conflicts(other, item))
             return "conflicting rules";
     }
+    *earlier = 0;
     rules->count++;
     return NULL;
 }
@@ -270,9 +286,12 @@ static int read_spec(struct rules *rules, const char *path, size_t *size)
     return 0;
 }
 
-static int line_error(size_t line, const char *reason)
+static int line_error(size_t line, const char *reason, size_t earlier)
 {
-    fprintf(stderr, "Invalid spec at line %zu: %s. See j spec template.\n", line, reason);
+    fprintf(stderr, "Invalid spec at line %zu: %s", line, reason);
+    if (earlier)
+        fprintf(stderr, ", see line %zu", earlier);
+    fputs(". See j spec template.\n", stderr);
     return -1;
 }
 
@@ -294,7 +313,7 @@ int rules_load(struct rules *rules, const char *path)
             if (c == '\r' && rules->text[end + 1] == '\n')
                 rules->text[end] = 0;
             else if (c < 32 || c == 127)
-                return line_error(number, "invalid control byte");
+                return line_error(number, "invalid control byte", 0);
             end++;
         }
         rules->text[end] = 0;
@@ -304,13 +323,14 @@ int rules_load(struct rules *rules, const char *path)
             continue;
         if (!header) {
             if (strcmp(line, "jarvis-spec 1"))
-                return line_error(number, "expected jarvis-spec 1");
+                return line_error(number, "expected jarvis-spec 1", 0);
             header = true;
             continue;
         }
-        const char *error = add_rule(rules, line);
+        size_t earlier = 0;
+        const char *error = add_rule(rules, line, &earlier);
         if (error)
-            return line_error(number, error);
+            return line_error(number, error, earlier);
         rules->entries[rules->count - 1].line = number;
     }
     if (!rules->count) {
