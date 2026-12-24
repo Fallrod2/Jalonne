@@ -43,6 +43,8 @@ Without `--tag`, receipt looks for local tags that lead to HEAD. If there is one
 
 When the target is a branch and HEAD is elsewhere, the local branch of the same name is compared too. This covers a detached HEAD, a paused rebase and another branch with the same upstream. If the local branch has commits that the advertised commit lacks, `local_branch` is a WARNING (exit 1), even when `revision` says synchronized. Return to that branch and push it if you meant to submit that work. A local branch that is equal, only older or absent adds no line.
 
+If the remote address is a path or a `file://` URL, receipt adds `local_remote` SKIPPED. A project cloned from another folder or a USB drive has that folder as `origin`, so a push there can leave your work on the same machine while every check passes. The exit code does not change, because the path can also be a network share that your school uses. Run `git remote -v` to see the address, which receipt never prints. SSH and HTTPS remotes add no line.
+
 If the remote answers but does not advertise the ref, for example after a forgotten tag push, `remote_commit` is FAIL, the path and checklist checks are SKIPPED and the exit code is 1. These checks stay UNKNOWN (exit 2) with `--offline`, an unreachable remote or an advertised commit missing from your clone.
 
 SKIPPED never means passed. Exit 1 covers this case as well as plain warnings, so a script must not continue on exit 1 as if the rules had been checked. Require exit 0, or PASS for each rule in the JSON.

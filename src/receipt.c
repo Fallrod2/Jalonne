@@ -420,6 +420,13 @@ static bool destination_url(struct report *r, struct output *o, const char *root
     return true;
 }
 
+/* Git reads a URL as a path unless a scheme or host precedes the first slash. */
+static bool local_url(const char *url)
+{
+    const char *colon = strchr(url, ':'), *slash = strchr(url, '/');
+    return !strncmp(url, "file://", 7) || !colon || (slash && slash < colon);
+}
+
 /* Git reads a bundle named by a local path like a repository, but nothing can
  * be pushed to it. Git does not expand a leading tilde here. A gitfile is
  * also a regular file, but it leads to a repository. */
@@ -726,6 +733,9 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "target", PASS, ref);
         if (destination_url(r, o, root, remote, fetch) && receivable(r, o, root, fetch)) {
             check(r, "remote", PASS, remote);
+            if (local_url(fetch)) /* It can be a network share, so do not warn. */
+                check(r, "local_remote", SKIPPED,
+                      "local path, may not be the submission server");
             if (offline)
                 check(r, "remote_commit", UNKNOWN, "offline by request");
             else {

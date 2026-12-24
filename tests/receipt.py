@@ -509,8 +509,25 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     for target, code in ((own, 2), (bare, 1)):
         key = f"url.{target}.insteadOf"
         git(own, "config", key, f"https://example.invalid/{MARKER}")
-        receipt(code, cwd=own, remote="UNKNOWN" if code == 2 else "PASS")
+        checks = receipt(code, cwd=own, remote="UNKNOWN" if code == 2 else "PASS")
+        assert ("local_remote" in checks) == (code == 1)
         git(own, "config", "--unset", key)
+
+    # The remote can be a copy on this disk or a network share. Only say it is a path.
+    on_disk = "local path, may not be the submission server"
+    for url in (bare, "../r.git", f"file://{bare}"):
+        origin(url)
+        receipt(1, cwd=own, remote="PASS", local_remote=on_disk, unpushed="FAIL")
+        receipt(2, "--offline", cwd=own, local_remote="SKIPPED")
+        assert str(tmp).encode() not in run(own, BIN, "receipt").stdout
+    origin("../absent/host:r.git")  # A slash before the colon makes this a path.
+    receipt(2, "--offline", cwd=own, local_remote=on_disk)
+    git(own, "config", "url.ssh://example.invalid/.insteadOf", f"{tmp}/")
+    for url in (bare, "git@example.invalid:r.git", "example.invalid:/srv/r.git",
+                "ssh://example.invalid/r.git", "https://example.invalid/r.git"):
+        origin(url)
+        assert "local_remote" not in receipt(2, "--offline", cwd=own, remote="PASS")
+    git(own, "config", "--unset", "url.ssh://example.invalid/.insteadOf")
 
     # Git resolves a relative URL from the caller's directory outside the worktree.
     (tmp / "elsewhere/deep").mkdir(parents=True)

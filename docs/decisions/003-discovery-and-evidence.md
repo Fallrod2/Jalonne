@@ -22,6 +22,8 @@ A gitlink without a usable declaration in the advertised commit means files that
 
 A remote name can stay the same while its URL changes, including through Git URL rewriting. Recheck the effective URLs locally after the single advertisement to catch persistent changes without another network request or storing endpoints. These samples cannot prove the identity of the server or provide an atomic snapshot.
 
+A remote that is a path can be a copy on the same disk or a share that a school really uses. Receipt cannot tell them apart, so it only mentions the path, without printing it, and leaves the exit code alone.
+
 Keep the CLI and versioned JSON as the integration boundary. Shell functions can change the parent directory and invoke the binary with quoted arguments. Reviewed rule files remain data only. Revisit plugins or a shared C ABI after concrete consumers show where the process boundary falls short.
 
 ## Interactive review
