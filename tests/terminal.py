@@ -790,7 +790,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-paste-") as tmp:
     for check in (pastes, *map(unfinished, (b"\x03", b"\x1a", signal.SIGTERM, signal.SIGINT,
                                             signal.SIGHUP, signal.SIGQUIT, signal.SIGTSTP))):
         master, slave = pty.openpty()
-        original = termios.tcgetattr(slave)
+        original = settings(slave)
         resize(*size)
         with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
                       cwd=repo, env=env) as proc:

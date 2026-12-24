@@ -11,12 +11,13 @@ binary = Path(sys.argv[1]).resolve()
 if not __debug__:
     raise RuntimeError("Run with assertions enabled")
 
-# Fails the Git calls of one checkout whose arguments contain a word. MOVE is a
-# Git command to run after the counts, so HEAD differs at the final check.
+# Fails the Git calls of one checkout whose arguments contain a word, or the word
+# of the optional FAIL_TOO. MOVE is a Git command to run after the counts, so HEAD
+# differs at the final check.
 WRAPPER = """#!/bin/sh
 case "$PWD " in
 *"/$FAIL_IN "*)
-    case " $* " in *" $FAIL_ON "*) echo PRIVATE_REPLY; exit 77 ;; esac ;;
+    case " $* " in *" $FAIL_ON "*|*" ${FAIL_TOO:-$FAIL_ON} "*) echo PRIVATE_REPLY; exit 77 ;; esac ;;
 *"/$MOVE_IN "*)
     case " $* " in *" rev-list "*)
         "$REAL_GIT" "$@" || exit
@@ -207,9 +208,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-reason-") as directory:
     run(repo, binary, "pause", "PRIVATE_NOTE")
 
     # The directory is there but Git cannot describe it. Nothing says it moved.
-    for word in ("--show-toplevel", "symbolic-ref", "HEAD^{commit}"):
+    # The first query asks for everything at once. The branch is only asked for
+    # separately after that one failed.
+    for word, too in (("--show-toplevel", ""), ("symbolic-ref", "--symbolic-full-name"),
+                      ("HEAD^{commit}", "")):
         check("deleted", "query_failed", "worktree unavailable (Git query failed)",
-              **wrapped, FAIL_IN="deleted", FAIL_ON=word)
+              **wrapped, FAIL_IN="deleted", FAIL_ON=word, FAIL_TOO=too)
     for move in ("commit -q --allow-empty -m moved", "switch -q --detach"):
         for args in (("--json",), ()):
             out = run(home, binary, "sweep", *args, code=2, **wrapped, MOVE_IN="deleted", MOVE=move)
