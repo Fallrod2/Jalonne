@@ -171,6 +171,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-same-remote-tags-") as director
     folder = root / "folder"
     git("init", "--bare", f"--object-format={object_format}", folder, cwd=root)
     for name, url, specs in (("school/me", ".", ()), ("self", ".", (ALL.format("school/me"),)),
+                             ("first", ".", (ALL.format("school/me"),)),
                              ("self", ".", ("refs/heads/work:remotes/school/me/work",)),
                              ("school/usb", str(folder), (ALL.format("school/me"),)),
                              ("backup", str(folder), ())):

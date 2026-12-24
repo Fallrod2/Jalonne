@@ -1389,14 +1389,21 @@ int combined_place(int a, int b)
 
 bool other_path_remote(const struct output *list, const char *remote)
 {
+    char url[4096];
     size_t length = strlen(remote);
     const char *next;
     for (const char *p = list->data; *p; p = next) {
         size_t n = strcspn(p, "\n");
         next = p + n + (p[n] == '\n');
         const char *tab = memchr(p, '\t', n);
-        if (tab && ((size_t)(tab - p) != length || memcmp(p, remote, length)) &&
-            local_url(tab + 1))
+        if (!tab || ((size_t)(tab - p) == length && !memcmp(p, remote, length)))
+            continue;
+        bool push;
+        size_t size = listed_url(tab + 1, n - (size_t)(tab - p) - 1, &push);
+        /* Only this address counts, never the lines after it. */
+        snprintf(url, sizeof url, "%.*s", (int)(size < sizeof url ? size : sizeof url - 1),
+                 tab + 1);
+        if (!size || local_url(url))
             return true;
     }
     return false;
