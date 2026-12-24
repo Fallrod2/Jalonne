@@ -506,6 +506,11 @@ static void draw_page(struct page *p, const struct board *b, bool departing,
     place_cursor(1, 1);
 }
 
+static void show_checking(void)
+{
+    puts("\033[H\033[2J  Checking locally. Esc cancel");
+}
+
 static int browse(struct board *b, struct screen *v)
 {
     if (terminal_open())
@@ -542,6 +547,7 @@ static int browse(struct board *b, struct screen *v)
         } else if (key == 'r') {
             /* Replace the board only after a reload that was not cancelled. */
             struct board *next = calloc(1, sizeof *next);
+            show_checking();
             cancel_begin();
             bool failed = !next || refresh(next);
             int stop = cancel_end();
@@ -577,7 +583,7 @@ static int browse(struct board *b, struct screen *v)
         if (view != LIST) {
             free(page.text);
             page = (struct page){0};
-            puts("\033[H\033[2J  Checking locally. Esc cancel");
+            show_checking();
             cancel_begin();
             bool failed = view == DETAIL ? load_detail(&page, &b->history.items[v->selected])
                                          : load_departure(&page);
@@ -629,7 +635,16 @@ int dashboard(int argc, char **argv)
                        .utf8 = tty && !plain && MB_CUR_MAX > 1};
     dimensions(&v);
     struct board *b = calloc(1, sizeof *b);
-    if (!b || refresh(b)) {
+    /* The terminal is still in its normal mode, so Ctrl-C needs no cleanup. */
+    static const char starting[] = "Checking locally. Ctrl-C cancel";
+    if (interactive) {
+        fputs(starting, stdout);
+        fflush(stdout);
+    }
+    bool failed = !b || refresh(b);
+    if (interactive)
+        printf("\r%*s\r", (int)(sizeof starting - 1), "");
+    if (failed) {
         free(b);
         return 2;
     }
