@@ -1,5 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "snapshot.h"
+#include "missing.h"
+#include "modules.h"
 #include "receipt.h"
 #include "report.h"
 #include "rules.h"
@@ -26,8 +28,11 @@ static const char help[] =
     "          [--require PATH]... [--spec FILE] [--expect OID] [--offline]\n"
     "Defaults to the configured upstream or origin and the current branch.\n"
     "An explicit remote uses the current branch unless a target is given.\n"
+    "If a remote is not configured, list yours with git remote -v and pass\n"
+    "--remote NAME.\n"
     "Detached HEAD needs a branch or tag. Use only in trusted Git clones.\n"
-    "Paths are literal, relative to the repository root. No builds or pushes.\n"
+    "Paths are literal, relative to the repository root, without ./ or a\n"
+    "final /. No builds or pushes.\n"
     "--expect compares the advertised commit to a full lowercase commit ID.\n"
     "  j receipt --require Makefile\n"
     "  j receipt --spec ~/handin.rules   (see j spec template)\n"
@@ -35,7 +40,7 @@ static const char help[] =
     "Exit 0 clean, 1 mismatch or warning, 2 incomplete, 64 invalid usage.\n"
     "A receipt cannot verify academic acceptance.";
 
-static bool valid_path(const char *p)
+bool valid_path(const char *p)
 {
     while (*p) {
         size_t n = strcspn(p, "/");
@@ -398,8 +403,10 @@ static bool destination_url(struct report *r, struct output *o, const char *root
     char push[WIDTH];
     int rc = GIT(o, "remote", "get-url", "--all", "--", remote);
     if (rc) {
+        char missing[WIDTH + 48]; /* Git exits 2 only for an unknown name. */
+        snprintf(missing, sizeof missing, "%s is not configured in this repository", remote);
         if (r)
-            check(r, "remote", rc == 2 ? FAIL : UNKNOWN, remote);
+            check(r, "remote", rc == 2 ? FAIL : UNKNOWN, rc == 2 ? missing : remote);
         return false;
     }
     if (!line(o, url, WIDTH) ||
@@ -417,6 +424,13 @@ static bool destination_url(struct report *r, struct output *o, const char *root
         return false;
     }
     return true;
+}
+
+/* Git reads a URL as a path unless a scheme or host precedes the first slash. */
+static bool local_url(const char *url)
+{
+    const char *colon = strchr(url, ':'), *slash = strchr(url, '/');
+    return !strncmp(url, "file://", 7) || !colon || (slash && slash < colon);
 }
 
 /* Git reads a bundle named by a local path like a repository, but nothing can
@@ -528,29 +542,82 @@ static bool advertised(struct report *r, struct output *o, char *remote,
     return true;
 }
 
-/* Warn when this clone holds another revision under the requested tag, as after
- * a rejected push. The local tag never stands in for the advertised one. */
-static void local_tag(struct report *r, struct output *o, const char *ref, const char *live)
+/* Read the revision of a local ref by its full name. Return 2 when it is absent
+ * and another nonzero value when it cannot be read. */
+static int local_ref(struct output *o, const char *ref, char local[65])
 {
-    char name[WIDTH + 4], local[65];
+    char name[WIDTH + 4];
     strcpy(name, ref);
-    /* rev-parse alone would also try branches or remotes for an absent tag. */
+    /* rev-parse alone would also try branches or remotes for an absent ref. */
     int rc = GIT(o, "show-ref", "--exists", name);
-    /* Git can report an error, not absence, for a/b when a tag is named a. */
-    char *tag = name + sizeof "refs/tags/" - 1, *slash;
-    while (rc == 1 && (slash = strrchr(tag, '/'))) {
+    /* Git can report an error, not absence, for a/b when a ref is named a. */
+    char *leaf = strchr(name + sizeof "refs/" - 1, '/') + 1, *slash;
+    while (rc == 1 && (slash = strrchr(leaf, '/'))) {
         *slash = 0;
         if (!GIT(o, "show-ref", "--exists", name))
             rc = 2;
     }
+    if (rc)
+        return rc;
+    snprintf(name, sizeof name, "%s^{}", ref);
+    return GIT(o, "rev-parse", "--verify", name) || !line(o, local, 65) ||
+           !valid_oid(local) ? -1 : 0;
+}
+
+/* Warn when this clone holds another revision under the requested tag, as after
+ * a rejected push. The local tag never stands in for the advertised one. */
+static void local_tag(struct report *r, struct output *o, const char *ref, const char *live)
+{
+    char local[65];
+    int rc = local_ref(o, ref, local);
     if (rc == 2)
         return;
-    snprintf(name, sizeof name, "%s^{}", ref);
-    if (rc || GIT(o, "rev-parse", "--verify", name) || !line(o, local, sizeof local) ||
-        !valid_oid(local))
+    if (rc)
         check(r, "local_tag", UNKNOWN, "local tag unreadable");
     else if (strcmp(local, live))
         check(r, "local_tag", WARNING, "local tag is not the advertised revision");
+}
+
+enum relation { BEHIND, AHEAD, DIVERGENT, UNCLEAR };
+
+/* Relate two different revisions. Shallow history cannot prove divergence. */
+static enum relation relate(struct output *o, char *local, char *live)
+{
+    int ahead = GIT(o, "merge-base", "--is-ancestor", live, local);
+    int behind = GIT(o, "merge-base", "--is-ancestor", local, live);
+    if (!behind || !ahead)
+        return behind ? AHEAD : BEHIND;
+    return ahead == 1 && behind == 1 && !GIT(o, "rev-parse", "--is-shallow-repository") &&
+           !strcmp(o->data, "false\n") ? DIVERGENT : UNCLEAR;
+}
+
+/* While HEAD is elsewhere, as in a paused rebase, unpushed work can sit on the
+ * local branch named by the target. A branch that is only older is no problem. */
+static void local_branch(struct report *r, struct output *o, const char *ref, char *live)
+{
+    char local[65];
+    int rc = local_ref(o, ref, local);
+    if (rc == 2 || (!rc && !strcmp(local, live)))
+        return;
+    enum relation relation = rc ? UNCLEAR : relate(o, local, live);
+    if (relation == UNCLEAR)
+        check(r, "local_branch", UNKNOWN, rc ? "local branch unreadable" :
+                                               "insufficient history for the local branch");
+    else if (relation != BEHIND)
+        check(r, "local_branch", WARNING, "local branch has commits absent from the target");
+}
+
+/* A plain git push sends no tag, so a tagged hand-in can be missing while its
+ * branch is fine. Ask whether any local tag leads to HEAD, never for its name. */
+static void head_tag(struct report *r, struct output *o, const char *local)
+{
+    char at[80];
+    snprintf(at, sizeof at, "--points-at=%s", local);
+    if (GIT(o, "for-each-ref", "--count=1", at, "--format=tag", "refs/tags/"))
+        check(r, "head_tag", UNKNOWN, "local tags unreadable");
+    else if (o->len)
+        check(r, "head_tag", SKIPPED,
+              "local tag on HEAD not checked; run j receipt --tag NAME");
 }
 
 static void compare(struct report *r, struct output *o, char *local, char *live)
@@ -560,15 +627,12 @@ static void compare(struct report *r, struct output *o, char *local, char *live)
         check(r, "unpushed", PASS, "none");
         return;
     }
-    int ahead = GIT(o, "merge-base", "--is-ancestor", live, local);
-    int behind = GIT(o, "merge-base", "--is-ancestor", local, live);
-    bool complete = !GIT(o, "rev-parse", "--is-shallow-repository") &&
-                    !strcmp(o->data, "false\n");
-    if (behind == 0) {
+    enum relation relation = relate(o, local, live);
+    if (relation == BEHIND) {
         check(r, "revision", FAIL, "behind");
         check(r, "unpushed", PASS, "none");
-    } else if (ahead == 0 || (ahead == 1 && behind == 1 && complete)) {
-        check(r, "revision", FAIL, ahead == 0 ? "ahead" : "divergent");
+    } else if (relation != UNCLEAR) {
+        check(r, "revision", FAIL, relation == AHEAD ? "ahead" : "divergent");
         check(r, "unpushed", FAIL, "HEAD absent from target history");
     } else {
         check(r, "revision", FAIL, "different");
@@ -576,16 +640,39 @@ static void compare(struct report *r, struct output *o, char *local, char *live)
     }
 }
 
+/* Git for macOS composes the accents of its arguments and can find the file
+ * under other bytes than the given ones. A path queried alone needs no match. */
+static enum state accented(struct output *o, char *live, char *path)
+{
+    const char *p = path, *name;
+    while (*p && (unsigned char)*p < 128)
+        p++;
+    if (!*p)
+        return FAIL;
+    if (GIT(o, "ls-tree", "-z", "--full-tree", live, "--", path))
+        return UNKNOWN;
+    if (!o->len)
+        return FAIL;
+    size_t length = tree_record(o, 0, strlen(live), &name);
+    if (!length || length + 1 != o->len)
+        return UNKNOWN;
+    return !strncmp(o->data, "100644 blob ", 12) ||
+           !strncmp(o->data, "100755 blob ", 12) ? PASS : FAIL;
+}
+
 /* Keep each argv within the adapter limit while preserving caller order.
  * Only a complete tree listing can establish that a regular file is absent. */
 static void required(struct report *r, struct output *o, char *live, struct options *opt)
 {
     enum { BATCH = 16 };
+    enum state states[MAX_PATHS];
+    const char *missing[MAX_PATHS] = {NULL}, *hints[MAX_PATHS] = {NULL};
+    bool any = false;
     for (size_t first = 0; first < opt->count; first += BATCH) {
         size_t count = opt->count - first;
         if (count > BATCH)
             count = BATCH;
-        bool present[BATCH] = {false};
+        bool present[BATCH] = {false}, other[BATCH] = {false};
         char **paths = opt->paths + first;
         char *args[BATCH + 6] = {"ls-tree", "-z", "--full-tree", live, "--"};
         for (size_t j = 0; j < count; j++)
@@ -599,14 +686,29 @@ static void required(struct report *r, struct output *o, char *live, struct opti
                 ok = false;
                 break;
             }
-            if (!strncmp(entry, "100644 blob ", 12) || !strncmp(entry, "100755 blob ", 12))
-                for (size_t j = 0; j < count; j++)
-                    if (!strcmp(paths[j], path))
-                        present[j] = true;
+            bool regular = !strncmp(entry, "100644 blob ", 12) ||
+                           !strncmp(entry, "100755 blob ", 12);
+            for (size_t j = 0; j < count; j++)
+                if (!strcmp(paths[j], path))
+                    *(regular ? &present[j] : &other[j]) = true;
             pos += length + 1;
         }
-        for (size_t j = 0; j < count; j++)
-            check(r, "required_file", ok ? (present[j] ? PASS : FAIL) : UNKNOWN, paths[j]);
+        for (size_t j = 0; j < count; j++) {
+            states[first + j] = !ok ? UNKNOWN : present[j] ? PASS :
+                                accented(o, live, paths[j]);
+            if (states[first + j] == FAIL && !other[j]) {
+                missing[first + j] = paths[j];
+                any = true;
+            }
+        }
+    }
+    if (any) {
+        bool listed = !GIT(o, "ls-tree", "-r", "-t", "-z", "--full-tree", live);
+        missing_hints(listed ? o : NULL, strlen(live), missing, hints, opt->count);
+    }
+    for (size_t i = 0; i < opt->count; i++) {
+        r->hint = hints[i];
+        check(r, "required_file", states[i], opt->paths[i]);
     }
 }
 
@@ -617,6 +719,7 @@ static void submodule_links(struct report *r, struct output *o, char *live)
     enum { RECORD = 7 };
     static const char unknown[] = "target tree not listed";
     const char *detail = unknown;
+    size_t links = 0;
     if (live && !GIT(o, "ls-tree", "-r", "-z", "--full-tree", "--format=%(objectmode)", live) &&
         o->len % RECORD == 0) {
         detail = "none in target commit";
@@ -626,11 +729,22 @@ static void submodule_links(struct report *r, struct output *o, char *live)
                 detail = unknown;
                 break;
             }
-            if (!strcmp(mode, "160000"))
+            if (!strcmp(mode, "160000")) {
+                links++;
                 detail = "present in target commit; contents not verified";
+            }
         }
     }
     check(r, "submodule_links", SKIPPED, detail);
+    if (!live) /* Another check already says why. */
+        return;
+    int embedded = detail == unknown ? -1 : links ? undeclared_links(o, live, links) : 0;
+    if (embedded < 0)
+        check(r, "embedded_repos", UNKNOWN, detail == unknown ? unknown :
+              ".gitmodules of the target commit unreadable");
+    else if (embedded)
+        check(r, "embedded_repos", WARNING,
+              "embedded Git repository; files not in the submission");
 }
 
 static void inspect(struct report *r, struct output *o, struct options *opt, bool offline)
@@ -663,6 +777,9 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "target", PASS, ref);
         if (destination_url(r, o, root, remote, fetch) && receivable(r, o, root, fetch)) {
             check(r, "remote", PASS, remote);
+            if (local_url(fetch)) /* It can be a network share, so do not warn. */
+                check(r, "local_remote", SKIPPED,
+                      "local path, may not be the submission server");
             if (offline)
                 check(r, "remote_commit", UNKNOWN, "offline by request");
             else {
@@ -687,6 +804,10 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     }
     if (known && opt->tag)
         local_tag(r, o, ref, live);
+    else if (known && strcmp(initial.branch, ref))
+        local_branch(r, o, ref, live);
+    if (has_head && !opt->tag)
+        head_tag(r, o, local);
     if (opt->expect) {
         if (!known)
             check(r, "expected_commit", SKIPPED, "no advertised revision");
@@ -747,6 +868,49 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "snapshot", UNKNOWN, snapshot_error);
 }
 
+/* Store the value of one option. On failure, name the option and the expected
+ * form. Never repeat the input, which can hold a private URL or path. */
+static bool set_option(struct options *opt, const char *arg, char *value)
+{
+    static const char *const names[] = {"--remote", "--branch", "--tag", "--spec", "--expect"};
+    char **const slots[] = {&opt->remote, &opt->branch, &opt->tag, &opt->spec, &opt->expect};
+    const char *problem = NULL;
+    char **slot = NULL;
+    bool path = !strcmp(arg, "--require");
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++)
+        if (!strcmp(arg, names[i]))
+            slot = slots[i];
+    if (!slot && !path) {
+        fprintf(stderr, "Invalid arguments: %s. See j receipt --help.\n",
+                strcmp(arg, "--help") ? "unknown option or unexpected value" : "use --help alone");
+        return false;
+    }
+    if (!value || !*value || !strncmp(value, "--", 2))
+        problem = "needs a value that does not start with --";
+    else if (path && opt->count == MAX_PATHS)
+        problem = "can be used at most 64 times";
+    else if (path && !valid_path(value))
+        problem = "needs a file path from the repository root, "
+                  "without ./, .., // or a leading or final /";
+    else if (slot && *slot)
+        problem = "can be used only once";
+    else if ((slot == &opt->branch && opt->tag) || (slot == &opt->tag && opt->branch))
+        problem = "conflicts with an earlier option; choose either --branch or --tag";
+    else if (slot == &opt->remote && !name_ok(value))
+        problem = "needs a simple remote name such as origin, not a URL or path";
+    else if (slot == &opt->expect && !valid_oid(value))
+        problem = "needs a full lowercase commit ID of 40 or 64 hexadecimal digits";
+    if (problem) { /* Here arg is a known option, not free text. */
+        fprintf(stderr, "Invalid arguments: %s %s. See j receipt --help.\n", arg, problem);
+        return false;
+    }
+    if (path)
+        opt->paths[opt->count++] = value;
+    else
+        *slot = value;
+    return true;
+}
+
 int receipt(int argc, char **argv)
 {
     struct options opt = {0};
@@ -763,22 +927,9 @@ int receipt(int argc, char **argv)
         else if (!strcmp(arg, "--offline"))
             offline = true;
         else {
-            if (++i >= argc || !*argv[i] || !strncmp(argv[i], "--", 2))
-                goto usage;
-            if (!strcmp(arg, "--remote") && !opt.remote && name_ok(argv[i]))
-                opt.remote = argv[i];
-            else if (!strcmp(arg, "--branch") && !opt.branch && !opt.tag)
-                opt.branch = argv[i];
-            else if (!strcmp(arg, "--tag") && !opt.tag && !opt.branch)
-                opt.tag = argv[i];
-            else if (!strcmp(arg, "--expect") && !opt.expect && valid_oid(argv[i]))
-                opt.expect = argv[i];
-            else if (!strcmp(arg, "--spec") && !opt.spec)
-                opt.spec = argv[i];
-            else if (!strcmp(arg, "--require") && opt.count < MAX_PATHS && valid_path(argv[i]))
-                opt.paths[opt.count++] = argv[i];
-            else
-                goto usage;
+            i++;
+            if (!set_option(&opt, arg, i < argc ? argv[i] : NULL))
+                return 64;
         }
     }
     if (opt.spec) {
@@ -799,9 +950,6 @@ int receipt(int argc, char **argv)
     free(out);
     free(opt.rules);
     return end(&r);
-usage:
-    fputs("Invalid arguments. See j receipt --help.\n", stderr);
-    return 64;
 }
 
 bool receipt_remote(struct output *o, char remote[RECEIPT_REMOTE])

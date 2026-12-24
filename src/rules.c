@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "rules.h"
+#include "missing.h"
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -456,10 +457,16 @@ bool rules_check(const struct rules *rules, struct report *r, struct output *o,
                  char *commit, bool show_lines)
 {
     enum state results[RULE_LIMIT];
+    const char *missing[RULE_LIMIT], *hints[RULE_LIMIT] = {NULL};
     for (size_t i = 0; i < RULE_LIMIT; i++)
         results[i] = UNKNOWN;
     bool gitlink = false;
     bool complete = inspect_tree(rules, o, commit, results, &gitlink);
+    for (size_t i = 0; i < rules->count; i++)
+        missing[i] = complete && results[i] == FAIL && rules->entries[i].kind != FORBID ?
+                     rules->entries[i].path : NULL;
+    if (complete)
+        missing_hints(o, strlen(commit), missing, hints, rules->count);
     for (size_t i = 0; i < rules->count; i++) {
         const struct rule *item = &rules->entries[i];
         struct evidence evidence = {item, o};
@@ -467,6 +474,7 @@ bool rules_check(const struct rules *rules, struct report *r, struct output *o,
             r->extra = show_evidence;
             r->extra_data = &evidence;
         }
+        r->hint = hints[i];
         check_at(r, ids[item->kind], complete ? results[i] : UNKNOWN, item->path,
                  show_lines ? item->line : 0);
         r->extra = NULL;

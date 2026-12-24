@@ -1,0 +1,163 @@
+#define _POSIX_C_SOURCE 200809L
+#include "modules.h"
+#include "receipt.h"
+#include "rules.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { LINK_BATCH = 16 };
+
+struct setting {
+    const char *name, *value;
+    bool url;
+};
+
+struct declaration {
+    const char *path;
+    bool usable;
+};
+
+static int setting_order(const void *left, const void *right)
+{
+    const struct setting *a = left, *b = right;
+    int order = strcmp(a->name, b->name);
+    /* Names point into one reply, so their addresses keep the file order. */
+    return order ? order : (a->name > b->name) - (a->name < b->name);
+}
+
+static int declaration_order(const void *left, const void *right)
+{
+    const struct declaration *a = left, *b = right;
+    int order = strcmp(a->path, b->path);
+    return order ? order : a->usable - b->usable;
+}
+
+/* Git ignores a submodule without a name or with ".." as a part of it. */
+static bool usable_name(const char *name)
+{
+    if (!*name)
+        return false;
+    for (;;) {
+        size_t n = strcspn(name, "/\\");
+        if (n == 2 && !strncmp(name, "..", 2))
+            return false;
+        if (!name[n])
+            return true;
+        name += n + 1;
+    }
+}
+
+/* Read a git config -z --list reply as Git reads .gitmodules: the last path and
+ * url of each name count, and a clone needs both. The result points into the
+ * modified reply and is sorted by path, with an unusable declaration first. */
+static struct declaration *declarations(struct output *o, size_t *count)
+{
+    static const char *const text[] = {"path", "url", "update", "branch", "ignore"};
+    size_t lines = 1, used = 0;
+    for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1)
+        lines++;
+    struct setting *settings = malloc(lines * sizeof *settings);
+    struct declaration *found = malloc(lines * sizeof *found);
+    if (!settings || !found) {
+        free(settings);
+        free(found);
+        return NULL;
+    }
+    bool rejected = false;
+    for (size_t i = 0; i < o->len;) {
+        char *name = o->data + i;
+        i += strlen(name) + 1;
+        char *value = strchr(name, '\n');
+        if (value)
+            *value++ = 0;
+        char *item = strrchr(name, '.');
+        if (strncmp(name, "submodule.", 10) || item < name + 10)
+            continue;
+        *item++ = 0;
+        size_t kind = 0;
+        while (kind < sizeof text / sizeof *text && strcmp(item, text[kind]))
+            kind++;
+        /* Git refuses the whole file if one of these has no value at all. */
+        if (!value)
+            rejected |= kind < sizeof text / sizeof *text;
+        /* Git skips a path or url that looks like an option. */
+        else if (kind < 2 && *value != '-')
+            settings[used++] = (struct setting){name + 10, value, kind == 1};
+    }
+    qsort(settings, used, sizeof *settings, setting_order);
+    *count = 0;
+    for (size_t i = 0; i < used && !rejected;) {
+        const char *name = settings[i].name, *path = NULL, *url = NULL;
+        for (; i < used && !strcmp(settings[i].name, name); i++)
+            *(settings[i].url ? &url : &path) = settings[i].value;
+        if (path)
+            found[(*count)++] = (struct declaration){path, url && *url && usable_name(name)};
+    }
+    free(settings);
+    qsort(found, *count, sizeof *found, declaration_order);
+    return found;
+}
+
+/* Read the .gitmodules of a commit. Return 0 with an empty reply when the commit
+ * has no regular file of that name, which is the only kind Git accepts. */
+static int recorded_modules(struct output *o, char *commit)
+{
+    const char *path;
+    char blob[80];
+    size_t width = strlen(commit);
+    if (GIT(o, "ls-tree", "-z", "--full-tree", commit, "--", ".gitmodules") ||
+        (o->len && tree_record(o, 0, width, &path) + 1 != o->len))
+        return -1;
+    if (strncmp(o->data, "100", 3)) {
+        o->len = 0;
+        return 0;
+    }
+    snprintf(blob, sizeof blob, "--blob=%.*s", (int)width, o->data + sizeof "100644 blob " - 1);
+    return GIT(o, "config", blob, "--no-includes", "-z", "--list") ? -1 : 0;
+}
+
+/* Count the links of a commit at the given paths. Return false on failure. */
+static bool count_links(struct output *o, char *commit, char **paths, size_t count,
+                        size_t *links)
+{
+    char *args[LINK_BATCH + 6] = {"ls-tree", "-z", "--full-tree", commit, "--"};
+    memcpy(args + 5, paths, count * sizeof *paths);
+    if (git_run(o, args))
+        return false;
+    for (size_t pos = 0; pos < o->len;) {
+        const char *path;
+        size_t length = tree_record(o, pos, strlen(commit), &path);
+        if (!length)
+            return false;
+        if (!strncmp(o->data + pos, "160000 ", 7))
+            for (size_t i = 0; i < count; i++)
+                *links += !strcmp(paths[i], path);
+        pos += length + 1;
+    }
+    return true;
+}
+
+int undeclared_links(struct output *o, char *commit, size_t links)
+{
+    struct output *modules = malloc(sizeof *modules);
+    struct declaration *found = NULL;
+    size_t count = 0, declared = 0, used = 0;
+    if (modules && !recorded_modules(modules, commit))
+        found = declarations(modules, &count);
+    bool ok = found;
+    char *paths[LINK_BATCH];
+    for (size_t i = 0; ok && i < count; i++) {
+        bool first = !i || strcmp(found[i - 1].path, found[i].path);
+        /* Only such a path can name a tree entry. Git may reject the others. */
+        if (first && found[i].usable && valid_path(found[i].path))
+            paths[used++] = (char *)found[i].path;
+        if (used == LINK_BATCH || (used && i + 1 == count)) {
+            ok = count_links(o, commit, paths, used, &declared);
+            used = 0;
+        }
+    }
+    free(found);
+    free(modules);
+    return ok ? declared < links : -1;
+}

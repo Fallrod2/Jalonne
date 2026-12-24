@@ -16,7 +16,13 @@ A local checkout and a remote tag can move together. For a live receipt, let a c
 
 A tag in the clone can also disagree with the server, after a rejected push or a move by a teammate. When a receipt names a tag, compare the two and warn without deciding which one is right. The local tag never stands in for the advertisement.
 
+Without a named tag, only mention that a local tag on HEAD was not checked. Developers keep private tags and tags already published, so a warning would often be wrong, and asking the server about each tag would widen the query. The notice points to the check that gives an answer.
+
+A gitlink without a usable declaration in the advertised commit means files that no clone can retrieve, so receipt warns instead of only noting that links exist. The commit alone proves it. Read its `.gitmodules` from that commit, because a local copy does not travel with it. Keep declared submodules informational: whether their url works needs another remote, which receipt does not contact.
+
 A remote name can stay the same while its URL changes, including through Git URL rewriting. Recheck the effective URLs locally after the single advertisement to catch persistent changes without another network request or storing endpoints. These samples cannot prove the identity of the server or provide an atomic snapshot.
+
+A remote that is a path can be a copy on the same disk or a share that a school really uses. Receipt cannot tell them apart, so it only mentions the path, without printing it, and leaves the exit code alone.
 
 Keep the CLI and versioned JSON as the integration boundary. Shell functions can change the parent directory and invoke the binary with quoted arguments. Reviewed rule files remain data only. Revisit plugins or a shared C ABI after concrete consumers show where the process boundary falls short.
 

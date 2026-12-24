@@ -6,6 +6,7 @@ import shutil
 import subprocess as sp
 import sys
 import tempfile
+import unicodedata
 
 BIN = Path(sys.argv[1]).resolve()
 MARKER = "FAKE_PRIVATE_MARKER"
@@ -21,6 +22,8 @@ def git(cwd, *args):
     # Setup writers must finish before the byte-for-byte snapshot begins.
     p = run(cwd, "git", "-c", "maintenance.auto=false", *args)
     p.check_returncode()
+    if "--bare" in args:  # A push starts maintenance in the server too.
+        run(cwd, "git", "-C", args[-1], "config", "receive.autogc", "false").check_returncode()
     return p.stdout.decode().strip()
 
 
@@ -68,7 +71,6 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     receipt(2, cwd=tmp, repository="UNKNOWN")
     git(tmp, "init", "--bare", "-b", "main", remote)
     # The disposable receive-pack process has its own configuration.
-    git(remote, "config", "receive.autogc", "false")
     git(tmp, "init", "-b", "main", repo)
     receipt(2, head="UNKNOWN")
     (repo/"Makefile").write_text("all:\n\t@touch MUST_NOT_RUN\n")
@@ -77,7 +79,18 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     (repo/"link").symlink_to("Makefile")
     git(repo, "add", ".")
     git(repo, "commit", "-m", "baseline")
-    receipt(1, remote="FAIL")
+    # The failed check says what is missing, whatever other remotes exist.
+    unset = " is not configured in this repository"
+    receipt(1, remote="origin" + unset)
+    receipt(1, "--offline", remote="FAIL")
+    git(repo, "remote", "add", "upstream", tmp / MARKER)
+    for args, name in (((), "origin"), (("--remote", "upstrem"), "upstrem")):
+        checks = receipt(1, *args, remote=name + unset)
+        assert checks["remote"]["status"] == "FAIL" and "remote_commit" not in checks
+        plain = run(repo, BIN, "receipt", *args)
+        assert plain.returncode == 1 and (name + unset).encode() in plain.stdout
+        assert b"upstream" not in plain.stdout and MARKER.encode() not in plain.stdout
+    git(repo, "remote", "remove", "upstream")
     git(repo, "remote", "add", "origin", remote)
     receipt(1, remote_commit="FAIL")
     receipt(1, "--require", "Makefile", remote_commit="FAIL", required_file="SKIPPED")
@@ -149,7 +162,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         git(repo, "config", "--global", "branch.main.remote", global_value)
         receipt(0, remote="origin", revision="synchronized")
     git(repo, "config", "branch.main.remote", "elsewhere")
-    receipt(1, remote="FAIL")
+    receipt(1, remote="elsewhere" + unset)
     git(repo, "config", "branch.main.remote", "origin")
     git(repo, "config", "--global", "--unset", "branch.main.remote")
     git(repo, "config", "--global", "branch.main.merge", "refs/heads/main")
@@ -233,6 +246,34 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     for args in invalid:
         bad = run(repo, BIN, "receipt", "--json", *args)
         assert bad.returncode == 64 and not bad.stdout and bad.stderr, args
+    # Each message names the option and the form, never the rejected value.
+    conflict = "--{} conflicts with an earlier option; choose either --branch or --tag"
+    path_form = ("--require needs a file path from the repository root, "
+                 "without ./, .., // or a leading or final /")
+    remote_form = "--remote needs a simple remote name such as origin, not a URL or path"
+    oid_form = "--expect needs a full lowercase commit ID of 40 or 64 hexadecimal digits"
+    refused = [(("--require", path), path_form) for path in
+               (f"./{MARKER}", f"{MARKER}/", f"/{MARKER}", f"../{MARKER}", f"a//{MARKER}")]
+    refused += [(("--remote", value), remote_form) for value in
+                (f"https://{MARKER}@example.invalid/x.git", f"../{MARKER}", f"-{MARKER}")]
+    refused += [(("--expect", value), oid_form) for value in
+                (pinned[:7], pinned.upper(), "HEAD", MARKER)]
+    options = ("--remote", "--branch", "--tag", "--require", "--spec", "--expect")
+    refused += [((option, *value), f"{option} needs a value that does not start with --")
+                for option in options for value in ((), ("",), ("--json",), (f"--{MARKER}",))]
+    refused += [((option, value, option, value), f"{option} can be used only once")
+                for option in options if option != "--require"
+                for value in (pinned if option == "--expect" else "name",)]
+    refused += [(("--branch", MARKER, "--tag", MARKER), conflict.format("tag")),
+                (("--tag", MARKER, "--branch", MARKER), conflict.format("branch")),
+                (("--require", "Makefile") * 65, "--require can be used at most 64 times"),
+                (("--help",), "use --help alone")]
+    refused += [((value, "x"), "unknown option or unexpected value")
+                for value in (MARKER, f"--{MARKER}", "-h", "")]
+    for args, message in refused:
+        bad = run(repo, BIN, "receipt", "--json", *args)
+        assert bad.returncode == 64 and not bad.stdout, args
+        assert bad.stderr.decode() == f"Invalid arguments: {message}. See j receipt --help.\n", args
     (repo/'new"\nfile').write_text("local only")
     receipt(1, "--require", 'new"\nfile', untracked="WARNING", required_file="FAIL")
     (repo/"Makefile").write_text("edited\n")
@@ -341,6 +382,107 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     checks = receipt(1, "--tag", "forgotten", cwd=author, remote_commit="ref not advertised")
     assert "local_tag" not in checks
 
+    # A plain push leaves tags behind, so say that one on HEAD was not checked.
+    server, tagged = tmp / "tagged.git", tmp / "tagged"
+    git(tmp, "init", "--bare", "-b", "main", server)
+    git(tmp, "clone", server, tagged)
+    git(tagged, "commit", "--allow-empty", "-m", "first")
+    git(tagged, "tag", "older")
+    git(tagged, "tag", "-a", "older-note", "-m", "note")
+    git(tagged, "commit", "--allow-empty", "-m", "second")
+    git(tagged, "push", "-u", "origin", "main")
+    (tagged / ".git/blob").write_text("text")
+    git(tagged, "tag", "text", git(tagged, "hash-object", "-w", ".git/blob"))
+    head = git(tagged, "rev-parse", "HEAD")
+
+    def on_head(status, *args, code=0, **expected):
+        checks = receipt(code, *args, cwd=tagged, **expected)
+        assert checks.get("head_tag", {}).get("status") == status, checks
+        plain = run(tagged, BIN, "receipt", *args).stdout
+        assert plain.count(b"head_tag") == (status is not None) and b"handin" not in plain
+        return checks.get("head_tag", {}).get("detail")
+
+    on_head(None)
+    unchecked = "local tag on HEAD not checked; run j receipt --tag NAME"
+    for kind in ((), ("-a", "-m", "note")):
+        git(tagged, "tag", *kind, "handin")
+        assert on_head("SKIPPED", revision="synchronized") == unchecked
+        if kind:  # A tag of a tag leads to HEAD as well.
+            git(tagged, "tag", *kind, "handin-again", "handin")
+        git(tagged, "tag", "-d", "handin")
+    on_head("SKIPPED")
+    many = "".join(f"create refs/tags/handin-{i:03} {head}\n" for i in range(300))
+    sp.run(["git", "update-ref", "--stdin"], cwd=tagged, env=env, input=many.encode(), check=True)
+    git(tagged, "pack-refs", "--all")
+    on_head("SKIPPED", "--branch", "main")
+    on_head("SKIPPED", "--offline", code=2)
+    git(tagged, "switch", "--detach")
+    on_head("SKIPPED", code=2, target="detached HEAD; use --branch or --tag")
+    git(tagged, "switch", "main")
+    # The row makes no claim about the server, and --tag replaces it with a check.
+    git(tagged, "push", "origin", "handin-000")
+    on_head("SKIPPED")
+    for name, code in (("handin-000", 0), ("handin-001", 1)):
+        assert "head_tag" not in receipt(code, "--tag", name, cwd=tagged)
+    # A failed listing is not an absence of tags.
+    (tagged / ".git/refs/tags/damaged").write_text("1" * len(head) + "\n")
+    assert on_head("UNKNOWN", code=2, revision="synchronized") == "local tags unreadable"
+
+    # While HEAD is elsewhere, the local target branch can still hold unpushed work.
+    server, away, mate = tmp / "branches.git", tmp / "away", tmp / "away-mate"
+    git(tmp, "init", "--bare", "-b", "main", server)
+    git(tmp, "clone", server, away)
+    git(away, "commit", "--allow-empty", "-m", "first")
+    git(away, "push", "-u", "origin", "main")
+    git(tmp, "clone", server, mate)
+    git(away, "commit", "--allow-empty", "-m", "work")
+
+    def beside(code, status, *args, cwd=away, **expected):
+        checks = receipt(code, *args, cwd=cwd, **expected)
+        assert checks.get("local_branch", {}).get("status") == status, checks
+        return checks.get("local_branch", {}).get("detail")
+
+    on_target = ("--branch", "main")
+    beside(1, None, revision="ahead")  # HEAD is on that branch, so unpushed covers it.
+    missing = "local branch has commits absent from the target"
+    git(away, "switch", "--detach", "origin/main")
+    assert beside(1, "WARNING", *on_target, revision="synchronized", unpushed="PASS") == missing
+    git(away, "switch", "-c", "review", "origin/main")
+    beside(1, "WARNING", target="refs/heads/main", revision="synchronized")
+    beside(2, None, "--offline")
+    beside(1, None, "--branch", "review", remote_commit="ref not advertised")
+    git(away, "switch", "main")
+    env["GIT_SEQUENCE_EDITOR"] = "f() { echo break | cat - \"$1\" >todo && cat todo >\"$1\" && rm todo; }; f"
+    git(away, "rebase", "-i", "origin/main")
+    del env["GIT_SEQUENCE_EDITOR"]
+    beside(1, "WARNING", *on_target, revision="synchronized", unpushed="PASS")
+    git(away, "rebase", "--abort")
+    # A teammate pushes. The branch diverges, but only a fetch can prove it.
+    git(mate, "commit", "--allow-empty", "-m", "theirs")
+    git(mate, "push", "origin", "main")
+    git(away, "switch", "review")
+    unclear = "insufficient history for the local branch"
+    assert beside(2, "UNKNOWN", object="UNKNOWN") == unclear
+    git(away, "fetch", "origin")
+    git(away, "switch", "--detach", "origin/main")
+    assert beside(1, "WARNING", *on_target, revision="synchronized") == missing
+    # An older, equal or absent branch hides no work.
+    for revision in ("origin/main~1", "origin/main"):
+        git(away, "branch", "-f", "main", revision)
+        beside(0, None, *on_target, revision="synchronized")
+    git(away, "branch", "-D", "main")
+    beside(0, None, *on_target, revision="synchronized")
+    git(away, "symbolic-ref", "refs/heads/main", "refs/heads/nowhere")
+    assert beside(2, "UNKNOWN", *on_target, revision="synchronized") == "local branch unreadable"
+    # Cut history cannot tell an older branch from unpushed work.
+    shallow = tmp / "away-shallow"
+    git(tmp, "clone", "--depth=1", server.as_uri(), shallow)
+    git(mate, "commit", "--allow-empty", "-m", "more")
+    git(mate, "push", "origin", "main")
+    git(shallow, "fetch", "--depth=1", "origin")
+    git(shallow, "switch", "--detach", "origin/main")
+    assert beside(2, "UNKNOWN", *on_target, cwd=shallow, revision="synchronized") == unclear
+
     literal = tmp / "literal"
     git(tmp, "init", "-b", "main", literal)
     (literal / "*.c").write_text("/* fixture */\n")
@@ -408,8 +550,25 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     for target, code in ((own, 2), (bare, 1)):
         key = f"url.{target}.insteadOf"
         git(own, "config", key, f"https://example.invalid/{MARKER}")
-        receipt(code, cwd=own, remote="UNKNOWN" if code == 2 else "PASS")
+        checks = receipt(code, cwd=own, remote="UNKNOWN" if code == 2 else "PASS")
+        assert ("local_remote" in checks) == (code == 1)
         git(own, "config", "--unset", key)
+
+    # The remote can be a copy on this disk or a network share. Only say it is a path.
+    on_disk = "local path, may not be the submission server"
+    for url in (bare, "../r.git", f"file://{bare}"):
+        origin(url)
+        receipt(1, cwd=own, remote="PASS", local_remote=on_disk, unpushed="FAIL")
+        receipt(2, "--offline", cwd=own, local_remote="SKIPPED")
+        assert str(tmp).encode() not in run(own, BIN, "receipt").stdout
+    origin("../absent/host:r.git")  # A slash before the colon makes this a path.
+    receipt(2, "--offline", cwd=own, local_remote=on_disk)
+    git(own, "config", "url.ssh://example.invalid/.insteadOf", f"{tmp}/")
+    for url in (bare, "git@example.invalid:r.git", "example.invalid:/srv/r.git",
+                "ssh://example.invalid/r.git", "https://example.invalid/r.git"):
+        origin(url)
+        assert "local_remote" not in receipt(2, "--offline", cwd=own, remote="PASS")
+    git(own, "config", "--unset", "url.ssh://example.invalid/.insteadOf")
 
     # Git resolves a relative URL from the caller's directory outside the worktree.
     (tmp / "elsewhere/deep").mkdir(parents=True)
@@ -465,9 +624,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     wrapper.mkdir()
     (wrapper / "git").write_text(
         "#!/bin/sh\n"
-        "for arg do\n"
-        "    if [ \"$arg\" = ls-tree ]; then exec cat \"$TREE_REPLY\"; fi\n"
-        "done\n"
+        "case \" $* \" in\n"
+        "    *\" --format=\"*) ;;\n"  # The listing of modes keeps its real reply.
+        "    *\" ls-tree \"*) exec cat \"$TREE_REPLY\" ;;\n"
+        "esac\n"
         f"exec '{shutil.which('git')}' \"$@\"\n")
     (wrapper / "git").chmod(0o700)
     reply = tmp / "reply"
@@ -542,28 +702,98 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     plain_commit = git(links, "rev-parse", "HEAD")
     checks = receipt(0, cwd=links, submodule_links="SKIPPED")
     assert checks["submodule_links"]["detail"] == "none in target commit"
+    assert "embedded_repos" not in checks
     # A nested gitlink with no .gitmodules and no remote of its own.
     git(links, "update-index", "--add", "--cacheinfo", f"160000,{plain_commit},dir/module")
     git(links, "commit", "-m", "gitlink")
     # The unpushed local gitlink does not describe the advertised commit.
     checks = receipt(1, cwd=links, revision="ahead")
     assert checks["submodule_links"]["detail"] == "none in target commit"
+    assert "embedded_repos" not in checks
     git(links, "push", "origin", "main")
     (links / "dir/module").mkdir(parents=True)
     present = "present in target commit; contents not verified"
-    checks = receipt(0, cwd=links, submodule_links="SKIPPED")
+    checks = receipt(1, cwd=links, submodule_links="SKIPPED", embedded_repos="WARNING")
+    assert checks["embedded_repos"]["detail"] == "embedded Git repository; files not in the submission"
     assert checks["submodule_links"]["detail"] == present
     assert checks["submodules"]["detail"] == "not inspected"
     assert present.encode() in run(links, BIN, "receipt").stdout
     for code, args in ((2, ("--offline",)), (1, ("--branch", "absent"))):
         checks = receipt(code, *args, cwd=links, submodule_links="SKIPPED")
         assert checks["submodule_links"]["detail"] == "target tree not listed"
-    # A missing subtree leaves the answer unknown without changing other checks.
+        assert "embedded_repos" not in checks
+
+    # Only a usable entry in the advertised .gitmodules lets a clone fetch a link.
+    def declare(text, *paths):
+        (links / ".gitmodules").unlink(missing_ok=True)  # Git can refuse a malformed one.
+        (links / "modules").write_text(text)
+        blob = git(links, "hash-object", "-w", "modules")
+        (links / "modules").unlink()
+        git(links, "read-tree", plain_commit)
+        for path in paths:
+            git(links, "update-index", "--add", "--cacheinfo", f"160000,{plain_commit},{path}")
+        git(links, "update-index", "--add", "--cacheinfo", f"100644,{blob},.gitmodules")
+        git(links, "commit", "--allow-empty", "-m", "declare")
+        git(links, "push", "origin", "main")
+        git(links, "checkout", "--", ".gitmodules")
+
+    def entry(path, url="../module.git"):
+        return f'[submodule "{path}"]\n\tpath = {path}\n\turl = {url}\n'
+
+    def embedded(code, status):
+        checks = receipt(code, cwd=links, submodule_links=present)
+        assert checks.get("embedded_repos", {}).get("status") == status, checks
+        return checks.get("embedded_repos", {}).get("detail")
+
+    module, many = entry("dir/module"), [f"many/{i}" for i in range(20)]
+    outside = "".join(entry(path) for path in ("../up", "/root", "a//b", "dir/"))
+    for text, paths, status in (
+            (module, ["dir/module"], None),
+            (outside + module, ["dir/module"], None),
+            ("".join(map(entry, many)), many, None),
+            ("".join(map(entry, many[1:])), many, "WARNING"),
+            (module, ["dir/module", "root"], "WARNING"),
+            (entry("root"), ["root/module"], "WARNING"),
+            ("", ["root"], "WARNING"),
+            ('[submodule "root"]\n\tpath = root\n', ["root"], "WARNING"),
+            (entry("root", ""), ["root"], "WARNING"),
+            (entry("root", "-x"), ["root"], "WARNING"),
+            (entry("root") + "\tpath = other\n", ["root"], "WARNING"),
+            (entry("root").replace('"root"', '"../root"'), ["root"], "WARNING")):
+        declare(text, *paths)
+        embedded(1 if status else 0, status)
+    # Local edits to .gitmodules cannot declare what the commit does not.
+    (links / ".gitmodules").write_text(entry("root"))
+    assert receipt(1, cwd=links, embedded_repos="WARNING")["unstaged"]["status"] == "WARNING"
+    unread = ".gitmodules of the target commit unreadable"
+    declare("[submodule\n", "root")
+    assert embedded(2, "UNKNOWN") == unread
+    declare(module, "dir/module")
+    blob = git(links, "rev-parse", "HEAD:.gitmodules")
+    loose = links / ".git/objects" / blob[:2] / blob[2:]
+    loose.rename(links / ".git/hidden")
+    assert embedded(2, "UNKNOWN") == unread
+    (links / ".git/hidden").rename(loose)
+    # Git refuses a .gitmodules recorded as a symbolic link, whatever its text.
+    declare(entry("root"), "root")
+    blob = git(links, "rev-parse", "HEAD:.gitmodules")
+    (links / "tree").write_text(f"120000 blob {blob}\t.gitmodules\n160000 commit {plain_commit}\troot\n")
+    with (links / "tree").open("rb") as records:
+        tree = sp.run(["git", "mktree", "--missing"], cwd=links, env=env, stdin=records,
+                      capture_output=True, check=True).stdout.decode().strip()
+    (links / "tree").unlink()
+    git(links, "push", "origin", git(links, "commit-tree", tree, "-m", "link") + ":refs/heads/odd")
+    receipt(1, "--branch", "odd", cwd=links, embedded_repos="WARNING")
+
+    # A missing subtree leaves the answer unknown, never clean.
+    declare(module, "dir/module")
     subtree = git(links, "rev-parse", "HEAD:dir")
     (links / ".git/objects" / subtree[:2] / subtree[2:]).unlink()
-    checks = json.loads(run(links, BIN, "receipt", "--json").stdout)["checks"]
-    detail = [c["detail"] for c in checks if c["id"] == "submodule_links"]
-    assert detail == ["target tree not listed"]
+    report = json.loads(run(links, BIN, "receipt", "--json").stdout)
+    rows = [(c["status"], c["detail"]) for c in report["checks"]
+            if c["id"] in ("submodule_links", "embedded_repos")]
+    assert rows == [(status, "target tree not listed") for status in ("SKIPPED", "UNKNOWN")]
+    assert report["exit_code"] == 2
 
     # An ignore rule hides a needed file from untracked. Say so without naming it.
     ignored = tmp / "ignored"
@@ -580,3 +810,53 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         out = run(ignored, BIN, "receipt", *args)
         assert out.returncode == 0 and b"ignored_files" in out.stdout
         assert b"hidden_source" not in out.stdout + out.stderr
+
+    # Git for macOS composes its arguments. The wrapper does so on any platform.
+    accents = tmp / "accents"
+    git(tmp, "init", "-b", "main", accents)
+    resume, folder, link = "R\u00e9sum\u00e9.md", "D\u00e9j\u00e0", "li\u00e9.md"
+    (accents / resume).write_text("fixture\n")
+    (accents / folder).mkdir()
+    (accents / folder / "file").write_text("fixture\n")
+    (accents / link).symlink_to("target")
+    native = unicodedata.normalize("NFD", "caf\u00e9.txt")
+    (accents / native).write_text("fixture\n")
+    git(accents, "add", ".")
+    git(accents, "commit", "-m", "accents")
+    git(tmp, "clone", "--bare", accents, tmp / "accents.git")
+    git(accents, "remote", "add", "origin", tmp / "accents.git")
+    # On macOS this name is stored composed. Git decides whether it is present.
+    assert git(accents, "ls-tree", "HEAD", "--", native)
+    receipt(0, "--require", native, cwd=accents, required_file="PASS")
+    composing = tmp / "composing"
+    composing.mkdir()
+    (composing / "git").write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys, unicodedata\n"
+        "args = [unicodedata.normalize('NFC', os.fsencode(a).decode()) for a in sys.argv[1:]]\n"
+        "if 'ls-tree' in args and args[-2] == '--' and 'ALONE_REPLY' in os.environ:\n"
+        "    sys.stdout.write(os.environ['ALONE_REPLY'].replace('|', chr(0)))\n"
+        "    sys.exit()\n"
+        f"os.execv({shutil.which('git')!r}, ['git'] + [a.encode() for a in args])\n")
+    (composing / "git").chmod(0o700)
+    typed = [unicodedata.normalize("NFD", name) for name in (resume, folder, link, "\u00e9t\u00e9")]
+    args = [part for path in ("absent", *typed, resume) for part in ("--require", path)]
+
+    def accented(code, *statuses):
+        proc = run(accents, BIN, "receipt", "--json", *args)
+        rows = [c for c in json.loads(proc.stdout)["checks"] if c["id"] == "required_file"]
+        assert proc.returncode == code and [c["status"] for c in rows] == list(statuses), rows
+        # JSON maps each byte of the typed path to one code point.
+        assert [c["detail"].encode("latin-1").decode() for c in rows] == args[1::2]
+
+    if sys.platform != "darwin":
+        accented(1, "FAIL", "FAIL", "FAIL", "FAIL", "FAIL", "PASS")
+    env["PATH"] = f"{composing}{os.pathsep}{path}"
+    accented(1, "FAIL", "PASS", "FAIL", "FAIL", "FAIL", "PASS")
+    entry = f"100644 blob {'a' * 40}\tother|"
+    for damaged in (entry[:-1], entry * 2, "garbage|", "|", entry.replace("a" * 40, "bad")):
+        env["ALONE_REPLY"] = damaged
+        accented(2, "FAIL", *["UNKNOWN"] * 4, "PASS")
+    del env["ALONE_REPLY"]
+    env["PATH"] = path
+    print("ok accents composed by Git")

@@ -17,6 +17,7 @@ struct report {
     /* Writes optional members (JSON) or indented lines (text) for the next row. */
     void (*extra)(const void *data, bool json);
     const void *extra_data;
+    const char *hint; /* Fixed text for the next row only, or NULL. */
 };
 const char *state_name(enum state state);
 void report_bytes(const char *s, bool json);

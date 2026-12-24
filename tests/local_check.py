@@ -128,6 +128,22 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
     env["PATH"] = str(stub) + os.pathsep + path
     unknown(detail="Git 2.45 or newer required")
     env["PATH"] = path
+    # Each message names the problem and the form, never the rejected value.
+    oid_form = "--commit needs a full lowercase commit ID of 40 or 64 hexadecimal digits"
+    unknown_option = "unknown option; write ./NAME for a FILE that starts with -"
+    for args, message in [
+            *(((spec, "--commit", *value), oid_form)
+              for value in ((), ("",), ("private",), ("a" * 7,), ("A" * 40,), ("--json",))),
+            ((spec, "--commit", "a" * 40, "--commit", "b" * 40), "--commit can be used only once"),
+            ((spec, "--json", "--json"), "--json can be used only once"),
+            ((spec, "private"), "use only one FILE"), (("",), "FILE is empty"),
+            ((), "FILE is missing"), (("--json",), "FILE is missing"),
+            ((spec, "--private"), unknown_option), (("-private",), unknown_option),
+            ((spec, "--help"), "use --help alone")]:
+        proc = sp.run((binary, "spec", "check", *args), cwd=repo, env=env, capture_output=True)
+        assert proc.returncode == 64 and not proc.stdout, args
+        expected = f"Invalid arguments: {message}. See j spec check --help.\n"
+        assert proc.stderr.decode() == expected, (args, proc.stderr)
     for fmt in ("sha1", "sha256"):
         repo = tmp / fmt
         repo.mkdir()

@@ -54,6 +54,8 @@ void check_at(struct report *r, const char *id, enum state state, const char *de
             printf(",\"line\":%zu", line);
         if (r->extra)
             r->extra(r->extra_data, true);
+        if (r->hint)
+            printf(",\"hint\":\"%s\"", r->hint);
         putchar('}');
     } else {
         printf("%-8s %-16s ", state_name(state), id);
@@ -63,7 +65,10 @@ void check_at(struct report *r, const char *id, enum state state, const char *de
         putchar('\n');
         if (r->extra)
             r->extra(r->extra_data, false);
+        if (r->hint)
+            printf("  hint: %s\n", r->hint);
     }
+    r->hint = NULL;
     r->count++;
 }
 

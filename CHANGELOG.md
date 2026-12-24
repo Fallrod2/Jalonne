@@ -94,6 +94,13 @@
 - Show no current data in sweep for a worktree that changed during its inspection (#276).
 - Skip the working tree scan in `j resume --path`, so a slow `git status` cannot delay it (#269).
 - Match accented Latin letters in `j find`, `j go` and `--project` in both Unicode forms when no name has the same bytes (#263).
+- Warn in receipt when the local branch named by the target has commits that the server lacks (#239), and when the submitted commit records an embedded repository without its files (#240).
+- Say in receipt when a local tag on HEAD was not checked (#241) and when the remote is a local path (#242). Both rows are SKIPPED and keep the exit code.
+- Say in receipt that the selected remote is not configured in this repository (#246).
+- Accept a `--require` path with decomposed accents when Git finds the file (#264).
+- Add a hint to a missing required file when the reason is certain: different letter case, ignored, or not in the inspected revision (#243).
+- Name the refused option and its expected form in `receipt` and `spec check` usage errors, without repeating the value (#249).
+- Keep background Git maintenance out of test fixtures (#293), and run the test scripts in parallel with `make -j test` (#294), also in CI.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
