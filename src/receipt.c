@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "snapshot.h"
+#include "modules.h"
 #include "receipt.h"
 #include "report.h"
 #include "rules.h"
@@ -35,7 +36,7 @@ static const char help[] =
     "Exit 0 clean, 1 mismatch or warning, 2 incomplete, 64 invalid usage.\n"
     "A receipt cannot verify academic acceptance.";
 
-static bool valid_path(const char *p)
+bool valid_path(const char *p)
 {
     while (*p) {
         size_t n = strcspn(p, "/");
@@ -654,6 +655,7 @@ static void submodule_links(struct report *r, struct output *o, char *live)
     enum { RECORD = 7 };
     static const char unknown[] = "target tree not listed";
     const char *detail = unknown;
+    size_t links = 0;
     if (live && !GIT(o, "ls-tree", "-r", "-z", "--full-tree", "--format=%(objectmode)", live) &&
         o->len % RECORD == 0) {
         detail = "none in target commit";
@@ -663,11 +665,22 @@ static void submodule_links(struct report *r, struct output *o, char *live)
                 detail = unknown;
                 break;
             }
-            if (!strcmp(mode, "160000"))
+            if (!strcmp(mode, "160000")) {
+                links++;
                 detail = "present in target commit; contents not verified";
+            }
         }
     }
     check(r, "submodule_links", SKIPPED, detail);
+    if (!live) /* Another check already says why. */
+        return;
+    int embedded = detail == unknown ? -1 : links ? undeclared_links(o, live, links) : 0;
+    if (embedded < 0)
+        check(r, "embedded_repos", UNKNOWN, detail == unknown ? unknown :
+              ".gitmodules of the target commit unreadable");
+    else if (embedded)
+        check(r, "embedded_repos", WARNING,
+              "embedded Git repository; files not in the submission");
 }
 
 static void inspect(struct report *r, struct output *o, struct options *opt, bool offline)

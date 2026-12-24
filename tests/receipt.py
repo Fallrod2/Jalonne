@@ -520,9 +520,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     wrapper.mkdir()
     (wrapper / "git").write_text(
         "#!/bin/sh\n"
-        "for arg do\n"
-        "    if [ \"$arg\" = ls-tree ]; then exec cat \"$TREE_REPLY\"; fi\n"
-        "done\n"
+        "case \" $* \" in\n"
+        "    *\" --format=\"*) ;;\n"  # The listing of modes keeps its real reply.
+        "    *\" ls-tree \"*) exec cat \"$TREE_REPLY\" ;;\n"
+        "esac\n"
         f"exec '{shutil.which('git')}' \"$@\"\n")
     (wrapper / "git").chmod(0o700)
     reply = tmp / "reply"
@@ -597,28 +598,98 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     plain_commit = git(links, "rev-parse", "HEAD")
     checks = receipt(0, cwd=links, submodule_links="SKIPPED")
     assert checks["submodule_links"]["detail"] == "none in target commit"
+    assert "embedded_repos" not in checks
     # A nested gitlink with no .gitmodules and no remote of its own.
     git(links, "update-index", "--add", "--cacheinfo", f"160000,{plain_commit},dir/module")
     git(links, "commit", "-m", "gitlink")
     # The unpushed local gitlink does not describe the advertised commit.
     checks = receipt(1, cwd=links, revision="ahead")
     assert checks["submodule_links"]["detail"] == "none in target commit"
+    assert "embedded_repos" not in checks
     git(links, "push", "origin", "main")
     (links / "dir/module").mkdir(parents=True)
     present = "present in target commit; contents not verified"
-    checks = receipt(0, cwd=links, submodule_links="SKIPPED")
+    checks = receipt(1, cwd=links, submodule_links="SKIPPED", embedded_repos="WARNING")
+    assert checks["embedded_repos"]["detail"] == "embedded Git repository; files not in the submission"
     assert checks["submodule_links"]["detail"] == present
     assert checks["submodules"]["detail"] == "not inspected"
     assert present.encode() in run(links, BIN, "receipt").stdout
     for code, args in ((2, ("--offline",)), (1, ("--branch", "absent"))):
         checks = receipt(code, *args, cwd=links, submodule_links="SKIPPED")
         assert checks["submodule_links"]["detail"] == "target tree not listed"
-    # A missing subtree leaves the answer unknown without changing other checks.
+        assert "embedded_repos" not in checks
+
+    # Only a usable entry in the advertised .gitmodules lets a clone fetch a link.
+    def declare(text, *paths):
+        (links / ".gitmodules").unlink(missing_ok=True)  # Git can refuse a malformed one.
+        (links / "modules").write_text(text)
+        blob = git(links, "hash-object", "-w", "modules")
+        (links / "modules").unlink()
+        git(links, "read-tree", plain_commit)
+        for path in paths:
+            git(links, "update-index", "--add", "--cacheinfo", f"160000,{plain_commit},{path}")
+        git(links, "update-index", "--add", "--cacheinfo", f"100644,{blob},.gitmodules")
+        git(links, "commit", "--allow-empty", "-m", "declare")
+        git(links, "push", "origin", "main")
+        git(links, "checkout", "--", ".gitmodules")
+
+    def entry(path, url="../module.git"):
+        return f'[submodule "{path}"]\n\tpath = {path}\n\turl = {url}\n'
+
+    def embedded(code, status):
+        checks = receipt(code, cwd=links, submodule_links=present)
+        assert checks.get("embedded_repos", {}).get("status") == status, checks
+        return checks.get("embedded_repos", {}).get("detail")
+
+    module, many = entry("dir/module"), [f"many/{i}" for i in range(20)]
+    outside = "".join(entry(path) for path in ("../up", "/root", "a//b", "dir/"))
+    for text, paths, status in (
+            (module, ["dir/module"], None),
+            (outside + module, ["dir/module"], None),
+            ("".join(map(entry, many)), many, None),
+            ("".join(map(entry, many[1:])), many, "WARNING"),
+            (module, ["dir/module", "root"], "WARNING"),
+            (entry("root"), ["root/module"], "WARNING"),
+            ("", ["root"], "WARNING"),
+            ('[submodule "root"]\n\tpath = root\n', ["root"], "WARNING"),
+            (entry("root", ""), ["root"], "WARNING"),
+            (entry("root", "-x"), ["root"], "WARNING"),
+            (entry("root") + "\tpath = other\n", ["root"], "WARNING"),
+            (entry("root").replace('"root"', '"../root"'), ["root"], "WARNING")):
+        declare(text, *paths)
+        embedded(1 if status else 0, status)
+    # Local edits to .gitmodules cannot declare what the commit does not.
+    (links / ".gitmodules").write_text(entry("root"))
+    assert receipt(1, cwd=links, embedded_repos="WARNING")["unstaged"]["status"] == "WARNING"
+    unread = ".gitmodules of the target commit unreadable"
+    declare("[submodule\n", "root")
+    assert embedded(2, "UNKNOWN") == unread
+    declare(module, "dir/module")
+    blob = git(links, "rev-parse", "HEAD:.gitmodules")
+    loose = links / ".git/objects" / blob[:2] / blob[2:]
+    loose.rename(links / ".git/hidden")
+    assert embedded(2, "UNKNOWN") == unread
+    (links / ".git/hidden").rename(loose)
+    # Git refuses a .gitmodules recorded as a symbolic link, whatever its text.
+    declare(entry("root"), "root")
+    blob = git(links, "rev-parse", "HEAD:.gitmodules")
+    (links / "tree").write_text(f"120000 blob {blob}\t.gitmodules\n160000 commit {plain_commit}\troot\n")
+    with (links / "tree").open("rb") as records:
+        tree = sp.run(["git", "mktree", "--missing"], cwd=links, env=env, stdin=records,
+                      capture_output=True, check=True).stdout.decode().strip()
+    (links / "tree").unlink()
+    git(links, "push", "origin", git(links, "commit-tree", tree, "-m", "link") + ":refs/heads/odd")
+    receipt(1, "--branch", "odd", cwd=links, embedded_repos="WARNING")
+
+    # A missing subtree leaves the answer unknown, never clean.
+    declare(module, "dir/module")
     subtree = git(links, "rev-parse", "HEAD:dir")
     (links / ".git/objects" / subtree[:2] / subtree[2:]).unlink()
-    checks = json.loads(run(links, BIN, "receipt", "--json").stdout)["checks"]
-    detail = [c["detail"] for c in checks if c["id"] == "submodule_links"]
-    assert detail == ["target tree not listed"]
+    report = json.loads(run(links, BIN, "receipt", "--json").stdout)
+    rows = [(c["status"], c["detail"]) for c in report["checks"]
+            if c["id"] in ("submodule_links", "embedded_repos")]
+    assert rows == [(status, "target tree not listed") for status in ("SKIPPED", "UNKNOWN")]
+    assert report["exit_code"] == 2
 
     # An ignore rule hides a needed file from untracked. Say so without naming it.
     ignored = tmp / "ignored"
