@@ -469,13 +469,16 @@ static struct output *unpublished_commits(const struct evidence *e, const char *
 
 #define NEVER_CACHED "remote configured, but no cached remote branch for the current branch"
 
+#define UPSTREAM_GONE "cached upstream is gone, the branch may have been merged and deleted"
+
 /* Say why the current branch has no usable cached upstream, from configuration
  * and cached refs only. They cannot show what a server holds. */
-static const char *unpushed(const char *path, int dirfd, const char *branch, char *upstream)
+static const char *unpushed(const char *path, int dirfd, const char *branch, char *upstream,
+                            const char *remote)
 {
     static const char unusable[] = "no usable cached remote upstream";
     const char *result = "cannot read remotes or cached remote branches";
-    size_t size = strlen(branch) + sizeof "refs/remotes/**/";
+    size_t size = strlen(branch) + strlen(remote) + sizeof "refs/remotes/**/";
     char *pattern = malloc(size);
     struct output *o = malloc(sizeof *o);
     if (!pattern || !o)
@@ -492,6 +495,16 @@ static const char *unpushed(const char *path, int dirfd, const char *branch, cha
         rc = DEPARTURE_GIT(o, dirfd, path, "show-ref", "--exists", upstream);
         if (rc != 2) {
             result = rc ? result : unusable;
+            goto done;
+        }
+        /* The clone of an empty server also has an upstream without a cached ref,
+         * but no other cached branch of that remote. */
+        snprintf(pattern, size, "refs/remotes/%s/", remote);
+        if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref", "--count=1", "--format=cached",
+                          pattern))
+            goto done;
+        if (o->len) {
+            result = UPSTREAM_GONE;
             goto done;
         }
     }
@@ -625,7 +638,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                                  "behind cached upstream";
             status = WARNING;
         } else {
-            current = unpushed(path, dirfd, name, sep + 1);
+            current = unpushed(path, dirfd, name, sep + 1, source);
         }
     }
     /* A cut history can hide a merge base, so only unequal tips are certain. */

@@ -140,6 +140,61 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     assert usual in hint("revision", "FAIL", "ahead", "--branch", "feature")
     git(repo, "branch", "--unset-upstream")
 
+    # The team merged a branch and deleted it on the server. A push would restore it.
+    def departure(status, detail, code):
+        report = json.loads(run(repo, BIN, "departure", "--json", code=code))
+        found, = [c for c in report["checks"] if c["id"] == "current_branch"]
+        assert (found["status"], found["detail"]) == (status, detail), report
+
+    def dropped(*args):
+        text = hint("remote_commit", "FAIL", "ref not advertised", *args)
+        assert "merged and deleted" in text and "check the main branch" in text, text
+
+    gone = "cached upstream is gone, the branch may have been merged and deleted"
+    git(repo, "tag", "-d", "handin")  # Its commit is on every remote branch anyway.
+    git(repo, "switch", "-C", "main", "origin/main")
+    git(repo, "branch", "-D", "feature", "saved")
+    git(repo, "push", "origin", "--delete", "feature")
+    for squash in (True, False):
+        git(repo, "switch", "-C", "main", "origin/main")
+        git(repo, "switch", "-c", "topic")
+        git(repo, "commit", "--allow-empty", "-m", "topic")
+        assert "push that branch" in hint("remote_commit", "FAIL", "ref not advertised")
+        never = "remote configured, but no cached remote branch for the current branch"
+        departure("UNKNOWN", never, 2)
+        git(repo, "push", "-u", "origin", "topic")
+        git(other, "fetch", "origin")
+        git(other, "reset", "--hard", "origin/main")
+        if squash:  # An empty commit stands in for the squashed changes.
+            git(other, "commit", "--allow-empty", "-m", "squashed")
+        else:
+            git(other, "merge", "--no-ff", "-m", "merged", "origin/topic")
+        git(other, "push", "origin", "main", ":topic")
+        dropped()
+        departure("PASS", "matches cached upstream", 0)  # Not fetched yet.
+        git(repo, "fetch", "--prune", "origin")
+        dropped()
+        if squash:
+            departure("UNKNOWN", gone, 2)
+        else:
+            departure("PASS", "commits on a cached remote branch", 1)  # main is behind
+        git(repo, "switch", "main")
+        dropped("--branch", "topic")
+        git(repo, "branch", "-D", "topic")
+        assert "push that branch" in hint("remote_commit", "FAIL", "ref not advertised",
+                                          "--branch", "topic")
+
+    # The clone of an empty server names an upstream that was never there.
+    git(root, "init", "--bare", "-b", "main", root / "empty.git")
+    git(root, "clone", root / "empty.git", root / "new")
+    git(root / "new", "commit", "--allow-empty", "-m", "first")
+    assert git(root / "new", "config", "branch.main.merge") == "refs/heads/main"
+    text = hint("remote_commit", "FAIL", "ref not advertised", cwd=root / "new")
+    assert "push that branch" in text, text
+    repo_now, repo = repo, root / "new"
+    departure("UNKNOWN", never, 2)
+    repo = repo_now
+
     # A tag can lead to something other than a commit.
     git(repo, "tag", "tree", "HEAD^{tree}")
     git(repo, "push", "origin", "refs/tags/tree")
