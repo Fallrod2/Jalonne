@@ -628,7 +628,9 @@ static bool session_temporary(const char *name)
     if (*p++ != '.' || *p < '1' || *p > '9')
         return false;
     size_t n = strspn(p, "0123456789");
-    return n <= 2 && !p[n] && strtol(p, NULL, 10) < TEMP_ATTEMPTS;
+    /* With _GNU_SOURCE, strtol() and atoi() would require glibc 2.38. */
+    int attempt = n == 2 ? (p[0] - '0') * 10 + p[1] - '0' : p[0] - '0';
+    return n <= 2 && !p[n] && attempt < TEMP_ATTEMPTS;
 }
 
 /* Call only under the writer lock. Session writers create temporaries while

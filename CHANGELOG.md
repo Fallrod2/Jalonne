@@ -2,6 +2,7 @@
 
 ## 0.6.0 — Unreleased
 
+- Keep packaged Linux executables within the documented glibc 2.34 limit, and check it in CI for every pull request (#459).
 - Name an unfinished merge, rebase or similar operation and edits held in autostash in pause, resume and the dashboard. Their JSON gains `operation`. Exit codes and saved sessions are unchanged (#349).
 - Report UNKNOWN in `j doctor` and `j spec check` inside a submodule folder that holds files but no `.git`, instead of describing the outer project (#319).
 - Report UNKNOWN in departure, receipt and sweep when a submodule repository has no readable commit, as after `git init` in its folder. Departure and receipt gain the check `submodule_commit`, sweep JSON gains `submodule_no_commit` and a reason of the same name (#320).

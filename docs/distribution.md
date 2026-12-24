@@ -82,7 +82,7 @@ The installer verifies the archive before processing it and only writes the exec
 These limits apply to staged native candidates from the current source. The published v0.5.0 archives predate them and record no minimum. Source and Homebrew builds use the toolchain of the building host.
 
 - macOS: 13.0 or newer on Apple Silicon. Testing and staging for Intel Macs are paused. `scripts/dist.py` pins `MACOSX_DEPLOYMENT_TARGET`, and staging checks it with `otool -l`. Tests run on macOS 15 only, so startup on macOS 13 and 14 has not been verified.
-- Linux: glibc 2.34 or newer on x86_64 and arm64. Staging checks the required symbol versions with `readelf -V` and fails above this ceiling. There is no musl archive. Build from source on older or musl systems.
+- Linux: glibc 2.34 or newer on x86_64 and arm64. CI and staging check the required symbol versions with `readelf -V` and fail above this ceiling. There is no musl archive. Build from source on older or musl systems.
 
 A local `make dist` also targets macOS 13.0 but does not enforce the glibc ceiling. Check it with `python3 -B scripts/release.py floor linux PATH_TO_J`. The installer does not check these minimums, so run `j --version` after installing. Git 2.45 or newer is still required.
 
