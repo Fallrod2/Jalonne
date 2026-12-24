@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "departure.h"
 #include "alternates.h"
+#include "names.h"
 #include "report.h"
 #include "snapshot.h"
 #include <dirent.h>
@@ -487,14 +488,19 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     /* A cut history can hide a merge base, so only unequal tips are certain. */
     if (!complete && status == WARNING)
         current = "differs from cached upstream, history may be incomplete";
+    bool all_listed = !o->warned && refs_complete(&names, "refs/heads", common, reftable);
+    /* Only a complete list shows that HEAD names no branch of its own. */
+    size_t variants = 0;
+    for (size_t i = 0; !current && all_listed && i < names.count; i++)
+        variants += case_variant(names.items[i], s->branch);
     if (!current)
         current = damaged ? "commit unavailable" :
+                  variants == 1 ? CASE_DIFFERS :
                   !s->head[0] ? "no local commit" :
                   !s->branch[0] ? "detached HEAD" : "branch unavailable";
     /* Git can omit damaged refs from a successful list. Never pass on absence. */
     enum state clear = damaged ? UNKNOWN : PASS;
     check(r, "current_branch", status == PASS ? clear : status, current);
-    bool all_listed = !o->warned && refs_complete(&names, "refs/heads", common, reftable);
     free(names.items);
     char summary[192];
     int n = !complete && (ahead || behind) ?

@@ -80,6 +80,7 @@ TEST_SCRIPTS = \
 	tests/missing.py \
 	tests/safety.py \
 	tests/ignore_case.py \
+	tests/branch_case.py \
 	tests/process.py \
 	tests/program_path.py \
 	tests/signals.py \

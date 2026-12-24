@@ -2,6 +2,7 @@
 #include "snapshot.h"
 #include "missing.h"
 #include "modules.h"
+#include "names.h"
 #include "receipt.h"
 #include "report.h"
 #include "rules.h"
@@ -486,8 +487,25 @@ static bool suffixed(const char *name, size_t length, const char *ref, size_t re
     return true;
 }
 
-/* tag_object receives the advertised ID of an annotated tag itself. */
-static bool advertised(struct report *r, struct output *o, char *remote,
+/* Whether ref, the branch in HEAD, is not listed but exactly one other local
+ * branch has its name in another letter case. */
+static bool miscased(struct output *o, const char *ref)
+{
+    if (GIT(o, "for-each-ref", "--format=%(refname)", "refs/heads") || o->warned)
+        return false;
+    size_t variants = 0;
+    char *save = NULL;
+    for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
+        if (!strcmp(p, ref))
+            return false;
+        variants += case_variant(p, ref);
+    }
+    return variants == 1;
+}
+
+/* branch is the full ref in HEAD, or empty. tag_object receives the advertised
+ * ID of an annotated tag itself. */
+static bool advertised(struct report *r, struct output *o, char *remote, const char *branch,
                        char *ref, char *dest, char *tag_object,
                        bool *absent)
 {
@@ -497,7 +515,9 @@ static bool advertised(struct report *r, struct output *o, char *remote,
     if (rc) {
         *absent = rc == 2;
         check(r, "remote_commit", rc == 2 ? FAIL : UNKNOWN,
-              rc == 2 ? "ref not advertised" : why("remote unavailable"));
+              rc != 2 ? why("remote unavailable") :
+              !strcmp(branch, ref) && miscased(o, ref) ? "ref not advertised; " CASE_DIFFERS :
+                                                         "ref not advertised");
         return false;
     }
     char base[65] = "", tag[65] = "";
@@ -811,7 +831,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
                           unverified < 0 ? "certificate check settings unclear" :
                           "certificate checks off; server identity not verified");
                 git_set_ssh_command(*ssh ? ssh : NULL);
-                known = advertised(r, o, remote, ref, live, tag_object, &absent);
+                known = advertised(r, o, remote, initial.branch, ref, live, tag_object,
+                                   &absent);
                 git_set_ssh_command(NULL);
             }
         }
