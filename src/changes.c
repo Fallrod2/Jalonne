@@ -8,28 +8,6 @@
 #include <wchar.h>
 #include <wctype.h>
 
-static bool read_line(const struct output *o, char *dest, size_t size)
-{
-    if (o->len < 2 || o->len > size || o->data[o->len - 1] != '\n' ||
-        memchr(o->data, 0, o->len) || memchr(o->data, '\n', o->len - 1))
-        return false;
-    memcpy(dest, o->data, o->len - 1);
-    dest[o->len - 1] = 0;
-    return true;
-}
-
-static bool resolve_commit_at_fd(struct output *o, int dirfd, const char *id,
-                                 char dest[65])
-{
-    char ref[80];
-    if (id && !valid_oid(id))
-        return false;
-    int n = snprintf(ref, sizeof ref, "%s^{commit}", id ? id : "HEAD");
-    return n > 0 && (size_t)n < sizeof ref &&
-           !GIT_AT(o, dirfd, "rev-parse", "--verify", ref) &&
-           read_line(o, dest, 65) && valid_oid(dest) && (!id || !strcmp(dest, id));
-}
-
 /* A moved checkout must not silently resolve to a parent repository. */
 static bool current_head(struct output *o, int dirfd, const char *root, char head[65])
 {
