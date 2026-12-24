@@ -10,7 +10,10 @@
 
 void paint(const struct screen *v, enum style style)
 {
-    static const char *const codes[] = {"0", "1;36", "1", "90", "32", "1;33", "1;35"};
+    /* Reset first. Otherwise the previous color or weight carries over. */
+    static const char *const codes[] = {
+        "0", "0;1;36", "0;1", "0;90", "0;32", "0;1;33", "0;1;35"
+    };
     if (v->color)
         printf("\033[%sm", codes[style]);
 }
@@ -142,6 +145,18 @@ static int text_width(const char *p)
     return total;
 }
 
+/* Return the longest suffix that fits, always stopping at a glyph boundary. */
+static const char *fitting_tail(const char *p, int width, int total)
+{
+    while (*p && total > width) {
+        int cells;
+        bool unsafe;
+        p += glyph(p, &cells, &unsafe);
+        total -= cells;
+    }
+    return p;
+}
+
 /* Keep head cells from the start, then '~' and as much of the end as fits. */
 static void elide(char *out, const char *p, int head, int width)
 {
@@ -158,24 +173,22 @@ static void elide(char *out, const char *p, int head, int width)
         used += cells;
     }
     *out++ = '~';
-    int left = text_width(tail);
-    while (*tail && left > width - 1 - used) {
-        tail += glyph(tail, &cells, &unsafe);
-        left -= cells;
-    }
-    strcpy(out, tail);
+    strcpy(out, fitting_tail(tail, width - 1 - used, text_width(tail)));
 }
 
 /* Clip from the left, so that the end of a path stays readable. */
 void tail_field(const char *p, int width)
 {
-    char text[TEXT_LIMIT], clipped[TEXT_LIMIT + 1];
-    printable(text, p);
-    if (width > 0 && text_width(text) > width) {
-        elide(clipped, text, 0, width);
-        field(clipped, width, false);
-    } else
-        field(text, width, false);
+    if (width <= 0)
+        return;
+    /* Committed paths can exceed the saved project name buffer. */
+    int total = text_width(p);
+    if (total > width) {
+        putchar('~');
+        width--;
+        p = fitting_tail(p, width, total);
+    }
+    field(p, width, false);
 }
 
 static const char *last_component(const char *path)

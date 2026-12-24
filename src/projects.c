@@ -1,3 +1,6 @@
+#if defined(__linux__) && !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE /* d_type in struct dirent */
+#endif
 #define _XOPEN_SOURCE 700
 #include "projects.h"
 #include "names.h"
@@ -103,6 +106,18 @@ static bool pruned(const char *name)
     return false;
 }
 
+/* Most file systems return the entry type with its name. A known type that is
+ * not a directory saves one lookup. Unknown types still need it. */
+static bool known_file(const struct dirent *entry)
+{
+#ifdef DT_UNKNOWN
+    return entry->d_type != DT_UNKNOWN && entry->d_type != DT_DIR;
+#else
+    (void)entry;
+    return false;
+#endif
+}
+
 static const char *append(struct catalog *c, const char *path)
 {
     size_t n = strlen(path) + 1;
@@ -178,7 +193,7 @@ static int walk(struct catalog *c, int fd, char *path, unsigned depth)
             break;
         }
         const char *name = entry->d_name;
-        if (pruned(name))
+        if (pruned(name) || known_file(entry))
             continue;
         struct stat st;
         /* An entry removed after readdir has nothing left to index. */
@@ -253,6 +268,14 @@ static int save(int dir, struct catalog *c)
     return 0;
 }
 
+/* Path completion can add slashes. Keep the first so that "/" stays a root. */
+static void trim_slashes(char *path)
+{
+    size_t n = strlen(path);
+    while (n > 1 && path[n - 1] == '/')
+        path[--n] = 0;
+}
+
 static int scan(struct catalog *c, const char *root)
 {
     char path[PATH_CAP];
@@ -261,8 +284,7 @@ static int scan(struct catalog *c, const char *root)
     if (!n || n >= sizeof path)
         return stop(c, BAD_ROOT);
     memcpy(path, root, n + 1);
-    while (n > 1 && path[n - 1] == '/')
-        path[--n] = 0;
+    trim_slashes(path);
     if (lstat(path, &st))
         return stop(c, errno == EACCES ? UNREADABLE : BAD_ROOT);
     if (!S_ISDIR(st.st_mode))
@@ -444,6 +466,16 @@ static bool usable(const char *path)
     return !close(fd) && repo == 1;
 }
 
+/* A lookup without results needs a different next step in each case. */
+static const char *no_result(const struct catalog *c)
+{
+    if (!c->root)
+        return "No project index yet. Run j scan ROOT to create it.";
+    if (!c->count)
+        return "The last scan found no projects. Run j scan with another ROOT.";
+    return "No project matches. Try j find with fewer letters, or j scan ROOT to refresh the index.";
+}
+
 /* Move the matches to the front. Without any, no entry has changed. */
 static size_t rank_all(struct catalog *c, const char *query, bool either)
 {
@@ -465,8 +497,12 @@ static int display(struct catalog *c, const char *query, bool json, bool go)
         matches = rank_all(c, query, true);
     qsort(c->entries, matches, sizeof *c->entries, compare);
     if (go) {
-        if (!matches || (matches > 1 && c->entries[0].score == c->entries[1].score)) {
-            fputs("No unique project. Use j find and specify a longer path.\n", stderr);
+        if (!matches) {
+            fprintf(stderr, "%s\n", no_result(c));
+            return 1;
+        }
+        if (matches > 1 && c->entries[0].score == c->entries[1].score) {
+            fputs("Several projects match. Use j find and specify a longer path.\n", stderr);
             return 1;
         }
         if (!printable_path(c->entries[0].path)) {
@@ -513,7 +549,7 @@ static int display(struct catalog *c, const char *query, bool json, bool go)
         }
         puts("}");
     } else if (!matches)
-        puts("No projects found. Run j scan ROOT to refresh the index.");
+        puts(no_result(c));
     else {
         for (size_t i = 0; i < matches; i++) {
             write_string(c->entries[i].path, false);
@@ -527,7 +563,7 @@ int projects(int argc, char **argv)
 {
     bool scanning = !strcmp(argv[0], "scan"), go = !strcmp(argv[0], "go");
     bool clear = false, json = false;
-    const char *arg = NULL;
+    char *arg = NULL;
     if (argc == 2 && !strcmp(argv[1], "--help")) {
         puts(help);
         return 0;
@@ -544,6 +580,8 @@ int projects(int argc, char **argv)
     }
     if ((clear && (arg || json)) || (!arg && !clear && (scanning || go)))
         goto usage;
+    if (arg && !scanning)
+        trim_slashes(arg);
     struct catalog *c = calloc(1, sizeof *c);
     if (!c)
         return 2;

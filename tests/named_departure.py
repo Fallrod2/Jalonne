@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-named-") as tmp:
     swap_done = root / "swap-done"
     wrapper = wrapper_dir / "git"
     wrapper.write_text(
-        "#!/usr/bin/env python3\n"
+        f"#!{sys.executable}\n"
         "import os\n"
         "from pathlib import Path\n"
         "import sys\n"

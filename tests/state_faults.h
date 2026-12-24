@@ -6,6 +6,7 @@
 #define _XOPEN_SOURCE 700
 #define _POSIX_C_SOURCE 200809L
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -95,6 +96,32 @@ static inline int fault_unlinkat(int dir, const char *name, int flags)
     return rc;
 }
 
+/* FAULT_DTYPE logs the lookups of directory entries. With "unknown" it also
+ * hides the entry types, as some file systems do. */
+static inline struct dirent *fault_readdir(DIR *stream)
+{
+    struct dirent *entry = readdir(stream);
+    if (!entry || !getenv("FAULT_DTYPE"))
+        return entry;
+#ifdef DT_UNKNOWN
+    if (fault_setting("FAULT_DTYPE", "unknown"))
+        entry->d_type = DT_UNKNOWN;
+    if (entry->d_type != DT_UNKNOWN)
+        return entry;
+#endif
+    fault_event("unknown", entry->d_name);
+    return entry;
+}
+
+static inline int fault_fstatat(int dir, const char *name, struct stat *st, int flags)
+{
+    if (getenv("FAULT_DTYPE"))
+        fault_event("lookup", name);
+    return fstatat(dir, name, st, flags);
+}
+
+#define readdir fault_readdir
+#define fstatat fault_fstatat
 #define openat fault_openat
 #define fsync fault_fsync
 #define renameat fault_renameat

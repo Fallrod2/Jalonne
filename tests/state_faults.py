@@ -161,6 +161,25 @@ def directory_sync():
             locked.chmod(0o700)
 
 
+def scan_lookups():
+    root = home / "tree"
+    project = root / "team" / "project"
+    (project / ".git").mkdir(parents=True)
+    names = ["notes.txt", "link"]
+    (root / names[0]).write_text("file")
+    (root / names[1]).symlink_to(project)
+    for kind in ("native", "unknown"):
+        log = events(home, "scan", str(root), FAULT_DTYPE=kind)
+        # A file system can omit entry types even without fault injection.
+        for name in names:
+            unknown = f"unknown {name}" in log
+            assert kind != "unknown" or unknown, log
+            assert (f"lookup {name}" in log) == unknown, log
+        assert {"lookup team", "lookup project"} <= set(log), (kind, log)
+        # The index does not depend on where the type came from.
+        assert report(home, "find")["projects"] == [str(project)]
+
+
 with tempfile.TemporaryDirectory(prefix="jalonne-state-faults-") as directory:
     home = Path(directory).resolve()
     state = home / "state" / "jarvis"
@@ -179,3 +198,5 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-faults-") as directory:
     print("ok reads overlapping a commit stay complete and hard links are refused")
     directory_sync()
     print("ok state directory synchronization follows each commit")
+    scan_lookups()
+    print("ok scan looks up only directories and entries of unknown type")
