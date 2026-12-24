@@ -43,7 +43,7 @@ The colored bar shows the distribution of review, unknown and clean states. Coun
 | Key | Action |
 | --- | --- |
 | ↑ / ↓ or k / j | Move through results and pages without running Git again. |
-| f | Hide clean entries or restore the complete list. |
+| f | Hide clean entries or restore the complete list. The word ALERTS shows while clean entries are hidden. |
 | Enter | Show or hide the selected saved note and path. Long text ends in a tilde, except the path, which keeps its end and starts with one. |
 | r | Recheck the same set of worktrees and hide the note. To include newly saved sessions, refresh the main screen first. |
 | Esc | Hide a note, cancel a scan or return to the dashboard. |

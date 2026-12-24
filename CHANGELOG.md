@@ -108,6 +108,7 @@
 - Add a hint to a missing required file when the reason is certain: different letter case, ignored, or not in the inspected revision (#243).
 - Name the refused option and its expected form in `receipt` and `spec check` usage errors, without repeating the value (#249).
 - Place the text cursor on the selected project in the interactive list and sweep, for Braille displays, speech tools and magnifiers (#260).
+- Name the **f**, **Enter** and **r** keys in the interactive sweep below 66 columns, and show ALERTS in the title when the filter is on below 54 columns (#262).
 - Keep `j -i < /dev/tty` open on macOS (#266).
 - Add byte-exact `*_hex` members to session, scan and find JSON for paths, branches and notes that are not valid UTF-8 (#134).
 - Show the lines of a multi-line note in resume and the detail view, and a break marker in the sweep preview (#141).
