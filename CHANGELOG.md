@@ -26,6 +26,7 @@
 - Suggest fetching the target ref when `receipt` cannot inspect the advertised commit because it is missing locally. Status and exit code are unchanged (#244).
 - Refuse saved-project inspections when inherited Git settings could select the wrong metadata. Keep Git configuration probes consistent with worktree checks.
 - Refuse inline Git configuration overrides (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*` and `GIT_CONFIG_PARAMETERS`) before inspecting a saved worktree. Saved state, privacy behavior and JSON schemas are unchanged.
+- Ignore trailing slashes in `j find` and `j go` queries, so a directory name or path completed by the shell matches (#164).
 - Clarify in sweep and departure that the cached upstream may differ from the push destination.
 - Preserve non-printable Unicode scalars above U+FFFF in JSON output by escaping them as UTF-16 surrogate pairs.
 - Tell apart a missing project index, a scan without projects, a query without matches and an ambiguous `j go`. Exit codes and JSON are unchanged (#165).
