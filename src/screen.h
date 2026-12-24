@@ -31,5 +31,8 @@ void tail_field(const char *p, int width);
 /* Name the project at root, saved or not, apart from saved projects in h. */
 void project_field(const struct history *h, const char *root, int width, bool pad);
 void label(const struct screen *v, const char *text);
+/* First row of a view of room rows after a key: j and k turn a page, an arrow
+ * moves one row. Many terminals send several arrows for one wheel notch. */
+size_t scroll(size_t first, int key, size_t room, size_t total);
 
 #endif

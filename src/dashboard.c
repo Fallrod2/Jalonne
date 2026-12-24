@@ -314,7 +314,7 @@ struct page {
     struct operation operation;
     enum saved_worktree_state state;
     char *text;
-    size_t first, next, previous;
+    size_t first, room, total;  /* Rows, as last drawn. */
 };
 
 static void add_check(struct report *r, enum state state, const char *id, const char *detail)
@@ -534,14 +534,16 @@ static void draw_page(struct page *p, const struct board *b, bool departing,
     size_t total = rows(p->text, v->width - 1, 0, 0);
     if (p->first >= total)
         p->first = total ? total - 1 : 0;
-    p->first -= p->first % room;
+    /* Start on a whole page after a resize. Arrows may stop between two. */
+    if (room != p->room || total != p->total)
+        p->first -= p->first % room;
+    p->room = room;
+    p->total = total;
     rows(p->text, v->width - 1, p->first, room);
     bool more = total - p->first > room;
-    p->next = more ? p->first + room : p->first;
-    p->previous = p->first ? p->first - room : 0;
     if (total > room)
         printf("  %s  %zu-%zu of %zu   j/k page", more ? "MORE" : "END ",
-               p->first + 1, more ? p->next : total, total);
+               p->first + 1, more ? p->first + room : total, total);
     puts("\n  Enter back    q quit");
     place_cursor(1, 1);
 }
@@ -573,7 +575,8 @@ static int browse(struct board *b, struct screen *v)
         do {
             key = terminal_key();
         } while (key >= 0 && view != LIST && key != 'q' && key != 27 &&
-                 key != '\n' && key != 'w' && key != 'r' && key != 'j' && key != 'k');
+                 key != '\n' && key != 'w' && key != 'r' && key != 'j' && key != 'k' &&
+                 key != KEY_UP && key != KEY_DOWN);
         if (key == 'q' || key < 0)
             break;
         bool changes = key == 'c' && b->history.count;
@@ -612,13 +615,13 @@ static int browse(struct board *b, struct screen *v)
                 view = DETAIL;
         } else if (view != LIST) {
             if (!small && key != 'w')
-                page.first = key == 'j' ? page.next : page.previous;
+                page.first = scroll(page.first, key, page.room, page.total);
             continue;
         } else if (key == 'd' && !small && (b->repo || *b->here.root))
             view = DEPARTURE;
-        else if (key == 'j' && v->selected + 1 < b->history.count)
+        else if ((key == 'j' || key == KEY_DOWN) && v->selected + 1 < b->history.count)
             v->selected++;
-        else if (key == 'k' && v->selected)
+        else if ((key == 'k' || key == KEY_UP) && v->selected)
             v->selected--;
         if (view != LIST) {
             free(page.text);
@@ -655,7 +658,8 @@ int dashboard(int argc, char **argv)
             puts("j dashboard [--plain | --json | --interactive]\n"
                  "Read local Git state and saved projects. Use j -i to browse.\n"
                  "Keys: j/k move, Enter open, c committed paths, s sweep (f filter alerts),\n"
-                 "d departure check, r reload, q quit.");
+                 "d departure check, r reload, q quit.\n"
+                 "In opened views, j/k turn a page and arrows move one row.");
             return 0;
         }
     }

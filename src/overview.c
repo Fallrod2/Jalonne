@@ -377,9 +377,9 @@ int overview(const struct history *h, struct screen *v)
         } else if (!r->note && key == 'f') {
             r->alerts = !r->alerts;
             filter(h, r, r->count ? r->index[r->cursor] : v->selected);
-        } else if (!r->note && key == 'j' && r->cursor + 1 < r->count)
+        } else if (!r->note && (key == 'j' || key == KEY_DOWN) && r->cursor + 1 < r->count)
             r->cursor++;
-        else if (!r->note && key == 'k' && r->cursor)
+        else if (!r->note && (key == 'k' || key == KEY_UP) && r->cursor)
             r->cursor--;
     }
     if (r->count)
@@ -473,23 +473,23 @@ int browse_changes(const struct history *h, struct screen *v)
             }
         }
     }
-    size_t first = 0;
+    size_t first = 0, room = 0;
     int key;
     for (;;) {
         dimensions(v);
         size_t capacity = v->width >= 38 && v->rows >= 14 ? v->rows - 8 : 0;
-        if (capacity)
+        /* Start on a whole page after a resize. Arrows may stop between two. */
+        if (capacity && capacity != room) {
             first -= first % capacity;
+            room = capacity;
+        }
         draw_paths(v, h, &paths, rows, first, capacity, error);
         key = terminal_key();
         if (key == 'q' || key < 0 || key == 27 || key == '\n')
             break;
         if (error || !capacity)
             continue;
-        if (key == 'j' && first + capacity < paths.count)
-            first += capacity;
-        else if (key == 'k' && first)
-            first -= capacity;
+        first = scroll(first, key, capacity, paths.count);
     }
     free(rows);
     free(paths.data);

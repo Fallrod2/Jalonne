@@ -87,10 +87,10 @@ def exercise(blocked=False):
                                for line in first.splitlines()), first
                     # A page turn must not re-read even a worktree that has disappeared.
                     beta.rename(home / "moved")
-                    assert "7-12 of 15" in frame(ESC + b"[B")
+                    assert "7-12 of 15" in frame(b"j")
                     assert "13-15 of 15" in frame(b"j")
                     assert "A  14" in frame(b"j")
-                    assert "7-12 of 15" in frame(ESC + b"[A")
+                    assert "7-12 of 15" in frame(b"k")
                     size(slave, 10, 32)
                     proc.send_signal(signal.SIGWINCH)
                     for key in (b"", b"j"):

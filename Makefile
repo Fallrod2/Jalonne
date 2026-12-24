@@ -68,6 +68,7 @@ TEST_SCRIPTS = \
 	tests/dashboard.py \
 	tests/dashboard_changes.py \
 	tests/terminal.py \
+	tests/terminal_scroll.py \
 	tests/overview.py \
 	tests/departure.py \
 	tests/departure_unknown.py \

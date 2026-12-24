@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "screen.h"
+#include "terminal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -317,4 +318,21 @@ void label(const struct screen *v, const char *text)
     paint(v, ACCENT);
     printf("  %-10s", text);
     paint(v, NORMAL);
+}
+
+size_t scroll(size_t first, int key, size_t room, size_t total)
+{
+    bool more = total - first > room;
+    switch (key) {
+    case 'j':
+        return more ? first + room : first;
+    case 'k':
+        return first > room ? first - room : 0;
+    case KEY_DOWN:
+        return first + more;
+    case KEY_UP:
+        return first - (first > 0);
+    default:
+        return first;
+    }
 }
