@@ -104,6 +104,7 @@
 - Warn in receipt when the local branch named by the target has commits that the server lacks (#239), and when the submitted commit records an embedded repository without its files (#240).
 - Say in receipt when a local tag on HEAD was not checked (#241) and when the remote is a local path (#242). Both rows are SKIPPED and keep the exit code.
 - Say in receipt that the selected remote is not configured in this repository (#246).
+- Accept `--require=PATH` in `receipt`, also for a file whose name starts with two hyphens (#168).
 - Accept a `--require` path with decomposed accents when Git finds the file (#264).
 - Add a hint to a missing required file when the reason is certain: different letter case, ignored, or not in the inspected revision (#243).
 - Name the refused option and its expected form in `receipt` and `spec check` usage errors, without repeating the value (#249).
