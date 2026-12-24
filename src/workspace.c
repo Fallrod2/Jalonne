@@ -2,6 +2,7 @@
 #include "workspace.h"
 #include "codes.h"
 #include "snapshot.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -301,6 +302,26 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
     return state;
 }
 
+/* Say what is at the saved path now. Only a completed lookup proves absence. */
+static void path_advice(const struct session *s, enum saved_worktree_state state)
+{
+    struct stat st;
+    if (!lstat(s->root, &st)) {
+        if (state == SAVED_WORKTREE_ERROR) /* Git failed, which says nothing about .git. */
+            return;
+        puts("         The path exists, but cannot be opened as the saved repository.\n"
+             "Next     Check its .git before you change anything there. This saved entry is kept.");
+    } else if (errno == ENOENT || errno == ENOTDIR) {
+        printf("         Nothing exists at the saved path. %s kept.\n",
+               *s->note ? "The saved note is" : "This saved entry is");
+        printf("Next     Reconnect the disk if the project is on one. If the project moved, run\n"
+               "         j pause there%s, then forget the old entry.\n",
+               *s->note ? " with the note" : "");
+    } else
+        puts("         The saved path cannot be checked, so it may still exist.\n"
+             "Next     Check access to the folders above it. This saved entry is kept.");
+}
+
 int show_session(const struct session *s, size_t number, bool json, bool path_only)
 {
     if (!saved_git_allowed()) {
@@ -378,9 +399,12 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
                 puts("Record   j pause --keep-note from that checkout (keeps the note)\n"
                      "         This replaces the saved branch and commit.");
             }
-        } else
+        } else {
             printf("\nWarning  %s\n", *now.root ?
                    "Current branch or commit unreadable. Try git fsck there." : cause);
+            if (!*now.root)
+                path_advice(s, state);
+        }
         if (*s->note) {
             fputs("Note     ", stdout);
             write_note(stdout, s->note);

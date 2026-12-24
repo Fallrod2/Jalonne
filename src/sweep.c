@@ -350,11 +350,12 @@ int sweep(int argc, char **argv)
     else
         puts("JALONNE   /   PAUSED PROJECTS   /   cached upstreams may be stale");
     int result = 0;
-    bool changed = false, comparable = false, commits[SAVED_COMMIT_UNKNOWN + 1] = {false};
+    bool absent = false, changed = false, comparable = false, commits[SAVED_COMMIT_UNKNOWN + 1] = {false};
     for (size_t i = 0; i < h->count; i++) {
         struct observation obs = {0};
         int code = sweep_inspect(&h->items[i], &obs, o);
         row(&h->items[i], &obs, i + 1, code, json);
+        absent |= obs.worktree == &unavailable;
         changed |= obs.available && obs.changed;
         comparable |= obs.changed && obs.commit != SAVED_COMMIT_MISSING;
         commits[obs.commit] = true;
@@ -380,6 +381,8 @@ int sweep(int argc, char **argv)
         if (changed)
             puts("j pause --keep-note from that checkout keeps the note but replaces the saved branch\n"
                  "and commit. Return to the saved branch first if the note belongs there.");
+        if (absent)
+            puts("Worktree unavailable: j resume N says what is at the saved path and what to do next.");
         puts("Cached upstream only. Push destination may differ.\n"
              "Run j departure inside a project for other branches, stashes and worktrees.\n"
              "Local tags are not inspected, even when CLEAN. j departure checks them.");

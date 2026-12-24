@@ -89,6 +89,16 @@ These warnings matter because departure and receipt only look at commits that ar
 
 In JSON, ordinary `resume` and each `sweep` row have `saved_commit`: `contained`, `unreferenced`, `missing` or `unknown`. It is null when no commit was saved or the worktree could not be compared. Treat a value you do not know like `unknown`. The check uses local objects and refs only.
 
+### When the saved path is unavailable
+
+Plain resume then says what it found at the saved path. Your note and the saved entry stay unchanged.
+
+- Nothing exists there. If the project is on a disk that is not connected, connect it and try again. If the project moved, [move the note](#move-a-note-after-renaming-a-project) with a new pause first, and forget the old entry only afterwards.
+- The path exists but cannot be opened as the saved repository, for example because its `.git` is gone or a folder above it became a symbolic link. Check its `.git` before you change anything there.
+- The path cannot be checked, for example because a folder above it is not accessible. The project may still be there.
+
+When the folder and its `.git` exist but Git itself failed, only the general message appears. The JSON objects and exit codes are the same in all these cases.
+
 ### Checkout replaced after a pause
 
 The path alone identifies a saved project. If you move or delete a checkout after a pause and clone again at the same path, resume, `resume --changes`, sweep and `departure --project` inspect the new checkout as the saved project. They can return 0, and sweep can report CLEAN. Jalonne does not look for stashes, local branches or edits that existed only in the earlier checkout, and does not mention them.
