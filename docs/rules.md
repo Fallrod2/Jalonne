@@ -86,6 +86,8 @@ A failed `require` or `executable` rule can be followed by one hint when the rea
 - `this revision has a submodule with this name, not a regular file`: files inside a submodule belong to another repository and cannot satisfy a rule.
 - `this revision has the file without the executable bit`: run `git update-index --chmod=+x FILE`, then commit. This also works with `core.fileMode=false`, where Git ignores `chmod +x`.
 
+A passing `forbid` rule can also have a hint: `this revision has a match in different letter case`. The commit has for example `Build/` or `MAIN.O` while the rules are `forbid build` and `forbid *.o`. The result stays `PASS` because names are compared exactly. If the entry should be excluded too, add a rule with its spelling. Only the letters A to Z are compared this way.
+
 A hint never changes a result. It never names another file. No hint means that no reason was certain. `j receipt` gives the same hints for its rules and for `--require`.
 
 Results follow checklist order and show physical line numbers. Missing objects, an incomplete listing or a change to HEAD during a default check produce exit 2. An incomplete listing also adds a [`tree_listing` row](#evidence). When the nearest `.git` is damaged, Git can silently use a repository in a parent directory. The command then reports UNKNOWN and exits 2 instead of checking that other project, also with `--commit`. A commit can satisfy the rules even with uncommitted changes. The command never checks remote status.

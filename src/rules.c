@@ -114,13 +114,24 @@ static int pop(const char *s, size_t *end)
     return -1;
 }
 
+/* ASCII letters only, as for a missing file. */
+static int lower(int c)
+{
+    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+}
+
 /* Compare what a reader sees, from the end so that a suffix works the same way. */
-static bool looks_like(const char *a, size_t alen, const char *b, size_t blen, bool suffix)
+static bool looks_like(const char *a, size_t alen, const char *b, size_t blen, bool suffix,
+                       bool any_case)
 {
     for (;;) {
         int x = pop(a, &alen), y = pop(b, &blen);
         if (x < 0)
             return suffix || y < 0;
+        if (any_case) {
+            x = lower(x);
+            y = lower(y);
+        }
         if (x != y)
             return false;
     }
@@ -132,8 +143,25 @@ static bool matches(const struct rule *rule, const char *name, size_t len)
     const char *text = rule->path + suffix;
     size_t n = rule->len - suffix;
     if (rule->loose)
-        return looks_like(text, n, name, len, suffix);
+        return looks_like(text, n, name, len, suffix, false);
     return (suffix ? len >= n : len == n) && !memcmp(name + len - n, text, n);
+}
+
+/* The same comparison when the case of ASCII letters is ignored. */
+static bool matches_any_case(const struct rule *rule, const char *name, size_t len)
+{
+    bool suffix = *rule->path == '*';
+    const char *text = rule->path + suffix;
+    size_t n = rule->len - suffix;
+    if (rule->loose)
+        return looks_like(text, n, name, len, suffix, true);
+    if (suffix ? len < n : len != n)
+        return false;
+    for (name += len - n; n && lower(*name) == lower(*text); n--) {
+        name++;
+        text++;
+    }
+    return !n;
 }
 
 /* Selectors can end a visible emoji name, so they do not count as blank. */
@@ -347,7 +375,7 @@ static bool below(const struct rule *rule, const char *name, size_t len)
     if (!rule->loose)
         return rule->len > len && rule->path[len] == '/' && !memcmp(rule->path, name, len);
     for (const char *p = strchr(rule->path, '/'); p; p = strchr(p + 1, '/'))
-        if (looks_like(rule->path, (size_t)(p - rule->path), name, len, false))
+        if (looks_like(rule->path, (size_t)(p - rule->path), name, len, false, false))
             return true;
     return false;
 }
@@ -473,6 +501,18 @@ static void show_evidence(const void *data, bool json)
         printf("  %zu more not shown\n", total - shown);
 }
 
+/* True when an exclusion that passed has an entry in different letter case only.
+ * inspect_tree already validated the listing. */
+static bool other_case(const struct rule *rule, const struct output *listing)
+{
+    for (size_t pos = 0; pos < listing->len; pos += strlen(listing->data + pos) + 1) {
+        const char *name = strchr(listing->data + pos, '\t') + 1;
+        if (matches_any_case(rule, name, strlen(name)))
+            return true;
+    }
+    return false;
+}
+
 bool rules_check(const struct rules *rules, struct report *r, struct output *o,
                  char *commit, bool show_lines)
 {
@@ -496,6 +536,8 @@ bool rules_check(const struct rules *rules, struct report *r, struct output *o,
             r->extra_data = &evidence;
         }
         r->hint = hints[i];
+        if (complete && item->kind == FORBID && results[i] == PASS && other_case(item, o))
+            r->hint = "this revision has a match in different letter case";
         check_at(r, ids[item->kind], complete ? results[i] : UNKNOWN, item->path,
                  show_lines ? item->line : 0);
         r->extra = NULL;

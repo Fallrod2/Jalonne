@@ -1,4 +1,4 @@
-"""Reasons for a missing required file. Synthetic repositories and local remotes only."""
+"""Hints for required files and exclusions. Synthetic repositories and local remotes only."""
 import json
 import os
 from pathlib import Path
@@ -16,6 +16,7 @@ DIRECTORY = "this revision has a directory with this name; require a file inside
 LINK = "this revision has a symbolic link with this name, not a regular file"
 MODULE = "this revision has a submodule with this name, not a regular file"
 MODE = "this revision has the file without the executable bit"
+MATCH = "this revision has a match in different letter case"
 COMMITTED = (CASE, DIRECTORY, LINK, MODULE, MODE)  # Proved by the commit alone.
 if not __debug__:
     raise RuntimeError("Run with Python assertions enabled")
@@ -252,7 +253,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         assert found == [(printed(n), names[n]) for n in chosen], found
         return used
 
-    singles = [n for n in names if not n.startswith("many/file")] + ["many/file0.pdf", "many/file1.c"]
+    singles = [n for n in names if not n.startswith("many/file")] + [
+        "many/file0.pdf", "many/file1.c"]
     counts = {n: len(check_list([n])) for n in singles}
     assert len(check_list(list(names))) == max(counts.values()), counts
     ascii_names = [n for n in names if n.isascii()]
@@ -293,3 +295,45 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         ("in/new", None), ("out/new", None), ("IN/file", CASE)]
     assert sorted((repo / ".git/objects").rglob("*")) == objects
     print("ok no lookup in a sparse index")
+
+    # An exclusion passes on another letter case. Both reports keep PASS and exit 0.
+    repo = tmp / "exclusions"
+    git("init", "-q", "-b", "main", repo, cwd=tmp)
+    for name in ("Build/a", "MAIN.O", "src/deep/Debug/x", "TP One", "\u00c9t\u00e9", "MOD/file"):
+        put(name)
+    git("add", ".")
+    git("commit", "-qm", "exclusions")
+    git("clone", "-q", "--bare", repo, tmp / "exclusions.git", cwd=tmp)
+    git("remote", "add", "origin", tmp / "exclusions.git")
+
+    def exclusions(expected, code, *args, **options):
+        spec.write_text("jarvis-spec 1\n" + "".join(f"forbid {n}\n" for n in expected),
+                        encoding="utf-8")
+        wanted = [("forbidden_path", status, name.encode().decode("latin-1"), hint)
+                  for name, (status, hint) in expected.items()]
+        assert rows(*local, *args, code=code, **options) == wanted
+        return wanted
+
+    near, clear = ("PASS", MATCH), ("PASS", None)
+    passing = {
+        "build": near, "BUILD/A": near, "*.o": near, "*.oNE": clear, "src/deep/debug": near,
+        "SRC/deep/Debug/x": near, "tp\u00a0one": near, "*.N.O": clear,
+        # Nested names, parts of names and letters outside ASCII are unrelated.
+        "debug": clear, "buil": clear, "build/b": clear, "*.c": clear, "\u00e9t\u00e9": clear,
+    }
+    wanted = exclusions(passing, 0)
+    assert rows("receipt", "--spec", spec, code=0) == wanted
+    # Without evidence there is no hint, even where a similar name is listed.
+    skipped = [(c[0], "SKIPPED", c[2], None) for c in wanted]
+    assert rows("receipt", "--spec", spec, "--tag", "absent", code=1) == skipped
+    (wrapper / "git").write_text(
+        "#!/bin/sh\n"
+        "case \" $* \" in *' -r -t '*)"
+        f" printf '100644 blob {'a' * 40}\\tMAIN.O\\0''100644 blob'; exit 0 ;; esac\n"
+        f"exec '{shutil.which('git')}' \"$@\"\n")
+    lost = [(c[0], "UNKNOWN", c[2], None) for c in wanted]
+    assert rows(*local, code=2, extra=dict(PATH=path)) == lost
+    git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},mod")
+    git("commit", "-qm", "submodule")
+    exclusions({"mod/File": ("UNKNOWN", None), "Build": ("FAIL", None), "build": near}, 2)
+    print("ok passing exclusions mention another letter case")
