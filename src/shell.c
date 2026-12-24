@@ -6,7 +6,7 @@
 /* All output is static. No path, argument or repository data enters these scripts. */
 static const char sh_init[] =
     "function j {\n"
-    "  if [[ $# == 2 && $1 == go && $2 != --help ]]; then\n"
+    "  if [[ $# == 2 && $1 == go && $2 != -h && $2 != --help ]]; then\n"
     "    local jarvis_dir\n"
     "    jarvis_dir=$(command j go \"$2\") || return $?\n"
     "    [[ $jarvis_dir == /* && $jarvis_dir != *$'\\n'* ]] || return 1\n"
@@ -18,7 +18,8 @@ static const char sh_init[] =
 
 static const char fish_init[] =
     "function j --description 'Jalonne workspace'\n"
-    "    if test (count $argv) -eq 2; and test \"$argv[1]\" = go; and test \"$argv[2]\" != --help\n"
+    "    if test (count $argv) -eq 2; and test \"$argv[1]\" = go; "
+    "and test \"$argv[2]\" != -h; and test \"$argv[2]\" != --help\n"
     "        set -l jarvis_dir (command j go \"$argv[2]\")\n"
     "        or return $status\n"
     "        test (count $jarvis_dir) -eq 1; and string match -q -- '/*' \"$jarvis_dir\"\n"
@@ -39,7 +40,7 @@ static const struct {
     {"recent", "--json --help"},
     {"forget", "--project --all --help"},
     {"departure", "--project --json --help"},
-    {"spec", "template validate check --commit --json --help"},
+    {"spec", "template validate check --commit --json --show-paths --help"},
     {"receipt", "--remote --branch --tag --expect --require --spec --offline --json --help"},
     {"scan", "--json --clear --help"},
     {"find", "--json --help"},
@@ -55,7 +56,7 @@ static void top_level(void)
 {
     for (size_t i = 0; commands[i].name; i++)
         printf("%s ", commands[i].name);
-    fputs("help --help --version --plain --json -i --interactive", stdout);
+    fputs("help -h --help --version --plain --json -i --interactive", stdout);
 }
 
 static void completion(const char *shell)
@@ -68,7 +69,7 @@ static void completion(const char *shell)
         top_level();
         puts("'");
         for (size_t i = 0; commands[i].name; i++)
-            printf("complete -c j -n 'test (count (commandline -opc)) -ge 2; and test (commandline -opc)[2] = %s' -a '%s'\n",
+            printf("complete -c j -n 'test (count (commandline -opc)) -ge 2; and test (commandline -opc)[2] = %s' -a '%s -h'\n",
                    commands[i].name, commands[i].words);
         return;
     }
@@ -83,7 +84,7 @@ static void completion(const char *shell)
     puts(")\n  else");
     puts(bash ? "    case ${COMP_WORDS[1]} in" : "    case ${words[2]} in");
     for (size_t i = 0; commands[i].name; i++)
-        printf("      %s) choices=(%s) ;;\n", commands[i].name, commands[i].words);
+        printf("      %s) choices=(%s -h) ;;\n", commands[i].name, commands[i].words);
     puts("    esac\n  fi");
     if (bash)
         puts("  for jarvis_word in \"${choices[@]}\"; do\n"
@@ -101,7 +102,11 @@ int shell_command(int argc, char **argv)
     if (argc == 1 || (argc == 2 && !strcmp(argv[1], "--help"))) {
         puts("j init bash|zsh|fish         Print a shell function that lets j go change directory\n"
              "j completion bash|zsh|fish   Print static completions for the chosen shell\n"
-             "Review the output before sourcing. No startup files are modified.");
+             "Review the output before sourcing. No startup files are modified.\n"
+             "Bash: source <(command j init bash)\n"
+             "Zsh:  source <(command j init zsh)\n"
+             "      Run autoload -Uz compinit && compinit before loading Zsh completions.\n"
+             "Fish: command j init fish | source");
         return 0;
     }
     if (argc != 2 || (strcmp(argv[1], "bash") && strcmp(argv[1], "zsh") &&

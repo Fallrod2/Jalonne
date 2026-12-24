@@ -2,6 +2,9 @@
 
 ## 0.6.0 — Unreleased
 
+- Keep the documented coverage test running through the deliberate state file-size limit while checking Jalonne's own stderr (#220).
+
+- Use `-h` wherever `--help` is accepted (#250). Use `j spec validate ./-h` for a checklist named `-h` and `j pause -- -h` for a literal note. Reload the `j init` function to use `j go -h` in an existing shell.
 - Show help for all `spec` subcommands with `--help` or `j help spec SUBCOMMAND`; use `./--help` to validate a checklist with that name.
 
 - Try `make demo-receipt` from source to see how a successful push to main can leave a submission tag without a required file.
@@ -41,6 +44,13 @@
 - Cancel departure, saved context and reload with Esc, q or Ctrl-C. Resizing while output is stalled no longer ends the session with exit 2.
 - Render combining accents, and distinguish projects that share a folder name in the dashboard and sweep.
 - Report a repository that Git cannot inspect, including one with a missing HEAD commit, instead of `No active Git worktree` or `unborn`. Plain and JSON dashboard output return 2, and JSON adds `repository_unreadable`.
+- Reject trailing comments and names wrapped in quotes in `forbid` rules. Both used to pass without matching anything.
+- Reject `forbid` rules that contain an invisible character, or that start or end with a Unicode space or a joiner. Compare a `forbid` operand holding an inner Unicode space, joiner or variation selector by appearance, so it cannot pass while a name that looks the same is committed.
+- Report `forbid` paths inside a submodule as UNKNOWN with exit 2, and add a SKIPPED `submodules` row to `spec check` when submodule contents were not inspected.
+- Add an UNKNOWN `tree_listing` row when the Git tree listing is incomplete, and name the 1 MiB limit when it is the cause.
+- Explain why `spec check` cannot resolve a commit: Git older than 2.45 or unusable, no repository, or an unavailable commit.
+- Add `j spec check --show-paths` to list what made each rule fail. Default text and JSON do not print these names.
+- Test rules on symlinks and submodules, and receipt when HEAD or the branch moves during the remote query.
 - Keep history and project reads working while another command saves or forgets, instead of reporting unsafe data (#81).
 - Sync the state directory after replacing or removing history (#94).
 - Save state and use `j go` below directories that grant search but not read permission (#95).

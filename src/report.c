@@ -52,6 +52,8 @@ void check_at(struct report *r, const char *id, enum state state, const char *de
         report_bytes(detail, true);
         if (line)
             printf(",\"line\":%zu", line);
+        if (r->extra)
+            r->extra(r->extra_data, true);
         putchar('}');
     } else {
         printf("%-8s %-16s ", state_name(state), id);
@@ -59,6 +61,8 @@ void check_at(struct report *r, const char *id, enum state state, const char *de
             printf("line %-4zu ", line);
         report_bytes(detail, false);
         putchar('\n');
+        if (r->extra)
+            r->extra(r->extra_data, false);
     }
     r->count++;
 }
