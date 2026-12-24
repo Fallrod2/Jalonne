@@ -101,7 +101,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-changes-") as directory:
         # accept UTF-8 filenames.
         blob = git("rev-parse", "HEAD:before")
         git("add", ".")
-        named = ["\u00e9t\u00e9.c", "\u5831\u544a.md", "bidi-\u202e.c", "back\\slash"]
+        marks = "\u061c\u200e\u200f\u202e\u2066"
+        named = ["\u00e9t\u00e9.c", "\u5831\u544a.md", f"bidi-{marks}.c", "back\\slash"]
         for raw in [b"raw-\xff", *map(str.encode, named)]:
             git("update-index", "--add", "--cacheinfo", "100644", blob, raw)
         git("commit", "-qm", "next")
@@ -131,8 +132,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-changes-") as directory:
         assert b"raw-\\xff" in plain
         # Printable names stay readable. Everything else is still escaped.
         lines = plain.decode().splitlines()
-        assert len(lines) == 13 and "\u202e" not in plain.decode()
-        for shown in ("\u00e9t\u00e9.c", "\u5831\u544a.md", r"bidi-\xe2\x80\xae.c", r"back\\slash"):
+        assert len(lines) == 13 and not any(mark in plain.decode() for mark in marks)
+        escaped = "".join(f"\\x{byte:02x}" for byte in marks.encode())
+        for shown in ("\u00e9t\u00e9.c", "\u5831\u544a.md", f"bidi-{escaped}.c", r"back\\slash"):
             assert f"  A  {shown}" in lines, (shown, lines)
         assert b"untracked" not in plain and os.fsencode(home) not in plain
         assert db.read_bytes() == saved and (repo / ".git/index").read_bytes() == index

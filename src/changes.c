@@ -72,8 +72,8 @@ static void write_path(const char *path)
             memset(&state, 0, sizeof state);
             n = 1;
         }
-        if (valid && iswprint(wc) && !(wc >= 0x202a && wc <= 0x202e) &&
-            !(wc >= 0x2066 && wc <= 0x2069)) {
+        if (valid && iswprint(wc) && wc != 0x061c && wc != 0x200e && wc != 0x200f &&
+            !(wc >= 0x202a && wc <= 0x202e) && !(wc >= 0x2066 && wc <= 0x2069)) {
             if (*p == '\\' || *p == '"')
                 putchar('\\');
             fwrite(p, 1, n, stdout);
