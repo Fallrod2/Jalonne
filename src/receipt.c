@@ -86,14 +86,21 @@ static const char *why(const char *otherwise)
     return otherwise;
 }
 
-static bool worktree(struct report *r, struct output *o, struct session *s)
+static bool worktree(struct report *r, struct output *o, struct session *s, const char *root)
 {
-    int rc = scan_changes(s, o, ".");
+    int rc = scan_changes(s, o, ".", root);
+    /* Name the cause before the next Git call replaces it. */
+    const char *cause = rc == 1 ? "external filters configured" :
+                        rc == 2 ? "index flags may hide edits" :
+                        rc == 3 ? "files outside the sparse checkout" :
+                                  why("status unavailable");
+    if (rc)
+        index_conflicts(s, o, -1, ".");
+    if (s->conflicts >= 0)
+        check(r, "conflicts", s->conflicts ? FAIL : PASS,
+              s->conflicts ? "unmerged entries" : "none");
     if (rc) {
-        check(r, "worktree", UNKNOWN, rc == 1 ? "external filters configured" :
-                                      rc == 2 ? "index flags may hide edits" :
-                                      rc == 3 ? "files outside the sparse checkout" :
-                                              why("status unavailable"));
+        check(r, "worktree", UNKNOWN, cause);
         return false;
     }
     check(r, "staged", s->staged ? WARNING : PASS, s->staged ? "changes staged" : "none");
@@ -253,18 +260,9 @@ static int hex(char c)
     return p ? (int)(p - digits) % 16 : -1;
 }
 
-/* Git resolves a relative URL from the top level unless started outside the
- * worktree. Return NULL when that directory cannot be determined. */
-static const char *relative_base(struct output *o, const char *root)
-{
-    if (GIT(o, "rev-parse", "--is-inside-work-tree"))
-        return NULL;
-    return !strcmp(o->data, "true\n") ? root : !strcmp(o->data, "false\n") ? "." : NULL;
-}
-
 /* Turn a URL into the path that Git opens on this machine. Return 0 for any
  * other transport and -1 when the path cannot be determined. */
-static int local_path(struct output *o, const char *root, const char *url, char *path)
+static int local_path(const char *root, const char *url, char *path)
 {
     const char *colon = strchr(url, ':'), *slash = strchr(url, '/');
     const char *base = "", *separator = "";
@@ -298,10 +296,10 @@ static int local_path(struct output *o, const char *root, const char *url, char 
             return -1;
         url += n;
     } else if (*url != '/') {
-        base = relative_base(o, root);
+        /* Git resolves a relative URL from the top level. Receipt never runs
+         * outside the worktree, where the current directory would count. */
+        base = root;
         separator = "/";
-        if (!base)
-            return -1;
     }
     int n = snprintf(path, LOCAL_PATH, "%s%s%s", base, separator, url);
     return n < 0 || n >= LOCAL_PATH ? -1 : 1;
@@ -381,7 +379,7 @@ static enum identity identify(struct output *o, const char *root, const char *ur
     static const char *const suffixes[] = {"/.git", "", ".git/.git", ".git"};
     char path[LOCAL_PATH], candidate[LOCAL_PATH + 16];
     struct stat st, own;
-    int local = local_path(o, root, url, path);
+    int local = local_path(root, url, path);
     if (local <= 0)
         return local ? UNVERIFIED : DISTINCT;
     for (size_t n = strlen(path); n > 1 && path[n - 1] == '/';)
@@ -454,20 +452,14 @@ static bool local_url(const char *url)
 /* Git reads a bundle named by a local path like a repository, but nothing can
  * be pushed to it. Git does not expand a leading tilde here. A gitfile is
  * also a regular file, but it leads to a repository. */
-static bool receivable(struct report *r, struct output *o, const char *root,
-                       const char *url)
+static bool receivable(struct report *r, const char *root, const char *url)
 {
     const char *colon = strchr(url, ':'), *slash = strchr(url, '/');
     if (colon && (!slash || colon < slash))
         return true; /* A URL or host:path, not a local path to Git. */
     char path[2 * WIDTH], head[8];
     bool absolute = *url == '/';
-    const char *base = absolute ? "" : relative_base(o, root);
-    if (!base) {
-        check(r, "remote", UNKNOWN, "local remote unverified");
-        return false;
-    }
-    snprintf(path, sizeof path, "%s%s%s", base, absolute ? "" : "/", url);
+    snprintf(path, sizeof path, "%s%s%s", absolute ? "" : root, absolute ? "" : "/", url);
     struct stat st;
     if (stat(path, &st) || !S_ISREG(st.st_mode))
         return true;
@@ -776,16 +768,21 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "git", UNKNOWN, why("Git 2.45 or newer required"));
         return;
     }
-    if (GIT(o, "rev-parse", "--show-toplevel") || !line(o, root, sizeof root)) {
+    if (worktree_root(o, ".", root, sizeof root)) {
         check(r, "repository", UNKNOWN, why("Git worktree unavailable"));
         return;
     }
     const char *name = strrchr(root, '/');
     check(r, "repository", PASS, name && name[1] ? name + 1 : root);
+    int ignored = directory_ignored(o, root);
+    if (ignored)
+        check(r, "directory", ignored < 0 ? UNKNOWN : WARNING, ignored < 0 ?
+              "cannot tell whether Git ignores this directory" :
+              "files here are ignored by Git, not in this receipt. Run j departure here");
     bool has_head = resolve_commit(o, NULL, local);
     check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : why("no local commit"));
     struct session initial_worktree;
-    bool worktree_known = worktree(r, o, &initial_worktree);
+    bool worktree_known = worktree(r, o, &initial_worktree, root);
     check(r, "submodules", SKIPPED, "not inspected");
     check(r, "ignored_files", SKIPPED, "not inspected");
     bool known = false, typed = false, commit = false, queried = false;
@@ -795,7 +792,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "target", UNKNOWN, why(initial.problem));
     } else {
         check(r, "target", PASS, ref);
-        if (destination_url(r, o, root, remote, fetch) && receivable(r, o, root, fetch)) {
+        if (destination_url(r, o, root, remote, fetch) && receivable(r, root, fetch)) {
             check(r, "remote", PASS, remote);
             if (local_url(fetch)) /* It can be a network share, so do not warn. */
                 check(r, "local_remote", SKIPPED,
@@ -881,10 +878,11 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         snapshot_error = "remote destination changed or unavailable";
     if (worktree_known) {
         struct session final_worktree;
-        if (scan_changes(&final_worktree, o, ".") ||
+        if (scan_changes(&final_worktree, o, ".", root) ||
             initial_worktree.staged != final_worktree.staged ||
             initial_worktree.modified != final_worktree.modified ||
-            initial_worktree.untracked != final_worktree.untracked) {
+            initial_worktree.untracked != final_worktree.untracked ||
+            initial_worktree.conflicts != final_worktree.conflicts) {
             if (!snapshot_error)
                 snapshot_error = "worktree changed or unavailable during inspection";
         }

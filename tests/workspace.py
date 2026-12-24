@@ -251,6 +251,26 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
 
     report("pause", "preserve", cwd=roots[0])
     original = db.read_bytes()
+    # A copied checkout can keep an absolute core.worktree naming the original.
+    git(roots[2], "config", "core.worktree", roots[0])
+    (roots[2] / "new").touch()
+    for options in ((), ("--keep-note",)):
+        refused = sp.run([BIN, "pause", *options], cwd=roots[2], env=env,
+                         capture_output=True, timeout=30)
+        assert refused.returncode == 2 and not refused.stdout
+        assert refused.stderr == b"j: Run j pause in a trusted Git worktree.\n"
+        assert db.read_bytes() == original
+    board = json.loads(run(roots[2], BIN, "--json", code=2))
+    assert board["current"] is None and board["repository_unreadable"] is True
+    assert b"git fsck" not in run(roots[2], BIN, code=2)
+    # GIT_DIR can select a second repository in a root that has its own .git.
+    # Resume and sweep would later inspect that .git instead.
+    shared = {**env, "GIT_DIR": str(roots[2] / ".git"), "GIT_WORK_TREE": str(roots[0])}
+    refused = sp.run([BIN, "pause"], cwd=roots[0], env=shared, capture_output=True, timeout=30)
+    assert refused.returncode == 2 and not refused.stdout
+    assert refused.stderr == (b"j: GIT_DIR override does not match this worktree. "
+                              b"Saved context is unchanged.\n")
+    assert db.read_bytes() == original
     db.chmod(0o644)
     run(home, BIN, "recent", code=2)
     run(roots[0], BIN, "pause", code=2)

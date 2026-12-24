@@ -36,13 +36,20 @@ int git_run(struct output *o, char *const args[])
     if (!strcmp(cmd,"rev-parse")) {
         static int heads;
         if (SAME("local-moved") && heads++) v=B "\n";
-        else if (!strcmp(args[1],"--show-toplevel")) v="/example/demo\n";
+        else if (!strcmp(args[1],"--is-inside-work-tree")) v="true\n/example/demo\n/example/demo/.git\n";
         else if (!strcmp(args[1],"--is-shallow-repository")) v=SAME("shallow")?"true\n":"false\n";
         else if (SAME("unborn")) return 128;
         else v=A "\n";
     } else if (!strcmp(cmd,"config"))
-        return SAME("filter")&&!strcmp(args[1],"--name-only") ? 0 : 1;
-    else if (!strcmp(cmd,"status")) {
+        return !strncmp(scenario,"filter",6)&&!strcmp(args[1],"--name-only") ? 0 : 1;
+    else if (!strcmp(cmd,"ls-files") && !strcmp(args[1],"--unmerged")) {
+        if (SAME("filter-conflict")) {
+            const char records[] = "100644 " A " 2\tg\0" "100644 " B " 3\tg\0";
+            memcpy(o->data,records,sizeof records);
+            o->len=sizeof records-1;
+            return 0;
+        }
+    } else if (!strcmp(cmd,"status")) {
         /* Each bad record follows a valid one, so partial counts would show. */
         static const struct { const char *name, *data; size_t len; } bad[] = {
 #define BAD(name, data) {name, "?? ok\0" data, sizeof("?? ok\0" data) - 1}
@@ -80,6 +87,7 @@ int git_run(struct output *o, char *const args[])
         if (SAME("detach")) return 1;
         v = SAME("switched") && calls++ ? "refs/heads/other\n" : "refs/heads/main\n";
     } else if (!strcmp(cmd,"check-ref-format") || !strcmp(cmd,"show-ref")) return 0;
+    else if (!strcmp(cmd,"check-ignore")) return SAME("ignore-unknown") ? 128 : 1;
     else if (!strcmp(cmd,"for-each-ref")) v="";
     else if (!strcmp(cmd,"remote")) {
         if (SAME("none")) return 2;

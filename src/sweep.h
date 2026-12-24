@@ -9,6 +9,7 @@ struct observation {
     struct operation operation;
     bool available, tracked, changed;
     unsigned ahead, behind;
+    int local; /* See upstream_is_local. Meaningful only when tracked. */
     int embedded; /* See embedded_repositories. */
     const char *why; /* Fixed text for !tracked, NULL when no cause is known. */
 };

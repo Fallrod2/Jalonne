@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "sweep.h"
+#include "alternates.h"
 #include "snapshot.h"
 #include "workspace.h"
 #include <stdio.h>
@@ -41,13 +42,17 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         goto done;
     const struct session *s = &obs->now;
     obs->changed = strcmp(s->branch, saved->branch) || strcmp(s->head, saved->head);
-    obs->tracked = *s->head && *s->branch &&
+    /* Without every store, equal tips do not show that the history is readable. */
+    bool stores = alternates_available(o, worktree.fd);
+    obs->tracked = stores && *s->head && *s->branch &&
         !cached_counts_at_fd(o, worktree.fd, &obs->ahead, &obs->behind);
-    if (!obs->tracked)
-        obs->why = upstream_reason(s, o, worktree.fd);
+    if (obs->tracked)
+        obs->local = upstream_is_local(o, worktree.fd, NULL, s->branch);
+    else
+        obs->why = stores ? upstream_reason(s, o, worktree.fd) : "alternate store unavailable";
     obs->embedded = embedded_repositories(o, worktree.fd, saved->root);
     if (pending_operation(&obs->operation, o, worktree.fd) || s->staged < 0 ||
-        !obs->tracked || obs->embedded < 0)
+        !obs->tracked || obs->local < 0 || obs->embedded < 0)
         goto done;
     if (obs->changed || obs->ahead || obs->behind || s->staged || s->modified ||
         s->untracked || obs->embedded || operation_pending(&obs->operation)) {
@@ -60,6 +65,7 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     int failed = snapshot_at_fd(&again, o, worktree.fd, saved->root);
     if (failed || again.staged || again.modified || again.untracked) {
         obs->now.staged = obs->now.modified = obs->now.untracked = -1;
+        obs->now.conflicts = failed ? -1 : again.conflicts;
         obs->now.scan = failed ? -1 : again.scan;
         goto done;
     }
@@ -96,7 +102,7 @@ static void row(const struct session *s, const struct observation *obs,
         session_json(s, false);
         fputs(",\"current\":", stdout);
         if (obs->available)
-            session_json(&obs->now, false);
+            current_json(&obs->now);
         else
             fputs("null", stdout);
         printf(",\"changed\":%s,\"cached_upstream\":",
@@ -105,6 +111,8 @@ static void row(const struct session *s, const struct observation *obs,
             printf("{\"ahead\":%u,\"behind\":%u}", obs->ahead, obs->behind);
         else
             fputs("null", stdout);
+        printf(",\"upstream_local_path\":%s", !obs->tracked || obs->local < 0 ? "null" :
+               obs->local ? "true" : "false");
         if (obs->operation.kind)
             printf(",\"operation\":{\"kind\":\"%s\",\"autostash\":%s}",
                    obs->operation.kind, obs->operation.autostash ? "true" : "false");
@@ -122,20 +130,24 @@ static void row(const struct session *s, const struct observation *obs,
     }
     if (obs->changed)
         fputs("   revision changed", stdout);
+    char conflicts[32];
+    conflict_label(&obs->now, ", ", conflicts);
     if (obs->now.staged < 0)
-        printf("   changes unknown (%s)",
+        printf("   %schanges unknown (%s)", conflicts,
                obs->now.scan == 1 ? "Git filters, run j doctor" :
                obs->now.scan == 2 ? "index flags may hide edits" :
                obs->now.scan == 3 ? "files outside the sparse checkout" :
                obs->now.scan ? "Git scan failed" : "files changed during inspection");
     else if (obs->now.staged || obs->now.modified || obs->now.untracked)
-        printf("   %d staged, %d modified, %d new", obs->now.staged,
+        printf("   %s%d staged, %d modified, %d new", conflicts, obs->now.staged,
                obs->now.modified, obs->now.untracked);
     if (obs->embedded)
         fputs(obs->embedded < 0 ? "   embedded repositories unknown" :
                                   "   embedded repository without its files", stdout);
     if (obs->tracked)
-        printf("   %u ahead, %u behind", obs->ahead, obs->behind);
+        printf("   %u ahead, %u behind%s", obs->ahead, obs->behind,
+               obs->local < 0 ? "   upstream address unknown" :
+               obs->local ? "   upstream is a local path" : "");
     else if (obs->why)
         printf("   upstream unknown (%s)", obs->why);
     else

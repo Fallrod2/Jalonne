@@ -41,7 +41,7 @@ static void json_board(const struct board *b)
 {
     fputs("{\"schema\":1,\"current\":", stdout);
     if (b->repo)
-        session_json(&b->here, false);
+        current_json(&b->here);
     else
         fputs("null", stdout);
     fputs(",\"cached_upstream\":", stdout);
@@ -89,15 +89,21 @@ static void current(const struct board *b, const struct screen *v)
     paint(v, NORMAL);
     field(*s->branch ? s->branch : "detached", room / 2 - 4, false);
     printf("\n            %.9s   ", *s->head ? s->head : "unborn");
+    char conflicts[32], changes[128];
+    conflict_label(s, v->width >= 72 ? "   " : "  ", conflicts);
     if (s->staged < 0) {
         paint(v, REVIEW);
-        fputs(v->width >= 42 ? "scan unavailable" : "unknown", stdout);
+        if (*conflicts) {
+            snprintf(changes, sizeof changes, "%sscan unavailable", conflicts);
+            field(changes, v->width - 25, false);
+        } else
+            fputs(v->width >= 42 ? "scan unavailable" : "unknown", stdout);
     } else if (s->staged || s->modified || s->untracked) {
         paint(v, REVIEW);
-        char changes[80];
-        snprintf(changes, sizeof changes, v->width >= 60 ?
-                 "%d staged   %d modified   %d new" : "S%d  M%d  ?%d",
-                 s->staged, s->modified, s->untracked);
+        /* A conflict count needs room taken from the long labels. */
+        snprintf(changes, sizeof changes, v->width >= (*conflicts ? 72 : 60) ?
+                 "%s%d staged   %d modified   %d new" : "%sS%d  M%d  ?%d",
+                 conflicts, s->staged, s->modified, s->untracked);
         field(changes, v->width - 25, false);
     } else {
         paint(v, GOOD);
@@ -202,6 +208,8 @@ static void draw(const struct board *b, const struct screen *v)
         puts(*b->here.root ? "j doctor   /   git fsck" : "j doctor");
     else if (!b->repo)
         puts(b->history.count ? "j resume 1" : "cd to your project");
+    else if (b->here.conflicts > 0)
+        puts("git status");
     else if (b->here.staged < 0)
         puts(v->width >= 43 ? "Review Git filters and status" : "j doctor");
     else if (b->here.staged || b->here.modified || b->here.untracked)
@@ -296,7 +304,7 @@ static int load_departure(struct page *p)
     if (p->rest && finish(p->rest))
         failed = 1;
     if (!failed)
-        fprintf(p->review, "%sCached upstream only. Push destination may differ. Try j receipt.\n",
+        fprintf(p->review, "%sCached refs only. Push destination may differ. Try j receipt.\n",
                 rest);
     if (p->review && finish(p->review))
         failed = 1;

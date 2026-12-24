@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "doctor.h"
+#include "alternates.h"
 #include "git.h"
 #include "receipt.h"
 #include "report.h"
@@ -431,6 +432,14 @@ static bool worktree_checks(struct report *r, struct output *o)
     else
         check(r, "filters", UNKNOWN, "cannot inspect filter configuration");
 
+    /* A row appears only when history is not known to be complete. */
+    rc = GIT(o, "rev-parse", "--is-shallow-repository");
+    line = !rc && complete_line(o, &length);
+    if (line && length == 4 && !memcmp(o->data, "true", length))
+        check(r, "clone", WARNING, "shallow clone, ahead or behind counts unavailable");
+    else if (!line || length != 5 || memcmp(o->data, "false", length))
+        check(r, "clone", UNKNOWN, "cannot tell whether history is complete");
+
     rc = GIT(o, "remote", "-v");
     size_t remotes, usable;
     if (rc)
@@ -458,6 +467,8 @@ static bool worktree_checks(struct report *r, struct output *o)
         check(r, "upstream", UNKNOWN, "cannot inspect local tracking configuration");
     else
         check(r, "upstream", PASS, "cached tracking ref present, possibly stale");
+    if (!alternates_available(o, -1))
+        check(r, "objects", UNKNOWN, ALTERNATES_UNAVAILABLE);
     return true;
 }
 

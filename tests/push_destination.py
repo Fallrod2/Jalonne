@@ -7,7 +7,8 @@ import sys
 import tempfile
 
 binary = Path(sys.argv[1]).resolve()
-warning = b"Cached upstream only. Push destination may differ."
+warnings = {"sweep": b"Cached upstream only. Push destination may differ.",
+            "departure": b"Cached refs only. Push destination may differ."}
 if not __debug__:
     raise RuntimeError("Run with assertions enabled")
 
@@ -22,7 +23,7 @@ def run(cwd, *args, code=0):
 
 def report(command, *args, code=0):
     raw = run(repo, binary, command, "--json", *args, code=code)
-    assert warning not in raw
+    assert not any(text in raw for text in warnings.values())
     data = json.loads(raw)
     assert data["schema"] == 1 and data["exit_code"] == code
     return data
@@ -58,6 +59,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-destination-") as directory:
         run(repo, "git", "config", key, value)
         for command in ("sweep", "departure"):
             text = run(repo, binary, command)
+            warning = warnings[command]
             assert text.count(warning) == 1
             assert all(len(line) <= 80 for line in text.splitlines() if warning in line)
         sweep = report("sweep")

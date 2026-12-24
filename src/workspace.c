@@ -111,7 +111,7 @@ static void hex_member(const char *key, const char *text)
     }
 }
 
-void session_json(const struct session *s, bool note)
+static void session_fields(const struct session *s, bool note)
 {
     fputs("{\"root\":", stdout);
     write_string(s->root, true);
@@ -127,8 +127,27 @@ void session_json(const struct session *s, bool note)
     hex_member("branch_hex", s->branch);
     if (note)
         hex_member("note_hex", s->note);
-    printf(",\"saved\":%lld,\"staged\":%d,\"modified\":%d,\"untracked\":%d}",
+    printf(",\"saved\":%lld,\"staged\":%d,\"modified\":%d,\"untracked\":%d",
            s->saved, s->staged, s->modified, s->untracked);
+}
+
+void session_json(const struct session *s, bool note)
+{
+    session_fields(s, note);
+    putchar('}');
+}
+
+void current_json(const struct session *s)
+{
+    session_fields(s, false);
+    printf(",\"conflicts\":%d}", s->conflicts);
+}
+
+void conflict_label(const struct session *s, const char *gap, char text[32])
+{
+    *text = 0;
+    if (s->conflicts > 0)
+        snprintf(text, 32, "%d conflict%s%s", s->conflicts, s->conflicts == 1 ? "" : "s", gap);
 }
 
 void recent_json(const struct history *h)
@@ -150,6 +169,9 @@ static void revision(const struct session *s)
 
 static void counts(const struct session *s)
 {
+    char conflicts[32];
+    conflict_label(s, "  ", conflicts);
+    fputs(conflicts, stdout);
     if (s->staged < 0)
         fputs("changes unknown", stdout);
     else if (!s->staged && !s->modified && !s->untracked)
@@ -262,7 +284,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
         session_json(s, true);
         fputs(",\"current\":", stdout);
         if (available)
-            session_json(&now, false);
+            current_json(&now);
         else
             fputs("null", stdout);
         printf(",\"changed\":%s}\n", !available ? "null" : changed ? "true" : "false");
@@ -433,6 +455,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
         return error_result(json, 2, message);
     }
     int rc = snapshot(&s, o);
+    bool ignored = !rc && !json && directory_ignored(o, s.root) == 1;
     free(o);
     if (rc)
         return error_result(json, 2, *s.root ?
@@ -461,6 +484,9 @@ static int pause_project(const char *note, bool json, bool keep_note)
             puts("Warning  Previous note cleared. Use --keep-note to retain a note.");
         if (effect.evicted)
             puts("Warning  Project limit reached. Dropped the oldest entry and any note it had.");
+        if (ignored)
+            puts("Warning  Git ignores this directory. Only the repository around it was paused.\n"
+                 "         Run j departure here for the next step.");
     }
     return 0;
 }

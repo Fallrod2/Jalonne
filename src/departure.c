@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "departure.h"
+#include "alternates.h"
 #include "report.h"
 #include "snapshot.h"
 #include <dirent.h>
@@ -195,19 +196,24 @@ static int linked_entries(int common)
     return count;
 }
 
-/* Git prints a path relative to the directory where it ran. */
-static int open_common(struct output *o, const char *path, int dirfd, bool *reftable)
+/* Git prints a path relative to the directory where it ran. complete tells that
+ * the history is not shallow. */
+static int open_common(struct output *o, const char *path, int dirfd, bool *reftable,
+                       bool *complete)
 {
-    if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--show-ref-format", "--git-common-dir"))
+    if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--is-shallow-repository",
+                      "--show-ref-format", "--git-common-dir"))
         return -1;
-    char *common = strchr(o->data, '\n');
+    char *format = strchr(o->data, '\n');
+    char *common = format ? strchr(format + 1, '\n') : NULL;
     if (!common || o->data[o->len - 1] != '\n')
         return -1;
-    *common++ = 0;
+    *format++ = *common++ = 0;
     if (!*common)
         return -1;
     o->data[o->len - 1] = 0;
-    *reftable = !strcmp(o->data, "reftable");
+    *complete = !strcmp(o->data, "false");
+    *reftable = !strcmp(format, "reftable");
     return openat(dirfd >= 0 ? dirfd : AT_FDCWD, common, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 }
 
@@ -222,17 +228,142 @@ static bool refs_complete(struct ref_names *b, const char *root, int common, boo
     return loose_listed(b, common, root, 0, 0);
 }
 
-static void branches(struct report *r, struct output *o, const struct session *s,
-                     const char *path, int dirfd, bool damaged, int common,
-                     bool reftable)
+/* A remote that is this very repository, or one of its worktrees, holds nothing
+ * that another machine could fetch. Unclear addresses count as this one. Git
+ * resolves a relative address from the worktree root. */
+static bool same_repository(struct output *o, const char *path, const char *root, int dirfd,
+                            char *remote, const char *common, bool *local)
+{
+    if (DEPARTURE_GIT(o, dirfd, path, "remote", "get-url", "--", remote) ||
+        !o->len || o->data[o->len - 1] != '\n')
+        return true;
+    o->data[--o->len] = 0;
+    const char *url = o->data;
+    if (!strncmp(url, "file://", 7)) {
+        url += 7;
+        if (strchr(url, '%'))
+            return true;
+    } else if (url[strcspn(url, ":/")] == ':')
+        return false; /* Another scheme or an SSH address. */
+    *local = true;
+    size_t n = strlen(url);
+    /* A worktree has a .git file, which cannot be entered. */
+    if (n > 5 && !strcmp(url + n - 5, "/.git"))
+        n -= 5;
+    char *dir = malloc(n + sizeof ".git");
+    if (!dir)
+        return true;
+    memcpy(dir, url, n);
+    bool same = false;
+    /* Git also accepts an address without its .git suffix. */
+    for (int suffix = 0; suffix < 2 && !same; suffix++) {
+        strcpy(dir + n, suffix ? ".git" : "");
+        same = !DEPARTURE_GIT(o, dirfd, root, "-C", dir, "rev-parse",
+                              "--path-format=absolute", "--git-common-dir") &&
+               !strcmp(o->data, common);
+    }
+    free(dir);
+    return same;
+}
+
+/* Collect --glob options for the refs that configured remotes fetch into. Any
+ * other ref below refs/remotes can be hand-made or left by a removed remote.
+ * Skipping one only hides evidence of publication. Set nearby if one of these
+ * remotes is a path, which another machine may not reach. */
+static size_t remote_globs(struct output *o, struct output *config, const char *path,
+                           const char *root, int dirfd, char *globs[], size_t max,
+                           bool *nearby)
+{
+    size_t count = 0;
+    if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--path-format=absolute",
+                      "--git-common-dir"))
+        return 0;
+    char *common = strdup(o->data);
+    if (!common || DEPARTURE_GIT(config, dirfd, path, "config", "-z", "--get-regexp",
+                                 "^remote\\..*\\.fetch$")) {
+        free(common);
+        return 0;
+    }
+    size_t next;
+    for (size_t i = 0; i < config->len && count < max; i = next) {
+        char *name = config->data + i + sizeof "remote." - 1;
+        next = i + strlen(config->data + i) + 1;
+        char *spec = strchr(config->data + i, '\n');
+        char *ref = spec ? strchr(spec, ':') : NULL;
+        if (!ref || spec[1] == '^' || strncmp(++ref, "refs/remotes/", 13) || !ref[13])
+            continue;
+        spec[-(int)(sizeof ".fetch" - 1)] = 0;
+        bool local = false;
+        if (same_repository(o, path, root, dirfd, name, common, &local))
+            continue;
+        size_t size = strlen(ref) + sizeof "--glob=[]";
+        char *glob = malloc(size);
+        if (!glob)
+            break;
+        /* The brackets keep Git from treating a single ref as a directory. */
+        if (strchr(ref, '*'))
+            snprintf(glob, size, "--glob=%s", ref);
+        else
+            snprintf(glob, size, "--glob=%.*s[%s]", (int)strlen(ref) - 1, ref,
+                     ref + strlen(ref) - 1);
+        globs[count++] = glob;
+        *nearby |= local;
+    }
+    free(common);
+    return count;
+}
+
+/* Commits of local branches that no cached remote branch contains, or NULL
+ * when that cannot be established. A tip absent from the list is published, so
+ * stay in path: from the root, Git could discover and list another repository. */
+static struct output *unpublished_commits(const char *path, const char *root, int dirfd,
+                                          bool complete, bool *nearby)
+{
+    enum { GLOBS = 16 }; /* Fits the argument limit of git_run. */
+    char *globs[GLOBS + 1] = {0};
+    struct output *list = malloc(sizeof *list), *config = malloc(sizeof *config);
+    bool known = complete && list && config &&
+        remote_globs(list, config, path, root, dirfd, globs, GLOBS, nearby);
+    free(config);
+    if (known) {
+        char *args[GLOBS + 7];
+        size_t n = 0;
+        if (dirfd < 0) {
+            args[n++] = "-C";
+            args[n++] = (char *)path;
+        }
+        args[n++] = "rev-list";
+        args[n++] = "--branches";
+        args[n++] = "--not";
+        for (size_t i = 0; globs[i]; i++)
+            args[n++] = globs[i];
+        args[n++] = "--";
+        args[n] = NULL;
+        known = !(dirfd < 0 ? git_run(list, args) : git_run_at(list, dirfd, args));
+    }
+    for (size_t i = 0; i < GLOBS; i++)
+        free(globs[i]);
+    if (known)
+        return list;
+    free(list);
+    return NULL;
+}
+
+/* What to add about the remote behind the current branch: nothing, the address of
+ * its upstream, or that a remote which can hold its commits is a path. */
+enum remote_note { NO_NOTE, UPSTREAM_ADDRESS, LOCAL_PATH };
+
+static enum remote_note branches(struct report *r, struct output *o, const struct session *s,
+                     const char *path, int dirfd, bool damaged, bool complete,
+                     int common, bool reftable)
 {
     /* Tab and LF cannot occur in ref names. Never print refs or remote URLs. */
     if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref",
                       "--format=%(HEAD)%09%(upstream)%09%(upstream:trackshort)%09"
-                      "%(refname:lstrip=2)",
+                      "%(objectname)%09%(refname:lstrip=2)",
                       "refs/heads")) {
         check(r, "branches", UNKNOWN, "cannot inspect cached tracking refs");
-        return;
+        return NO_NOTE;
     }
     size_t lines = 0;
     for (const char *p = o->data; (p = strchr(p, '\n')); p++)
@@ -240,46 +371,83 @@ static void branches(struct report *r, struct output *o, const struct session *s
     struct ref_names names = {.items = malloc((lines + 1) * sizeof *names.items)};
     const char *current = NULL;
     enum state status = UNKNOWN;
-    int missing = 0, ahead = 0, behind = 0, other = 0;
+    int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0;
+    struct output *unpublished = NULL;
+    bool queried = false, nearby = false;
+    enum remote_note note = NO_NOTE;
     char *save = NULL;
     for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
         char *sep = strchr(p, '\t');
         char *track = sep ? strchr(sep + 1, '\t') : NULL;
-        char *name = track ? strchr(track + 1, '\t') : NULL;
-        if (!name || sep != p + 1 || (*p != '*' && *p != ' ')) {
+        char *tip = track ? strchr(track + 1, '\t') : NULL;
+        char *name = tip ? strchr(tip + 1, '\t') : NULL;
+        if (name)
+            *name++ = 0;
+        if (!name || sep != p + 1 || (*p != '*' && *p != ' ') || !valid_oid(tip + 1)) {
             check(r, "branches", UNKNOWN, "unexpected Git reply");
             free(names.items);
-            return;
+            free(unpublished);
+            return NO_NOTE;
         }
         *track++ = 0;
-        *name++ = 0;
+        *tip++ = 0;
         if (names.items)
             names.items[names.count++] = name;
         bool remote = !strncmp(sep + 1, "refs/remotes/", 13);
         bool equal = remote && !strcmp(track, "=");
         bool local = remote && (!strcmp(track, ">") || !strcmp(track, "<>"));
         bool older = remote && !strcmp(track, "<");
+        bool published = false;
+        if (!equal && !older) {
+            if (!queried) {
+                unpublished = unpublished_commits(path, s->root, dirfd, complete, &nearby);
+                queried = true;
+            }
+            published = unpublished && !strstr(unpublished->data, tip);
+        }
+        /* A diverged branch still lacks commits from its upstream. */
+        bool diverged = published && local && *track == '<';
+        if (diverged) {
+            local = published = false;
+            older = true;
+        }
         if (*p != '*') {
             other++;
+            if (published) {
+                elsewhere++;
+                continue;
+            }
             ahead += local;
             behind += older;
             missing += !equal && !local && !older;
             continue;
         }
+        if (published || diverged)
+            note = nearby ? LOCAL_PATH : NO_NOTE;
+        else if (equal || local || older)
+            note = UPSTREAM_ADDRESS;
         if (equal) {
             current = "matches cached upstream";
+            status = PASS;
+        } else if (published) {
+            current = "commits on a cached remote branch";
             status = PASS;
         } else if (local) {
             current = !strcmp(track, ">") ? "ahead of cached upstream" :
                                             "diverged from cached upstream";
             status = WARNING;
         } else if (older) {
-            current = "behind cached upstream";
+            current = diverged ? "behind upstream, local commits on a cached remote branch" :
+                                 "behind cached upstream";
             status = WARNING;
         } else {
             current = "no usable cached remote upstream";
         }
     }
+    free(unpublished);
+    /* A cut history can hide a merge base, so only unequal tips are certain. */
+    if (!complete && status == WARNING)
+        current = "differs from cached upstream, history may be incomplete";
     if (!current)
         current = damaged ? "commit unavailable" :
                   !s->head[0] ? "no local commit" :
@@ -287,16 +455,38 @@ static void branches(struct report *r, struct output *o, const struct session *s
     /* Git can omit damaged refs from a successful list. Never pass on absence. */
     enum state clear = damaged ? UNKNOWN : PASS;
     check(r, "current_branch", status == PASS ? clear : status, current);
-    bool complete = !o->warned && refs_complete(&names, "refs/heads", common, reftable);
+    bool all_listed = !o->warned && refs_complete(&names, "refs/heads", common, reftable);
     free(names.items);
-    char summary[160];
-    snprintf(summary, sizeof summary,
-             "%d total, %d ahead or divergent, %d behind, %d without cached upstream%s",
-             other, ahead, behind, missing, complete ? "" : ", list incomplete");
-    status = missing || !complete ? UNKNOWN : ahead || behind ? WARNING : clear;
+    char summary[192];
+    int n = !complete && (ahead || behind) ?
+        snprintf(summary, sizeof summary,
+                 "%d total, %d differ with relation unknown, %d without cached upstream",
+                 other, ahead + behind, missing) :
+        snprintf(summary, sizeof summary,
+                 "%d total, %d ahead or divergent, %d behind, %d without cached upstream",
+                 other, ahead, behind, missing);
+    if (elsewhere && n > 0 && (size_t)n < sizeof summary)
+        n += snprintf(summary + n, sizeof summary - (size_t)n,
+                      ", %d on a cached remote branch", elsewhere);
+    if (!all_listed && n > 0 && (size_t)n < sizeof summary)
+        snprintf(summary + n, sizeof summary - (size_t)n, ", list incomplete");
+    status = missing || !all_listed ? UNKNOWN : ahead || behind ? WARNING : clear;
     check(r, "other_branches", status, summary);
-    if (missing || ahead || behind || !complete)
+    if (missing || ahead || behind || !all_listed)
         hint(r, status, "Review individual branches with git branch -vv");
+    return note;
+}
+
+/* A path can be a network share, so this never changes the verdict by itself. */
+static void upstream_remote(struct report *r, struct output *o, const char *branch,
+                            const char *path, int dirfd)
+{
+    int local = upstream_is_local(o, dirfd, path, branch);
+    if (local < 0)
+        check(r, "upstream_remote", UNKNOWN, "cannot read the upstream remote address");
+    else if (local)
+        check(r, "upstream_remote", SKIPPED,
+              "local path, commits may exist only on this machine");
 }
 
 static void operation(struct report *r, struct output *o, int dirfd)
@@ -422,6 +612,33 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
         hint(r, status, "Uses cached remote branches only. Cannot tell if a tag was pushed.");
 }
 
+static void directory(struct report *r, struct output *o, const char *root)
+{
+    int ignored = directory_ignored(o, root);
+    if (ignored < 0)
+        check(r, "directory", UNKNOWN, "cannot tell whether Git ignores this directory");
+    else if (ignored) {
+        check(r, "directory", WARNING,
+              "files here are not in Git. Run git check-ignore -v . to see why");
+        if (!r->json)
+            puts("         To include them, edit that rule. For a separate project, run git init in its\n"
+                 "         top directory. If these are only build files, check again from the project root.");
+    }
+}
+
+/* core.bare=true in an ordinary clone hides a checkout that still has files. */
+static bool has_index(const char *root)
+{
+    size_t size = strlen(root) + sizeof "/.git/index";
+    char *index = malloc(size);
+    if (!index)
+        return true;
+    snprintf(index, size, "%s/.git/index", root);
+    bool found = !access(index, F_OK);
+    free(index);
+    return found;
+}
+
 static bool same_snapshot(const struct session *before, const struct session *after)
 {
     return !strcmp(before->root, after->root) &&
@@ -429,7 +646,8 @@ static bool same_snapshot(const struct session *before, const struct session *af
            !strcmp(before->head, after->head) &&
            before->staged == after->staged &&
            before->modified == after->modified &&
-           before->untracked == after->untracked;
+           before->untracked == after->untracked &&
+           before->conflicts == after->conflicts;
 }
 
 static void inspect(struct report *r, struct output *o, const char *path, int dirfd)
@@ -445,7 +663,11 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         if (!damaged)
             return;
         s.staged = s.modified = s.untracked = -1;
+        index_conflicts(&s, o, dirfd, path);
     }
+    /* A saved project is always a worktree root, which Git cannot ignore. */
+    if (dirfd < 0)
+        directory(r, o, s.root);
     const char *reason = damaged ? "not scanned, current commit unreadable" :
                          s.scan == 1 ? "Git filters block the scan, run j doctor" :
                          s.scan == 2 ? "index flags may hide edits, check git ls-files -v" :
@@ -454,13 +676,13 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     changes(r, "staged", s.staged, reason);
     changes(r, "modified", s.modified, reason);
     changes(r, "untracked", s.untracked, reason);
-    if (DEPARTURE_GIT(o, dirfd, s.root, KEEP_SPARSE_INDEX, "ls-files", "--sparse",
-                      "--unmerged", "-z"))
+    if (s.conflicts < 0)
         check(r, "conflicts", UNKNOWN, "index unavailable");
     else
-        check(r, "conflicts", o->len ? FAIL : PASS, o->len ? "unmerged entries" : "none");
+        check(r, "conflicts", s.conflicts ? FAIL : PASS,
+              s.conflicts ? "unmerged entries" : "none");
 
-    int embedded = embedded_repositories(o, dirfd, s.root);
+    int embedded = embedded_repositories(o, dirfd, path);
     if (embedded < 0)
         check(r, "embedded_repos", UNKNOWN, "index or .gitmodules unavailable");
     else if (embedded) {
@@ -468,12 +690,18 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         hint(r, WARNING, "Find mode 160000 with git ls-files --stage :/");
     }
 
-    bool reftable = false;
-    int common = open_common(o, path, dirfd, &reftable);
-    branches(r, o, &s, path, dirfd, damaged, common, reftable);
-    if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--is-shallow-repository") ||
-        strcmp(o->data, "false\n"))
+    bool reftable = false, complete = false;
+    int common = open_common(o, path, dirfd, &reftable, &complete);
+    enum remote_note note = branches(r, o, &s, path, dirfd, damaged, complete, common, reftable);
+    if (note == UPSTREAM_ADDRESS)
+        upstream_remote(r, o, s.branch, path, dirfd);
+    else if (note == LOCAL_PATH)
+        check(r, "upstream_remote", SKIPPED,
+              "one remote is a local path, commits may exist only on this machine");
+    if (!complete)
         check(r, "history", UNKNOWN, "history may be incomplete");
+    if (!alternates_available(o, dirfd))
+        check(r, "objects", UNKNOWN, ALTERNATES_UNAVAILABLE);
 
     /* Only exit 2 means absent. --verify then rejects a missing stash object. */
     int rc = DEPARTURE_GIT(o, dirfd, path, "show-ref", "--exists", "refs/stash");
@@ -494,19 +722,23 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
             close(common);
         return;
     }
-    int total = 0, prunable = 0;
-    bool current = false;
+    int total = 0, bare = 0, here = 0, prunable = 0;
+    const char *root = NULL;
     for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1) {
         const char *field = o->data + i;
+        bare += root && !strcmp(field, "bare") && !has_index(root);
         if (!strncmp(field, "worktree ", 9)) {
             total++;
-            current |= !strcmp(field + 9, s.root);
+            root = field + 9;
+            here |= !strcmp(root, s.root);
         } else
             prunable += !strncmp(field, "prunable", 8);
     }
+    /* A bare entry has no files. Then only the current checkout may be ignored. */
+    bool more = bare ? total - bare - here > 0 : total > 1;
     /* A missing directory may only be unmounted or moved, so never call it deleted.
      * A moved current checkout is itself prunable and matches no listed path. */
-    bool stale = current && prunable && prunable == total - 1;
+    bool stale = here && prunable && prunable == total - bare - here;
     int linked = common < 0 ? -1 : linked_entries(common);
     if (common >= 0)
         close(common);
@@ -515,9 +747,9 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     else if (linked < 0 || linked >= total)
         check(r, "worktrees", UNKNOWN, "linked worktree list incomplete");
     else
-        check(r, "worktrees", total > 1 ? WARNING : PASS,
+        check(r, "worktrees", more ? WARNING : PASS,
               stale ? "other entries look stale, check git worktree list before git worktree prune" :
-              total > 1 ? "inspect other worktrees with git worktree list" : "current only");
+              more ? "inspect other worktrees with git worktree list" : "current only");
 
     if (damaged)
         return;
@@ -581,7 +813,7 @@ int departure(int argc, char **argv)
         puts("j departure [--project NAME | --project=NAME] [--json]\n"
              "Check local work before switching machines.\n"
              "Use --project for a unique, trusted paused worktree.\n"
-             "Only cached upstream refs are used. No network access or file transfer.\n"
+             "Only cached remote-tracking refs are used. No network access or file transfer.\n"
              "Exit 0 no alerts, 1 review or no unique project, 2 incomplete, 64 invalid usage.");
         return 0;
     }
@@ -610,8 +842,8 @@ int departure(int argc, char **argv)
     if (r.json)
         return end(&r);
     if (!project)
-        puts("Cached upstream only. Push destination may differ. Try j receipt.");
+        puts("Cached refs only. Push destination may differ. Try j receipt.");
     else if (!r.code)
-        puts("Cached upstream only. Push destination may differ. Run j receipt there.");
+        puts("Cached refs only. Push destination may differ. Run j receipt there.");
     return fflush(stdout) == EOF || ferror(stdout) ? 2 : r.code;
 }

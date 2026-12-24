@@ -48,8 +48,18 @@ bool valid_oid(const char *s);
 /* NULL selects HEAD. Explicit IDs must resolve to that exact commit. */
 bool resolve_commit(struct output *o, const char *id, char dest[65]);
 bool resolve_commit_at(struct output *o, const char *path, const char *id, char dest[65]);
+/* 0 with counts, -1 without evidence. A shallow clone yields counts only when
+ * HEAD equals its upstream, since any other relation needs the cut history. */
 int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned *behind);
 int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *behind);
+/* Absolute top level of the worktree containing path. -1 if unavailable or if
+ * Git is configured to inspect a directory that does not contain path, or a
+ * parent that is the checkout of another repository. root is then empty. */
+int worktree_root(struct output *o, const char *path, char *root, size_t size);
+/* Whether the remote behind a branch's cached upstream is a path or file:// URL:
+ * 1 if so, 0 for another address, -1 if unknown. A path can still be a network
+ * share. Uses dirfd unless it is negative. */
+int upstream_is_local(struct output *o, int dirfd, const char *path, const char *branch);
 int snapshot(struct session *s, struct output *o);
 /* After snapshot fails, tell a directory without a worktree from one that Git
  * cannot inspect. False for incomplete evidence. */
@@ -66,16 +76,24 @@ int pending_operation(struct operation *op, struct output *o, int dirfd);
 bool operation_pending(const struct operation *op);
 /* 0 on success, 1 for configured filters, 2 for index flags that can hide
  * edits, 3 for staged changes with files outside a sparse checkout, -1 if
- * unavailable. */
-int scan_changes(struct session *s, struct output *o, const char *path);
+ * unavailable. path can be nested in the worktree at root. */
+int scan_changes(struct session *s, struct output *o, const char *path, const char *root);
+/* Count unmerged paths from the index alone, for when that scan gives no counts.
+ * No filter runs. Sets conflicts to -1 if the index is unavailable. Uses dirfd
+ * unless it is negative. */
+void index_conflicts(struct session *s, struct output *o, int dirfd, const char *path);
 /* Options for a command that reads the index only. If files exist in a collapsed
  * directory, or sparse checkout was turned off without updating the index, Git
  * would otherwise expand a sparse index and can write objects. */
 #define KEEP_SPARSE_INDEX "-c", "core.sparseCheckout=true", \
                           "-c", "sparse.expectFilesOutsideOfPatterns=true"
 /* Look for index entries that link to another repository without a path and url
- * in the index's .gitmodules. Inspect root through dirfd unless it is negative.
+ * in the index's .gitmodules. Inspect the whole worktree at dirfd, or the one that
+ * contains path if it is negative. From its root, Git could discover another one.
  * 0 if none, 1 if found, -1 if unavailable. Git never enters the linked repository. */
-int embedded_repositories(struct output *o, int dirfd, const char *root);
+int embedded_repositories(struct output *o, int dirfd, const char *path);
+/* 1 if Git ignores the current directory below root and nothing in it is tracked
+ * or could be added without force, 0 otherwise, -1 if unavailable. */
+int directory_ignored(struct output *o, const char *root);
 
 #endif

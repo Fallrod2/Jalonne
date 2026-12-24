@@ -319,10 +319,41 @@ bool resolve_commit_at(struct output *o, const char *path, const char *id, char 
            !read_line(o, dest, 65) && valid_oid(dest) && (!id || !strcmp(dest, id));
 }
 
+/* Entries are sorted by path, with one entry per stage. */
+void index_conflicts(struct session *s, struct output *o, int dirfd, const char *path)
+{
+    s->conflicts = -1;
+    char *dir = dirfd >= 0 ? "." : (char *)path;
+    char *const args[] = {"-C", dir, "--no-literal-pathspecs", KEEP_SPARSE_INDEX,
+                          "ls-files", "--unmerged", "-z", "--sparse", "--full-name",
+                          "--", ":/", NULL};
+    if ((dirfd >= 0 ? git_run_at(o, dirfd, args) : git_run(o, args)) ||
+        (o->len && o->data[o->len - 1]))
+        return;
+    const char *previous = "";
+    int conflicts = 0;
+    for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1) {
+        const char *name = strchr(o->data + i, '\t');
+        if (!name)
+            return;
+        conflicts += strcmp(previous, name) != 0;
+        previous = name;
+    }
+    s->conflicts = conflicts;
+}
+
+/* Porcelain v1 marks an unmerged path with U, AA or DD. It also counts once as
+ * staged and once as modified. */
+static bool unmerged(const char *code)
+{
+    return code[0] == 'U' || code[1] == 'U' ||
+           (code[0] == code[1] && (code[0] == 'A' || code[0] == 'D'));
+}
+
 /* Totals of a porcelain v1 -z stream, plus the position in the current record.
  * Paths are skipped, not stored, so memory stays fixed for any reply size. */
 struct status_scan {
-    int staged, modified, untracked;
+    int staged, modified, untracked, conflicts;
     unsigned position;
     char code[2];
 };
@@ -346,6 +377,7 @@ static int scan_status(void *context, const char *data, size_t len)
             else {
                 scan->staged += scan->code[0] != ' ';
                 scan->modified += scan->code[1] != ' ';
+                scan->conflicts += unmerged(scan->code);
             }
             scan->position = 0;
             continue;
@@ -428,11 +460,31 @@ static int scan_flags(void *context, const char *data, size_t len)
     return 0;
 }
 
+/* The untracked cache can repeat omissions made under another core.ignoreCase. */
+#define UNCACHED "core.untrackedCache=false"
+
+/* A copied checkout or global configuration can set core.ignoreCase on a
+ * case-sensitive filesystem. Git then omits a new file whose name differs from
+ * a tracked one only by case. Keep the setting only if .GIT also names the root's
+ * .git entry. Without that evidence, override it and risk an extra alert. */
+static char *case_setting(int dirfd, const char *root)
+{
+    int fd = dirfd >= 0 ? dirfd : open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    struct stat marker, other;
+    bool ignored = fd >= 0 && !fstatat(fd, ".git", &marker, AT_SYMLINK_NOFOLLOW) &&
+                   !fstatat(fd, ".GIT", &other, AT_SYMLINK_NOFOLLOW) &&
+                   marker.st_dev == other.st_dev && marker.st_ino == other.st_ino;
+    if (fd >= 0 && fd != dirfd)
+        close(fd);
+    return ignored ? UNCACHED : "core.ignoreCase=false";
+}
+
 /* Publish counts only when both streams succeeded and ended on a record. Return
  * 2 if an index flag can still hide an edit, 3 if only a write could tell, -1 if
  * unavailable. Submodule pointers belong to this repository. "dirty" compares
  * them without starting Git in a submodule. */
-static int read_status(struct session *s, struct output *o, const char *path, int dirfd)
+static int read_status(struct session *s, struct output *o, const char *path, int dirfd,
+                       const char *root)
 {
     char *dir = dirfd >= 0 ? "." : (char *)path;
     struct flag_scan flags = {.directory = dirfd};
@@ -465,22 +517,24 @@ static int read_status(struct session *s, struct output *o, const char *path, in
     }
     struct status_scan scan = {0};
     if (git_stream(o, dirfd, (char *const[]){
-            "-C", dir, CHECK_PRESENT_FILES, "status", "--porcelain=v1", "-z", "--no-renames",
+            "-C", dir, CHECK_PRESENT_FILES, "-c", UNCACHED, "-c", case_setting(dirfd, root),
+            "status", "--porcelain=v1", "-z", "--no-renames",
             "--untracked-files=all", "--ignore-submodules=dirty", NULL},
             scan_status, &scan) || o->warned || scan.position)
         return -1;
     s->staged = scan.staged;
     s->modified = scan.modified;
     s->untracked = scan.untracked;
+    s->conflicts = scan.conflicts;
     return 0;
 }
 
-int scan_changes(struct session *s, struct output *o, const char *path)
+int scan_changes(struct session *s, struct output *o, const char *path, const char *root)
 {
-    s->staged = s->modified = s->untracked = -1;
+    s->staged = s->modified = s->untracked = s->conflicts = -1;
     int filters = GIT(o, "-C", (char *)path, "config", "--name-only", "--get-regexp",
                       "^filter\\..*\\.(clean|process)$");
-    s->scan = filters == 1 ? read_status(s, o, path, -1) : filters == 0 ? 1 : -1;
+    s->scan = filters == 1 ? read_status(s, o, path, -1, root) : filters == 0 ? 1 : -1;
     return s->scan;
 }
 
@@ -493,12 +547,59 @@ static bool unborn(struct output *o, int dirfd, const char *path)
     return rc == 1;
 }
 
+/* selected_dir may point into o, so read it before the next Git call. */
+static bool holds_repository(struct output *o, const char *path, const char *root,
+                             const char *selected_dir)
+{
+    char marker[sizeof ((struct session *)0)->root + 5], dir[4096];
+    struct stat own, selected;
+    int n = snprintf(marker, sizeof marker, "%s/.git", root);
+    if (n < 0 || (size_t)n >= sizeof marker)
+        return false;
+    if (stat(marker, &own))
+        return errno == ENOENT;
+    if (stat(selected_dir, &selected))
+        return false;
+    /* Submodules and linked worktrees use a file that names the directory. */
+    if (S_ISREG(own.st_mode) &&
+        (GIT(o, "-C", (char *)path, "rev-parse", "--resolve-git-dir", marker) ||
+         read_line(o, dir, sizeof dir) || stat(dir, &own)))
+        return false;
+    return own.st_dev == selected.st_dev && own.st_ino == selected.st_ino;
+}
+
+/* core.worktree or GIT_WORK_TREE can name a directory that does not contain
+ * path. Git then reports that directory as clean and never looks at path.
+ * A parent holding another repository can hide path too, by ignoring it.
+ * GIT_DIR is an explicit choice, so it may select a second repository there. */
+int worktree_root(struct output *o, const char *path, char *root, size_t size)
+{
+    static const char inside[] = "true\n";
+    size_t skip = sizeof inside - 1;
+    *root = 0;
+    if (GIT(o, "-C", (char *)path, "rev-parse", "--is-inside-work-tree", "--show-toplevel",
+            "--absolute-git-dir") ||
+        o->len < skip || memcmp(o->data, inside, skip) || memchr(o->data, 0, o->len))
+        return -1;
+    /* Exactly two more lines. A path that contains a newline is refused. */
+    char *top = o->data + skip, *dir = strchr(top, '\n');
+    char *end = dir ? strchr(dir + 1, '\n') : NULL;
+    if (*top != '/' || !end || end != o->data + o->len - 1 || (size_t)(dir - top) >= size)
+        return -1;
+    *dir++ = *end = 0;
+    strcpy(root, top);
+    if (getenv("GIT_DIR") || holds_repository(o, path, root, dir))
+        return 0;
+    /* Callers take a root left after a failure for a damaged repository here. */
+    *root = 0;
+    return -1;
+}
+
 int snapshot_at(struct session *s, struct output *o, const char *path)
 {
     memset(s, 0, sizeof *s);
     char *dir = (char *)path;
-    if (GIT(o, "-C", dir, "rev-parse", "--show-toplevel") ||
-        read_line(o, s->root, sizeof s->root) || *s->root != '/')
+    if (worktree_root(o, path, s->root, sizeof s->root))
         return -1;
     if (*path == '/' && strcmp(path, s->root))
         return -1;
@@ -517,7 +618,8 @@ int snapshot_at(struct session *s, struct output *o, const char *path)
             return -1;
     } else if (rc != 1 || !*s->branch || !unborn(o, -1, path))
         return -1;
-    scan_changes(s, o, path);
+    if (scan_changes(s, o, path, s->root))
+        index_conflicts(s, o, -1, path);
     s->saved = (long long)time(NULL);
     return s->saved < 0 ? -1 : 0;
 }
@@ -544,7 +646,7 @@ int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *r
             return -1;
     } else if (rc != 1 || !*s->branch || !unborn(o, dirfd, NULL))
         return -1;
-    s->staged = s->modified = s->untracked = -1;
+    s->staged = s->modified = s->untracked = s->conflicts = -1;
     return 0;
 }
 
@@ -554,7 +656,9 @@ int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *r
         return -1;
     int filters = GIT_AT(o, dirfd, "config", "--name-only", "--get-regexp",
                          "^filter\\..*\\.(clean|process)$");
-    s->scan = filters == 1 ? read_status(s, o, ".", dirfd) : filters == 0 ? 1 : -1;
+    s->scan = filters == 1 ? read_status(s, o, ".", dirfd, root) : filters == 0 ? 1 : -1;
+    if (s->scan)
+        index_conflicts(s, o, dirfd, NULL);
     s->saved = (long long)time(NULL);
     return s->saved < 0 ? -1 : 0;
 }
@@ -644,9 +748,43 @@ static bool repository_possible(void)
 
 bool worktree_absent(struct output *o)
 {
-    /* Bare repositories and Git directories are readable without a worktree. */
+    /* Bare repositories and Git directories are readable without a worktree. In
+     * any other repository, the configured worktree is elsewhere. */
     return !repository_possible() ||
-           (!GIT(o, "rev-parse", "--is-inside-work-tree") && !strcmp(o->data, "false\n"));
+           (!GIT(o, "rev-parse", "--is-inside-work-tree", "--is-bare-repository",
+                 "--is-inside-git-dir") &&
+            !strncmp(o->data, "false\n", 6) && strstr(o->data + 6, "true\n"));
+}
+
+/* One listed path is enough, so stop Git there. */
+static int first_path(void *context, const char *data, size_t len)
+{
+    (void)data;
+    *(bool *)context = len > 0;
+    return len > 0;
+}
+
+int directory_ignored(struct output *o, const char *root)
+{
+    /* Match case as the worktree scan does, or both could overlook a file. */
+    char *fold = case_setting(-1, root);
+    /* check-ignore rejects literal pathspecs. A lone dot has no magic. Reading
+     * the index would expand a sparse one and can write tree objects. */
+    int rc = GIT(o, "--no-literal-pathspecs", "-c", fold,
+                 "check-ignore", "--no-index", "--quiet", ".");
+    if ((rc && rc != 1) || o->warned)
+        return -1;
+    if (rc)
+        return 0;
+    /* A wildcard for everything inside a directory also matches the directory
+     * itself, even when it holds tracked files or a later negated pattern keeps
+     * some files visible. */
+    bool visible = false;
+    if (git_stream(o, -1, (char *const[]){"-c", fold, KEEP_SPARSE_INDEX, "ls-files",
+                   "--sparse", "--cached", "--others", "--exclude-standard", "-z", NULL},
+                   first_path, &visible) && !visible)
+        return -1;
+    return visible ? 0 : o->warned ? -1 : 1;
 }
 
 static bool count_field(const char **cursor, const char *end, unsigned *value)
@@ -678,26 +816,86 @@ static bool parse_counts(const struct output *o, unsigned *ahead, unsigned *behi
            count_field(&p, end, behind) && p == end;
 }
 
-int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned *behind)
+/* Use the pinned directory when dirfd is valid, or path otherwise. */
+#define UPSTREAM_GIT(out, dirfd, path, ...) \
+    ((dirfd) >= 0 ? GIT_AT((out), (dirfd), __VA_ARGS__) : \
+                    GIT((out), "-C", (char *)(path), __VA_ARGS__))
+
+/* Exactly two complete lines holding the same full object ID. */
+static bool same_commits(struct output *o)
 {
-    char *dir = (char *)path;
-    if (GIT(o, "-C", dir, "rev-parse", "--is-shallow-repository",
-            "--symbolic-full-name", "@{upstream}") ||
-        strncmp(o->data, "false\nrefs/remotes/", 19) ||
-        GIT(o, "-C", dir, "rev-list", "--left-right", "--count", "HEAD...@{upstream}", "--"))
+    size_t n = o->len / 2;
+    if (!n || o->len != 2 * n || o->data[n - 1] != '\n' ||
+        memcmp(o->data, o->data + n, n))
+        return false;
+    o->data[n - 1] = 0;
+    return strlen(o->data) == n - 1 && valid_oid(o->data);
+}
+
+static int upstream_counts(struct output *o, int dirfd, const char *path,
+                           unsigned *ahead, unsigned *behind)
+{
+    if (UPSTREAM_GIT(o, dirfd, path, "rev-parse", "--is-shallow-repository",
+                     "--symbolic-full-name", "@{upstream}"))
+        return -1;
+    if (!strncmp(o->data, "true\nrefs/remotes/", 18)) {
+        /* Cut history cannot support counts, but equal tips need no history. */
+        if (UPSTREAM_GIT(o, dirfd, path, "rev-parse", "HEAD^{commit}",
+                         "@{upstream}^{commit}") || !same_commits(o))
+            return -1;
+        *ahead = *behind = 0;
+        return 0;
+    }
+    if (strncmp(o->data, "false\nrefs/remotes/", 19) ||
+        UPSTREAM_GIT(o, dirfd, path, "rev-list", "--left-right", "--count",
+                     "HEAD...@{upstream}", "--"))
         return -1;
     return parse_counts(o, ahead, behind) ? 0 : -1;
 }
 
+int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned *behind)
+{
+    return upstream_counts(o, -1, path, ahead, behind);
+}
+
 int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *behind)
 {
-    if (GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository",
-               "--symbolic-full-name", "@{upstream}") ||
-        strncmp(o->data, "false\nrefs/remotes/", 19) ||
-        GIT_AT(o, dirfd, "rev-list", "--left-right", "--count",
-               "HEAD...@{upstream}", "--"))
+    return dirfd < 0 ? -1 : upstream_counts(o, dirfd, NULL, ahead, behind);
+}
+
+/* Git reads a URL as a path unless a scheme or host precedes the first slash. */
+static bool local_url(const char *url)
+{
+    const char *colon = strchr(url, ':'), *slash = strchr(url, '/');
+    return !strncmp(url, "file://", 7) || !colon || (slash && slash < colon);
+}
+
+int upstream_is_local(struct output *o, int dirfd, const char *path, const char *branch)
+{
+    char ref[sizeof ((struct session *)0)->branch + 11], remote[4096];
+    int n = snprintf(ref, sizeof ref, "refs/heads/%s", branch);
+    if (n < 0 || (size_t)n >= sizeof ref ||
+        UPSTREAM_GIT(o, dirfd, path, "for-each-ref", "--format=%(upstream:remotename)", ref) ||
+        read_line(o, remote, sizeof remote))
         return -1;
-    return parse_counts(o, ahead, behind) ? 0 : -1;
+    /* The remote named "." is the inspected repository itself. */
+    if (!strcmp(remote, "."))
+        return 1;
+    /* This resolves url.*.insteadOf. The addresses never leave the buffer. Unlike
+     * remote get-url, it accepts remotes from any configuration file and does not
+     * repeat the name of a remote without a URL. */
+    if (UPSTREAM_GIT(o, dirfd, path, "remote", "-v") || memchr(o->data, 0, o->len))
+        return -1;
+    size_t length = strlen(remote);
+    char *save = NULL;
+    for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
+        char *end = strstr(p, " (fetch)");
+        if (strncmp(p, remote, length) || p[length] != '\t' || !end || end <= p + length + 1)
+            continue;
+        *end = 0;
+        return local_url(p + length + 1);
+    }
+    return -1;
 }
 
 /* Paths of index links, plus the record being read. Other entries need no
@@ -781,13 +979,14 @@ static int scan_links(void *context, const char *data, size_t len)
 /* Find every link without letting Git expand a sparse index, which can write
  * tree objects. The listing shows a collapsed directory as one entry. Only a
  * comparison with the empty tree names the links inside it. */
-static int read_links(struct link_scan *scan, struct output *o, int dirfd, const char *root)
+static int read_links(struct link_scan *scan, struct output *o, int dirfd, const char *path)
 {
-    char *dir = dirfd >= 0 ? "." : (char *)root;
+    char *dir = dirfd >= 0 ? "." : (char *)path;
     memset(scan, 0, offsetof(struct link_scan, record));
     if (git_stream(o, dirfd, (char *const[]){
-            "-C", dir, KEEP_SPARSE_INDEX, "ls-files", "-z", "--sparse",
-            "--format=%(objectmode) %(objectname) %(stage) %(path)", NULL},
+            "-C", dir, "--no-literal-pathspecs", KEEP_SPARSE_INDEX, "ls-files", "-z",
+            "--sparse", "--full-name",
+            "--format=%(objectmode) %(objectname) %(stage) %(path)", "--", ":/", NULL},
             scan_links, scan) || o->warned || scan->length)
         return -1;
     if (!scan->collapsed)
@@ -807,7 +1006,7 @@ static int read_links(struct link_scan *scan, struct output *o, int dirfd, const
 
 /* 1 if a link has no usable declaration, 0 if all do, -1 if unavailable. */
 static int undeclared(const struct link_scan *scan, struct output *o, int dirfd,
-                      const char *root)
+                      const char *directory)
 {
     char blob[80];
     if (scan->unmerged)
@@ -817,7 +1016,7 @@ static int undeclared(const struct link_scan *scan, struct output *o, int dirfd,
     /* Read the recorded file, as an ignored or edited copy does not travel. Name
      * its object, because ":.gitmodules" would expand a sparse index. */
     snprintf(blob, sizeof blob, "--blob=%s", scan->modules);
-    if (SCAN_GIT(o, dirfd, root, "config", blob, "--no-includes", "-z", "--list") ||
+    if (SCAN_GIT(o, dirfd, directory, "config", blob, "--no-includes", "-z", "--list") ||
         o->warned)
         return -1;
     size_t count;
@@ -841,12 +1040,12 @@ static int undeclared(const struct link_scan *scan, struct output *o, int dirfd,
     return result;
 }
 
-int embedded_repositories(struct output *o, int dirfd, const char *root)
+int embedded_repositories(struct output *o, int dirfd, const char *path)
 {
     struct link_scan *scan = malloc(sizeof *scan);
-    int result = scan ? read_links(scan, o, dirfd, root) : -1;
+    int result = scan ? read_links(scan, o, dirfd, path) : -1;
     if (!result && scan->used)
-        result = undeclared(scan, o, dirfd, root);
+        result = undeclared(scan, o, dirfd, path);
     free(scan);
     return result;
 }

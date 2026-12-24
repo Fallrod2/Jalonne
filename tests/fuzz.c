@@ -205,10 +205,11 @@ int git_run(struct output *o, char *const args[])
         raw = advertisement_reply;
     else if (!strcmp(command, "status"))
         raw = status_reply;
-    else if (!strcmp(command, "config"))
-        rc = 1;
+    else if (!strcmp(command, "config") || !strcmp(command, "check-ignore"))
+        rc = 1; /* Nothing configured and nothing ignored. */
     else if (!strcmp(command, "rev-parse"))
-        text = !strcmp(args[1], "--show-toplevel") ? "/example/demo\n" :
+        text = !strcmp(args[1], "--is-inside-work-tree") ?
+                   "true\n/example/demo\n/example/demo/.git\n" :
                !strcmp(args[1], "--is-shallow-repository") ? "false\n" : A "\n";
     else if (!strcmp(command, "symbolic-ref"))
         text = "refs/heads/main\n";
@@ -478,6 +479,7 @@ static bool fuzz_advertisement(struct input *in, bool mutated)
 static const struct seed status_seeds[] = {
     SEED("?? new\0MM both\0 M work\0A  added\0"),
     SEED("?? a\nb\0"),
+    SEED("UU both\0AA added\0DD gone\0UD theirs\0"),
 };
 
 static bool fuzz_status(struct input *in, bool mutated)
@@ -489,12 +491,12 @@ static bool fuzz_status(struct input *in, bool mutated)
     struct output *out = malloc(sizeof *out);
     REQUIRE_THAT(out);
     struct session session;
-    int rc = scan_changes(&session, out, ".");
+    int rc = scan_changes(&session, out, ".", ".");
     free(out);
     status_reply = NULL;
     if (rc) {
         REQUIRE_THAT(session.staged == -1 && session.modified == -1 &&
-                     session.untracked == -1);
+                     session.untracked == -1 && session.conflicts == -1);
         return false;
     }
     REQUIRE_THAT(!in->len || !in->data[in->len - 1]);
@@ -505,6 +507,9 @@ static bool fuzz_status(struct input *in, bool mutated)
         i += n + 1;
     }
     REQUIRE_THAT(session.staged >= 0 && session.modified >= 0 && session.untracked >= 0);
+    /* An unmerged path also counts as staged, modified or both. */
+    REQUIRE_THAT(session.conflicts >= 0 &&
+                 session.conflicts <= session.staged + session.modified);
     return true;
 }
 
