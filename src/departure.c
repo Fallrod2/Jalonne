@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "departure.h"
 #include "alternates.h"
+#include "links.h"
 #include "names.h"
 #include "report.h"
 #include "snapshot.h"
@@ -754,6 +755,15 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         hint(r, UNKNOWN, "Find it with git submodule status, copy it before any repair");
     } else if (folders)
         check(r, "submodule_files", UNKNOWN, "submodule folders unavailable");
+
+    /* Without a readable commit, another check already says so. */
+    unsigned links = damaged || !s.head[0] ? 0 : outside_links(o, dirfd, s.head);
+    if (links & LINKS_UNREAD)
+        check(r, "outside_links", UNKNOWN, "symbolic links of the current commit unreadable");
+    if (links & LINKS_OUTSIDE) {
+        check(r, "outside_links", WARNING, "committed symbolic link leads outside the repository");
+        hint(r, WARNING, "Find mode 120000 with git ls-tree -r --full-tree HEAD");
+    }
 
     bool reftable = false, complete = false;
     int common = open_common(o, path, dirfd, &reftable, &complete);

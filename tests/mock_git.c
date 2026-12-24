@@ -127,7 +127,7 @@ int git_run(struct output *o, char *const args[])
             if (strcmp(args[5], A)) abort();
             if (SAME("local-corrupt")) v="100644 blob bad\tMakefile";
             else v="100644 blob " B "\tMakefile";
-        } else if (!strcmp(args[5],"Makefile")) v="100644 blob " B "\tMakefile";
+        } else if (args[5] && !strcmp(args[5],"Makefile")) v="100644 blob " B "\tMakefile";
     } else abort();
     strcpy(o->data,v);
     o->len = strlen(v) + ((!strcmp(cmd, "ls-tree") || !strcmp(cmd, "ls-files")) && *v);
@@ -149,4 +149,13 @@ int git_stream(struct output *o, int dirfd, char *const args[],
         if (consume(context, o->data + i, 1))
             return -1;
     return rc;
+}
+
+/* No scenario lists a symbolic link, so nothing is ever fed to Git. */
+int git_feed(struct output *o, int dirfd, char *const args[], const char *lines,
+             size_t len, size_t *sent, git_consumer consume, void *context)
+{
+    (void)o, (void)dirfd, (void)args, (void)lines, (void)len, (void)sent;
+    (void)consume, (void)context;
+    abort();
 }

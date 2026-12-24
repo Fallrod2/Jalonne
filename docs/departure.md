@@ -64,6 +64,16 @@ A declared submodule can still have a url that only works here. When the index l
 
 A url that starts with `./`, as after `git submodule add ./DIR`, is a WARNING too. It names a place inside your repository's own address, where a push puts nothing. Git resolves a url that starts with `../` from the address of the remote. It adds no line with an SSH or HTTPS remote, and is a WARNING with a remote that is a local path or without any remote. If several remotes give different answers for it, the check is UNKNOWN. The check reads the configured remotes and contacts none.
 
+## Links that leave the repository
+
+Git records a symbolic link as text, without the files it leads to. After `ln -s ~/libs/libft libft` and `git add libft`, the project still builds here, but a clone on another machine gets a link to nothing. When the current commit holds a link whose target is an absolute path, or climbs above the repository root, the report adds outside_links WARNING. A path that leaves the repository and comes back, such as `../project/file`, counts too, because it depends on the folder name. No path or target is printed. Find mode 120000 with `git ls-tree -r --full-tree HEAD`, then replace the link with the files themselves or with a declared submodule. A deliberate link to a system path such as `/usr/share` also warns.
+
+Only the commit counts, not the index or the worktree: a new link appears under staged or untracked until you commit it. Jalonne reads the text of the links from local objects and never opens a target. Links that stay inside add no line, even if their target does not exist. An empty target adds none either. As in a checkout, the text ends at its first NUL byte.
+
+Each `..` is applied to the text, starting from the folder that holds the link. If one link goes through another link to a folder and then uses `..`, the system can end up elsewhere. That rare case can be missed or reported by mistake.
+
+outside_links is UNKNOWN when the commit cannot be listed, when it holds more than 16,384 links, or when the text of a link has 4096 bytes or more or is missing locally, as in a partial clone. Nothing is fetched. It can appear next to the warning when another link certainly leaves the repository. [Sweep](sweep.md) does not make this check.
+
 ## Ignored directory
 
 Git uses the nearest repository above the current directory. If your project has no `.git` of its own and that repository ignores it, for example in a dotfiles or coursework repository, none of its files are recorded there. The report adds directory WARNING and exits at least 1, even when the surrounding repository is clean.
@@ -111,6 +121,7 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `embedded_repos` | WARNING, UNKNOWN | The index links to an [embedded repository](#embedded-git-repositories) without its files, or this could not be checked. Absent otherwise. |
 | `local_submodules` | WARNING, UNKNOWN | A declared submodule has a url that [only works on this machine](#submodules-on-this-machine), or the remotes leave that open. Absent otherwise. |
 | `submodule_files` | UNKNOWN | A [submodule folder](#submodule-folders-without-a-usable-git) holds files but no usable `.git`, or the folders could not be read. Absent otherwise. |
+| `outside_links` | WARNING, UNKNOWN | The current commit has a symbolic link that [leads outside the repository](#links-that-leave-the-repository), or this could not be checked. Both rows can appear. Absent otherwise. |
 | `branches` | UNKNOWN | Branches could not be listed. Replaces the next two checks. |
 | `current_branch` | PASS, WARNING, UNKNOWN | Current branch compared with its cached upstream, or with the cached branches of every configured remote. |
 | `other_branches` | PASS, WARNING, UNKNOWN | Counts of the other local branches: total, ahead or divergent, behind, without cached upstream, on a cached remote branch. |
@@ -130,7 +141,7 @@ A check that cannot run is absent. `repository` can appear twice. [`j receipt`](
 | Exit | Meaning |
 | --- | --- |
 | 0 | No local alerts in the inspected scope |
-| 1 | Review an ignored directory, local changes, conflicts, embedded repositories, local submodules, branches, stashes, tags, unfinished operations or other checkouts, or check the project name |
+| 1 | Review an ignored directory, local changes, conflicts, embedded repositories, local submodules, links that leave the repository, branches, stashes, tags, unfinished operations or other checkouts, or check the project name |
 | 2 | Evidence incomplete, possibly alongside other alerts |
 | 64 | Invalid arguments |
 

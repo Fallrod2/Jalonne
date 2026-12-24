@@ -18,6 +18,8 @@ Departure and sweep read index modes, index paths and the recorded `.gitmodules`
 
 Departure, receipt and sweep also examine the folder of each submodule in the index. Jalonne reads file names there until it finds one, but opens no file, and asks Git whether the `.git` leads to a repository. Pause and the dashboard do the same when started below the top of a worktree. Only the presence of such files is reported, never a name.
 
+Departure and receipt read the text of the symbolic links in a commit from local Git objects, in memory, to tell whether one leads outside the repository. They report only its presence, never a path or target, and do not open the target.
+
 ## Credentials for a live receipt
 
 A live receipt never asks a question. It turns off Git's password prompts and askpass programs, tells credential helpers not to interact and refuses an unknown SSH host key. If the server needs an answer, `remote_commit` is UNKNOWN with `remote unavailable` and the receipt exits 2, even though the server is up and `git push` works when you type a password. An unreachable server gives the same message.

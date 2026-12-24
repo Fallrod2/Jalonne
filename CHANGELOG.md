@@ -156,6 +156,7 @@
 - Refuse to describe or save the outer project from inside such a folder: departure, receipt, `j pause` and the dashboard exit 2 (#306).
 - Warn in receipt when any local branch that tracks the target has commits the server lacks (#304).
 - Warn in receipt, departure and sweep when a declared submodule url leads to a local path or inside the repository (#305). Sweep JSON gains `local_submodules`.
+- Warn in receipt and departure when a committed symbolic link leads outside the repository (`outside_links`). A commit with such a link now exits 1 (#329).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

@@ -3,6 +3,7 @@
  * always produces the same inputs. Git is scripted below and never runs. */
 #define _XOPEN_SOURCE 700
 #include "../src/git.h"
+#include "../src/links.h"
 #include "../src/modules.h"
 #include "../src/projects.h"
 #include "../src/receipt.h"
@@ -171,6 +172,8 @@ static const struct input *tree_reply, *advertisement_reply, *status_reply, *bra
 /* Without configured filter keys, no attribute is queried. */
 static const struct input *filter_reply, *attribute_reply;
 static const struct input *links_reply, *raw_links_reply;
+/* Without a reply under test, every link leads to Makefile beside it. */
+static const struct input *batch_reply;
 
 void git_set_cancel(int (*requested)(void))
 {
@@ -281,6 +284,27 @@ int git_stream(struct output *o, int dirfd, char *const args[],
         (o->len > first && consume(context, o->data + first, o->len - first)))
         return -1;
     return rc;
+}
+
+/* Take a random number of lines, as a small pipe can. */
+int git_feed(struct output *o, int dirfd, char *const args[], const char *lines,
+             size_t len, size_t *sent, git_consumer consume, void *context)
+{
+    REQUIRE_THAT(dirfd == -1 && !strcmp(args[0], "cat-file") && len && lines[len - 1] == '\n');
+    size_t width = strcspn(lines, "\n") + 1, count = 1 + pick(len / width);
+    *sent = count * width;
+    o->warned = false;
+    if (batch_reply) {
+        size_t first = pick(batch_reply->len + 1);
+        const char *data = (const char *)batch_reply->data;
+        return consume(context, data, first) ||
+               consume(context, data + first, batch_reply->len - first) ? -1 : 0;
+    }
+    for (size_t i = 0; i < count; i++)
+        if (consume(context, lines + i * width, width - 1) ||
+            consume(context, " blob 8\nMakefile\n", 17))
+            return -1;
+    return 0;
 }
 
 static bool contains(const struct input *in, const char *needle, size_t n)
@@ -585,6 +609,39 @@ static bool fuzz_modules(struct input *in, bool mutated)
     return count || listed < 0;
 }
 
+/* cat-file --batch records for the only link, which is in the root folder. */
+static const struct seed batch_seeds[] = {
+    SEED(B " blob 8\nMakefile\n"),
+    SEED(B " blob 6\na/../b\n"),
+    SEED(B " blob 0\n\n"),
+};
+
+static bool fuzz_batch(struct input *in, bool mutated)
+{
+    static struct input tree;
+    static const struct seed listed = SEED("120000 blob " B "\tlink\0");
+    load_seed(&tree, &listed);
+    load_seed(in, &batch_seeds[pick(COUNT(batch_seeds))]);
+    if (mutated)
+        mutate(in);
+    tree_reply = &tree;
+    batch_reply = in;
+    struct output *out = malloc(sizeof *out);
+    REQUIRE_THAT(out);
+    unsigned found = outside_links(out, -1, A);
+    free(out);
+    batch_reply = NULL;
+    REQUIRE_THAT(found <= (LINKS_OUTSIDE | LINKS_UNREAD));
+    REQUIRE_THAT(mutated || !found);
+    if (found & LINKS_UNREAD)
+        return false;
+    /* A usable answer is one whole record for the requested object. */
+    REQUIRE_THAT(in->len > 46 && !memcmp(in->data, B " blob ", 46) &&
+                 in->data[in->len - 1] == '\n');
+    REQUIRE_THAT(!found || CONTAINS(in, "..") || CONTAINS(in, "\n/"));
+    return true;
+}
+
 /* Porcelain status records. */
 static const struct seed status_seeds[] = {
     SEED("?? new\0MM both\0 M work\0A  added\0"),
@@ -711,7 +768,7 @@ static const struct target {
     {"ls-remote", fuzz_advertisement}, {"branches", fuzz_branches},
     {"modules", fuzz_modules}, {"status", fuzz_status},
     {"filters", fuzz_filters},
-    {"index-links", fuzz_links},
+    {"index-links", fuzz_links}, {"link-targets", fuzz_batch},
 };
 
 static bool number(const char *text, unsigned long long *value)
