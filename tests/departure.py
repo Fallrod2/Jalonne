@@ -49,6 +49,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     repo.mkdir()
     env = dict(PATH=os.environ["PATH"], HOME=str(root), GIT_CONFIG_GLOBAL=os.devnull,
                GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C",
+               GIT_CEILING_DIRECTORIES=str(root.parent),
                GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
                GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid")
     check(2, repository="UNKNOWN")

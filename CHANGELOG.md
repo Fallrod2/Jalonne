@@ -2,6 +2,9 @@
 
 ## 0.6.0 — Unreleased
 
+- Keep the documented coverage test running through the deliberate state file-size limit while checking Jalonne's own stderr (#220).
+
+- Use `-h` wherever `--help` is accepted (#250). Use `j spec validate ./-h` for a checklist named `-h` and `j pause -- -h` for a literal note. Reload the `j init` function to use `j go -h` in an existing shell.
 - Show help for all `spec` subcommands with `--help` or `j help spec SUBCOMMAND`; use `./--help` to validate a checklist with that name.
 
 - Try `make demo-receipt` from source to see how a successful push to main can leave a submission tag without a required file.
@@ -27,9 +30,11 @@
 - Return exit 1 when `forget` selects no saved position or no unique project, without changing saved history or worktrees. Reserve exit 2 for storage and I/O failures.
 - Recheck staged, modified and untracked counts after receipt inspection. Persistent drift adds an UNKNOWN snapshot and returns exit 2 without exposing the second sample.
 - Harden packaged binaries. Release packaging fails when the compiler lacks a hardening option unless `--allow-missing-hardening` is given; source and Homebrew builds are unchanged (#113).
+- Ignore inherited compiler, linker and Make settings when packaging, and print the compiler and flags used. Put options a custom toolchain needs in `CC` (#144).
 - Require macOS 13.0 or glibc 2.34 for packaged binaries, and stage one verified manifest with an additional ARM64 Debian package (#114, #115).
 - Document a safe `make install` upgrade from 0.5.0 (#112).
 - Make sanitizer findings fatal and require Zsh and Fish in CI (#86, #110, #111).
+- State that CI does not test musl or the Git 2.45 and Python 3.9 minimums (#145).
 - Keep `j` completions in Fish 4, which bundles its own completion for a command named `j` (#230).
 - Build distribution snapshots from the repository containing the packager, ignoring replacement refs and inherited Git repository selectors while continuing to exclude staged and local changes. Disable lazy fetching and fail if a committed HEAD blob is missing locally.
 - Require complete, well-formed Git replies in `doctor`. Truncated or malformed output produces UNKNOWN and exit 2 without relaying private Git bytes; schema 1 is unchanged.

@@ -27,6 +27,13 @@ GIT_CONTEXT = {
     "GIT_IMPLICIT_WORK_TREE", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",
     "GIT_PREFIX", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM",
 }
+# Inherited settings that change the native binary without appearing in the command.
+BUILD_CONTEXT = (
+    "CFLAGS", "CPPFLAGS", "LDFLAGS", "MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKEFILES",
+    "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX",
+    "DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES", "LD_RUN_PATH", "CCC_OVERRIDE_OPTIONS",
+    "MACOSX_DEPLOYMENT_TARGET",
+)
 
 
 def run(*args, cwd=ROOT, timeout=60):
@@ -147,14 +154,13 @@ def hardening(system, allow_missing):
         compile_flags.append(["-fPIE"])
         link_flags = [["-pie"], ["-Wl,-z,relro"], ["-Wl,-z,now"]]
     compiler = shlex.split(os.environ.get("CC", "cc"))
-    user = [shlex.split(os.environ.get(name, "")) for name in ("CPPFLAGS", "LDFLAGS")]
     with tempfile.TemporaryDirectory(prefix="jalonne-probe-") as directory:
         probe = Path(directory) / "probe.c"
         probe.write_text("#include <stdio.h>\nint main(void) { return puts(\"\") < 0; }\n")
 
         def links(flags):
-            return sp.run([*compiler, *user[0], "-O2", "-Werror", *flags, str(probe),
-                           *user[1], "-o", str(probe.with_suffix(""))],
+            return sp.run([*compiler, "-O2", "-Werror", *flags, str(probe),
+                           "-o", str(probe.with_suffix(""))],
                           cwd=directory, capture_output=True, timeout=60)
 
         baseline = links([])
@@ -180,9 +186,25 @@ def hardening(system, allow_missing):
     return selected
 
 
+def controlled_compiler():
+    """Drop inherited build settings. Keep the caller's compiler and name it."""
+    ignored = [name for name in BUILD_CONTEXT if os.environ.pop(name, "")]
+    ignored = [name for name in ignored if name not in ("MAKEFLAGS", "MFLAGS")]
+    if ignored:
+        print(f"dist: ignoring inherited {', '.join(ignored)}", file=sys.stderr)
+    compiler = os.environ.get("CC") or "cc"
+    os.environ["CC"] = compiler
+    probe = sp.run([*shlex.split(compiler), "--version"], capture_output=True, text=True,
+                   timeout=60)
+    lines = probe.stdout.splitlines()
+    version = lines[0] if probe.returncode == 0 and lines else "version UNKNOWN"
+    return f"CC={compiler} ({version})"
+
+
 def build(root, stage, args):
     version, epoch = snapshot(root)
     os.environ.update(SOURCE_DATE_EPOCH=str(epoch), LC_ALL="C", TZ="UTC")
+    compiler = controlled_compiler()
     prefix = f"jalonne-{version}"
     source = stage / f"{prefix}-source.tar.gz"
     archive(source, root, prefix,
@@ -197,9 +219,9 @@ def build(root, stage, args):
         raise ValueError("native binary packaging needs Linux or macOS on x86_64 or arm64")
     os.environ["MACOSX_DEPLOYMENT_TARGET"] = MACOS_MINIMUM
     cflags, ldflags = hardening(system, args.allow_missing_hardening)
-    ldflags = " ".join([os.environ.get("LDFLAGS", ""), *ldflags]).strip()
-    run("make", "-j1", f"CFLAGS={' '.join(['-O2', *cflags])}", f"LDFLAGS={ldflags}", "j",
-        cwd=root, timeout=180)
+    flags = [f"CFLAGS={' '.join(['-O2', *cflags])}", f"LDFLAGS={' '.join(ldflags)}"]
+    print(f"Native build: {compiler}, {', '.join(flags)}", flush=True)
+    run("make", "-j1", *flags, "j", cwd=root, timeout=180)
     if version not in run("./j", "--version", cwd=root).split():
         raise ValueError("executable version mismatch")
     archive(stage / f"{prefix}-{system}-{arch}.tar.gz", root, prefix,

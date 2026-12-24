@@ -274,6 +274,7 @@ int workspace(int argc, char **argv)
     const char *arg = NULL, *project = NULL;
     if (argc == 2 && !strcmp(argv[1], "--help")) {
         puts("j pause [NOTE | --stdin | --keep-note] [--json]   Save context and up to 1024 note bytes\n"
+             "  j pause -- \"-note\"   Save a note that starts with a dash\n"
              "j recent [--json]        List saved projects, newest first\n"
              "j resume [N | --project NAME | --project=NAME] [--path | [--changes] [--json]]\n"
              "  --changes   List committed path changes since pause, without the note\n"
@@ -307,7 +308,11 @@ int workspace(int argc, char **argv)
             goto usage;
     }
     if (pause) {
-        if ((arg && (keep_note || from_stdin || strlen(arg) > NOTE_LIMIT)) ||
+        if (arg && strlen(arg) > NOTE_LIMIT) {
+            fprintf(stderr, "A note can contain at most %d bytes.\n", NOTE_LIMIT);
+            return 64;
+        }
+        if ((arg && (keep_note || from_stdin)) ||
             (keep_note && from_stdin))
             goto usage;
         char input[NOTE_LIMIT + 3];
@@ -380,6 +385,8 @@ int workspace(int argc, char **argv)
     free(h);
     return result;
 usage:
-    fputs("Invalid arguments. See j resume --help.\n", stderr);
+    fprintf(stderr, "Invalid arguments. See j %s --help.\n", argv[0]);
+    if (pause && argc == 2 && argv[1][0] == '-')
+        fputs("For a note starting with a dash, use j pause -- \"-note\".\n", stderr);
     return 64;
 }
