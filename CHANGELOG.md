@@ -138,6 +138,7 @@
 - Do not count time spent stopped or asleep toward the Git time limit (#146).
 - Say in resume and in the saved context view that the current commit is unreadable, instead of calling an intact worktree unavailable (#226).
 - Say in sweep that local tags are not inspected, even for CLEAN projects, and that departure checks them (#227).
+- Look for Git and SSH in absolute PATH entries only. Relative and empty entries, such as `.` or one left by an unset variable, are skipped (#299).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

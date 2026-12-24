@@ -110,83 +110,59 @@ static int restrict_protocols(void)
     return setenv("GIT_ALLOW_PROTOCOL", result, 1);
 }
 
-static char *parent_cwd(void)
-{
-    size_t size = 256;
-    for (;;) {
-        char *cwd = malloc(size);
-        if (!cwd)
-            return NULL;
-        if (getcwd(cwd, size))
-            return cwd;
-        int saved = errno;
-        free(cwd);
-        if (saved != ERANGE || size > SIZE_MAX / 2) {
-            errno = saved;
-            return NULL;
-        }
-        size *= 2;
-    }
-}
-
-/* Resolve PATH before a pinned-directory child changes its cwd. Relative and
- * empty entries therefore retain execvp's parent-directory meaning. */
-static char *git_executable(void)
+/* Copy the absolute entries of PATH. A relative or empty entry would let the
+ * open folder choose which program runs. An unset PATH means the system one. */
+static char *absolute_path(void)
 {
     const char *path = getenv("PATH");
-    char *fallback = NULL;
-    if (!path) {
-        size_t size = confstr(_CS_PATH, NULL, 0);
-        if (!size || !(fallback = malloc(size)) || confstr(_CS_PATH, fallback, size) != size) {
-            free(fallback);
-            return NULL;
-        }
-        path = fallback;
+    size_t size = path ? strlen(path) + 1 : confstr(_CS_PATH, NULL, 0);
+    char *result = size ? malloc(size) : NULL;
+    if (!result)
+        return NULL;
+    if (path)
+        memcpy(result, path, size);
+    else if (confstr(_CS_PATH, result, size) != size) {
+        free(result);
+        return NULL;
     }
-    char *cwd = NULL, *result = NULL;
-    const char *entry = path;
-    for (;;) {
+    char *end = result;
+    for (const char *entry = result;;) {
         size_t length = strcspn(entry, ":");
-        bool absolute = length && entry[0] == '/';
-        if (!absolute && !cwd)
-            cwd = parent_cwd();
-        const char *base = absolute ? NULL : cwd;
-        size_t base_length = base ? strlen(base) : 0;
-        if ((absolute || base) && length <= SIZE_MAX - base_length - 6) {
-            size_t size = base_length + (base_length ? 1 : 0) + length +
-                          (length ? 1 : 0) + sizeof "git";
-            char *candidate = malloc(size);
-            if (!candidate)
-                break;
-            char *p = candidate;
-            if (base_length) {
-                memcpy(p, base, base_length);
-                p += base_length;
-                *p++ = '/';
-            }
-            if (length) {
-                memcpy(p, entry, length);
-                p += length;
-                *p++ = '/';
-            }
-            memcpy(p, "git", sizeof "git");
-            struct stat st;
-            /* Keep a final symlink: wrappers dispatch on the invoked name. */
-            if (!stat(candidate, &st) && S_ISREG(st.st_mode) && !access(candidate, X_OK)) {
-                result = candidate;
-                candidate = NULL;
-            }
-            free(candidate);
-            if (result)
-                break;
+        bool last = !entry[length];
+        if (*entry == '/') {
+            if (end != result)
+                *end++ = ':';
+            memmove(end, entry, length);
+            end += length;
         }
-        if (!entry[length])
+        if (last)
             break;
         entry += length + 1;
     }
-    free(cwd);
-    free(fallback);
+    *end = 0;
     return result;
+}
+
+/* Find Git as execvp would, in absolute entries only. */
+static char *git_executable(void)
+{
+    char *path = absolute_path();
+    char *candidate = path ? malloc(strlen(path) + sizeof "/git") : NULL;
+    bool found = false;
+    for (const char *entry = path; candidate && !found && *entry;) {
+        size_t length = strcspn(entry, ":");
+        memcpy(candidate, entry, length);
+        memcpy(candidate + length, "/git", sizeof "/git");
+        struct stat st;
+        found = !stat(candidate, &st) && S_ISREG(st.st_mode) && !access(candidate, X_OK);
+        entry += length + (entry[length] == ':');
+    }
+    free(path);
+    if (!found) {
+        free(candidate);
+        return NULL;
+    }
+    return candidate;
 }
 
 static void child(int fd[2], int err[2], int dirfd, const char *executable,
@@ -215,6 +191,10 @@ static void child(int fd[2], int err[2], int dirfd, const char *executable,
         close(err[1]);
     if (nullfd > 2)
         close(nullfd);
+    /* Git, ssh and helpers search the same entries. */
+    char *path = absolute_path();
+    if (!path || setenv("PATH", path, 1))
+        _exit(125);
     /* GIT_CONFIG redirects git config alone and can hide filters used by status.
      * Grafts invent ancestry like replacement refs. Name a file that cannot
      * exist, as Git prints a deprecation hint for any graft file it can open. */
@@ -229,10 +209,7 @@ static void child(int fd[2], int err[2], int dirfd, const char *executable,
         (remote ? restrict_protocols() : setenv("GIT_ALLOW_PROTOCOL", "", 1)) ||
         setenv("LC_ALL", "C", 1))
         _exit(125);
-    if (dirfd >= 0)
-        execv(executable, argv);
-    else
-        execvp("git", argv);
+    execvp(executable, argv); /* A path. Also runs a script without #!. */
     _exit(127);
 }
 
@@ -470,8 +447,8 @@ static int git_run_from(struct output *out, int dirfd, char *const args[],
                         git_consumer consume, void *context)
 {
     failure = GIT_FAILED;
-    char *executable = dirfd >= 0 ? git_executable() : NULL;
-    if (dirfd >= 0 && !executable) {
+    char *executable = git_executable();
+    if (!executable) {
         out->len = 0;
         out->warned = false;
         out->data[0] = 0;

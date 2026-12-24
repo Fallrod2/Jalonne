@@ -73,6 +73,7 @@ TEST_SCRIPTS = \
 	tests/missing.py \
 	tests/safety.py \
 	tests/process.py \
+	tests/program_path.py \
 	tests/signals.py \
 	tests/ssh_command.py \
 	tests/https_certificate.py \

@@ -96,8 +96,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-named-") as tmp:
         checks = report(clean, 2, *target, **{key: str(clean / ".git")})
         assert checks["project"] == "UNKNOWN" and "current_branch" not in checks
 
-    # Pinning a saved directory must not reinterpret a relative PATH from that
-    # directory. Resolve Git while still in the caller's trusted cwd.
+    # A relative PATH entry selects no program, whether it is read from the
+    # caller's directory or from the pinned saved one.
     sentinel_hit = root / "sentinel-hit"
     sentinel = clean / "git"
     sentinel.write_text(f"#!/bin/sh\n: > {str(sentinel_hit)!r}\nexit 99\n")

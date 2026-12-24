@@ -2,6 +2,8 @@
 
 Use only clones with trusted Git metadata, environment, endpoints, SSH configuration and credential helpers. Git documents [why untrusted metadata is unsafe](https://git-scm.com/docs/git#_security). Project build files are never run. Jalonne does not sandbox Git or its authentication infrastructure.
 
+Jalonne looks for Git in the absolute entries of PATH only, and passes only those entries to Git, so `ssh` and credential helpers follow the same rule. Relative entries such as `.` or `bin`, and the empty entry left by an unset variable in `PATH="$TOOLS:$PATH"`, are skipped: the open folder never supplies these programs. If no absolute entry holds Git, it is reported as missing. An absolute entry remains your choice, even when it points inside a project.
+
 A live receipt of an SSH remote runs the SSH command from your environment or global Git configuration when it is a plain `ssh` invocation. Options that name a program, and paths relative to the repository, are refused. Your own SSH configuration file can still start other programs. Repository `core.sshCommand` is never used. See [SSH command](configuration.md#ssh-command).
 
 A live receipt of an HTTPS remote reads your `http.sslVerify` settings and whether `GIT_SSL_NO_VERIFY` exists. It says when the server's certificate is not checked, without printing an address or a setting. The address is compared in memory and is not passed to `git config` as an argument, where other users of the machine could read it. Credentials saved in a helper also go to a server whose certificate is not checked. See [HTTPS certificates](configuration.md#https-certificates).
