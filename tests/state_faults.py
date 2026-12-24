@@ -251,6 +251,33 @@ def interrupted_saves():
     forget("--all")
 
 
+def storage_errors():
+    sessions = state / "sessions.v1"
+    run(first, binary, "pause", "PRIVATE_NOTE")
+    saved = sessions.read_bytes()
+
+    def failed(*args, **faults):
+        proc = sp.run((binary, *args), cwd=home, env=dict(env, **faults),
+                      stdin=sp.DEVNULL, capture_output=True, timeout=15)
+        assert proc.returncode == 2 and not proc.stdout, (args, faults, proc)
+        assert sessions.read_bytes() == saved, (args, faults)
+        assert b"PRIVATE" not in proc.stderr and os.fsencode(home) not in proc.stderr
+        return proc.stderr
+
+    # An entry that stays on disk is never reported as removed.
+    for selector in (("1",), ("--project", "first"), ("--all",)):
+        message = failed("forget", *selector, FAULT_KEEP=sessions.name)
+        assert b"removed" not in message.lower(), (selector, message)
+
+    # A device error is not damage, so never suggest erasing the history.
+    message = failed("recent", FAULT_READ=sessions.name)
+    assert b"damaged" not in message and b"forget --all" not in message, message
+    result = report(home, "recent", code=2, FAULT_READ=sessions.name)
+    assert result["error_code"] == "other", result
+    assert names(report(home, "recent")) == ["first"]
+    run(home, binary, "forget", "--all")
+
+
 def scan_lookups():
     root = home / "tree"
     project = root / "team" / "project"
@@ -294,3 +321,5 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-faults-") as directory:
     print("ok forgetting one project erases copies left by interrupted saves")
     scan_lookups()
     print("ok scan looks up only directories and entries of unknown type")
+    storage_errors()
+    print("ok a failed removal or read of the history is reported as such")
