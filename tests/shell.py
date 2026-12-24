@@ -103,3 +103,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-shell-") as directory:
     exercise("zsh", ["-f"])
     exercise("fish", ["--no-config"])
     assert not (home / ".bashrc").exists() and not (home / ".zshrc").exists()
+    for cmd in ("init", "completion"):
+        help_text = run(binary, cmd, "--help")
+        for example in (b"source <(command j init bash)", b"source <(command j init zsh)",
+                        b"command j init fish | source", b"autoload -Uz compinit && compinit"):
+            assert example in help_text

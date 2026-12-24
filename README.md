@@ -10,7 +10,7 @@ Jalonne is a small C17 terminal tool for developers and students who move betwee
 
 ## Try it locally
 
-From a trusted checkout on Linux or macOS, use Make, a C17 compiler and Git 2.45+. The test suite also needs Python 3.9+.
+From a trusted checkout on Linux or macOS, use [GNU Make](docs/distribution.md#install-from-source), a C17 compiler and Git 2.45+. The test suite also needs Python 3.9+.
 
 ```sh
 make
