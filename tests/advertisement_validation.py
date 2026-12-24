@@ -95,6 +95,17 @@ with tempfile.TemporaryDirectory(prefix="jalonne-advertisement-") as directory:
         "        'branch-peeled': f'{alternate}\\t{branch}\\n{head}\\t{branch}^{{}}\\n',\n"
         "        'duplicate-base': f'{alternate}\\t{branch}\\n{head}\\t{branch}\\n',\n"
         "        'malformed-tail': f'{head}\\t{branch}\\n{marker}\\n',\n"
+        "        'head': f'{alternate}\\tHEAD\\n{head}\\t{branch}\\n',\n"
+        "        'head-only': f'{head}\\tHEAD\\n',\n"
+        "        'head-nested-only': f'{head}\\trefs/remotes/origin/HEAD\\n{head}\\trefs/HEAD\\n',\n"
+        "        'head-nested': f'{head}\\t{branch}\\n{head}\\trefs/remotes/origin/HEAD\\n',\n"
+        "        'head-duplicate': f'{head}\\tHEAD\\n{head}\\tHEAD\\n{head}\\t{branch}\\n',\n"
+        "        'head-duplicate-only': f'{head}\\tHEAD\\n{head}\\tHEAD\\n',\n"
+        "        'head-bad-oid': f'{marker}\\tHEAD\\n{head}\\t{branch}\\n',\n"
+        "        'head-width': f'{head}{head[:24]}\\tHEAD\\n{head}\\t{branch}\\n',\n"
+        "        'head-peeled': f'{head}\\tHEAD^{{}}\\n{head}\\t{branch}\\n',\n"
+        "        'head-stray': f'{head}\\tHEAD\\n{head}\\t{stray}\\n',\n"
+        "        'head-tag': f'{head}\\tHEAD\\n{head}\\t{light}\\n',\n"
         "        'lightweight': f'{head}\\t{light}\\n',\n"
         "        'annotated': f'{tag}\\t{annotated}\\n{head}\\t{annotated}^{{}}\\n',\n"
         "        'duplicate-peeled': (f'{tag}\\t{annotated}\\n'\n"
@@ -149,6 +160,26 @@ with tempfile.TemporaryDirectory(prefix="jalonne-advertisement-") as directory:
         assert checks["expected_commit"]["status"] == "SKIPPED", (case, checks)
     print("ok receipt validates every advertised record and rejects duplicate refs")
 
+    # HEAD is evidence about a plain clone only, never about the branch.
+    note = {"id": "server_head", "status": "SKIPPED", "detail":
+            "a plain clone selects no branch; check the branch name in the instructions"}
+    for case, expected in (("head", None), ("branch", note), ("head-nested", note)):
+        checks = receipt(case, "--branch", "main")
+        assert checks["remote_commit"]["detail"] == head, (case, checks)
+        assert checks.get("server_head") == expected, (case, checks)
+    for case in ("head-only", "head-nested-only"):
+        checks = receipt(case, "--branch", "main", "--require", "tracked", code=1)
+        found = checks["remote_commit"]
+        assert (found["status"], found["detail"]) == ("FAIL", "ref not advertised"), checks
+        assert checks["required_file"]["status"] == "SKIPPED" and "server_head" not in checks
+    for case in ("head-duplicate", "head-duplicate-only", "head-bad-oid", "head-width",
+                 "head-peeled", "head-stray"):
+        checks = receipt(case, "--branch", "main", code=2)
+        assert checks["remote_commit"]["status"] == "UNKNOWN", (case, checks)
+        assert "server_head" not in checks, (case, checks)
+    assert receipt("head-tag", "--tag", "light", code=2)["remote_commit"]["status"] == "UNKNOWN"
+    print("ok receipt validates the advertised HEAD")
+
     # Real Git: stray refs sharing a suffix do not hide or replace the exact ref.
     env["PATH"] = env["PATH"].split(os.pathsep, 1)[1]
     git(repo, "push", "origin", "main", "light", "annotated",
@@ -158,6 +189,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-advertisement-") as directory:
         checks = receipt("", *args)
         assert checks["remote_commit"]["detail"] == head, (args, checks)
         assert checks["revision"]["status"] == "PASS", (args, checks)
+    # A server whose HEAD names a missing branch: a plain clone has no files.
+    assert "server_head" not in receipt("", "--branch", "main")
+    git(remote, "symbolic-ref", "HEAD", "refs/heads/absent")
+    assert receipt("", "--branch", "main")["server_head"] == note
+    assert "server_head" not in receipt("", "--tag", "light")
+    git(root, "clone", remote, root / "copy")
+    assert [p.name for p in (root / "copy").iterdir()] == [".git"]
+    git(remote, "symbolic-ref", "HEAD", "refs/heads/main")
     for name in ("refs/heads/main", "refs/tags/light", "refs/tags/annotated"):
         git(remote, "update-ref", "-d", name)
     for args in (("--branch", "main"), ("--tag", "light"), ("--tag", "annotated")):

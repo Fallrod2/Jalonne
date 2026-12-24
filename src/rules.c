@@ -383,7 +383,7 @@ static bool below(const struct rule *rule, const char *name, size_t len)
 }
 
 /* Reject partial records before inferring that a forbidden path is absent. */
-static bool tree_header(const char *entry, const char *tab, size_t width)
+bool tree_header(const char *entry, const char *tab, size_t width)
 {
     static const char *const prefixes[] = {
         "100644 blob ", "100755 blob ", "120000 blob ", "040000 tree ", "160000 commit "

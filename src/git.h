@@ -33,6 +33,9 @@ enum git_failure {
     GIT_REFUSED, GIT_FAILED
 };
 enum git_failure git_last_failure(void);
+/* Run git version without the options of every other call, which an older Git
+ * rejects. Only to name the Git that failed. */
+int git_version(struct output *out);
 /* Run Git with the child process rooted at an already opened directory.
  * The parent process never changes its working directory. */
 int git_run_at(struct output *out, int dirfd, char *const args[]);
@@ -44,6 +47,11 @@ int git_run_at(struct output *out, int dirfd, char *const args[]);
 typedef int (*git_consumer)(void *context, const char *data, size_t len);
 int git_stream(struct output *out, int dirfd, char *const args[],
                git_consumer consume, void *context);
+/* Like git_stream, with input lines of at most 512 bytes for Git. Only as many
+ * whole lines as the pipe holds are given to this call. sent receives their size
+ * in bytes, so that the caller can pass the others to a later call. */
+int git_feed(struct output *out, int dirfd, char *const args[], const char *lines,
+             size_t len, size_t *sent, git_consumer consume, void *context);
 #define GIT(out, ...) git_run((out), (char *const[]){__VA_ARGS__, NULL})
 #define GIT_AT(out, dirfd, ...) \
     git_run_at((out), (dirfd), (char *const[]){__VA_ARGS__, NULL})

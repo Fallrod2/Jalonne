@@ -31,6 +31,9 @@ def inspect(code, command, *args, hide=""):
     assert proc.returncode == report["exit_code"] == code and not proc.stderr, proc
     if command == "departure":
         assert b"topic" not in proc.stdout.lower(), proc
+    for c in report["checks"]:
+        if c["id"] == "remote_commit": # Never suggest pushing the wrong name.
+            assert ("hint" in c) == (c["detail"] == ABSENT), c
     return {c["id"]: (c["status"], c["detail"]) for c in report["checks"]}
 
 
@@ -58,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-branch-case-") as directory:
     (tools / "git").write_text(
         "#!/bin/sh\n"
         'case " $* " in\n'
-        f"*\" for-each-ref \"*\" refs/heads \"*) '{real_git}' \"$@\" | grep -v \"[/\t]$HIDE\\$\" ;;\n"
+        f"*\" for-each-ref \"*\" refs/heads \"*) '{real_git}' \"$@\" | grep -Ev \"[/\t]$HIDE(\t|\\$)\" ;;\n"
         f"*) exec '{real_git}' \"$@\" ;;\n"
         "esac\n")
     (tools / "git").chmod(0o700)

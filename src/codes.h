@@ -21,6 +21,7 @@
 #define CODE_SPARSE_FILES "sparse_files"
 #define CODE_CHANGES_UNKNOWN "changes_unknown"
 #define CODE_SUBMODULE "submodule_unusable"
+#define CODE_SUBMODULE_COMMIT "submodule_no_commit"
 #define CODE_NO_COMMIT "no_commit"
 #define CODE_COMMIT_UNREADABLE "commit_unreadable"
 #define CODE_DETACHED "detached_head"

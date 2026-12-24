@@ -3,6 +3,8 @@
  * always produces the same inputs. Git is scripted below and never runs. */
 #define _XOPEN_SOURCE 700
 #include "../src/git.h"
+#include "../src/lfs.h"
+#include "../src/links.h"
 #include "../src/modules.h"
 #include "../src/projects.h"
 #include "../src/receipt.h"
@@ -167,10 +169,15 @@ static void write_file(const char *path, const struct input *in)
 }
 
 /* Scripted Git. Only the replies under test vary. */
-static const struct input *tree_reply, *advertisement_reply, *status_reply, *branch_reply;
+static const struct input *tree_reply, *advertisement_reply, *status_reply, *branch_reply,
+                          *blob_reply;
 /* Without configured filter keys, no attribute is queried. */
 static const struct input *filter_reply, *attribute_reply;
 static const struct input *links_reply, *raw_links_reply;
+/* Without a reply under test, every link leads to Makefile beside it. */
+static const struct input *batch_reply;
+/* The combined rev-parse reply and the staged index listing of a sweep. */
+static const struct input *revision_reply, *entry_reply;
 
 void git_set_cancel(int (*requested)(void))
 {
@@ -193,13 +200,21 @@ enum git_failure git_last_failure(void)
     return GIT_COMPLETED;
 }
 
+int git_version(struct output *out)
+{
+    (void)out;
+    return -1;
+}
+
 int git_run(struct output *o, char *const args[])
 {
     for (;; args++) { /* Global options, two of them with a value. */
         REQUIRE_THAT(args[0]);
         if (!strcmp(args[0], "-C") || !strcmp(args[0], "-c"))
             args++;
-        else if (strcmp(args[0], "--no-literal-pathspecs"))
+        else if (!strncmp(args[0], "--git-dir=", 10)) /* Only after it was found usable. */
+            REQUIRE_THAT(!strcmp(args[0] + 10, "links/usable/.git"));
+        else if (strcmp(args[0], "--no-literal-pathspecs") && strcmp(args[0], "--work-tree=."))
             break;
     }
     /* An unknown option would hide the command and leave its reply unused. */
@@ -221,6 +236,8 @@ int git_run(struct output *o, char *const args[])
     else if (args[1] && !strcmp(args[1], "--resolve-git-dir"))
         for (size_t i = 1; !rc && args[i]; i += 2)
             rc = strcmp(args[i + 1], "links/usable/.git") ? 128 : 0;
+    else if (!strcmp(command, "show"))
+        raw = blob_reply ? blob_reply : &nothing;
     else if (!strcmp(command, "status"))
         raw = status_reply;
     else if (!strcmp(command, "config") && filter_reply)
@@ -242,8 +259,12 @@ int git_run(struct output *o, char *const args[])
     else if (!strcmp(command, "ls-files") && filter_reply)
         raw = !strcmp(args[1], "-v") ? &flagged :
               !strcmp(args[1], "--unmerged") ? &nothing : &path;
+    else if (!strcmp(command, "ls-files") && entry_reply)
+        raw = entry_reply;
     else if (!strcmp(command, "check-attr"))
         raw = attribute_reply;
+    else if (!strcmp(command, "rev-parse") && !strcmp(args[1], "--show-toplevel"))
+        raw = args[3] && revision_reply ? revision_reply : &nothing;
     else if (!strcmp(command, "rev-parse"))
         text = !strcmp(args[1], "--is-inside-work-tree") ?
                    access(".git", F_OK) ? "true\n/example/demo\n.\n" :
@@ -281,6 +302,27 @@ int git_stream(struct output *o, int dirfd, char *const args[],
         (o->len > first && consume(context, o->data + first, o->len - first)))
         return -1;
     return rc;
+}
+
+/* Take a random number of lines, as a small pipe can. */
+int git_feed(struct output *o, int dirfd, char *const args[], const char *lines,
+             size_t len, size_t *sent, git_consumer consume, void *context)
+{
+    REQUIRE_THAT(dirfd == -1 && !strcmp(args[0], "cat-file") && len && lines[len - 1] == '\n');
+    size_t width = strcspn(lines, "\n") + 1, count = 1 + pick(len / width);
+    *sent = count * width;
+    o->warned = false;
+    if (batch_reply) {
+        size_t first = pick(batch_reply->len + 1);
+        const char *data = (const char *)batch_reply->data;
+        return consume(context, data, first) ||
+               consume(context, data + first, batch_reply->len - first) ? -1 : 0;
+    }
+    for (size_t i = 0; i < count; i++)
+        if (consume(context, lines + i * width, width - 1) ||
+            consume(context, " blob 8\nMakefile\n", 17))
+            return -1;
+    return 0;
 }
 
 static bool contains(const struct input *in, const char *needle, size_t n)
@@ -486,16 +528,61 @@ static bool fuzz_tree(struct input *in, bool mutated)
     return report.code != 2;
 }
 
+/* A sized listing and the small file that it names, read to find LFS pointers. */
+static const struct seed pointer_seeds[] = {
+    SEED("version https://git-lfs.github.com/spec/v1\noid sha256:" A64 "\nsize 5242880\n"),
+    SEED("version https://git-lfs.github.com/spec/v1\next-0-x sha256:" A64 "\n"
+         "oid sha256:" A64 "\nsize 0"),
+};
+static unsigned pointer_rows;
+
+static void count_pointer(struct report *r, enum state state, const char *id, const char *detail)
+{
+    REQUIRE_THAT(state == SKIPPED && !strcmp(id, "lfs_content"));
+    pointer_rows += r->hint && !strcmp(detail, "Makefile");
+}
+
+static bool fuzz_pointer(struct input *in, bool mutated)
+{
+    static struct input listing, blob;
+    load_seed(&blob, &pointer_seeds[pick(COUNT(pointer_seeds))]);
+    bool content = !mutated || pick(2);
+    if (mutated && content)
+        mutate(&blob);
+    int n = snprintf((char *)listing.data, INPUT_CAP, "100644 blob " B " %7zu\tMakefile",
+                     blob.len);
+    REQUIRE_THAT(n > 0 && n < INPUT_CAP);
+    listing.len = (size_t)n + 1;
+    if (!content)
+        mutate(&listing);
+    *in = content ? blob : listing;
+    tree_reply = &listing;
+    blob_reply = &blob;
+    struct output *out = malloc(sizeof *out);
+    REQUIRE_THAT(out);
+    struct report found = {.row = count_pointer};
+    char commit[] = A, path[] = "Makefile", *paths[] = {path};
+    pointer_rows = 0;
+    lfs_pointers(&found, out, commit, paths, 1);
+    free(out);
+    blob_reply = NULL;
+    REQUIRE_THAT(!found.code && pointer_rows <= 1 && (mutated || pointer_rows));
+    REQUIRE_THAT(!pointer_rows || (blob.len < 1024 && CONTAINS(&blob, "\noid sha256:")));
+    return pointer_rows;
+}
+
 /* ls-remote records, read by receipt. */
 static const struct seed advertisement_seeds[] = {
     SEED(A "\trefs/heads/main\n"),
     SEED(B "\trefs/tags/v1\n" A "\trefs/tags/v1^{}\n"),
+    SEED(B "\tHEAD\n" A "\trefs/heads/main\n" B "\trefs/remotes/origin/HEAD\n"),
 };
 
 static bool fuzz_advertisement(struct input *in, bool mutated)
 {
-    unsigned tag = pick(COUNT(advertisement_seeds));
-    load_seed(in, &advertisement_seeds[tag]);
+    unsigned which = pick(COUNT(advertisement_seeds));
+    bool tag = which == 1;
+    load_seed(in, &advertisement_seeds[which]);
     if (mutated)
         mutate(in);
     advertisement_reply = in;
@@ -583,6 +670,39 @@ static bool fuzz_modules(struct input *in, bool mutated)
     ASAN_UNPOISON_MEMORY_REGION(out->data, sizeof out->data);
     free(out);
     return count || listed < 0;
+}
+
+/* cat-file --batch records for the only link, which is in the root folder. */
+static const struct seed batch_seeds[] = {
+    SEED(B " blob 8\nMakefile\n"),
+    SEED(B " blob 6\na/../b\n"),
+    SEED(B " blob 0\n\n"),
+};
+
+static bool fuzz_batch(struct input *in, bool mutated)
+{
+    static struct input tree;
+    static const struct seed listed = SEED("120000 blob " B "\tlink\0");
+    load_seed(&tree, &listed);
+    load_seed(in, &batch_seeds[pick(COUNT(batch_seeds))]);
+    if (mutated)
+        mutate(in);
+    tree_reply = &tree;
+    batch_reply = in;
+    struct output *out = malloc(sizeof *out);
+    REQUIRE_THAT(out);
+    unsigned found = outside_links(out, -1, A);
+    free(out);
+    batch_reply = NULL;
+    REQUIRE_THAT(found <= (LINKS_OUTSIDE | LINKS_UNREAD));
+    REQUIRE_THAT(mutated || !found);
+    if (found & LINKS_UNREAD)
+        return false;
+    /* A usable answer is one whole record for the requested object. */
+    REQUIRE_THAT(in->len > 46 && !memcmp(in->data, B " blob ", 46) &&
+                 in->data[in->len - 1] == '\n');
+    REQUIRE_THAT(!found || CONTAINS(in, "..") || CONTAINS(in, "\n/"));
+    return true;
 }
 
 /* Porcelain status records. */
@@ -686,7 +806,8 @@ static bool fuzz_links(struct input *in, bool mutated)
     struct output *out = malloc(sizeof *out);
     int fd = open(work, O_RDONLY | O_DIRECTORY);
     REQUIRE_THAT(out && fd >= 0);
-    enum submodule_folders result = unusable_submodules(out, pick(2) ? fd : -1, work);
+    enum submodule_folders result = unusable_submodules(out, pick(2) ? fd : -1, work,
+                                                        pick(2));
     close(fd);
     free(out);
     links_reply = raw_links_reply = NULL;
@@ -702,16 +823,64 @@ static bool fuzz_links(struct input *in, bool mutated)
     return result != SUBMODULES_UNKNOWN;
 }
 
+/* One saved worktree at base, as a sweep first reads it. */
+static bool fuzz_inspection(struct input *in, bool mutated)
+{
+    static const struct seed entries = SEED(
+        "H 100644 " A " 0\ta\tb\0S 100755 " A " 0\tc\0M 160000 " B " 2\tlib\0");
+    static struct input fixed;
+    static struct output out;
+    static struct inspection found;
+    struct session session;
+    bool listing = pick(2);
+    struct input *revision = listing ? &fixed : in;
+    int n = snprintf((char *)revision->data, INPUT_CAP,
+                     "%s\n%s/.git\n\n.git/objects\nfiles\n.git\nfalse\n" A
+                     "\nrefs/heads/main\nrefs/remotes/origin/main\n", base, base);
+    REQUIRE_THAT(n > 0 && n < INPUT_CAP);
+    revision->len = (size_t)n;
+    load_seed(listing ? in : &fixed, &entries);
+    if (mutated)
+        mutate(in);
+    revision_reply = revision;
+    entry_reply = listing ? in : &fixed;
+    int fd = open(base, O_RDONLY | O_DIRECTORY);
+    REQUIRE_THAT(fd >= 0);
+    int rc = inspect_at_fd(&session, &out, fd, base, &found);
+    bool known = found.known, listed = found.listed;
+    inspection_close(&found);
+    close(fd);
+    revision_reply = entry_reply = NULL;
+    REQUIRE_THAT(!rc == known);
+    if (listing) {
+        REQUIRE_THAT(known);
+        /* Links are used only from a complete listing. */
+        REQUIRE_THAT(!listed || !in->len || !in->data[in->len - 1]);
+        return listed;
+    }
+    if (!known)
+        return false;
+    size_t lines = 0;
+    for (size_t i = 0; i < in->len; i++)
+        lines += in->data[i] == '\n';
+    REQUIRE_THAT(lines == 10 && in->data[in->len - 1] == '\n' &&
+                 !memchr(in->data, 0, in->len) && !memcmp(in->data, base, strlen(base)));
+    REQUIRE_THAT(valid_oid(session.head) && !strcmp(session.root, base));
+    return true;
+}
+
 static const struct target {
     const char *name;
     bool (*run)(struct input *in, bool mutated);
 } targets[] = {
     {"sessions", fuzz_history},   {"checklist", fuzz_spec},
     {"project-index", fuzz_index}, {"ls-tree", fuzz_tree},
+    {"lfs-pointer", fuzz_pointer},
     {"ls-remote", fuzz_advertisement}, {"branches", fuzz_branches},
     {"modules", fuzz_modules}, {"status", fuzz_status},
     {"filters", fuzz_filters},
-    {"index-links", fuzz_links},
+    {"index-links", fuzz_links}, {"link-targets", fuzz_batch},
+    {"inspection", fuzz_inspection},
 };
 
 static bool number(const char *text, unsigned long long *value)
@@ -740,7 +909,9 @@ static void setup(void)
     snprintf(work, sizeof work, "%s/work", base);
     snprintf(state, sizeof state, "%s/jarvis", base);
     snprintf(spec_path, sizeof spec_path, "%s/spec", base);
-    REQUIRE_THAT(!mkdir(work, 0700) && !setenv("XDG_STATE_HOME", base, 1));
+    char marker[4160];
+    snprintf(marker, sizeof marker, "%s/.git", base);
+    REQUIRE_THAT(!mkdir(marker, 0700) && !mkdir(work, 0700) && !setenv("XDG_STATE_HOME", base, 1));
     char path[4352];
     static const struct input file = {0};
     for (size_t i = 0; i < COUNT(link_folders); i++) {
@@ -777,6 +948,8 @@ static void teardown(void)
     unlink(spec_path);
     rmdir(state);
     rmdir(work);
+    snprintf(path, sizeof path, "%s/.git", base);
+    rmdir(path);
     rmdir(base);
 }
 

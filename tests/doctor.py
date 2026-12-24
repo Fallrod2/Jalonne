@@ -32,7 +32,7 @@ def check(code=0, order=None, **expected):
     assert set(report) == {"schema", "checks", "exit_code"}
     assert report["schema"] == 1 and report["exit_code"] == code
     if order is not None:
-        assert [row["id"] for row in report["checks"]] == order
+        assert [row["id"] for row in report["checks"]] == order, report
     checks = {c["id"]: c["status"] for c in report["checks"]}
     for key, value in expected.items():
         assert checks[key] == value, checks
@@ -118,6 +118,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "if args[-1:] == ['version']:\n"
         "    command = 'version'\n"
         "    reply = b'git version 2.45.1\\n'\n"
+        "elif args[-2:] == ['--is-inside-work-tree', '--show-cdup']:\n"
+        "    command = 'above'\n"
+        "    reply = b'true\\n\\n'\n"
         "elif '--is-inside-work-tree' in args:\n"
         "    command = 'worktree'\n"
         "    reply = b'true\\n'\n"
@@ -206,6 +209,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     env["DOCTOR_TARGET"] = "selected"
     env["DOCTOR_VARIANT"] = "elsewhere"
     check(2, order=worktree_short, worktree="UNKNOWN")
+    # Below the top, this could be a submodule folder without its .git.
+    env["DOCTOR_TARGET"] = "above"
+    for variant in ("no_lf", "multiline", "nul", "empty", "absent"):
+        env["DOCTOR_VARIANT"] = variant
+        check(2, order=full, worktree="UNKNOWN")
     env["DOCTOR_TARGET"] = "objects"
     for variant in ("no_lf", "multiline", "nul", "empty"):
         env["DOCTOR_VARIANT"] = variant
@@ -587,10 +595,47 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     state.chmod(0o755)
     check(1, state="FAIL", history="SKIPPED")
     state.chmod(0o700)
-    env["PATH"] = str(root)
-    check(1, git="FAIL")
+    # Say which of the three situations this is, with digits from the reply only.
+    def git_detail(expected):
+        assert check(1, git="FAIL")["git"] == expected
+        plain = run(binary, "doctor", code=1).stdout.decode()
+        assert f"FAIL     git              {expected}\n" in plain, plain
+        assert "private-marker" not in plain
+
+    none = "no Git found on PATH, install Git 2.45 or newer"
+    general = "install Git 2.45 or newer on PATH"
+    old = "found Git {}, Git 2.45 or newer must come first on PATH"
+    path, env["PATH"] = env["PATH"], str(root)
+    git_detail(none)
     helper = root / "git"
-    helper.write_text("#!/bin/sh\necho 'git version 2.44.1'\n")
-    helper.chmod(0o700)
-    check(1, git="FAIL")
+
+    def stand_in(body):
+        helper.write_text("#!/bin/sh\n" + body + "\n")
+        helper.chmod(0o700)
+
+    stand_in("echo 'git version 2.44.1'")
+    git_detail(old.format("2.44.1"))
+    # An older Git rejects the options of every other call, but not a plain version.
+    rejects = '[ "$*" = version ] || exit 129\n'
+    stand_in(rejects + "echo 'git version 2.39.5 (private-marker)'")
+    git_detail(old.format("2.39.5"))
+    # A supported number does not explain the refusal, nor does an unreadable one.
+    for reply in ("echo 'git version 2.45.1'", "echo private-marker", "exit 1",
+                  "printf 'git version 2.39.5'"):
+        stand_in(rejects + reply)
+        git_detail(general)
+    # Only exit 129 and 127 say anything about which Git this is.
+    broken = "Git cannot start, run git version and check your Git configuration"
+    for body in ("exit 1", "exit 69", "echo private-marker >&2; exit 128"):
+        stand_in(body)
+        git_detail(broken)
+    # The installed Git also reads the user configuration to print its version.
+    config = root / "private-marker.config"
+    config.write_text("[broken\n")
+    env["PATH"], env["GIT_CONFIG_GLOBAL"] = path, str(config)
+    git_detail(broken)
+    home_config = root / ".gitconfig"
+    home_config.write_text("[broken\n")
+    del env["GIT_CONFIG_GLOBAL"]
+    git_detail(broken)
     print("ok doctor offline diagnostics, privacy and unsafe state")

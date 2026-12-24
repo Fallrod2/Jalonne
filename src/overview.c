@@ -112,7 +112,7 @@ static void summary(const struct review *r, const struct screen *v)
     fputs("  ", stdout);
     for (int i = 0; i < 3; i++) {
         int code = order[i];
-        paint(v, tint(code));
+        paint(v, BAR_GOOD + code);
         unsigned from = columns * used / total;
         used += r->totals[code];
         for (unsigned j = from; j < columns * used / total; j++)
@@ -139,7 +139,8 @@ static const char *reason(const struct observation *o)
     if (operation_pending(&o->operation))
         return "Operation pending";
     if (o->submodules)
-        return "Submodule unusable";
+        return o->submodules == SUBMODULE_NO_COMMIT ? "Submodule no commit" :
+                                                      "Submodule unusable";
     if (o->embedded)
         return o->embedded < 0 ? "Index unavailable" : "Embedded Git repo";
     if (o->local_modules)
@@ -152,6 +153,8 @@ static const char *reason(const struct observation *o)
         return "Ahead of cache";
     if (o->behind)
         return "Behind cache";
+    if (o->local > 1)
+        return "Same repository";
     return o->changed ? "Revision changed" : "Matches cache";
 }
 
@@ -179,9 +182,9 @@ static int table(const struct history *h, const struct review *r, const struct s
         size_t i = r->index[k];
         const struct observation *o = &r->results[i];
         bool active = k == r->cursor;
-        paint(v, active ? ACCENT : MUTED);
+        paint(v, active ? SELECTED : MUTED);
         printf("  %c%2zu  ", active ? '>' : ' ', i + 1);
-        paint(v, active ? ACCENT : TITLE);
+        paint(v, active ? SELECTED : TITLE);
         project_field(h, h->items[i].root, name, true);
         paint(v, NORMAL);
         fputs("  ", stdout);
@@ -252,6 +255,9 @@ static void details(const struct history *h, const struct review *r, const struc
     conflict_label(s, v->width < 56 ? "  " : "   ", conflicts);
     if (s->staged < 0)
         snprintf(text, sizeof text, "%sStatus unavailable", conflicts);
+    else if (!s->staged && !s->modified && !s->untracked && !o->embedded &&
+             !o->submodules && (!o->operation.kind || operation_pending(&o->operation)))
+        operation_text(&o->operation, v->width - 13, text);
     else if (v->width < 56)
         snprintf(text, sizeof text, "%sS%d  M%d  ?%d%s", conflicts,
                  s->staged, s->modified, s->untracked,
@@ -264,6 +270,7 @@ static void details(const struct history *h, const struct review *r, const struc
     if (o->tracked)
         snprintf(text, sizeof text, "%u ahead   %u behind%s", o->ahead, o->behind,
                  o->local < 0 ? "   address unknown" : !o->local ? "" :
+                 o->local > 1 ? v->width < 56 ? "  same repo" : "   same repository" :
                  v->width < 56 ? "  local" : "   local path");
     else
         strcpy(text, "Upstream unknown");

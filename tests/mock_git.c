@@ -28,6 +28,12 @@ enum git_failure git_last_failure(void)
 #define A "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #define B "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #define SAME(x) (!strcmp(scenario,x))
+int git_version(struct output *out)
+{
+    (void)out;
+    return -1;
+}
+
 int git_run(struct output *o, char *const args[])
 {
     const char *scenario = getenv("SCENARIO");
@@ -43,6 +49,7 @@ int git_run(struct output *o, char *const args[])
     if (!strcmp(cmd,"rev-parse")) {
         static int heads;
         if (!strcmp(args[1],"--absolute-git-dir")) v=access(".git",F_OK)?".\n":".git\n";
+        else if (args[2] && !strcmp(args[2],"--show-cdup")) v="true\n\n";
         else if (SAME("local-moved") && heads++) v=B "\n";
         else if (!strcmp(args[1],"--is-inside-work-tree")) /* The directory must exist. */
             v=access(".git",F_OK) ? "true\n/example/demo\n.\n" : "true\n/example/demo\n.git\n";
@@ -115,7 +122,7 @@ int git_run(struct output *o, char *const args[])
         if (SAME("tag")) v=B "\trefs/tags/v1\n" A "\trefs/tags/v1^{}\n";
         else if (SAME("ahead")||SAME("behind")||SAME("diverge")||SAME("shallow")||SAME("absent"))
             v=B "\trefs/heads/main\n";
-        else v=A "\trefs/heads/main\n";
+        else v=A "\tHEAD\n" A "\trefs/heads/main\n";
     } else if (!strcmp(cmd,"cat-file")) {
         if (SAME("absent")) return 128;
         v="commit\n";
@@ -127,7 +134,7 @@ int git_run(struct output *o, char *const args[])
             if (strcmp(args[5], A)) abort();
             if (SAME("local-corrupt")) v="100644 blob bad\tMakefile";
             else v="100644 blob " B "\tMakefile";
-        } else if (!strcmp(args[5],"Makefile")) v="100644 blob " B "\tMakefile";
+        } else if (args[5] && !strcmp(args[5],"Makefile")) v="100644 blob " B "\tMakefile";
     } else abort();
     strcpy(o->data,v);
     o->len = strlen(v) + ((!strcmp(cmd, "ls-tree") || !strcmp(cmd, "ls-files")) && *v);
@@ -149,4 +156,13 @@ int git_stream(struct output *o, int dirfd, char *const args[],
         if (consume(context, o->data + i, 1))
             return -1;
     return rc;
+}
+
+/* No scenario lists a symbolic link, so nothing is ever fed to Git. */
+int git_feed(struct output *o, int dirfd, char *const args[], const char *lines,
+             size_t len, size_t *sent, git_consumer consume, void *context)
+{
+    (void)o, (void)dirfd, (void)args, (void)lines, (void)len, (void)sent;
+    (void)consume, (void)context;
+    abort();
 }

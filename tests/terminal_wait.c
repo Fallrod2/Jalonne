@@ -1,4 +1,4 @@
-/* Interrupt the real key decoder at known times. stdin supplies ESC [ B ESC. */
+/* Interrupt the real key decoder at known times. stdin supplies ESC [ B ESC O B ESC. */
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <errno.h>
@@ -21,6 +21,7 @@ static int test_poll(struct pollfd *input, nfds_t count, int wait)
 {
     /* Resize once before each arrow byte, then repeatedly after a lone ESC. */
     static const struct { int wait, readable; } events[] = {
+        {200, 1}, {60, 0}, {40, 1}, {1000, 0}, {980, 1},
         {200, 1}, {60, 0}, {40, 1}, {60, 0}, {40, 1},
         {200, 1}, {60, 0}, {40, 0}, {20, 0},
     };
@@ -44,8 +45,10 @@ static int test_poll(struct pollfd *input, nfds_t count, int wait)
 int main(void)
 {
     active = 1;
-    assert(terminal_key() == 'j');
-    assert(terminal_key() == 'w');
+    for (int i = 0; i < 2; i++) {
+        assert(terminal_key() == 'j');
+        assert(terminal_key() == 'w');
+    }
     assert(terminal_key() == 27);
     assert(terminal_key() == 'w');
     return 0;

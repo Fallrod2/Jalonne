@@ -16,6 +16,14 @@ When Git is missing or older than 2.45, pause, resume, `resume --path` and `resu
 
 If the surrounding repository [ignores the current directory](departure.md#ignored-directory), the saved entry is that repository, not your directory. Plain output then adds a warning. JSON keeps the same shape and shows the saved root.
 
+## Unfinished Git operations
+
+A worktree can look clean while a merge, cherry-pick, revert, am or rebase is unfinished, and Git can still hold your earlier edits in an autostash. Pause and resume then add a warning with the same words as the [departure check](departure.md):
+
+    Warning  unfinished merge, edits held in autostash
+
+Run `git status` in that worktree, then finish or abort the operation. `operation state unavailable` means that Jalonne could not tell, not that nothing is pending. Without an unfinished operation, no line is added. The warning describes the worktree at the time of the command. It is not saved, so `recent` does not show it, and exit codes do not change. `resume --path` and `resume --changes` do not check for operations.
+
 ## Waiting for another writer
 
 In a [submodule folder that holds files but no usable `.git`](departure.md#submodule-folders-without-a-usable-git), Git would describe the outer project. Pause then returns 2 and saves nothing.
@@ -147,6 +155,8 @@ A successful `pause --json` also has two booleans beside `session`. Neither repe
 | `project_dropped` | Dropped the oldest entry, and any note it had, to stay within 32 projects. |
 
 Both are always present. If they are missing, an older version saved the entry and did not check. A failure object has neither, even when its code is `saved_unconfirmed`.
+
+Successful `pause --json` and ordinary `resume --json` objects also have `operation`, the same object as in [sweep](sweep.md): `kind` names the unfinished operation or is `none`, and `autostash` is true while Git holds uncommitted edits outside the worktree and the stash list. It is null when the evidence is incomplete, including when `current` is null. The saved session never contains it.
 
 JSON strings keep printable UTF-8 characters as-is. Non-printable Unicode scalars above U+FFFF are escaped as UTF-16 surrogate pairs, so a conforming JSON decoder reconstructs the original scalar. This changes only the escaped representation; the version 1 objects and their fields are unchanged.
 

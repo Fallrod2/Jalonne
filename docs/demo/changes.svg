@@ -7,9 +7,9 @@
 <path d="M42 20l10 10-10 10m16 0h14" fill="none" stroke="#5ce4de" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="94" y="37" fill="#fcfdff" font-weight="bold">j -i   /   c</text>
 <text x="958" y="36" text-anchor="end" fill="#a7b6ce" font-size="15" letter-spacing="1.5">DEMO   /   LOCAL WORKTREES</text>
-<text x="66" y="96" fill="#5ce4de" font-weight="bold">COMMITTED</text>
-<text x="186" y="96" fill="#5ce4de" font-weight="bold">PATHS</text>
-<text x="258" y="96" fill="#5ce4de" font-weight="bold">/</text>
+<text x="66" y="96" fill="#fcfdff" font-weight="bold">COMMITTED</text>
+<text x="186" y="96" fill="#fcfdff" font-weight="bold">PATHS</text>
+<text x="258" y="96" fill="#fcfdff" font-weight="bold">/</text>
 <text x="282" y="96" fill="#e0e7f2" font-weight="normal">shell</text>
 <text x="66" y="124" fill="#e0e7f2" font-weight="normal">pause</text>
 <text x="138" y="124" fill="#e0e7f2" font-weight="normal">09629d15</text>

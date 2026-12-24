@@ -2,6 +2,7 @@
 #include "git.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -18,6 +19,7 @@
 static volatile sig_atomic_t interrupted;
 static int (*cancel_requested)(void);
 static const char *ssh_command;
+static int input_fd = -1; /* Set by git_feed for one call. */
 static int limit_ms = 10000;
 static enum git_failure failure;
 
@@ -182,7 +184,7 @@ static void child(int fd[2], int err[2], int dirfd, const char *executable,
     if (err[0] >= 0)
         close(err[0]);
     int nullfd = open("/dev/null", O_RDWR);
-    if (nullfd < 0 || dup2(nullfd, STDIN_FILENO) < 0 ||
+    if (nullfd < 0 || dup2(input_fd >= 0 ? input_fd : nullfd, STDIN_FILENO) < 0 ||
         dup2(err[1] >= 0 ? err[1] : nullfd, STDERR_FILENO) < 0 ||
         dup2(fd[1], STDOUT_FILENO) < 0)
         _exit(125);
@@ -192,6 +194,8 @@ static void child(int fd[2], int err[2], int dirfd, const char *executable,
         close(err[1]);
     if (nullfd > 2)
         close(nullfd);
+    if (input_fd > 2)
+        close(input_fd);
     /* Git, ssh and helpers search the same entries. */
     char *path = absolute_path();
     if (!path || setenv("PATH", path, 1))
@@ -448,7 +452,7 @@ static int run(struct output *out, int dirfd, const char *executable,
 }
 
 static int git_run_from(struct output *out, int dirfd, char *const args[],
-                        git_consumer consume, void *context)
+                        git_consumer consume, void *context, bool plain)
 {
     failure = GIT_FAILED;
     char *executable = git_executable();
@@ -465,8 +469,8 @@ static int git_run_from(struct output *out, int dirfd, char *const args[],
         "-c", "core.hooksPath=/dev/null", "-c", "credential.interactive=false",
         "-c", "submodule.recurse=false", "-c", "gc.auto=0", NULL
     };
-    size_t i = 0;
-    while (argv[i])
+    size_t i = plain; /* Keep only the program name. */
+    while (!plain && argv[i])
         i++;
     for (size_t k = 0; args[k]; k++) {
         if (i + 1 >= sizeof argv / sizeof *argv) {
@@ -502,16 +506,55 @@ static int git_run_from(struct output *out, int dirfd, char *const args[],
 
 int git_run(struct output *out, char *const args[])
 {
-    return git_run_from(out, -1, args, NULL, NULL);
+    return git_run_from(out, -1, args, NULL, NULL, false);
 }
 
 int git_run_at(struct output *out, int dirfd, char *const args[])
 {
-    return dirfd < 0 ? -1 : git_run_from(out, dirfd, args, NULL, NULL);
+    return dirfd < 0 ? -1 : git_run_from(out, dirfd, args, NULL, NULL, false);
 }
 
 int git_stream(struct output *out, int dirfd, char *const args[],
                git_consumer consume, void *context)
 {
-    return git_run_from(out, dirfd, args, consume, context);
+    return git_run_from(out, dirfd, args, consume, context, false);
+}
+
+int git_version(struct output *out)
+{
+    return git_run_from(out, -1, (char *const[]){"version", NULL}, NULL, NULL, true);
+}
+
+int git_feed(struct output *out, int dirfd, char *const args[], const char *lines,
+             size_t len, size_t *sent, git_consumer consume, void *context)
+{
+    int fd[2];
+    *sent = 0;
+    if (open_pipe(fd))
+        return -1;
+    /* Filling the pipe before the fork needs no second writer. The read end is
+     * open here, so no SIGPIPE can occur. Such short writes are never split. */
+    bool ready = fcntl(fd[1], F_SETFL, O_NONBLOCK) >= 0;
+    while (ready && *sent < len) {
+        const char *line = lines + *sent, *end = memchr(line, '\n', len - *sent);
+        size_t size = end ? (size_t)(end - line) + 1 : 0;
+        if (!size || size > _POSIX_PIPE_BUF)
+            break;
+        ssize_t n = write(fd[1], line, size);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n != (ssize_t)size)
+            break;
+        *sent += size;
+    }
+    close(fd[1]);
+    int result = -1;
+    failure = GIT_NOT_STARTED;
+    if (*sent) {
+        input_fd = fd[0];
+        result = git_run_from(out, dirfd, args, consume, context, false);
+        input_fd = -1;
+    }
+    close(fd[0]);
+    return result;
 }

@@ -2,6 +2,12 @@
 
 ## 0.6.0 — Unreleased
 
+- Name an unfinished merge, rebase or similar operation and edits held in autostash in pause, resume and the dashboard. Their JSON gains `operation`. Exit codes and saved sessions are unchanged (#349).
+- Report UNKNOWN in `j doctor` and `j spec check` inside a submodule folder that holds files but no `.git`, instead of describing the outer project (#319).
+- Report UNKNOWN in departure, receipt and sweep when a submodule repository has no readable commit, as after `git init` in its folder. Departure and receipt gain the check `submodule_commit`, sweep JSON gains `submodule_no_commit` and a reason of the same name (#320).
+- Stop treating a match with the cached upstream as another copy when that remote's fetch or push address is this same repository or one of its worktrees. Departure reports WARNING and sweep REVIEW, exit 1. Sweep JSON rows gain `upstream_same_repository` (#347).
+- Say in `j departure` how many other branches are published only to a local path. The new `other_remotes` row is SKIPPED and leaves the exit code unchanged (#348).
+- Stop passing a tag in `j departure` when only the cached refs of this same repository hold its commit. Such refs no longer count for a hosted remote whose name is a prefix of the other. Remotes that cannot be compared leave the tags UNKNOWN (#381).
 - Say that a dashboard option is unknown, or that only one can be used, instead of asking for a terminal. Exit code 64 is unchanged (#345).
 - Report an unreadable current commit separately from a missing worktree in `j sweep`. The new JSON reason is `commit_unreadable`. The row stays UNKNOWN and the command still exits 2 (#322).
 - Keep file names visible when long committed paths are clipped in the dashboard (#175).
@@ -178,6 +184,19 @@
 - Hint when a passing `forbid` rule has a match in different letter case (#336).
 - Give the exact reason when a checklist line is refused, with the earlier line number for duplicates (#337).
 - Explain up to 64 missing files with a fixed number of Git processes (#356).
+- Warn in receipt and departure when a committed symbolic link leads outside the repository (`outside_links`). A commit with such a link now exits 1 (#329).
+- Name the next safe step in receipt after an unadvertised ref, an ahead, behind, divergent or different revision, and for remotes with different fetch and push addresses (#327).
+- Say in receipt when the server advertises no `HEAD` (`server_head`), so a plain clone would check out no files (#326).
+- Say in receipt when a required file is only a Git LFS pointer (`lfs_content`) (#325).
+- Inspect each paused project in `j sweep` with about half as many Git processes, 12 for a clean one. A row is now also UNKNOWN when the upstream name, the shallow state or the submodules in the index change during the inspection (#268).
+- Name merge conflicts in the interactive saved context, also when other counts are unknown (#358).
+- Keep text pasted into `j -i` away from the keys and the shell, on terminals with bracketed paste (#359).
+- Draw alerts and the selected row in the terminal's own text colors, so they stay readable on light backgrounds (#360).
+- Return to the starting directory with `cd -` and `prevd` in Fish after `j go` (#341).
+- Do not accept in departure and sweep a match with a cached ref that a remote leading back to this repository also writes (#381).
+- Name in `j doctor` the version of a too old Git, or say that none was found (#361). Do not ask to install Git when it cannot start, for example with a broken user configuration (#382). Receipt and `j spec check` follow the same rule (#391).
+- Do not suggest in departure pruning a worktree that may belong to Windows Git (#363).
+- Point to `j doctor` in departure, receipt, `j spec check` and `j pause` when Git refuses to open a repository (#366).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

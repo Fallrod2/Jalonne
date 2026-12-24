@@ -15,7 +15,7 @@ struct observation {
     struct operation operation;
     bool available, tracked, changed;
     unsigned ahead, behind;
-    int local; /* See upstream_is_local. Meaningful only when tracked. */
+    int local; /* 2 for this same repository. See upstream_is_local. Meaningful only when tracked. */
     int embedded; /* See embedded_repositories. */
     int local_modules; /* Submodule urls that only work here. Set by the same call. */
     enum submodule_folders submodules;

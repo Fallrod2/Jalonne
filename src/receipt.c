@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "snapshot.h"
+#include "links.h"
 #include "missing.h"
 #include "modules.h"
 #include "names.h"
@@ -7,6 +8,7 @@
 #include "report.h"
 #include "rules.h"
 #include "https.h"
+#include "lfs.h"
 #include "ssh.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -266,7 +268,7 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
 }
 
 enum { LOCAL_PATH = 2 * WIDTH + 16 };
-enum identity { DISTINCT, INSPECTED, UNVERIFIED };
+enum identity { DISTINCT, INSPECTED, UNVERIFIED, FAILED };
 
 static int hex(char c)
 {
@@ -361,7 +363,8 @@ static bool refs_identity(struct output *o, struct stat *st)
 }
 
 /* Git resolves linked worktrees. A pinned directory keeps the path out of argv.
- * Return 0 when the directory is not a repository and -1 when unknown. */
+ * Return 0 when the directory is not a repository, -1 when unknown and -2 when
+ * Git gave no answer. */
 static int common_directory(struct output *o, const char *path, struct stat *st)
 {
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -383,13 +386,13 @@ static int common_directory(struct output *o, const char *path, struct stat *st)
                    errno == ENOENT;
     close(fd);
     if (rc)
-        return missing ? 0 : -1;
+        return missing ? 0 : rc < 0 || git_last_failure() != GIT_COMPLETED ? -2 : -1;
     return refs_identity(o, st) ? 1 : -1;
 }
 
 /* A remote that shares the inspected refs advertises local refs, so
  * it proves nothing about a submission. Try paths in the order Git uses. */
-static enum identity identify(struct output *o, const char *root, const char *url)
+static enum identity identify(struct output *o, int dirfd, const char *root, const char *url)
 {
     static const char *const suffixes[] = {"/.git", "", ".git/.git", ".git"};
     char path[LOCAL_PATH], candidate[LOCAL_PATH + 16];
@@ -413,17 +416,59 @@ static enum identity identify(struct output *o, const char *root, const char *ur
         if (found > 0)
             found = common_directory(o, candidate, &st);
         if (found < 0)
-            return UNVERIFIED;
+            return found < -1 ? FAILED : UNVERIFIED;
         if (found) {
-            if (GIT(o, "rev-parse", "--path-format=absolute", "--git-common-dir") ||
+            char *const own_directory[] = {"rev-parse", "--path-format=absolute",
+                                           "--git-common-dir", NULL};
+            if ((dirfd < 0 ? git_run(o, own_directory) : git_run_at(o, dirfd, own_directory)) ||
                 !refs_identity(o, &own))
-                return UNVERIFIED;
+                return FAILED;
             return st.st_dev == own.st_dev && st.st_ino == own.st_ino ? INSPECTED : DISTINCT;
         }
         if (file)
             break; /* Git reads a bundle here or fails. */
     }
     return DISTINCT;
+}
+
+/* Every worktree shares the cached refs, but Git resolves a relative address from
+ * the one where it fetched, so try them all. */
+int inspected_remote(struct output *o, int dirfd, const char *root, const char *url)
+{
+    char path[LOCAL_PATH];
+    enum identity identity = identify(o, dirfd, root, url);
+    if (identity == INSPECTED || identity == FAILED)
+        return identity == INSPECTED ? 1 : -1;
+    if (*url == '/' || *url == '~' || local_path(root, url, path) != 1 ||
+        !strncmp(url, "file://", 7))
+        return 0;
+    char *const list[] = {"worktree", "list", "--porcelain", "-z", NULL};
+    if (dirfd < 0 ? git_run(o, list) : git_run_at(o, dirfd, list))
+        return -1;
+    size_t len = o->len;
+    char *fields = malloc(len + 1);
+    if (!fields)
+        return -1;
+    memcpy(fields, o->data, len + 1);
+    struct stat st, last = {0};
+    bool seen = !stat(path, &last);
+    int same = 0;
+    for (size_t i = 0; i < len && same < 1; i += strlen(fields + i) + 1) {
+        const char *base = fields + i + sizeof "worktree " - 1;
+        if (strncmp(fields + i, "worktree ", sizeof "worktree " - 1) ||
+            !strcmp(base, root) || local_path(base, url, path) != 1)
+            continue;
+        /* Neighbouring worktrees usually lead to the directory just tried. */
+        bool found = !stat(path, &st);
+        if (found && seen && st.st_dev == last.st_dev && st.st_ino == last.st_ino)
+            continue;
+        seen = found;
+        last = st;
+        identity = identify(o, dirfd, base, url);
+        same = identity == INSPECTED ? 1 : identity == FAILED ? -1 : same;
+    }
+    free(fields);
+    return same;
 }
 
 /* Resolve the effective fetch and push destinations locally. Never include
@@ -443,11 +488,14 @@ static bool destination_url(struct report *r, struct output *o, const char *root
     if (!line(o, url, WIDTH) ||
         GIT(o, "remote", "get-url", "--push", "--all", "--", remote) ||
         !line(o, push, WIDTH) || strcmp(url, push)) {
-        if (r)
+        if (r) {
+            if (git_last_failure() == GIT_COMPLETED)
+                r->hint = "add the push address as a second remote and pass it with --remote";
             check(r, "remote", UNKNOWN, why("multiple or different fetch and push URLs"));
+        }
         return false;
     }
-    enum identity identity = identify(o, root, url);
+    enum identity identity = identify(o, -1, root, url);
     if (identity != DISTINCT) {
         if (r)
             check(r, "remote", UNKNOWN, identity == INSPECTED ?
@@ -484,7 +532,7 @@ static bool receivable(struct report *r, const char *root, const char *url)
 /* ls-remote patterns also match the trailing components of longer ref names. */
 static bool suffixed(const char *name, size_t length, const char *ref, size_t ref_len)
 {
-    if (length <= ref_len + 5 || memcmp(name, "refs/", 5) ||
+    if (length < ref_len + 5 || memcmp(name, "refs/", 5) ||
         name[length - ref_len - 1] != '/' ||
         memcmp(name + length - ref_len, ref, ref_len))
         return false;
@@ -510,6 +558,20 @@ static bool miscased(struct output *o, const char *ref)
     return variants == 1;
 }
 
+/* Report that the remote has no such ref. Pushing a branch sends no tag.
+ * branch is the full ref in HEAD: under a wrong name, pushing it is no help. */
+static void unadvertised(struct report *r, struct output *o, const char *ref,
+                         const char *branch, bool tag)
+{
+    if (!strcmp(branch, ref) && miscased(o, ref)) {
+        check(r, "remote_commit", FAIL, "ref not advertised; " CASE_DIFFERS);
+        return;
+    }
+    r->hint = tag ? "check the tag name, push that tag by name, then run receipt again" :
+                    "check the branch name, push that branch, then run receipt again";
+    check(r, "remote_commit", FAIL, "ref not advertised");
+}
+
 /* branch is the full ref in HEAD, or empty. tag_object receives the advertised
  * ID of an annotated tag itself. */
 static bool advertised(struct report *r, struct output *o, char *remote, const char *branch,
@@ -518,19 +580,23 @@ static bool advertised(struct report *r, struct output *o, char *remote, const c
 {
     char peeled[WIDTH + 4];
     snprintf(peeled, sizeof peeled, "%s^{}", ref);
-    int rc = GIT(o, "ls-remote", "--exit-code", "--", remote, ref, peeled);
+    bool tag_ref = !strncmp(ref, "refs/tags/", sizeof "refs/tags/" - 1);
+    /* For a branch, also ask in the same query what a plain clone checks out. */
+    int rc = GIT(o, "ls-remote", "--exit-code", "--", remote, ref, peeled,
+                 tag_ref ? NULL : "HEAD");
     if (rc) {
         *absent = rc == 2;
-        check(r, "remote_commit", rc == 2 ? FAIL : UNKNOWN,
-              rc != 2 ? why("remote unavailable") :
-              !strcmp(branch, ref) && miscased(o, ref) ? "ref not advertised; " CASE_DIFFERS :
-                                                         "ref not advertised");
+        if (*absent)
+            unadvertised(r, o, ref, branch, tag_ref);
+        else
+            check(r, "remote_commit", UNKNOWN, why("remote unavailable"));
         return false;
     }
     char base[65] = "", tag[65] = "";
     size_t ref_len = strlen(ref), peeled_len = strlen(peeled), pos = 0;
-    bool tag_ref = !strncmp(ref, "refs/tags/", sizeof "refs/tags/" - 1);
-    unsigned bases = 0, tags = 0;
+    unsigned bases = 0, tags = 0, heads = 0;
+    size_t width = 0;
+    bool strays = false; /* Longer names that end with the requested ref. */
     bool valid = o->len > 0;
     while (valid && pos < o->len) {
         const char *line = o->data + pos;
@@ -563,10 +629,22 @@ static bool advertised(struct report *r, struct output *o, char *remote, const c
             valid = ++tags == 1;
             if (valid)
                 strcpy(tag, oid);
-        } else
-            valid = suffixed(name, name_len, ref, ref_len) ||
-                    suffixed(name, name_len, peeled, peeled_len);
+        } else if (!tag_ref && name_len == 4 && !memcmp(name, "HEAD", 4))
+            valid = ++heads == 1;
+        else if (suffixed(name, name_len, ref, ref_len) ||
+                 suffixed(name, name_len, peeled, peeled_len))
+            strays = true;
+        else
+            valid = !tag_ref && suffixed(name, name_len, "HEAD", 4);
+        if (!tag_ref && width && oid_len != width)
+            valid = false;
+        width = oid_len;
         pos = (size_t)(end - o->data) + 1;
+    }
+    if (valid && !tag_ref && !bases && !strays) {
+        *absent = true; /* Only HEAD, or refs that share its name, matched. */
+        unadvertised(r, o, ref, branch, false);
+        return false;
     }
     if (!valid || bases != 1 || tags > 1 ||
         (tags && strlen(tag) != strlen(base))) {
@@ -576,6 +654,9 @@ static bool advertised(struct report *r, struct output *o, char *remote, const c
     strcpy(dest, tags ? tag : base);
     strcpy(tag_object, tags ? base : "");
     check(r, "remote_commit", PASS, dest);
+    if (!tag_ref && !heads)
+        check(r, "server_head", SKIPPED,
+              "a plain clone selects no branch; check the branch name in the instructions");
     return true;
 }
 
@@ -822,7 +903,24 @@ static void head_tag(struct report *r, struct output *o, const char *local)
               "local tag on HEAD not checked; run j receipt --tag NAME");
 }
 
-static void compare(struct report *r, struct output *o, char *local, char *live)
+/* Name the next safe action for each relation of HEAD to a branch or tag. Never
+ * suggest a forced push or moving a published tag. */
+static const char *next_step(enum relation relation, bool tag)
+{
+    static const char *const steps[][2] = {
+        [BEHIND] = {"review the server's commits, then update your branch",
+                    "the tag has later commits than HEAD; review them first"},
+        [AHEAD] = {"push your latest commits to this branch, then run receipt again",
+                   "the tag lacks your latest commits; check the resubmission rules"},
+        [DIVERGENT] = {"review and integrate the server's commits before you push",
+                       "HEAD and the tag have different commits; review both first"},
+        [UNCLEAR] = {"fetch missing history and review the server's commits before you push",
+                     "fetch missing history and review the tagged commit first"},
+    };
+    return steps[relation][tag];
+}
+
+static void compare(struct report *r, struct output *o, char *local, char *live, bool tag)
 {
     if (!strcmp(local, live)) {
         check(r, "revision", PASS, "synchronized");
@@ -830,6 +928,7 @@ static void compare(struct report *r, struct output *o, char *local, char *live)
         return;
     }
     enum relation relation = relate(o, local, live);
+    r->hint = next_step(relation, tag);
     if (relation == BEHIND) {
         check(r, "revision", FAIL, "behind");
         check(r, "unpushed", PASS, "none");
@@ -924,6 +1023,25 @@ static void required(struct report *r, struct output *o, char *live, struct opti
     }
 }
 
+/* A pointer satisfies a required path although its real content is elsewhere. */
+static void pointers(struct report *r, struct output *o, char *live, struct options *opt)
+{
+    char *paths[MAX_PATHS + RULE_LIMIT];
+    size_t count = 0, rules = opt->rules ? opt->rules->count : 0;
+    for (size_t i = 0; i < opt->count + rules; i++) {
+        const struct rule *rule = i < opt->count ? NULL : &opt->rules->entries[i - opt->count];
+        if (rule && rule->kind != REQUIRE)
+            continue;
+        char *path = rule ? (char *)rule->path : opt->paths[i];
+        size_t seen = 0;
+        while (seen < count && strcmp(paths[seen], path))
+            seen++;
+        if (seen == count)
+            paths[count++] = path;
+    }
+    lfs_pointers(r, o, live, paths, count);
+}
+
 /* Report gitlinks in the advertised tree without entering them. Listing only the
  * modes keeps large trees within the reply limit: six octal digits and a NUL.
  * remote is the address that advertised the commit. */
@@ -964,20 +1082,37 @@ static void submodule_links(struct report *r, struct output *o, char *live, cons
               "submodule url leads to a local path or inside this repository");
 }
 
+/* The commit holds only the text of a link. A clone cannot follow one that leads
+ * outside. One bad link is certain even when another cannot be read. */
+static void symbolic_links(struct report *r, struct output *o, const char *live)
+{
+    unsigned found = outside_links(o, -1, live);
+    if (found & LINKS_UNREAD)
+        check(r, "outside_links", UNKNOWN, why("symbolic links of the target commit unreadable"));
+    if (found & LINKS_OUTSIDE)
+        check(r, "outside_links", WARNING,
+              "symbolic link leads outside the repository; its target is not in the submission");
+}
+
 static void inspect(struct report *r, struct output *o, struct options *opt, bool offline)
 {
     char root[WIDTH], local[65], live[65], tag_object[65], type[16], after[65];
     struct destination initial = {0}, final = {0};
     char *remote = initial.remote, *ref = initial.ref, fetch[WIDTH], final_fetch[WIDTH];
-    if (GIT(o, "version")) {
-        check(r, "git", UNKNOWN, why("Git 2.45 or newer required"));
+    int probe = GIT(o, "version");
+    if (probe) {
+        check(r, "git", UNKNOWN, why(git_probe_failure(probe)));
         return;
     }
     if (worktree_root(o, ".", root, sizeof root)) {
-        check(r, "repository", UNKNOWN, why("Git worktree unavailable"));
+        /* Plain output only, so that JSON members stay as they are. */
+        const char *detail = why("Git worktree unavailable");
+        if (!r->json && repository_refused(o, -1))
+            r->hint = REFUSED_HINT;
+        check(r, "repository", UNKNOWN, detail);
         return;
     }
-    enum submodule_folders folders = unusable_submodules(o, -1, root);
+    enum submodule_folders folders = unusable_submodules(o, -1, root, false);
     const char *unread = folders == SUBMODULES_UNKNOWN ? why("submodule folders unavailable") :
                          "files in a submodule folder without a usable .git";
     if (folders == SUBMODULE_HERE) {
@@ -1062,13 +1197,20 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
             check(r, "expected_commit", PASS, "matches advertised commit");
     }
     if (has_head && commit)
-        compare(r, o, local, live);
+        compare(r, o, local, live, opt->tag);
     else {
-        check(r, "revision", known && has_head && strcmp(local, live) ? FAIL : SKIPPED,
-              known && has_head && strcmp(local, live) ? "different" : "no comparison");
+        bool different = known && has_head && strcmp(local, live);
+        if (different && !typed) /* Another type of object already failed. */
+            r->hint = next_step(UNCLEAR, opt->tag);
+        else if (different)
+            r->hint = "check the ref name; it does not lead to a commit";
+        check(r, "revision", different ? FAIL : SKIPPED,
+              different ? "different" : "no comparison");
         check(r, "unpushed", known && has_head ? UNKNOWN : SKIPPED, "no comparison");
     }
     submodule_links(r, o, commit ? live : NULL, fetch);
+    if (commit)
+        symbolic_links(r, o, live);
     if (absent) {
         /* That failure is definitive and leaves no revision to inspect. */
         for (size_t i = 0; i < opt->count; i++)
@@ -1079,6 +1221,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         required(r, o, commit ? live : NULL, opt);
         if (opt->rules)
             rules_check(opt->rules, r, o, commit ? live : NULL, false);
+        if (commit)
+            pointers(r, o, live, opt);
     }
     if (!opt->rules && !opt->count)
         check(r, "required_file", SKIPPED, "no paths supplied");
@@ -1098,11 +1242,20 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
             initial_worktree.staged != final_worktree.staged ||
             initial_worktree.modified != final_worktree.modified ||
             initial_worktree.untracked != final_worktree.untracked ||
-            initial_worktree.conflicts != final_worktree.conflicts ||
-            (!folders && unusable_submodules(o, -1, root))) {
+            initial_worktree.conflicts != final_worktree.conflicts) {
             if (!snapshot_error)
                 snapshot_error = "worktree changed or unavailable during inspection";
         }
+    }
+    if (!folders) {
+        /* After every scan, so that one pass over the commits covers them all. */
+        folders = unusable_submodules(o, -1, root, true);
+        if (folders == SUBMODULE_NO_COMMIT)
+            check(r, "submodule_commit", UNKNOWN, NO_SUBMODULE_COMMIT);
+        else if (folders == SUBMODULES_UNKNOWN)
+            check(r, "submodule_files", UNKNOWN, why("submodule folders unavailable"));
+        else if (folders && !snapshot_error)
+            snapshot_error = "worktree changed or unavailable during inspection";
     }
     /* Last, to cover every answer above. If .git was damaged meanwhile, Git gave
      * them from a repository above it. */

@@ -41,7 +41,7 @@ static bool number(const char **cursor, const char *end, unsigned long *value)
 
 enum version_state { VERSION_MALFORMED, VERSION_OLD, VERSION_SUPPORTED };
 
-static enum version_state version(const struct output *o)
+static enum version_state version(const struct output *o, unsigned long found[3])
 {
     static const char prefix[] = "git version ";
     size_t length;
@@ -55,7 +55,9 @@ static enum version_state version(const struct output *o)
         !number(&p, end, &minor) || p == end || *p++ != '.' ||
         !number(&p, end, &patch))
         return VERSION_MALFORMED;
-    (void)patch;
+    found[0] = major;
+    found[1] = minor;
+    found[2] = patch;
     while (p != end) {
         unsigned char c = (unsigned char)*p++;
         if (c < 0x20 || c > 0x7e)
@@ -300,7 +302,15 @@ static bool worktree_checks(struct report *r, struct output *o)
         check(r, "worktree", SKIPPED, "no accessible worktree, retry in a trusted clone");
         return false;
     }
-    check(r, "worktree", PASS, "inside a Git worktree");
+    int outer = started_in_unusable_submodule(o);
+    if (outer > 0) {
+        check(r, "worktree", UNKNOWN, OUTER_PROJECT_ONLY);
+        return false;
+    }
+    /* A damaged index hides the links. Go on, as the next check names that cause. */
+    check(r, "worktree", outer ? UNKNOWN : PASS, outer ?
+          "cannot tell whether this folder is a submodule without a usable .git" :
+          "inside a Git worktree");
     metadata_check(r, o);
     rc = GIT(o, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$");
     if (rc == 0)
@@ -350,6 +360,36 @@ static bool worktree_checks(struct report *r, struct output *o)
     return true;
 }
 
+/* Print only digits from the reply, which can come from any program. */
+static void old_git(struct report *r, const unsigned long found[3])
+{
+    char detail[128];
+    snprintf(detail, sizeof detail,
+             "found Git %lu.%lu.%lu, Git 2.45 or newer must come first on PATH",
+             found[0], found[1], found[2]);
+    check(r, "git", FAIL, detail);
+}
+
+/* The version probe with the flags of every other call did not succeed. */
+static void unsupported_git(struct report *r, struct output *o, int rc)
+{
+    if (rc == 127) {
+        check(r, "git", FAIL, "no Git found on PATH, install Git 2.45 or newer");
+        return;
+    }
+    /* Git exits 129 for an option it does not know. A broken configuration and
+     * other failures prove nothing about the version. */
+    if (rc != 129) {
+        check(r, "git", FAIL, "Git cannot start, run git version and check your Git configuration");
+        return;
+    }
+    unsigned long found[3];
+    if (!git_version(o) && version(o, found) == VERSION_OLD)
+        old_git(r, found);
+    else
+        check(r, "git", FAIL, "install Git 2.45 or newer on PATH");
+}
+
 int doctor(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--help")) {
@@ -376,13 +416,14 @@ int doctor(int argc, char **argv)
         if (rc < 0 || rc == 125)
             check(&r, "git", UNKNOWN, "Git process unavailable or timed out");
         else if (rc)
-            check(&r, "git", FAIL, "install Git 2.45 or newer on PATH");
+            unsupported_git(&r, o, rc);
         else {
-            enum version_state state = version(o);
+            unsigned long found[3];
+            enum version_state state = version(o, found);
             if (state == VERSION_MALFORMED)
                 check(&r, "git", UNKNOWN, "Git process returned malformed output");
             else if (state == VERSION_OLD)
-                check(&r, "git", FAIL, "install Git 2.45 or newer on PATH");
+                old_git(&r, found);
             else {
                 check(&r, "git", PASS, "Git 2.45+ with required flags");
                 if (worktree_checks(&r, o))

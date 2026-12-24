@@ -7,10 +7,10 @@ DEFINES = -DJARVIS_VERSION='"$(VERSION)"'
 ifeq ($(shell uname -s),Darwin)
 DEFINES += -D_DARWIN_C_SOURCE
 endif
-COMMON = src/main.c src/alternates.c src/dashboard.c src/departure.c src/doctor.c src/https.c src/names.c src/projects.c \
+COMMON = src/main.c src/alternates.c src/dashboard.c src/departure.c src/doctor.c src/https.c src/lfs.c src/names.c src/projects.c \
          src/overview.c src/receipt.c src/report.c src/rules.c src/screen.c \
          src/shell.c src/ssh.c src/snapshot.c src/local_check.c src/changes.c src/missing.c \
-         src/modules.c src/store.c src/sweep.c src/terminal.c src/workspace.c
+         src/links.c src/modules.c src/store.c src/sweep.c src/terminal.c src/workspace.c
 HEADERS = $(wildcard src/*.h)
 SRC = src/git.c $(COMMON)
 
@@ -43,6 +43,9 @@ unit: j-mock
 TEST_SCRIPTS = \
 	tests/check_reference.py \
 	tests/receipt.py \
+	tests/receipt_next_step.py \
+	tests/lfs_pointer.py \
+	tests/outside_links.py \
 	tests/idle_filters.py \
 	tests/advertisement_validation.py \
 	tests/reply_faults.py \
@@ -59,6 +62,7 @@ TEST_SCRIPTS = \
 	tests/changes.py \
 	tests/resume_drift.py \
 	tests/resume_inspection.py \
+	tests/unfinished.py \
 	tests/linked_git.py \
 	tests/submodule_folder.py \
 	tests/dashboard.py \
@@ -67,6 +71,7 @@ TEST_SCRIPTS = \
 	tests/overview.py \
 	tests/departure.py \
 	tests/departure_unknown.py \
+	tests/ownership.py \
 	tests/named_departure.py \
 	tests/nested_damage.py \
 	tests/departure_transition.py \
@@ -74,6 +79,8 @@ TEST_SCRIPTS = \
 	tests/ignored_directory.py \
 	tests/shallow.py \
 	tests/local_upstream.py \
+	tests/same_remote.py \
+	tests/same_remote_tags.py \
 	tests/conflicts.py \
 	tests/alternates.py \
 	tests/rules.py \
@@ -99,6 +106,7 @@ TEST_SCRIPTS = \
 	tests/shell.py \
 	tests/sweep.py \
 	tests/sweep_drift.py \
+	tests/sweep_processes.py \
 	tests/sweep_reason.py \
 	tests/sweep_guards.py \
 	tests/sweep_failure.py \

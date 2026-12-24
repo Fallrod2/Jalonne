@@ -87,13 +87,28 @@ with tempfile.TemporaryDirectory(prefix="jalonne-git-required-") as directory:
                "Run j pause in a trusted Git worktree.",
                "Saved worktree or current commit unavailable.",
                "worktree unavailable (Git query failed)")
-    commands(*unknown, **fake('case " $* " in *" version "*) ;; *) exit 128 ;; esac'))
+    # Exit 128 beside a .git entry is a refusal, which doctor can explain.
+    refused = (*unknown[:2], "Git cannot open this repository. Run j doctor. "
+               "Saved context is unchanged.", *unknown[3:])
+    commands(*refused, **fake('case " $* " in *" version "*) ;; *) exit 128 ;; esac'))
     commands(*unknown, **fake("kill -9 $$"))
     # Git reads the user configuration even to print its version.
     config = home / "broken.config"
     config.write_text("[broken\n")
-    commands(*unknown, GIT_CONFIG_GLOBAL=str(config))
+    commands(*refused, GIT_CONFIG_GLOBAL=str(config))
     commands(*unknown, **fake("exit 69"))
+    # Receipt and spec check probe Git themselves and follow the same rule.
+    rules = home / "rules"
+    rules.write_text("jarvis-spec 1\nrequire a\n")
+    old = fake('for a; do [ "$a" != --no-lazy-fetch ] || exit 129; done')
+    for extra, detail in (({"PATH": str(empty)}, "Git 2.45 or newer required"),
+                          (old, "Git 2.45 or newer required"),
+                          ({"GIT_CONFIG_GLOBAL": str(config)}, "Git cannot start, run j doctor")):
+        for args in (("spec", "check", str(rules)), ("receipt", "--offline")):
+            text = run(*args, **extra)
+            if args[0] == "receipt" and detail.startswith("Git 2.45") and extra is not old:
+                detail = "Git could not start" # Its older wording for a missing Git.
+            assert detail in text and str(home) not in text, (args, text)
     # A stalled Git is not asked for its version: that could cost a second limit.
     log = home / "calls"
     stalled = dict(fake(f'echo "$*" >> {shlex.quote(str(log))}; exec sleep 30'),

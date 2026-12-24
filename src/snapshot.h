@@ -64,10 +64,31 @@ bool repository_possible(void);
  * parent that is the checkout of another repository, or if it passed over an
  * unusable .git. root is then empty. */
 int worktree_root(struct output *o, const char *path, char *root, size_t size);
-/* Whether the remote behind a branch's cached upstream is a path or file:// URL:
- * 1 if so, 0 for another address, -1 if unknown. A path can still be a network
- * share. Uses dirfd unless it is negative. */
-int upstream_is_local(struct output *o, int dirfd, const char *path, const char *branch);
+/* Whether a remote listed by git remote -v is a path or file:// URL: 1 if so, 2 if
+ * it is the inspected repository or one of its worktrees, 0 for another address,
+ * -1 if none can be read, -2 if a Git query failed. A push address also gives 2,
+ * because a push updates the cached refs. A path can still be a network share. root
+ * is the top level. o is scratch space. Uses dirfd unless it is negative. */
+int remote_is_local(struct output *o, const struct output *list, int dirfd,
+                    const char *root, const char *remote);
+/* Merge the results of two remotes that can write the same cached ref. This
+ * repository outweighs missing evidence, which outweighs a path. */
+int combined_place(int a, int b);
+/* Whether git remote -v lists a path or file:// URL for any remote but this one. A
+ * missing or unreadable address may be one, wherever it is listed. */
+bool other_path_remote(const struct output *list, const char *remote);
+/* Step through git config -z --get-regexp '^remote\..*\.fetch$' from *at. Splits
+ * each refspec that names a target: spec starts at its source, ref after the colon. */
+bool next_refspec(struct output *config, size_t *at, char **name, char **spec, char **ref);
+/* Whether a refspec such as +source:ref can put another ref's commit below
+ * refs/remotes. A mirror of this repository copies each ref onto itself. */
+bool refspec_caches(const char *spec, const char *ref);
+/* Whether a refspec target, possibly a pattern, covers this full ref name. */
+bool refspec_covers(const char *target, const char *ref);
+/* The same as remote_is_local for the remote behind a branch's cached upstream,
+ * combined with any other remote that writes the same cached ref. */
+int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
+                      const char *branch);
 int snapshot(struct session *s, struct output *o);
 /* After snapshot fails, tell a directory without a worktree from one that Git
  * cannot inspect. False for incomplete evidence. */
@@ -77,8 +98,17 @@ bool worktree_absent(struct output *o);
  * Any other failure, such as a broken user configuration, a timeout or a kill,
  * proves nothing about the version. After a timeout, Git does not run again. */
 bool git_unsupported(struct output *o);
+/* What a failed version probe with this exit status shows, by the same rule. */
+const char *git_probe_failure(int rc);
 #define GIT_REQUIRED "Git 2.45 or newer required, run j doctor"
 #define GIT_REQUIRED_SENTENCE "Git 2.45 or newer is required. Run j doctor."
+/* Call only after Git could not open a worktree. True if a .git entry is there
+ * and Git completed with its refusal. A timeout or an older Git proves neither,
+ * and Git does not run again after a timeout. A negative dirfd means the current
+ * directory and its parents. */
+bool repository_refused(struct output *o, int dirfd);
+#define REFUSED_HINT "Git cannot open this repository, run j doctor"
+#define REFUSED_SENTENCE "Git cannot open this repository. Run j doctor."
 int snapshot_at(struct session *s, struct output *o, const char *path);
 /* True if Git, run from the pinned saved root, reports that root and uses its own
  * .git. A repository above a damaged one can name root as its core.worktree. */
@@ -92,23 +122,74 @@ int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *r
 int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
 /* Look for index links whose folder holds files although Git cannot open a
  * repository there. Git reports nothing about those files, and a command started
- * in such a folder can describe the outer repository instead. */
+ * in such a folder can describe the outer repository instead. Git also reports
+ * nothing about a repository there whose HEAD it cannot resolve. */
 enum submodule_folders {
     SUBMODULES_UNKNOWN = -1, /* A listing or a folder could not be read. */
     SUBMODULES_USABLE,       /* None. An empty or absent folder is not reported. */
     SUBMODULE_UNUSABLE,
+    SUBMODULE_NO_COMMIT,     /* Every .git is usable, but a HEAD leads to no commit. */
     SUBMODULE_HERE           /* The current directory is in one. Never with dirfd. */
 };
 /* root is the top of the worktree that Git selects from dirfd or, when it is
- * negative, from the current directory. Git starts nothing in the folders. */
-enum submodule_folders unusable_submodules(struct output *o, int dirfd, const char *root);
-/* The SUBMODULE_HERE case alone. No Git call when started at the top. */
-bool inside_unusable_submodule(struct output *o, const char *root);
+ * negative, from the current directory. Git starts nothing in the folders. Only
+ * commits can give SUBMODULE_NO_COMMIT. It costs one Git process per submodule,
+ * so ask once per inspection. */
+enum submodule_folders unusable_submodules(struct output *o, int dirfd, const char *root,
+                                           bool commits);
+/* The SUBMODULE_HERE case alone. 1 if so, 0 if not, -1 if the links could not be
+ * listed. No Git call when started at the top. */
+int inside_unusable_submodule(struct output *o, const char *root);
+/* The same when the caller has no root. Also 0 outside any worktree. */
+int started_in_unusable_submodule(struct output *o);
+#define NO_SUBMODULE_COMMIT "submodule repository without a readable commit"
+#define OUTER_PROJECT_ONLY \
+    "submodule folder without a usable .git, Git only sees the outer project"
+
+/* Facts about one saved worktree that a single rev-parse returned, plus the index
+ * links listed by its scan. Each inspected_ function below uses them, or runs the
+ * separate query when they are missing. The pointers lead into text. */
+struct inspection {
+    bool known, files, shallow;
+    bool listed; /* links is complete. */
+    const char *cdup, *objects, *directory;
+    const char *upstream; /* Full name of a remote-tracking ref, or NULL. */
+    size_t stable; /* Length of the part of text before the commit and names. */
+    struct link_scan *links;
+    char text[5 * 4096];
+};
+
+/* Set the root, branch and commit of s, with unknown counts. 1 on success, 0 if the
+ * reply proves nothing and separate queries must decide, -1 if Git did not finish. */
+int inspect_revision(struct session *s, struct output *o, int dirfd, const char *root,
+                     struct inspection *in);
+/* As snapshot_at_fd. Call inspection_close afterwards, even on failure. */
+int inspect_at_fd(struct session *s, struct output *o, int dirfd, const char *root,
+                  struct inspection *in);
+void inspection_close(struct inspection *in);
+/* Whether both saw the same repository. Compare its commit and names separately. */
+bool inspection_same(const struct inspection *a, const struct inspection *b);
+bool inspection_same_upstream(const struct inspection *a, const struct inspection *b);
+/* Whether both scans listed the same links. True if the first has no list. */
+bool inspection_same_links(const struct inspection *a, const struct inspection *b);
+int inspected_counts(const struct inspection *in, struct output *o, int dirfd,
+                     unsigned *ahead, unsigned *behind);
+int inspected_operation(const struct inspection *in, struct operation *op,
+                        struct output *o, int dirfd);
+int inspected_embedded(const struct inspection *in, struct output *o, int dirfd,
+                       const char *root, int *local);
+/* As unusable_submodules: the folders are examined now, for the links that the scan of
+ * in listed. */
+enum submodule_folders inspected_submodules(const struct inspection *in, struct output *o,
+                                            int dirfd, const char *root, bool commits);
 /* Inspect the worktree at dirfd, or the current directory when it is negative.
  * 0 on success, -1 if any part of the state is unreadable. */
 int pending_operation(struct operation *op, struct output *o, int dirfd);
 /* Known unfinished work. False for incomplete evidence, so test kind first. */
 bool operation_pending(const struct operation *op);
+/* Describe op, including "none" and missing evidence, in shorter words if the
+ * full text needs more than room columns. The shortest can still exceed it. */
+void operation_text(const struct operation *op, int room, char text[80]);
 /* While disabled, snapshots leave staged, modified and untracked unknown. */
 void snapshot_set_scan(bool enabled);
 /* 0 on success, 1 for configured filters unless no path selects them, 2 for

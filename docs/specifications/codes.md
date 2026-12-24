@@ -8,7 +8,7 @@ A failed `--json` command names its cause with a short code. Match the code in s
 {"schema":1,"error":"Cannot save private history. No space left, or a disk quota or file size limit was reached.","error_code":"no_space"}
 ```
 
-Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNOWN, and otherwise a code from the same list. When several causes apply, it names the first of these: the worktree itself, an unavailable object store, unknown changes, a submodule folder without a usable `.git`, unknown upstream counts, an unclear submodule address, an unknown operation, upstream address, embedded repository or submodule folder (`query_failed`). The plain report names the same causes in words.
+Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNOWN, and otherwise a code from the same list. When several causes apply, it names the first of these: the worktree itself, an unavailable object store, unknown changes, a submodule folder without a usable `.git` or a readable commit, unknown upstream counts, an unclear submodule address, an unknown operation, upstream address, embedded repository or submodule folder (`query_failed`). The plain report names the same causes in words.
 
 **Scripts must accept codes that are not in this list.** A later version can add one, even for a case that is `other` today. Treat an unknown code like `other`. A listed code is never renamed, removed or given another meaning. Check the exit status first: a code never changes it.
 
@@ -31,6 +31,7 @@ Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNO
 | `sparse_files` | Staged changes and files outside the sparse checkout prevent a passive scan. | Run `git status` there. |
 | `changes_unknown` | The scan for local changes failed. | Run `git status` there. |
 | `submodule_unusable` | A [submodule folder](../departure.md#submodule-folders-without-a-usable-git) holds files but no usable `.git`, so Git never compares them. For `pause`, the command started inside it. | Copy the folder before any repair. |
+| `submodule_no_commit` | A submodule repository has [no commit that Git can read](../departure.md#submodule-repositories-without-a-commit), so Git reports no change for it. | Run `git log -1` in each submodule. Copy the folder before any repair. |
 | `submodule_address` | A `../` submodule url leads to this machine or elsewhere depending on the remote, or the remotes cannot be read. | Review the url with `git remote -v` and `.gitmodules`. |
 | `no_commit` | The current branch has no commit yet, or had none at pause. | Commit, then pause again. |
 | `commit_unreadable` | During `sweep`, HEAD resolves to an object ID but Git cannot read it as a commit. | Run `git fsck` in that checkout. |

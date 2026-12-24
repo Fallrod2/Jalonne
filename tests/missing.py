@@ -41,11 +41,15 @@ def rows(*args, code, **options):
     assert report["schema"] == 1 and report["exit_code"] == code
     found = [(c["id"], c["status"], c["detail"], c.get("hint")) for c in report["checks"]
              if c["id"] in ("required_file", "executable_file", "forbidden_path")]
-    assert sum("hint" in c for c in report["checks"]) == sum(bool(c[3]) for c in found)
+    # A failed comparison names its next step. No other check has a hint.
+    hinted = [c for c in report["checks"] if "hint" in c]
+    others = [c["id"] for c in hinted if c["status"] == "FAIL" and
+              c["id"] in ("remote_commit", "revision")]
+    assert len(hinted) == len(others) + sum(bool(c[3]) for c in found), hinted
     plain = run(BIN, *args, **options)
     assert plain.returncode == code
     hints = [line[8:] for line in plain.stdout.decode().splitlines() if line.startswith("  hint: ")]
-    assert hints == [c[3] for c in found if c[3]]
+    assert hints == [c["hint"] for c in hinted]
     assert MARKER.encode() not in proc.stdout + plain.stdout + plain.stderr
     return found
 
@@ -100,6 +104,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     git("init", "-q", repo / "nested")
     put("nested/inner")
     git("init", "-q", repo / "module")  # Otherwise Git cannot see the file at all.
+    # Without a commit there, receipt could not compare the submodule.
+    git("commit", "-q", "--allow-empty", "-m", "module", cwd=repo / "module")
 
     expected = {
         "Makefile": CASE, "src/main.c": CASE, "SRC/MAIN.C": CASE,
@@ -262,10 +268,11 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     one = calls("receipt", "--require", "many/file0.pdf")[1]
     found, many = calls("receipt", *(part for n in ascii_names for part in ("--require", n)))
     assert found == [(n, names[n]) for n in ascii_names]
-    # Whether the paths exist in the commit is asked for 16 of them at a time.
+    # Whether the paths exist in the commit, and whether they are small enough for a
+    # Git LFS pointer, is asked for 16 of them at a time.
     explain = [[c for c in used if " ls-files -z " in c and "many/" in c] for used in (one, many)]
     assert [len(x) for x in explain] == [2, 2], explain
-    assert len(many) == len(one) + (len(ascii_names) - 1) // 16
+    assert len(many) == len(one) + 2 * ((len(ascii_names) - 1) // 16)
 
     # After a stalled call no other lookup starts, in either set of paths.
     both = ("receipt", "--require", "report.pdf", "--require", "NOTES", "--spec", spec)
