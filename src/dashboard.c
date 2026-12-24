@@ -319,6 +319,9 @@ static int load_departure(struct page *p)
 
 static void write_counts(FILE *out, const struct session *s)
 {
+    char conflicts[32];
+    conflict_label(s, "  ", conflicts);
+    fputs(conflicts, out);
     if (s->staged < 0)
         fputs("changes unknown\n", out);
     else if (!s->staged && !s->modified && !s->untracked)
