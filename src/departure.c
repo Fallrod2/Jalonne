@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "departure.h"
 #include "alternates.h"
+#include "links.h"
 #include "report.h"
 #include "snapshot.h"
 #include <dirent.h>
@@ -689,6 +690,15 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     else if (embedded) {
         check(r, "embedded_repos", WARNING, "embedded Git repository recorded without its files");
         hint(r, WARNING, "Find mode 160000 with git ls-files --stage :/");
+    }
+
+    /* Without a readable commit, another check already says so. */
+    unsigned links = damaged || !s.head[0] ? 0 : outside_links(o, dirfd, s.head);
+    if (links & LINKS_UNREAD)
+        check(r, "outside_links", UNKNOWN, "symbolic links of the current commit unreadable");
+    if (links & LINKS_OUTSIDE) {
+        check(r, "outside_links", WARNING, "committed symbolic link leads outside the repository");
+        hint(r, WARNING, "Find mode 120000 with git ls-tree -r --full-tree HEAD");
     }
 
     bool reftable = false, complete = false;

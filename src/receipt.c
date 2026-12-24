@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "snapshot.h"
+#include "links.h"
 #include "missing.h"
 #include "modules.h"
 #include "receipt.h"
@@ -759,6 +760,18 @@ static void submodule_links(struct report *r, struct output *o, char *live)
               "embedded Git repository; files not in the submission");
 }
 
+/* The commit holds only the text of a link. A clone cannot follow one that leads
+ * outside. One bad link is certain even when another cannot be read. */
+static void symbolic_links(struct report *r, struct output *o, const char *live)
+{
+    unsigned found = outside_links(o, -1, live);
+    if (found & LINKS_UNREAD)
+        check(r, "outside_links", UNKNOWN, why("symbolic links of the target commit unreadable"));
+    if (found & LINKS_OUTSIDE)
+        check(r, "outside_links", WARNING,
+              "symbolic link leads outside the repository; its target is not in the submission");
+}
+
 static void inspect(struct report *r, struct output *o, struct options *opt, bool offline)
 {
     char root[WIDTH], local[65], live[65], tag_object[65], type[16], after[65];
@@ -854,6 +867,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "unpushed", known && has_head ? UNKNOWN : SKIPPED, "no comparison");
     }
     submodule_links(r, o, commit ? live : NULL);
+    if (commit)
+        symbolic_links(r, o, live);
     if (absent) {
         /* That failure is definitive and leaves no revision to inspect. */
         for (size_t i = 0; i < opt->count; i++)

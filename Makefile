@@ -10,7 +10,7 @@ endif
 COMMON = src/main.c src/alternates.c src/dashboard.c src/departure.c src/doctor.c src/https.c src/names.c src/projects.c \
          src/overview.c src/receipt.c src/report.c src/rules.c src/screen.c \
          src/shell.c src/ssh.c src/snapshot.c src/local_check.c src/changes.c src/missing.c \
-         src/modules.c src/store.c src/sweep.c src/terminal.c src/workspace.c
+         src/links.c src/modules.c src/store.c src/sweep.c src/terminal.c src/workspace.c
 HEADERS = $(wildcard src/*.h)
 SRC = src/git.c $(COMMON)
 
@@ -43,6 +43,7 @@ unit: j-mock
 TEST_SCRIPTS = \
 	tests/check_reference.py \
 	tests/receipt.py \
+	tests/outside_links.py \
 	tests/idle_filters.py \
 	tests/advertisement_validation.py \
 	tests/reply_faults.py \
