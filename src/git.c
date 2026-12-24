@@ -18,6 +18,7 @@
 static volatile sig_atomic_t interrupted;
 static int (*cancel_requested)(void);
 static const char *ssh_command;
+static int limit_ms = 10000;
 static enum git_failure failure;
 
 void git_set_ssh_command(const char *command)
@@ -33,6 +34,19 @@ enum git_failure git_last_failure(void)
 void git_set_cancel(int (*requested)(void))
 {
     cancel_requested = requested;
+}
+
+int git_set_limit(const char *seconds)
+{
+    if (!seconds || !*seconds)
+        return 0;
+    int value = 0;
+    for (; *seconds >= '0' && *seconds <= '9' && value <= 600; seconds++)
+        value = value * 10 + (*seconds - '0');
+    if (*seconds || value < 1 || value > 600)
+        return -1;
+    limit_ms = value * 1000;
+    return 0;
 }
 
 static int cancelled(void)
@@ -316,23 +330,30 @@ static void finish(int fd, struct diagnostic *d, struct output *out)
     out->warned = out->warned || !blocks || incomplete(d->line);
 }
 
+/* Most that one pass of the loop below adds to the time used. A pass waits at
+ * most 100 ms, so a longer gap means Jalonne was stopped or the machine slept.
+ * CLOCK_MONOTONIC counts a stop everywhere, and counts sleep on macOS. */
+enum { STEP_MS = 200 };
+
 /* Limit both the reply and the time spent waiting for a transport. A consumer
  * receives each read and may refuse it. Only the deadline then limits the
  * total, since out is reused for every read. */
 static int collect(pid_t pid, int fd, int errfd, struct output *out,
                    git_consumer consume, void *context)
 {
-    int64_t start = millis();
+    int64_t last = millis(), used = 0;
     struct diagnostic d = {.len = 0};
     struct pollfd p[] = {{fd, POLLIN, 0}, {errfd, POLLIN, 0}};
     out->len = 0;
     out->warned = false;
     int eof = 0;
-    while (start >= 0 && !cancelled()) {
+    while (last >= 0 && !cancelled()) {
         int64_t now = millis();
         if (now < 0)
             break;
-        if (now - start >= 10000) {
+        used += now - last < STEP_MS ? now - last : STEP_MS;
+        last = now;
+        if (used >= limit_ms) {
             failure = GIT_TIMEOUT;
             break;
         }
@@ -359,7 +380,7 @@ static int collect(pid_t pid, int fd, int errfd, struct output *out,
             continue;
         }
         /* Bound the race between testing interrupted and entering poll. */
-        int remaining = (int)(10000 - (now - start));
+        int remaining = (int)(limit_ms - used);
         int ready = poll(p, 2, remaining < 100 ? remaining : 100);
         if (ready == 0)
             continue;
@@ -457,7 +478,7 @@ static int git_run_from(struct output *out, int dirfd, char *const args[],
         failure = GIT_NOT_STARTED;
         return 127;
     }
-    char *argv[40] = {
+    char *argv[2100] = {
         "git", "--no-optional-locks", "--no-lazy-fetch", "--no-replace-objects",
         "--literal-pathspecs", "-c", "core.fsmonitor=false",
         "-c", "core.hooksPath=/dev/null", "-c", "credential.interactive=false",

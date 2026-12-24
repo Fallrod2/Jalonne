@@ -147,9 +147,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-resume-inspection-") as directo
         assert report["changed"] is False
         assert run(caller, binary, "resume", "--path").stdout == os.fsencode(target) + b"\n"
 
+    (target / ".git/info/attributes").write_text("* filter=fixture\n")
+    (target / "selected").touch()
     git(target, "config", "filter.fixture.clean", "false")
     unknown_counts()
     git(target, "config", "--unset", "filter.fixture.clean")
+    (target / "selected").unlink()
     run(caller, binary, "resume")
     (target / ".git/index").write_bytes(b"corrupt")
     unknown_counts()

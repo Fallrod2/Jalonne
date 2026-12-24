@@ -447,6 +447,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         s.staged = s.modified = s.untracked = -1;
     }
     const char *reason = damaged ? "not scanned, current commit unreadable" :
+                         s.scan == -1 && git_last_failure() == GIT_TIMEOUT ?
+                                       "Git scan timed out, see JALONNE_GIT_TIMEOUT" :
                          s.scan == 1 ? "Git filters block the scan, run j doctor" :
                          s.scan == 2 ? "index flags may hide edits, check git ls-files -v" :
                          s.scan == 3 ? "files outside the sparse checkout, run git status" :
@@ -522,8 +524,11 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     if (damaged)
         return;
     struct session after = {0};
+    /* Unknown counts are already reported. Still compare the root and HEAD. */
+    snapshot_set_scan(s.staged >= 0);
     int final = dirfd >= 0 ? snapshot_at_fd(&after, o, dirfd, path) :
                              snapshot_at(&after, o, path);
+    snapshot_set_scan(true);
     if (final || !same_snapshot(&s, &after))
         check(r, "snapshot", UNKNOWN, "worktree changed during inspection");
 }

@@ -43,6 +43,7 @@ unit: j-mock
 TEST_SCRIPTS = \
 	tests/check_reference.py \
 	tests/receipt.py \
+	tests/idle_filters.py \
 	tests/advertisement_validation.py \
 	tests/reply_faults.py \
 	tests/target_drift.py \

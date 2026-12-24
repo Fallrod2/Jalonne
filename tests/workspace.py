@@ -102,6 +102,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
     git(repo, "switch", "--detach")
     assert report("pause", cwd=repo)["session"]["branch"] == ""
     git(repo, "config", "filter.fixture.clean", "false")
+    (repo / ".git/info/attributes").write_text("* filter=fixture\n")
     filtered = report("pause", cwd=repo)["session"]
     assert all(filtered[k] == -1 for k in ("staged", "modified", "untracked"))
 
@@ -207,7 +208,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
         resumed = report("resume", code=2)
         assert resumed["current"] is None and resumed["changed"] is None
         assert resumed["session"]["head"] == head
-        assert b"unborn" not in run(home, BIN, "resume", code=2)
+        shown = run(home, BIN, "resume", code=2)
+        assert b"commit unreadable" in shown and head[:10].encode() in shown, shown
+        assert b"unborn" not in shown and b"worktree unavailable" not in shown, shown
         # The directory is intact and is where git fsck must run.
         located = sp.run([BIN, "resume", "--path"], cwd=home, env=env,
                          capture_output=True, timeout=30)
@@ -236,6 +239,16 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
     assert report("resume")["changed"] is False
     assert b"0 changed paths" in run(home, BIN, "resume", "--changes")
     assert db.read_bytes() == original
+
+    # A ref can also name an ID that no object ever had. A first pause saves nothing.
+    ref = damaged / ".git/refs/heads/main"
+    run(home, BIN, "forget", "--all")
+    assert not db.exists()
+    ref.write_text("1".zfill(40) + "\n")
+    assert not run(damaged, BIN, "pause", "note", code=2)
+    assert not db.exists()
+    ref.write_text(head + "\n")
+    report("pause", "next step", cwd=damaged)
 
     # Git skips damaged refs, so finding no branch or stash is not evidence.
     refs = [damaged / ".git" / "refs" / name for name in ("heads/main", "heads/side", "stash")]

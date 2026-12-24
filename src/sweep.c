@@ -226,6 +226,7 @@ int sweep(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--help")) {
         puts("j sweep [--json]   Inspect up to 32 trusted, explicitly paused worktrees.\n"
              "Offline, current branches only. No live verification, transfer or saved notes.\n"
+             "Local tags are not inspected. Use j departure inside a project.\n"
              "Exit 0 clean, 1 review, 2 incomplete, 64 invalid arguments.");
         return 0;
     }
@@ -278,7 +279,8 @@ int sweep(int argc, char **argv)
             puts("Revision changed: j resume N --changes lists committed paths (N is the row number).\n"
                  "j pause --keep-note from that checkout records the new revision and keeps the note.");
         puts("Cached upstream only. Push destination may differ.\n"
-             "Run j departure inside a project for other branches, stashes and worktrees.");
+             "Run j departure inside a project for other branches, stashes and worktrees.\n"
+             "Local tags are not inspected, even when CLEAN. j departure checks them.");
     }
     free(o);
     free(h);

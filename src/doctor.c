@@ -425,7 +425,7 @@ static bool worktree_checks(struct report *r, struct output *o)
     metadata_check(r, o);
     rc = GIT(o, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$");
     if (rc == 0)
-        check(r, "filters", WARNING, "clean/process filters prevent passive status checks");
+        check(r, "filters", WARNING, "clean/process filters can prevent passive status checks");
     else if (rc == 1)
         check(r, "filters", PASS, "no external clean or process filters configured");
     else
