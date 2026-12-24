@@ -14,12 +14,22 @@ import unicodedata
 FRAME = re.compile(rb"q quit\r\n\x1b\[\d+;\d+H")
 
 
+def settings(slave):
+    """Terminal attributes without what the kernel leaves undefined."""
+    values = termios.tcgetattr(slave)
+    if sys.platform == "linux":
+        # The kernel has 19 control characters. musl reserves 32 and leaves the rest
+        # as they were in memory.
+        values[6] = values[6][:19]
+    return values
+
+
 def assert_restored(slave, original):
     if sys.platform == "darwin":
         # XNU sets PENDIN when returning to canonical mode. FIONREAD makes
         # the kernel process pending input without reading or flushing it.
         fcntl.ioctl(slave, termios.FIONREAD, struct.pack("i", 0))
-    current = termios.tcgetattr(slave)
+    current = settings(slave)
     assert current == original, [(i, old, new) for i, (old, new) in
                                  enumerate(zip(original, current)) if old != new]
 
@@ -32,7 +42,7 @@ def foreground(command):
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
     # The command must notice a closed terminal by itself.
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
-    original = termios.tcgetattr(0)
+    original = settings(0)
     with open("/dev/tty", "rb", buffering=0) as controlling:
         assert os.fstat(controlling.fileno()).st_rdev != os.fstat(0).st_rdev
         code = sp.run(command, stdin=controlling).returncode

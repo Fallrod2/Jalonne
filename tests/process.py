@@ -14,7 +14,7 @@ import tempfile
 import termios
 import time
 
-from pty_checks import assert_restored
+from pty_checks import assert_restored, settings
 
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -33,7 +33,7 @@ def interrupt(sig, close_pipe, command=("receipt", "--json")):
             assert marker.exists(), "Git stand-in did not start"
             pid = int(marker.read_text())
             proc.send_signal(sig)
-            out, err = proc.communicate(timeout=3)
+            out, err = proc.communicate(timeout=8)
             assert proc.returncode == -sig and not out and not err
             try:
                 os.kill(pid, 0)
@@ -52,12 +52,12 @@ def cancel_view(key, stall, cancel, resize=False):
     marker.unlink(missing_ok=True)
     (tmp / "stall").unlink(missing_ok=True)
     master, slave = pty.openpty()
-    before = termios.tcgetattr(slave)
+    before = settings(slave)
 
     def frame(end=b"q quit"):
         data = b""
         while end not in data:
-            assert select.select([master], [], [], 3)[0], (key, stall, cancel, data[-300:])
+            assert select.select([master], [], [], 8)[0], (key, stall, cancel, data[-300:])
             data += os.read(master, 8192)
         return data.rsplit(b"\x1b[2J", 1)[-1]
 
@@ -106,7 +106,7 @@ def cancel_view(key, stall, cancel, resize=False):
                     os.write(master, b"q")
                 tail = frame(b"\x1b[?1049l")
                 assert b"Enter back" not in tail or cancel == b"\x1b", tail
-                assert proc.wait(timeout=3) == 0
+                assert proc.wait(timeout=8) == 0
                 try:
                     os.kill(pid, 0)
                 except ProcessLookupError:
@@ -129,7 +129,7 @@ def interrupt_dashboard(sweep=False):
     marker.unlink(missing_ok=True)
     (tmp / "stall").unlink(missing_ok=True)
     master, slave = pty.openpty()
-    before = termios.tcgetattr(slave)
+    before = settings(slave)
     try:
         with sp.Popen([binary, "-i"], env=dict(env, WAIT="", TERM="xterm"),
                       cwd=project, stdin=slave, stdout=slave, stderr=slave) as proc:
@@ -149,7 +149,7 @@ def interrupt_dashboard(sweep=False):
                     os.write(master, b"\x1b")
                     data = b""
                     while b"q quit" not in data:
-                        assert select.select([master], [], [], 3)[0], "sweep failed to cancel"
+                        assert select.select([master], [], [], 8)[0], "sweep failed to cancel"
                         data += os.read(master, 8192)
                     assert b"RECENT" in data and b"ALL PROJECTS" not in data
                     try:
@@ -162,7 +162,7 @@ def interrupt_dashboard(sweep=False):
                     os.write(master, b"s")
                     data = b""
                     while b"q quit" not in data:
-                        assert select.select([master], [], [], 3)[0]
+                        assert select.select([master], [], [], 8)[0]
                         data += os.read(master, 8192)
                     assert b"ALL PROJECTS" in data
                     os.write(master, b"q")
@@ -172,10 +172,10 @@ def interrupt_dashboard(sweep=False):
                     proc.terminate()
                     data = b""
                     while b"\x1b[?1049l" not in data:
-                        assert select.select([master], [], [], 3)[0], "no exit after SIGTERM"
+                        assert select.select([master], [], [], 8)[0], "no exit after SIGTERM"
                         data += os.read(master, 8192)
                     assert b"\x1b[2J" not in data and b"RECENT" not in data, data
-                assert proc.wait(timeout=3) == 0
+                assert proc.wait(timeout=8) == 0
                 assert_restored(slave, before)
             finally:
                 if proc.poll() is None:

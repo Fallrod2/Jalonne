@@ -1,6 +1,6 @@
 # Verification and candidate builds
 
-[Verify Jalonne](../.github/workflows/ci.yml) runs on pull requests, pushes to main and manual dispatch. Every job has a fifteen-minute limit. A newer run for the same event and ref supersedes an older one.
+[Verify Jalonne](../.github/workflows/ci.yml) runs on pull requests, pushes to main and manual dispatch. Test jobs have a limit of 25 minutes and the others 15. A newer run for the same event and ref supersedes an older one.
 
 ## Checks
 
@@ -10,6 +10,7 @@
 | ubuntu-24.04-arm | ARM64 | GCC | Native Linux ARM tests and packaging |
 | macos-15 | Apple Silicon | Apple Clang | Native macOS tests and packaging |
 | macos-15-intel | Intel | Apple Clang | Native macOS tests and packaging |
+| Alpine 3.20 container on ubuntu-24.04 | x86-64 | GCC | Tests with musl and the oldest supported Git and Python |
 
 The x86-64 GCC job and the Apple Silicon job install Zsh and Fish and set `JALONNE_REQUIRE_SHELLS=1`, so a missing shell fails them. Other jobs and local runs skip a shell that is not installed. The installed shell versions follow the runner's package manager.
 
@@ -35,16 +36,11 @@ Run the analyzer step from the workflow in Bash for the exact diagnostic gate. W
 
 The package test checks formatting and the example rules from the rebuilt source archive. Linux runners also compare the live pseudo-terminal replay and preview with the committed demonstration.
 
-## Floors not tested in CI
+## Minimum versions
 
-The documentation requires Git 2.45+ to run j and Python 3.9+ to run the tests, and directs musl systems to a source build. No job verifies any of these three. The hosted images supply glibc or Apple libc with their current Git and Python, and each test job prints the versions it used. Check the floor you depend on by hand.
+The documentation requires Git 2.45+ to run j and Python 3.9+ to run the tests, and directs musl systems to a source build. The `musl, Git 2.45, Python 3.9` job checks all three in one container, whose image is pinned by digest. It stops if the image or a package supplies another libc or another minor release of Git or Python. The tests run as an unprivileged user, since root bypasses the permission failures they provoke.
 
-Two jobs would close the gap. Both are blocked until a maintainer approves container images pinned by digest, because the repository pins none:
-
-- musl: a musl image such as Alpine with a C17 compiler, Make, Bash, Python 3 and Git 2.45+.
-- Minimum toolchain: an image providing Python 3.9 and Git 2.45. The job must fail if `python3 --version` or `git version` reports another minor release.
-
-Each job should run `make CFLAGS="-O2 -g -Werror" test` as an unprivileged user, since root bypasses the permission failures the tests provoke. Pin packages or source archives added to an image as well.
+GCC, Make, Bash, Git, OpenSSH and OpenSSL come from the Alpine 3.20 repository when the job runs, so their patch releases can change. Zsh and Fish are not installed there. The job does not test packaging, since there is no musl archive, and ARM64 with musl is not covered.
 
 ## Maintainer controls
 

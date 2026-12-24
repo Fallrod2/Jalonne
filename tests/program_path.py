@@ -92,9 +92,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-path-") as directory:
     assert result.returncode == (0 if found else 2), result.stdout
     print("ok missing Git and unset PATH")
 
-    # Git receives the same entries in order. A script without #! still starts.
+    # Git receives the same entries in order. A script without #! still starts, except
+    # with musl, whose execvp has no such fallback.
     tools = tmp / "tools"
-    script(tools / "git", f'printf "%s\\n" "$PATH" >> "{seen}"\nexec "$REAL_GIT" "$@"\n')
+    libc = sp.run(["ldd"], capture_output=True).stderr if shutil.which("ldd") else b""
+    start = "#!/bin/sh\n" if b"musl" in libc else ""
+    script(tools / "git", start + f'printf "%s\\n" "$PATH" >> "{seen}"\nexec "$REAL_GIT" "$@"\n')
     for path in (f":{none}:.:{tools}:bin:{system}:", f"{none}:{tools}:{system}"):
         for args in (("departure", "--json"), ("departure", "--project", "work", "--json")):
             seen.unlink(missing_ok=True)
