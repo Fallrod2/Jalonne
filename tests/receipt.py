@@ -109,6 +109,24 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     assert [c["detail"] for c in checks] == group
     assert [c["status"] for c in checks] == ["PASS", "PASS", "FAIL", "FAIL"] * 16
     receipt(0, "--require", "src/main.c", cwd=repo/"src", required_file="PASS")
+    # An attached value is always a path. Both forms keep their order and share the limit.
+    dashed = ["--x", "--offline", "-", "--sub/--json", "a=b", "=", "--require=x"]
+    (repo / "--sub").mkdir()
+    for name in dashed:
+        (repo / name).write_text("fixture\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "dashed")
+    git(repo, "push", "origin", "main")
+    names = ["Makefile", *((dashed + ["--missing", "--sub", "Makefile"]) * 7)][:64]
+    attached = [f"--require={name}" for name in names[1:]]
+    for cwd in (repo, repo / "src"):
+        proc = run(cwd, BIN, "receipt", "--json", "--require", names[0], *attached)
+        assert proc.returncode == 1 and not proc.stderr, proc
+        checks = [c for c in json.loads(proc.stdout)["checks"] if c["id"] == "required_file"]
+        assert [(c["detail"], c["status"]) for c in checks] == [
+            (name, "FAIL" if name in ("--missing", "--sub") else "PASS") for name in names]
+    receipt(0, "--require=--x", required_file="PASS")
+    receipt(2, "--require=--offline", "--offline", required_file="UNKNOWN")
     git(repo, "remote", "add", "school", remote)
     git(repo, "push", "-u", "school", "main:refs/heads/handin/final")
     receipt(0, remote="school", target="refs/heads/handin/final", revision="synchronized")
@@ -254,6 +272,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     oid_form = "--expect needs a full lowercase commit ID of 40 or 64 hexadecimal digits"
     refused = [(("--require", path), path_form) for path in
                (f"./{MARKER}", f"{MARKER}/", f"/{MARKER}", f"../{MARKER}", f"a//{MARKER}")]
+    refused += [((f"--require={path}",), path_form) for path in
+                ("", f"./{MARKER}", f"{MARKER}/", f"/{MARKER}", f"--{MARKER}/../x", f"--{MARKER}//x")]
+    refused += [((f"{option}={MARKER}", "x"), "unknown option or unexpected value")
+                for option in ("--remote", "--branch", "--tag", "--spec", "--expect", "--offline", "--json")]
+    refused += [(("--require", "Makefile") * 64 + ("--require=--x",), "--require can be used at most 64 times"),
+                (("--require=Makefile",) * 65, "--require can be used at most 64 times")]
     refused += [(("--remote", value), remote_form) for value in
                 (f"https://{MARKER}@example.invalid/x.git", f"../{MARKER}", f"-{MARKER}")]
     refused += [(("--expect", value), oid_form) for value in
