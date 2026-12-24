@@ -178,7 +178,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     version = (ROOT / "VERSION").read_text().strip()
     source_name = f"jalonne-{version}-source.tar.gz"
 
-    platforms = ("linux-arm64", "linux-x86_64", "macos-arm64", "macos-x86_64")
+    platforms = ("linux-arm64", "linux-x86_64", "macos-arm64")
     debian = {"linux-arm64": "arm64", "linux-x86_64": "amd64"}
 
     def checksums(folder):
@@ -219,7 +219,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
             source_name, "jalonne.rb",
             *(f"jalonne-{version}-{name}.tar.gz" for name in platforms),
             *(f"jalonne-cli_{version}_{arch}.deb" for arch in debian.values())}
-        assert len(lines) == 8
+        assert len(lines) == len(platforms) + len(debian) + 2
         assert all(digest(output / line.split("  ")[1]) == line.split("  ")[0] for line in lines)
 
     check_merged(merge(candidates("matching")))
@@ -253,7 +253,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     merge(missing, fail=True)
     duplicate = candidates("duplicate platform")
     shutil.rmtree(duplicate / "macos-arm64")
-    shutil.copytree(duplicate / "macos-x86_64", duplicate / "macos-arm64")
+    shutil.copytree(duplicate / "linux-arm64", duplicate / "macos-arm64")
     merge(duplicate, fail=True)
     for label, victim in (("corrupt archive", f"jalonne-{version}-linux-arm64.tar.gz"),
                           ("corrupt package", f"jalonne-cli_{version}_arm64.deb")):
