@@ -327,6 +327,14 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     full = git(sha256, "rev-parse", "HEAD")
     assert len(full) == 64
     receipt(0, "--expect", full, cwd=sha256, expected_commit="PASS")
+    # The longer object ID must not change how other branches are related.
+    git(sha256, "push", "-u", "origin", "main")
+    git(sha256, "switch", "-c", "ahead", "--track", "origin/main")
+    receipt(0, cwd=sha256, revision="PASS")
+    git(sha256, "commit", "--allow-empty", "-m", "unpushed")
+    git(sha256, "switch", "main")
+    receipt(1, cwd=sha256, revision="PASS", local_branch="WARNING")
+    git(sha256, "branch", "-D", "ahead")
 
     # The tag in a clone can differ from the advertised one in either direction.
     server, author = tmp / "tags.git", tmp / "author"
@@ -559,6 +567,14 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     (away / ".git/hidden").rename(loose)
     git(away, "branch", "-f", "extra-0", live)
     git(away, "branch", "-f", topic, live)
+
+    # Git skips an unreadable ref. It matters only if that branch tracks the target.
+    broken = away / ".git/refs/heads/broken"
+    broken.write_text("damaged\n")
+    beside(0, None, revision="synchronized")
+    upstream("broken", "main")
+    assert beside(2, "UNKNOWN", revision="synchronized") == "other local branches unreadable"
+    broken.unlink()
 
     # Cut history cannot tell an older branch from unpushed work.
     shallow = tmp / "away-shallow"

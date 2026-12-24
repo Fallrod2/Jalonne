@@ -641,9 +641,10 @@ static const char *other_branches(struct output *o, const struct destination *ds
 {
     static const char unread[] = "other local branches unreadable";
     static const char unclear[] = "insufficient history for another local branch";
-    char format[96];
+    char format[128];
     const char *problem = NULL;
-    bool any = false, diverged = false;
+    size_t expected = 0, seen = 0;
+    bool diverged = false;
     struct output *config = malloc(sizeof *config);
     *state = UNKNOWN;
     if (!config)
@@ -653,14 +654,14 @@ static const char *other_branches(struct output *o, const struct destination *ds
         free(config);
         return rc == 1 ? NULL : why("branch settings unreadable");
     }
-    for (size_t i = 0; !any && i < config->len; i += strlen(config->data + i) + 1) {
+    for (size_t i = 0; i < config->len; i += strlen(config->data + i) + 1) {
         const char *key = config->data + i, *end = strchr(key, '\n');
         if (!end || end - key < 13 || strncmp(end - 6, ".merge", 6) || strcmp(end + 1, dst->ref))
             continue;
         size_t length = (size_t)(end - key) - 13;
-        any = !covered(key + 7, length, dst) && tracks(config, key + 7, length, dst);
+        expected += !covered(key + 7, length, dst) && tracks(config, key + 7, length, dst);
     }
-    if (!any)
+    if (!expected)
         goto done;
     /* "AHEAD BEHIND" of the advertised commit, empty for an unreadable tip. */
     snprintf(format, sizeof format, "%%(ahead-behind:%s) %%(refname:lstrip=2)", live);
@@ -668,8 +669,7 @@ static const char *other_branches(struct output *o, const struct destination *ds
         problem = why(unclear);
         goto done;
     }
-    if (o->warned)
-        problem = unread;
+    bool warned = o->warned;
     for (size_t i = 0; i < o->len;) {
         char *record = o->data + i, *end = strchr(record, '\n');
         char *behind = strchr(record, ' ');
@@ -681,8 +681,10 @@ static const char *other_branches(struct output *o, const struct destination *ds
         *end = 0;
         i += (size_t)(end - record) + 1;
         name++;
-        if (*record == '0' || covered(name, strlen(name), dst) ||
-            !tracks(config, name, strlen(name), dst))
+        if (covered(name, strlen(name), dst) || !tracks(config, name, strlen(name), dst))
+            continue;
+        seen++;
+        if (*record == '0')
             continue;
         if (behind == record)
             problem = unread;
@@ -693,6 +695,9 @@ static const char *other_branches(struct output *o, const struct destination *ds
             break;
         }
     }
+    /* Git skips a ref that it cannot read. Another branch is no concern here. */
+    if (warned && seen < expected)
+        problem = unread;
     if (*state != WARNING && diverged) {
         if (!GIT(o, "rev-parse", "--is-shallow-repository") && !strcmp(o->data, "false\n"))
             *state = WARNING;
