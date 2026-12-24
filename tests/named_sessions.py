@@ -101,6 +101,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
     changed = report("resume", "--project=-équipe=a", "--changes")
     assert changed["scope"] == "committed_paths"
     assert changed["changes"] == [{"status": "A", "path": "next"}]
+    # The positional note has the same byte limit as standard input.
+    for longest in ("x" * 1024, "é" * 512):
+        assert report("pause", longest, cwd=one)["session"]["note"] == longest
+    before = db.read_bytes()
+    for args in (("é" * 512 + "x",), ("--", "x" * 1025)):
+        run("pause", *args, cwd=one, code=64)
+        assert db.read_bytes() == before
     before = db.read_bytes()
     for bad in (b"", b"\n", b"\r\n", b"bad\0note", b"x" * 1025, b"x" * 1025 + b"\r\n"):
         run("pause", "--stdin", data=bad, code=64, cwd=one)

@@ -1,5 +1,6 @@
 """Workspace integration tests with isolated local Git repositories and state."""
 from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import stat
 import subprocess as sp
 import sys
 import tempfile
+import time
 
 BIN = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -110,6 +112,42 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
         list(pool.map(lambda p: report("pause", p.name, cwd=p), roots))
     recent = report("recent")["sessions"]
     assert len(recent) == 7 and {s["root"] for s in recent} == set(map(str, [repo, *roots]))
+
+    # Hold the writer lock as another process would. POSIX record locks make
+    # this deterministic without depending on a race or on /proc/locks.
+    kept = db.read_bytes()
+    late, waiting = home / "late", home / "waiting"
+    for root in (late, waiting):
+        git(home, "init", "-b", "main", root)
+    started = time.monotonic()
+    report("pause", "late", cwd=late)
+    # Long enough for an unlocked writer to finish on a loaded machine, and short
+    # enough to stay within a bounded lock wait of ten seconds.
+    window = min(5.0, max(2.0, 10 * (time.monotonic() - started)))
+    newer = db.read_bytes()
+    db.write_bytes(kept)
+    with (state / ".lock").open("r+b") as lock:
+        fcntl.lockf(lock, fcntl.LOCK_EX)
+        writers = []
+        try:
+            for cwd, args in ((waiting, ("pause",)), (home, ("forget", "--project", roots[5].name))):
+                writers.append(sp.Popen([BIN, *args], cwd=cwd, env=env, stdin=sp.DEVNULL,
+                                        stdout=sp.DEVNULL, stderr=sp.DEVNULL))
+            time.sleep(window)
+            assert [w.poll() for w in writers] == [None, None], "a writer ignored the session lock"
+            assert db.read_bytes() == kept, "history changed under another writer's lock"
+            # Both must load what the lock holder left, not an earlier snapshot.
+            db.write_bytes(newer)
+            fcntl.lockf(lock, fcntl.LOCK_UN)
+            assert [w.wait(timeout=30) for w in writers] == [0, 0]
+        finally:
+            for writer in writers:
+                if writer.poll() is None:
+                    writer.kill()
+                    writer.wait()
+    expected = {repo, *roots[:5], late, waiting}
+    assert {s["root"] for s in report("recent")["sessions"]} == set(map(str, expected))
+    db.write_bytes(kept)
     for root in roots[:2]:
         report("pause", root.name, cwd=root)
     assert report("resume", "2")["session"]["root"] == str(roots[0])
@@ -143,6 +181,44 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
     run(home, BIN, "recent", code=2)
     run(roots[0], BIN, "pause", code=2)
     assert db.is_symlink() and target.read_bytes() == original
+    db.unlink()
+    target.rename(db)
+
+    # A wrong checksum is refused even when every field still parses.
+    tampered = original.replace(b"preserve", b"Preserve")
+    assert tampered != original
+    db.write_bytes(tampered)
+    run(home, BIN, "recent", code=2)
+    run(roots[0], BIN, "pause", code=2)
+    assert db.read_bytes() == tampered
+    db.write_bytes(original)
+
+    second = home / "second-name"
+    os.link(db, second)
+    run(home, BIN, "recent", code=2)
+    run(roots[0], BIN, "pause", code=2)
+    run(home, BIN, "forget", "--all", code=2)
+    assert db.read_bytes() == original and db.samefile(second)
+    second.unlink()
+
+    # A link in the user's own directory is refused, even to a valid private
+    # history. tests/state_links.py covers the trusted links that are followed.
+    alias = home / "state-alias"
+    alias.symlink_to(state.parent)
+    leaf = home / "leaf-alias"
+    leaf.mkdir()
+    (leaf / "jarvis").symlink_to(state)
+    empty = home / "empty-target"
+    empty.mkdir()
+    unused = home / "unused-alias"
+    unused.symlink_to(empty)
+    for linked in (alias, leaf, unused):
+        env["XDG_STATE_HOME"] = str(linked)
+        run(home, BIN, "recent", code=2)
+        run(roots[0], BIN, "pause", code=2)
+        assert db.read_bytes() == original
+    assert not list(empty.iterdir())
+    env["XDG_STATE_HOME"] = str(state.parent)
 
     del env["XDG_STATE_HOME"]
     report("pause", "fallback", cwd=roots[0])

@@ -77,6 +77,22 @@ with tempfile.TemporaryDirectory(prefix="jalonne-resume-inspection-") as directo
     check_modes(1, env["PATH"])
     parked.rename(target)
 
+    # A parent replaced by a symlink no longer names the saved worktree, even
+    # though the same directory is still reachable through it.
+    db = root / "state/jarvis/sessions.v1"
+    history = db.read_bytes()
+    above, moved = root / "linked-parent", root / "moved-parent"
+    nested = above / "nested-worktree"
+    above.mkdir()
+    git(root, "init", "-b", "main", nested)
+    git(nested, "commit", "--allow-empty", "-m", "fixture")
+    run(nested, binary, "pause", "synthetic note")
+    above.rename(moved)
+    above.symlink_to(moved)
+    assert nested.is_dir()
+    check_modes(1, env["PATH"])
+    db.write_bytes(history)
+
     # A persistent replacement during inspection is also unavailable, not a
     # Git execution failure. Restore the disposable repositories after each mode.
     wrapper_dir = root / "swap-git"
