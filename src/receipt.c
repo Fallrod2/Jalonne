@@ -1153,6 +1153,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     check(r, "ignored_files", SKIPPED, "not inspected");
     bool known = false, typed = false, commit = false, queried = false;
     bool absent = false; /* The remote answered without the requested ref. */
+    bool foreign = false; /* Its IDs have another length, so another object format. */
     bool resolved = target(o, opt, &initial);
     if (!resolved) {
         check(r, "target", UNKNOWN, why(initial.problem));
@@ -1186,11 +1187,15 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         }
     }
     if (known) {
+        foreign = has_head && strlen(live) != strlen(local);
         typed = !GIT(o, "cat-file", "-t", live) && line(o, type, sizeof type);
         commit = typed && !strcmp(type, "commit");
         if (typed && !commit) {
             check(r, "object", FAIL, "target does not resolve to a commit");
-        } else if (!commit)
+        } else if (foreign)
+            check(r, "object", UNKNOWN, "server uses another Git object format; "
+                  "this clone cannot fetch or push there");
+        else if (!commit)
             check(r, "object", UNKNOWN, why("target object unavailable locally; "
                   "fetch the target ref shown above and run receipt again"));
     }
@@ -1220,7 +1225,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     else {
         bool different = known && has_head && strcmp(local, live);
         if (different && !typed) /* Another type of object already failed. */
-            r->hint = next_step(UNCLEAR, opt->tag);
+            r->hint = foreign ? "clone the server's repository and bring your work there" :
+                                next_step(UNCLEAR, opt->tag);
         else if (different)
             r->hint = "check the ref name; it does not lead to a commit";
         check(r, "revision", different ? FAIL : SKIPPED,

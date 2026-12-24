@@ -93,6 +93,28 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     git(shallow, "fetch", "--depth", "1", "origin", "main")
     assert hint("revision", "FAIL", "different", code=2, cwd=shallow) == text
 
+    # Git cannot transfer anything between the two object formats.
+    foreign = ("server uses another Git object format; "
+               "this clone cannot fetch or push there")
+    for mine, theirs in (("sha1", "sha256"), ("sha256", "sha1"), ("sha256", "sha256")):
+        clone, served = root / f"{mine}-{theirs}", root / f"{mine}-{theirs}.git"
+        for path, name in ((clone, mine), (served, theirs)):
+            git(root, "init", "-b", "main", f"--object-format={name}", path)
+            git(path, "commit", "--allow-empty", "-m", "start")
+            git(path, "tag", "handin")
+        git(clone, "remote", "add", "origin", served)
+        for option in ((), tag):
+            if mine == theirs:  # An ordinary missing commit.
+                git(served, "commit", "--allow-empty", "-m", "later")
+                git(served, "tag", "-f", "handin")
+                assert "fetch" in hint("revision", "FAIL", "different", *option, code=2,
+                                       cwd=clone)
+                continue
+            assert hint("object", "UNKNOWN", foreign, *option, code=2, cwd=clone) is None
+            text = hint("revision", "FAIL", "different", *option, code=2, cwd=clone)
+            assert "clone the server's repository" in text, text
+            assert "fetch" not in text and "push" not in text, text
+
     # A tag can lead to something other than a commit.
     git(repo, "tag", "tree", "HEAD^{tree}")
     git(repo, "push", "origin", "refs/tags/tree")
