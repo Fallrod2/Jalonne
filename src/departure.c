@@ -686,8 +686,11 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     if (snapshot) {
         check(r, "repository", UNKNOWN, damaged ? "current branch or commit unreadable" :
                                                   "Git worktree unavailable");
-        if (!damaged)
+        if (!damaged) {
+            if (repository_refused(o, dirfd))
+                hint(r, UNKNOWN, REFUSED_HINT);
             return;
+        }
         s.staged = s.modified = s.untracked = -1;
         index_conflicts(&s, o, dirfd, path);
     }

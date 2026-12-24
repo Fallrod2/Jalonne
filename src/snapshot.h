@@ -72,6 +72,12 @@ int snapshot(struct session *s, struct output *o);
 /* After snapshot fails, tell a directory without a worktree from one that Git
  * cannot inspect. False for incomplete evidence. */
 bool worktree_absent(struct output *o);
+/* Call only after Git could not open a worktree. True if a .git entry is there
+ * and Git completed with its refusal. A timeout or an older Git proves neither,
+ * and Git does not run again after a timeout. A negative dirfd means the current directory and its parents. */
+bool repository_refused(struct output *o, int dirfd);
+#define REFUSED_HINT "Git cannot open this repository, run j doctor"
+#define REFUSED_SENTENCE "Git cannot open this repository. Run j doctor."
 int snapshot_at(struct session *s, struct output *o, const char *path);
 /* True if Git, run from the pinned saved root, reports that root and uses its own
  * .git. A repository above a damaged one can name root as its core.worktree. */

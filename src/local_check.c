@@ -14,13 +14,18 @@ static const char help[] =
     "Exit 0 all rules pass, 1 mismatch, 2 incomplete, 64 invalid usage or file.";
 
 /* Probe only after a failure so that successful checks run no extra command. */
-static const char *unresolved(struct output *o)
+static const char *unresolved(struct report *r, struct output *o)
 {
     if (GIT(o, "version"))
         return "Git 2.45 or newer required";
     /* A bare repository has no worktree but can still be checked. */
-    if (GIT(o, "rev-parse", "--git-dir"))
+    int rc = GIT(o, "rev-parse", "--git-dir");
+    if (rc) {
+        /* Plain output only, so that JSON members stay as they are. */
+        if (!r->json && rc == 128 && repository_possible())
+            r->hint = REFUSED_HINT;
         return "Git worktree unavailable";
+    }
     return "local commit unavailable";
 }
 
@@ -37,7 +42,7 @@ static int inspect_local(struct report *r, const struct rules *rules, const char
     /* Look for a damaged .git after the commit, so that one damaged meanwhile is
      * noticed. With HEAD, the second lookup below notices one repaired since. */
     bool known = out && resolve_commit(out, id, commit) && !unusable_marker(out, ".");
-    const char *detail = known ? commit : out ? unresolved(out) : "local commit unavailable";
+    const char *detail = known ? commit : out ? unresolved(r, out) : "local commit unavailable";
     check(r, "commit", known ? PASS : UNKNOWN, detail);
     /* An unresolved commit leaves every rule unknown, including exclusions. */
     bool gitlink = rules_check(rules, r, out, known ? commit : NULL, true);

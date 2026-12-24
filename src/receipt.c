@@ -942,7 +942,11 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         return;
     }
     if (worktree_root(o, ".", root, sizeof root)) {
-        check(r, "repository", UNKNOWN, why("Git worktree unavailable"));
+        /* Plain output only, so that JSON members stay as they are. */
+        const char *detail = why("Git worktree unavailable");
+        if (!r->json && repository_refused(o, -1))
+            r->hint = REFUSED_HINT;
+        check(r, "repository", UNKNOWN, detail);
         return;
     }
     enum submodule_folders folders = unusable_submodules(o, -1, root);

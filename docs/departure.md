@@ -101,7 +101,7 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `scope` | SKIPPED | Which files are not inspected. |
 | `runtime` | UNKNOWN | Not enough memory. Nothing was inspected. |
 | `project` | FAIL, UNKNOWN | Why `--project` could not select a project. Absent when the selection works. |
-| `repository` | UNKNOWN | The worktree is unavailable, its commit cannot be read, or it was replaced during the check. Absent otherwise. |
+| `repository` | UNKNOWN | The worktree is unavailable, its commit cannot be read, or it was replaced during the check. Absent otherwise. When a `.git` entry is there and Git refuses to open it, for example because another user owns the checkout, plain output also points to [`j doctor`](doctor.md). `j receipt`, `j spec check` and the `j pause` error do the same. |
 | `directory` | WARNING, UNKNOWN | The surrounding repository [ignores the current directory](#ignored-directory), or this could not be checked. Absent otherwise. |
 | `staged` | PASS, WARNING, UNKNOWN | Number of staged paths, or why they could not be counted. |
 | `modified` | PASS, WARNING, UNKNOWN | Number of paths with unstaged changes, or why they could not be counted. |
