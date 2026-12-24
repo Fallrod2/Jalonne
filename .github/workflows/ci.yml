@@ -59,7 +59,7 @@ jobs:
       - name: Build and test in disposable fixtures
         env:
           JALONNE_REQUIRE_SHELLS: ${{ matrix.shells && '1' || '' }}
-        run: make -j3 test
+        run: make -k -j3 test
       - name: Check packaging and installation
         run: python3 -B tests/distribution.py
 
@@ -100,7 +100,7 @@ jobs:
           LDFLAGS: tests/sanitizer_options.c
         run: |
           python3 -B tests/sanitizer.py
-          make -j3 CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" test
+          make -k -j3 CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" test
           python3 -B tests/safety.py ./j --slow
       - name: Mutate parser inputs with a fixed seed
         run: make fuzz CFLAGS="-O1 -g -Werror"
