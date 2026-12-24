@@ -996,6 +996,12 @@ bool worktree_absent(struct output *o)
             !unusable_marker(o, "."));
 }
 
+bool git_unsupported(struct output *o)
+{
+    int rc = GIT(o, "version");
+    return rc == 127 || (rc > 0 && git_last_failure() == GIT_COMPLETED);
+}
+
 /* One listed path is enough, so stop Git there. */
 static int first_path(void *context, const char *data, size_t len)
 {

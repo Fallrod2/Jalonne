@@ -133,8 +133,8 @@ static const char *compare(struct output *o, const struct session *s,
     if (!*s->head)
         return fail(paths, CODE_NO_COMMIT, "No commit was saved at pause.");
     if (!current_head(o, worktree->fd, s->root, to))
-        return fail(paths, CODE_WORKTREE_UNAVAILABLE,
-                    "Saved worktree or current commit unavailable.");
+        return fail(paths, CODE_WORKTREE_UNAVAILABLE, git_unsupported(o) ?
+                    GIT_REQUIRED_SENTENCE : "Saved worktree or current commit unavailable.");
     if (!resolve_commit_at_fd(o, worktree->fd, s->head, from))
         return fail(paths, CODE_OTHER, "Saved commit unavailable locally.");
 

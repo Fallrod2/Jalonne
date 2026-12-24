@@ -659,7 +659,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     bool damaged = snapshot && *s.root;
     if (snapshot) {
         check(r, "repository", UNKNOWN, damaged ? "current branch or commit unreadable" :
-                                                  "Git worktree unavailable");
+              git_unsupported(o) ? GIT_REQUIRED : "Git worktree unavailable");
         if (!damaged)
             return;
         s.staged = s.modified = s.untracked = -1;
