@@ -58,6 +58,6 @@ The first receipt should match the remote and find Makefile. Sweep should flag o
 
 ## Bring the workflow to your projects
 
-With the installed j on PATH, [scan one trusted directory](projects.md), select a checkout and try `j pause`. Go back with [the optional shell function](shell.md). Use `j recent` for session numbers. Review `j sweep` before leaving, then run `j departure` in a flagged checkout. These commands do not copy files.
+With the installed j on PATH, [scan one trusted directory](projects.md), select a checkout and try `j pause`. Go back with [the optional shell function](shell.md). Use `j recent` for session numbers. Review `j sweep` before leaving, then run `j departure` in every project you intend to leave, even if its row says CLEAN. Sweep does not look at stashes, other branches or linked worktrees. In the 0.6.0 development build, `j departure --project NAME` checks a paused project from any directory. These commands do not copy files.
 
 For a live receipt, confirm the destination independently and use the exact branch or tag. Receipt never asks for a password or a new SSH host key, so [prepare your credentials](privacy.md#credentials-for-a-live-receipt) before a deadline. Supply a privately retained full commit ID with `--expect` to detect a changed revision. A different ID tells you what changed, without proving why. The [command reference](commands.md) explains incomplete reports and exit codes.
