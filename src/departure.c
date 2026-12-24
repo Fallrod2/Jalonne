@@ -1084,9 +1084,10 @@ static void inspect_saved(struct report *r, struct output *o, const char *projec
     } else {
         const char *root = h->items[number - 1].root;
         struct saved_worktree worktree;
-        if (saved_worktree_open(&worktree, root) != SAVED_WORKTREE_AVAILABLE)
+        if (saved_worktree_open(&worktree, root) != SAVED_WORKTREE_AVAILABLE) {
             check(r, "repository", UNKNOWN, "saved worktree unavailable");
-        else {
+            hint(r, UNKNOWN, "Run j resume --project with the same name for the next step");
+        } else {
             if (!r->json && !r->row)
                 puts("Run follow-up commands in the selected worktree. Check its push destination.");
             inspect(r, o, root, worktree.fd);

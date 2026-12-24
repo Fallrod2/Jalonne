@@ -385,6 +385,7 @@ struct page {
     struct session now;
     struct operation operation;
     enum saved_worktree_state state;
+    enum saved_commit commit;
     char *text;
     size_t first, room, total;  /* Rows, as last drawn. */
 };
@@ -457,12 +458,15 @@ static int load_detail(struct page *p, const struct session *s)
     struct output *o = malloc(sizeof *o);
     if (!o)
         return -1;
-    p->state = session_now(s, &p->now, o, &p->operation);
+    p->state = session_now(s, &p->now, o, &p->operation, &p->commit);
     free(o);
     size_t length;
     FILE *out = open_memstream(&p->text, &length);
     if (!out)
         return -1;
+    const char *fact, *advice;
+    if (saved_commit_text(p->commit, &fact, &advice))
+        fprintf(out, "Warning  %s %s\n", fact, advice);
     char date[32];
     local_date(s->saved, date);
     fprintf(out, "Paused   %s   ", date);

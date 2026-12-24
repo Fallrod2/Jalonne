@@ -79,17 +79,42 @@ Use a name when the position changes. If you have paused both `team/api` and `la
 
 Matching is exact and case-sensitive, on complete path components. If no saved path has the same bytes, the other [Unicode spelling of an accented letter](projects.md) is accepted too; two sessions that differ only by that spelling stay ambiguous. An absolute path must match the entire saved path. Use `--project=NAME` when the name begins with a dash; the value after `=` is always treated as the name, even if it resembles another option. The command consults only saved sessions, including missing directories, and refuses ties before inspecting any worktree. It never uses the scan index. A missing or ambiguous match returns 1 without printing candidate paths or notes. Inspect `j recent` privately to choose a longer suffix.
 
-Resume without a selector opens the most recent session. Resume compares the saved and current revisions and shows the note, even if the directory has moved. Jalonne opens an available saved worktree once for the current snapshot, path lookup and interactive detail, then checks that the saved path and its `.git` marker still identify it. A move, replacement or disappearance during the command that persists until this check makes the current snapshot unavailable; `--path` then prints nothing. A [replacement before the command](#checkout-replaced-after-a-pause) is not detected. If `.git` is a symbolic link, for example to repository data on another disk, Jalonne follows it as Git does and checks both the link and the directory or file it leads to. A dangling link counts as a missing worktree. The comparison cannot identify different edits with the same counts. When the branch or commit differs, plain resume names `j resume N --changes` to [compare committed paths](#compare-committed-paths) and `j pause --keep-note` to record the new revision from that checkout. The first suggestion is omitted when there was no commit at pause or there is none now. It never switches branches, replays commands or changes your shell's directory. To navigate in a POSIX shell, check the result first.
+Resume without a selector opens the most recent session. Resume compares the saved and current revisions and shows the note, even if the directory has moved. Jalonne opens an available saved worktree once for the current snapshot, path lookup and interactive detail, then checks that the saved path and its `.git` marker still identify it. A move, replacement or disappearance during the command that persists until this check makes the current snapshot unavailable; `--path` then prints nothing. A [replacement before the command](#checkout-replaced-after-a-pause) is not detected. If `.git` is a symbolic link, for example to repository data on another disk, Jalonne follows it as Git does and checks both the link and the directory or file it leads to. A dangling link counts as a missing worktree. The comparison cannot identify different edits with the same counts. When the branch or commit differs, plain resume names `j resume N --changes` to [compare committed paths](#compare-committed-paths) and `j pause --keep-note` to record the new revision from that checkout. The first suggestion is omitted when there was no commit at pause, there is none now or the [saved commit is missing](#when-the-saved-commit-is-gone). The second keeps the note but replaces the saved branch and commit, which said where that note applied. If the checkout is on another branch, resume tells you to return to the saved branch first if the note belongs there. After a pause on a detached HEAD, it tells you to give the saved commit a branch first, because a new pause can remove the last mention of that commit. It never switches branches, replays commands or changes your shell's directory. To navigate in a POSIX shell, check the result first.
 
     project=$(j resume 2 --path) && cd -- "$project"
 
 `--path` prints the exact bytes of the saved path or nothing. As with [`j go`](projects.md), it refuses a path with invalid UTF-8, a character that is not printable or a bidirectional control such as U+202E or U+200F. It then prints `j: Unsafe terminal path.` on standard error and returns 2. Other non-ASCII names are printed unchanged. Plain `j resume` still shows the note of such a project, and `j resume --json` gives [the exact path](#automation).
 
+### When the saved commit is gone
+
+If the current commit is not the saved one, resume asks Git whether the current commit, a local branch, a remote-tracking branch or a tag still contains the saved commit. If so, as after a pull, a merge or a branch switch, nothing is added. Otherwise a second warning follows.
+
+| Warning | What it means | What to do |
+| --- | --- | --- |
+| No branch or tag in this checkout contains the saved commit | An amend or a rebase of your own does this. So does `git pull --rebase` after a teammate force-pushed the branch without your commit, and your work is then no longer in it. | Review `j resume N --changes` and the saved commit before you record a new pause. To keep the commit, give it a branch with `git branch NEW_NAME COMMIT`. |
+| The saved commit is not available in this checkout | The commit is not in this repository, for example in a new clone after unpushed work, after a rebase and garbage collection, or in a shallow clone that starts later. Resume does not claim a cause. | Look for the earlier checkout or a backup before you record a new pause. |
+| Cannot tell whether a branch or tag still contains the saved commit | A Git query failed, an [alternate store](departure.md#borrowed-history) is unavailable or the commit is here but the history is shallow. | Check the commit before you record a new pause. |
+
+These warnings matter because departure and receipt only look at commits that are still in the checkout, and a new pause replaces the saved commit ID. Stashes and the reflog are not searched. Git removes a commit that no name contains after some time. The interactive detail shows the same warning, and [sweep](sweep.md) a short form. Exit codes do not change.
+
+In JSON, ordinary `resume` and each `sweep` row have `saved_commit`: `contained`, `unreferenced`, `missing` or `unknown`. It is null when no commit was saved or the worktree could not be compared. Treat a value you do not know like `unknown`. The check uses local objects and refs only.
+
+### When the saved path is unavailable
+
+Plain resume then says what it found at the saved path. Your note and the saved entry stay unchanged.
+
+- Nothing exists there. If the project is on a disk that is not connected, connect it and try again. If the project moved, [move the note](#move-a-note-after-renaming-a-project) with a new pause first, and forget the old entry only afterwards.
+- The path exists but cannot be opened as the saved repository, for example because its `.git` is gone or a folder above it became a symbolic link. Check its `.git` before you change anything there.
+- The folder exists but you cannot open it. Check your access to it.
+- The path cannot be checked, for example because a folder above it is not accessible. The project may still be there.
+
+When the folder and its `.git` exist but Git itself failed, only the general message appears. The JSON objects and exit codes are the same in all these cases.
+
 ### Checkout replaced after a pause
 
 The path alone identifies a saved project. If you move or delete a checkout after a pause and clone again at the same path, resume, `resume --changes`, sweep and `departure --project` inspect the new checkout as the saved project. They can return 0, and sweep can report CLEAN. Jalonne does not look for stashes, local branches or edits that existed only in the earlier checkout, and does not mention them.
 
-Before deleting a checkout, run `j departure` inside it. If you moved it, run the command at its new location. A changed revision in resume does not prove a replacement, and an unchanged one does not rule it out.
+Before deleting a checkout, run `j departure` inside it. If you moved it, run the command at its new location. A changed revision in resume does not prove a replacement, and an unchanged one does not rule it out. If the [saved commit is missing](#when-the-saved-commit-is-gone) from the new checkout, resume and sweep say so.
 
 ## Forget one saved session
 
@@ -125,7 +150,7 @@ Text output shows printable UTF-8 file names as they are. Control characters, bi
 
 Zero changed paths means the two committed trees match. You might still have staged or working changes. Run plain `j resume` privately to see the current counts and your note. A new pause, including `j pause --keep-note`, replaces the baseline.
 
-Both commits must be available locally. Run the command from a normal shell. To avoid comparing the wrong repository, all saved worktree inspections refuse [inherited Git overrides](privacy.md#saved-sessions), including those from hooks. The comparison runs from one opened saved-worktree directory and rechecks the saved path and `.git` identity before publishing results. A missing worktree, one found moved or replaced while the command runs, a pause before the first commit, a missing object, a detected change of HEAD or a Git reply over 1 MiB makes the comparison unavailable. No partial list is shown. A [checkout replaced before the command](#checkout-replaced-after-a-pause) is compared as the saved project if it contains the saved commit. See [exit codes](commands.md#workspace) and [the comparison JSON contract](specifications/changes.md).
+Both commits must be available locally. If the saved one is missing, the message says so and the JSON code is [`saved_commit_missing`](specifications/codes.md). Run the command from a normal shell. To avoid comparing the wrong repository, all saved worktree inspections refuse [inherited Git overrides](privacy.md#saved-sessions), including those from hooks. The comparison runs from one opened saved-worktree directory and rechecks the saved path and `.git` identity before publishing results. A missing worktree, one found moved or replaced while the command runs, a pause before the first commit, a missing object, a detected change of HEAD or a Git reply over 1 MiB makes the comparison unavailable. No partial list is shown. A [checkout replaced before the command](#checkout-replaced-after-a-pause) is compared as the saved project if it contains the saved commit. See [exit codes](commands.md#workspace) and [the comparison JSON contract](specifications/changes.md).
 
 ## When storage fails
 

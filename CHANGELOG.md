@@ -2,6 +2,9 @@
 
 ## 0.6.0 — Unreleased
 
+- Say in resume and sweep when no branch or tag contains the commit saved at pause, or when it is missing from the checkout. JSON gains `saved_commit`, and `resume --changes` the code `saved_commit_missing` (#407, #435).
+- Say in resume and sweep that `j pause --keep-note` replaces the saved branch and commit (#436).
+- Say what is at an unavailable saved path and what to do next (#415).
 - Name the cause and a working next step in every command when local changes cannot be counted (#413).
 - Name the state file and its documented location when a message asks to back it up or repair it (#414).
 - Warn in pause, resume and the dashboard about submodule folders that Git cannot compare. Their JSON gains `submodule_files` and `submodule_no_commit` (#424).

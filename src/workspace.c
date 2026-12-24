@@ -2,6 +2,7 @@
 #include "workspace.h"
 #include "codes.h"
 #include "snapshot.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -289,17 +290,22 @@ static int error_result(bool json, int result, const char *code, const char *mes
 }
 
 enum saved_worktree_state session_now(const struct session *s, struct session *now,
-                                     struct output *o, struct operation *op)
+                                     struct output *o, struct operation *op,
+                                     enum saved_commit *commit)
 {
     struct saved_worktree worktree;
     enum saved_worktree_state state = saved_worktree_open(&worktree, s->root);
     *now->root = 0;
     if (op)
         *op = (struct operation){0};
+    if (commit)
+        *commit = SAVED_COMMIT_NONE;
     if (state == SAVED_WORKTREE_AVAILABLE) {
         int inspected = (op ? snapshot_folders : revision_at_fd)(now, o, worktree.fd, s->root);
         if (op && !inspected)
             pending_operation(op, o, worktree.fd);
+        if (commit && !inspected)
+            *commit = saved_commit_at_fd(o, worktree.fd, s->head, now->head);
         enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
         state = after != SAVED_WORKTREE_AVAILABLE ? after :
                 inspected ? SAVED_WORKTREE_ERROR : SAVED_WORKTREE_AVAILABLE;
@@ -307,10 +313,36 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
             *now->root = 0;
             if (op)
                 *op = (struct operation){0};
+            if (commit)
+                *commit = SAVED_COMMIT_NONE;
         }
         saved_worktree_close(&worktree);
     }
     return state;
+}
+
+/* Say what is at the saved path now. Only a completed lookup proves absence. */
+static void path_advice(const struct session *s, enum saved_worktree_state state)
+{
+    struct stat st;
+    if (!lstat(s->root, &st)) {
+        if (state == SAVED_WORKTREE_ERROR) {
+            if (access(s->root, R_OK | X_OK)) /* Otherwise Git failed, which says nothing about .git. */
+                puts("         The path exists, but its folder cannot be opened.\n"
+                     "Next     Check your access to that folder. This saved entry is kept.");
+            return;
+        }
+        puts("         The path exists, but cannot be opened as the saved repository.\n"
+             "Next     Check its .git before you change anything there. This saved entry is kept.");
+    } else if (errno == ENOENT || errno == ENOTDIR) {
+        printf("         Nothing exists at the saved path. %s kept.\n",
+               *s->note ? "The saved note is" : "This saved entry is");
+        printf("Next     Reconnect the disk if the project is on one. If the project moved, run\n"
+               "         j pause there%s, then forget the old entry.\n",
+               *s->note ? " with the note" : "");
+    } else
+        puts("         The saved path cannot be checked, so it may still exist.\n"
+             "Next     Check access to the folders above it. This saved entry is kept.");
 }
 
 int show_session(const struct session *s, size_t number, bool json, bool path_only)
@@ -323,10 +355,12 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
     }
     struct session now = {0};
     struct operation op = {0};
+    enum saved_commit commit = SAVED_COMMIT_NONE;
     struct output *o = malloc(sizeof *o);
     if (!o)
         return error_result(json, 2, CODE_OTHER, "Out of memory.");
-    enum saved_worktree_state state = session_now(s, &now, o, path_only ? NULL : &op);
+    enum saved_worktree_state state = session_now(s, &now, o, path_only ? NULL : &op,
+                                                  path_only ? NULL : &commit);
     const char *cause = state == SAVED_WORKTREE_ERROR && !*now.root && git_unsupported(o) ?
                         GIT_REQUIRED_SENTENCE : "Saved worktree unavailable.";
     free(o);
@@ -351,6 +385,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
         else
             fputs("null", stdout);
         printf(",\"changed\":%s", !available ? "null" : changed ? "true" : "false");
+        saved_commit_json(commit);
         operation_json(&op);
         submodules_json(available ? now.submodules : SUBMODULES_UNKNOWN);
         puts("}");
@@ -372,15 +407,29 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
             scan_warning(&now);
             operation_warning(&op);
             if (changed) {
-                fputs("Warning  Branch or commit changed since pause.", stdout);
+                puts("Warning  Branch or commit changed since pause.");
+                const char *fact, *advice;
+                if (saved_commit_text(commit, &fact, &advice))
+                    printf("Warning  %s\n         %s\n", fact, advice);
                 /* A comparison needs a commit at both ends. */
-                if (*s->head && *now.head)
-                    printf("\nInspect  j resume %zu --changes", number);
-                puts("\nRecord   j pause --keep-note from that checkout (keeps the note)");
+                if (*s->head && *now.head && commit != SAVED_COMMIT_MISSING)
+                    printf("Inspect  j resume %zu --changes\n", number);
+                if (commit == SAVED_COMMIT_UNREFERENCED)
+                    printf("         git show %s   in that checkout\n", s->head);
+                if (!*s->branch && commit != SAVED_COMMIT_MISSING && strcmp(s->head, now.head))
+                    printf("First    Give the saved commit a branch: git branch NEW_NAME %s\n"
+                           "         The pause was on a detached HEAD.\n", s->head);
+                else if (*s->branch && strcmp(s->branch, now.branch))
+                    puts("First    Return to the saved branch if the note belongs there.");
+                puts("Record   j pause --keep-note from that checkout (keeps the note)\n"
+                     "         This replaces the saved branch and commit.");
             }
-        } else
+        } else {
             printf("\nWarning  %s\n", *now.root ?
                    "Current branch or commit unreadable. Try git fsck there." : cause);
+            if (!*now.root)
+                path_advice(s, state);
+        }
         if (*s->note) {
             fputs("Note     ", stdout);
             write_note(stdout, s->note);

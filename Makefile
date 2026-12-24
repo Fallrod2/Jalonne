@@ -111,6 +111,8 @@ TEST_SCRIPTS = \
 	tests/state_links.py \
 	tests/doctor.py \
 	tests/shell.py \
+	tests/saved_commit.py \
+	tests/saved_path.py \
 	tests/sweep.py \
 	tests/sweep_drift.py \
 	tests/sweep_processes.py \
