@@ -709,3 +709,28 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     objects = sorted((repo / ".git/objects").rglob("*"))
     check(1, embedded_repos="WARNING", staged="WARNING", conflicts="PASS")
     assert sorted((repo / ".git/objects").rglob("*")) == objects
+    # Git expands the index to compare a file in a collapsed directory, and the
+    # staged change then needs a new tree. Report that instead of writing it.
+    outside = repo / "out/file"
+    outside.parent.mkdir()
+    outside.write_text("draft\n")
+    for cwd in (repo, repo / "nested"):
+        detail = check(2, cwd=cwd, embedded_repos="WARNING", conflicts="PASS", staged="UNKNOWN",
+                       modified="UNKNOWN", untracked="UNKNOWN")
+        assert detail["staged"] == "files outside the sparse checkout, run git status"
+    assert sorted((repo / ".git/objects").rglob("*")) == objects
+    # An index-writing command records that the file exists. Then all is counted.
+    git("add", "nested/new")
+    git("commit", "-m", "new")
+    detail = check(1, staged="PASS", modified="WARNING", untracked="PASS")
+    assert detail["modified"] == "1"
+    # Without a staged change, expanding the collapsed index writes nothing.
+    outside.unlink()
+    outside.parent.rmdir()
+    git("sparse-checkout", "reapply")
+    outside.parent.mkdir()
+    outside.write_text("draft\n")
+    objects = sorted((repo / ".git/objects").rglob("*"))
+    detail = check(1, staged="PASS", modified="WARNING", untracked="PASS")
+    assert detail["modified"] == "1"
+    assert sorted((repo / ".git/objects").rglob("*")) == objects

@@ -125,6 +125,7 @@ static void row(const struct session *s, const struct observation *obs,
         printf("   changes unknown (%s)",
                obs->now.scan == 1 ? "Git filters, run j doctor" :
                obs->now.scan == 2 ? "index flags may hide edits" :
+               obs->now.scan == 3 ? "files outside the sparse checkout" :
                obs->now.scan ? "Git scan failed" : "files changed during inspection");
     else if (obs->now.staged || obs->now.modified || obs->now.untracked)
         printf("   %d staged, %d modified, %d new", obs->now.staged,

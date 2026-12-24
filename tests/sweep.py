@@ -321,5 +321,20 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     row = sweep(1)[0]
     assert row["embedded_repos"] is True and row["current"]["staged"] == 1, row
     assert fixture_files() == before
+    (outer / "out").mkdir()
+    (outer / "out/file").write_text("draft\n")
+    before = fixture_files()
+    assert sweep(2)[0]["current"]["staged"] == -1
+    assert b"changes unknown (files outside the sparse checkout)" in run(
+        tmp, binary, "sweep", code=2)
+    run(tmp, binary, "resume", "--changes")
+    assert fixture_files() == before
+    # The index stays collapsed when only the setting is turned off.
+    (outer / "out/file").unlink()
+    (outer / "out").rmdir()
+    run(outer, "git", "config", "--worktree", "core.sparseCheckout", "false")
+    before = fixture_files()
+    assert sweep(2)[0]["embedded_repos"] is True
+    assert fixture_files() == before
     print("ok sweep clean, offline edits, unknown upstream, replaced root, embedded repository "
           "and note privacy")

@@ -98,7 +98,7 @@ static const char *compare(struct output *o, const struct session *s,
     if (!resolve_commit_at_fd(o, worktree->fd, s->head, from))
         return "Saved commit unavailable locally.";
 
-    int rc = GIT_AT(o, worktree->fd, "diff-tree", "-r", "--name-status", "-z",
+    int rc = GIT_AT(o, worktree->fd, KEEP_SPARSE_INDEX, "diff-tree", "-r", "--name-status", "-z",
                     "--no-renames", "--no-ext-diff", "--no-textconv", "--no-relative",
                     "--ignore-submodules=none", "--no-color", "--no-commit-id", "--exit-code",
                     from, to, "--");

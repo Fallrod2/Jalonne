@@ -259,6 +259,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     (flags / "nested/new").write_text("new\n")
     git(flags, "add", "nested/new")
     receipt(1, cwd=flags, staged="WARNING", unstaged="PASS", untracked="PASS")
+    (flags / "outside").mkdir()
+    (flags / "outside/file").write_text("draft\n")
+    receipt(2, cwd=flags, worktree="files outside the sparse checkout")
 
     # A submodule pointer belongs to the superproject, even with ignore = all.
     # Its files do not, and none of its filters or hooks can run.

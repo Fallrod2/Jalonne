@@ -357,11 +357,29 @@ static int scan_status(void *context, const char *data, size_t len)
 #define CHECK_PRESENT_FILES "-c", "core.sparseCheckout=true", \
                             "-c", "sparse.expectFilesOutsideOfPatterns=false"
 
-/* Tags of an ls-files -v -z stream: one byte, a space, a nonempty path and NUL. */
+/* Tags of an ls-files -v -z stream: one byte, a space, a nonempty path and NUL.
+ * Paths are relative to the open directory. */
 struct flag_scan {
+    int directory;
     bool absent, assumed;
+    bool outside; /* A collapsed directory of a sparse index exists on disk. */
     unsigned position;
+    char tag;
+    size_t length;
+    char path[sizeof ((struct session *)0)->root];
 };
+
+/* Look for a skip-worktree entry on disk, as Git does before comparing it. A path
+ * too long for the buffer is too long for the filesystem as well. */
+static void scan_skipped(struct flag_scan *scan)
+{
+    struct stat st;
+    if (scan->length >= sizeof scan->path ||
+        fstatat(scan->directory, scan->path, &st, AT_SYMLINK_NOFOLLOW))
+        scan->absent = true;
+    else
+        scan->outside |= scan->path[scan->length - 1] == '/';
+}
 
 static int scan_flags(void *context, const char *data, size_t len)
 {
@@ -370,17 +388,31 @@ static int scan_flags(void *context, const char *data, size_t len)
         char c = data[i];
         if (scan->position == 3) {
             const char *end = memchr(data + i, 0, len - i);
+            size_t n = end ? (size_t)(end - data) - i : len - i;
+            if (scan->tag == 'S') {
+                if (n < sizeof scan->path - scan->length) {
+                    memcpy(scan->path + scan->length, data + i, n);
+                    scan->length += n;
+                    scan->path[scan->length] = 0;
+                } else
+                    scan->length = sizeof scan->path;
+            }
             if (!end)
                 return 0;
-            i = (size_t)(end - data);
+            if (scan->tag == 'S')
+                scan_skipped(scan);
+            i += n;
             scan->position = 0;
             continue;
         }
         if (!c || (scan->position == 1 && c != ' '))
             return -1;
         if (!scan->position) {
-            scan->absent |= c == 'S';
+            scan->tag = c;
             scan->assumed |= c != 'S' && c != 'H' && c != 'M';
+        } else if (scan->position == 2) {
+            scan->path[0] = c;
+            scan->length = 1;
         }
         scan->position++;
     }
@@ -388,25 +420,40 @@ static int scan_flags(void *context, const char *data, size_t len)
 }
 
 /* Publish counts only when both streams succeeded and ended on a record. Return
- * 2 if an index flag can still hide an edit, -1 if unavailable. Submodule
- * pointers belong to this repository. "dirty" compares them without starting
- * Git in a submodule. */
+ * 2 if an index flag can still hide an edit, 3 if only a write could tell, -1 if
+ * unavailable. Submodule pointers belong to this repository. "dirty" compares
+ * them without starting Git in a submodule. */
 static int read_status(struct session *s, struct output *o, const char *path, int dirfd)
 {
     char *dir = dirfd >= 0 ? "." : (char *)path;
-    struct flag_scan flags = {0};
+    struct flag_scan flags = {.directory = dirfd};
+    if (dirfd < 0)
+        flags.directory = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (flags.directory < 0)
+        return -1;
     /* List the whole worktree, as status does, even from a nested directory.
      * Without --sparse, Git expands a sparse index and can write tree objects. */
-    if (git_stream(o, dirfd, (char *const[]){
-            "-C", dir, "--no-literal-pathspecs", CHECK_PRESENT_FILES,
-            "ls-files", "-v", "-z", "--sparse", "--full-name", "--", ":/", NULL},
-            scan_flags, &flags) || o->warned || flags.position)
+    int failed = git_stream(o, dirfd, (char *const[]){
+        "-C", dir, "--no-literal-pathspecs", KEEP_SPARSE_INDEX,
+        "ls-files", "-v", "-z", "--sparse", "--", ":/", NULL},
+        scan_flags, &flags);
+    if (dirfd < 0)
+        close(flags.directory);
+    if (failed || o->warned || flags.position)
         return -1;
     /* Sparse checkout explains absent files. Otherwise one may be a deletion. */
     if (flags.assumed ||
         (flags.absent && (SCAN_GIT(o, dirfd, path, "config", "--type=bool", "--get",
                                    "core.sparseCheckout") || strcmp(o->data, "true\n"))))
         return 2;
+    /* Status expands a sparse index to compare files in a collapsed directory.
+     * Git then writes the tree objects it lacks, which only staged changes need. */
+    if (flags.outside) {
+        int staged = SCAN_GIT(o, dirfd, path, KEEP_SPARSE_INDEX, "diff", "--cached", "--quiet",
+                              "--no-ext-diff", "-O/dev/null", "--ignore-submodules=dirty");
+        if (staged || o->warned)
+            return staged == 1 ? 3 : -1;
+    }
     struct status_scan scan = {0};
     if (git_stream(o, dirfd, (char *const[]){
             "-C", dir, CHECK_PRESENT_FILES, "status", "--porcelain=v1", "-z", "--no-renames",
@@ -492,7 +539,7 @@ int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *r
     s->staged = s->modified = s->untracked = -1;
     int filters = GIT_AT(o, dirfd, "config", "--name-only", "--get-regexp",
                          "^filter\\..*\\.(clean|process)$");
-    s->scan = filters == 1 ? read_status(s, o, NULL, dirfd) : filters == 0 ? 1 : -1;
+    s->scan = filters == 1 ? read_status(s, o, ".", dirfd) : filters == 0 ? 1 : -1;
     s->saved = (long long)time(NULL);
     return s->saved < 0 ? -1 : 0;
 }

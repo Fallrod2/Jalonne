@@ -80,6 +80,7 @@ static bool worktree(struct report *r, struct output *o, struct session *s)
     if (rc) {
         check(r, "worktree", UNKNOWN, rc == 1 ? "external filters configured" :
                                       rc == 2 ? "index flags may hide edits" :
+                                      rc == 3 ? "files outside the sparse checkout" :
                                               why("status unavailable"));
         return false;
     }
