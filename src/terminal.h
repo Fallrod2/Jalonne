@@ -9,5 +9,7 @@ void terminal_close(void);
 int terminal_key(void);
 /* Nonblocking check between sweep steps. Zero means no key. */
 int terminal_poll(void);
+/* Nonzero once a signal asked the interactive view to close. */
+int terminal_stopped(void);
 
 #endif

@@ -38,7 +38,8 @@ void cancel_begin(void)
 int cancel_end(void)
 {
     git_set_cancel(NULL);
-    return stop_key;
+    /* A signal stops Git before the next key check, so it leaves no key. */
+    return !stop_key && terminal_stopped() ? -1 : stop_key;
 }
 
 static int scan(const struct history *h, struct screen *v, struct review *r)
@@ -47,8 +48,7 @@ static int scan(const struct history *h, struct screen *v, struct review *r)
     if (!out)
         return 2;
     memset(r->totals, 0, sizeof r->totals);
-    stop_key = 0;
-    git_set_cancel(stop_requested);
+    cancel_begin();
     int action = 0;
     for (size_t i = 0; i < h->count && !stop_requested(); i++) {
         dimensions(v);
@@ -67,10 +67,10 @@ static int scan(const struct history *h, struct screen *v, struct review *r)
         r->codes[i] = code;
         r->totals[code]++;
     }
-    git_set_cancel(NULL);
+    int stop = cancel_end();
     free(out);
-    if (stop_key)
-        return stop_key == 27 ? -1 : 1;
+    if (stop)
+        return stop == 27 ? -1 : 1;
     return action;
 }
 
@@ -388,13 +388,12 @@ int browse_changes(const struct history *h, struct screen *v)
     if (fflush(stdout) == EOF)
         return 2;
     struct changed_paths paths;
-    stop_key = 0;
-    git_set_cancel(stop_requested);
+    cancel_begin();
     const char *error = load_changes(&h->items[v->selected], &paths);
-    git_set_cancel(NULL);
-    if (stop_key) {
+    int stop = cancel_end();
+    if (stop) {
         free(paths.data);
-        return stop_key != 27;
+        return stop != 27;
     }
 
     /* Index one bounded, validated reply. Paging never reopens the repo. */

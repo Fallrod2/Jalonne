@@ -139,6 +139,11 @@ int terminal_key(void)
     return c == -1 ? -1 : 0;
 }
 
+int terminal_stopped(void)
+{
+    return stopped;
+}
+
 int terminal_poll(void)
 {
     if (!active || stopped)

@@ -167,7 +167,14 @@ def interrupt_dashboard(sweep=False):
                     assert b"ALL PROJECTS" in data
                     os.write(master, b"q")
                 else:
+                    # The partial reload must not be drawn while closing. An
+                    # unread screen would also block the exit on macOS.
                     proc.terminate()
+                    data = b""
+                    while b"\x1b[?1049l" not in data:
+                        assert select.select([master], [], [], 3)[0], "no exit after SIGTERM"
+                        data += os.read(master, 8192)
+                    assert b"\x1b[2J" not in data and b"RECENT" not in data, data
                 assert proc.wait(timeout=3) == 0
                 assert_restored(slave, before)
             finally:
