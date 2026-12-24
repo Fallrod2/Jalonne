@@ -423,6 +423,26 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     head.write_bytes(original)
     run("git", "read-tree", "HEAD")
     check(metadata="PASS")
+
+    # Expanding a sparse index would write a tree object for the staged file.
+    cwd = root
+    sparse = root / "private-marker-sparse"
+    run("git", "init", "-b", "main", sparse)
+    cwd = sparse
+    for name in ("in", "out"):
+        (sparse / name).mkdir()
+        (sparse / name / "file").write_text("one\n")
+    run("git", "add", ".")
+    run("git", "-c", "user.name=Sample", "-c", "user.email=a@example.invalid",
+        "commit", "-m", "private-marker")
+    run("git", "sparse-checkout", "set", "--cone", "--sparse-index", "in")
+    (sparse / "in/new").touch()
+    run("git", "add", "in/new")
+    (sparse / "out").mkdir()
+    (sparse / "out/file").write_text("two\n")
+    objects = sorted((sparse / ".git/objects").rglob("*"))
+    check(1, metadata="PASS")
+    assert sorted((sparse / ".git/objects").rglob("*")) == objects
     cwd = project
 
     run("git", "checkout", "--detach")

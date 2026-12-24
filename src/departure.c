@@ -2,35 +2,242 @@
 #include "departure.h"
 #include "report.h"
 #include "snapshot.h"
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define DEPARTURE_GIT(out, dirfd, path, ...) \
     ((dirfd) >= 0 ? GIT_AT((out), (dirfd), __VA_ARGS__) : \
                     GIT((out), "-C", (char *)(path), __VA_ARGS__))
 
-static void changes(struct report *r, const char *id, int count)
+/* Follow-up text for the row before it, which has the same state. The dashboard
+ * needs that state to keep both together. */
+static void hint(struct report *r, enum state state, const char *text)
+{
+    if (r->row)
+        r->row(r, state, NULL, text);
+    else if (!r->json)
+        printf("         %s\n", text);
+}
+
+static void changes(struct report *r, const char *id, int count, const char *reason)
 {
     char detail[64];
     if (count < 0) {
-        check(r, id, UNKNOWN, "worktree scan unavailable");
+        check(r, id, UNKNOWN, reason);
         return;
     }
     snprintf(detail, sizeof detail, "%d", count);
     check(r, id, count ? WARNING : PASS, detail);
 }
 
+/* Git output is capped at 1 MiB, so its list always holds fewer names. */
+enum { MAX_ENTRIES = 100000, MAX_DEPTH = 64 };
+
+struct ref_names {
+    char **items;
+    size_t count, visited;
+    int top;
+    char name[4096];
+};
+
+static int compare_names(const void *a, const void *b)
+{
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/* Call after a failed fstatat. An entry removed by a concurrent delete or pack
+ * is absent, but a dangling link is still there and stays unexplained. */
+static bool absent(int dir, const char *name)
+{
+    struct stat st;
+    return errno == ENOENT && fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) &&
+           errno == ENOENT;
+}
+
+static DIR *open_directory(int parent, const char *name, int flags)
+{
+    int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | flags);
+    DIR *stream = fd < 0 ? NULL : fdopendir(fd);
+    if (!stream && fd >= 0)
+        close(fd);
+    return stream;
+}
+
+#ifdef __APPLE__
+static size_t characters(const char *s)
+{
+    size_t n = 0;
+    for (; *s; s++)
+        n += ((unsigned char)*s & 0xc0) != 0x80;
+    return n;
+}
+
+/* Git on macOS lists precomposed names while readdir returns the stored bytes.
+ * Accept a shorter listed spelling that the filesystem resolves to this entry.
+ * Requiring fewer characters keeps case variants from standing in for it. */
+static bool precomposed_listed(struct ref_names *b, const struct stat *entry)
+{
+    size_t length = characters(b->name);
+    if (length == strlen(b->name))
+        return false;
+    for (size_t i = 0; i < b->count; i++) {
+        size_t n = characters(b->items[i]);
+        if (n >= length || n == strlen(b->items[i]))
+            continue;
+        if (++b->visited > MAX_ENTRIES)
+            return false;
+        struct stat st;
+        if (!fstatat(b->top, b->items[i], &st, AT_SYMLINK_NOFOLLOW) &&
+            st.st_dev == entry->st_dev && st.st_ino == entry->st_ino)
+            return true;
+    }
+    return false;
+}
+#endif
+
+static bool listed(struct ref_names *b, const struct stat *entry)
+{
+    char *name = b->name;
+    if (bsearch(&name, b->items, b->count, sizeof *b->items, compare_names))
+        return true;
+#ifdef __APPLE__
+    return precomposed_listed(b, entry);
+#else
+    (void)entry;
+    return false;
+#endif
+}
+
+/* Git exits 0 after omitting loose refs it cannot read, sometimes without a
+ * warning. Require every loose entry in its list. Only file names are read.
+ * Below its root, never follow links: relative opens would bypass the kernel
+ * link limit and let a few directories expand into an endless walk. */
+static bool loose_listed(struct ref_names *b, int parent, const char *entry,
+                         size_t length, int depth)
+{
+    struct stat st;
+    if (fstatat(parent, entry, &st, depth ? AT_SYMLINK_NOFOLLOW : 0))
+        return absent(parent, entry);
+    if (!S_ISDIR(st.st_mode))
+        return depth && listed(b, &st);
+    if (depth > MAX_DEPTH)
+        return false;
+    DIR *stream = open_directory(parent, entry, depth ? O_NOFOLLOW : 0);
+    if (!stream)
+        return false;
+    int dir = dirfd(stream);
+    if (depth)
+        b->name[length++] = '/';
+    else
+        b->top = dir;
+    bool complete = dir >= 0;
+    while (complete) {
+        errno = 0;
+        struct dirent *item = readdir(stream);
+        if (!item) {
+            complete = !errno;
+            break;
+        }
+        if (++b->visited > MAX_ENTRIES) {
+            complete = false;
+            break;
+        }
+        /* Git ignores hidden entries and its own lock files. */
+        size_t n = strlen(item->d_name);
+        if (*item->d_name == '.' || (n >= 5 && !strcmp(item->d_name + n - 5, ".lock")))
+            continue;
+        complete = n + 2 <= sizeof b->name - length;
+        if (complete) {
+            memcpy(b->name + length, item->d_name, n + 1);
+            complete = loose_listed(b, dir, item->d_name, length + n, depth + 1);
+        }
+    }
+    closedir(stream);
+    return complete;
+}
+
+/* Count administrative entries, as Git omits those it cannot read. */
+static int linked_entries(int common)
+{
+    struct stat st;
+    if (fstatat(common, "worktrees", &st, 0))
+        return absent(common, "worktrees") ? 0 : -1;
+    DIR *stream = open_directory(common, "worktrees", 0);
+    if (!stream)
+        return -1;
+    int dir = dirfd(stream), count = dir < 0 ? -1 : 0, visited = 0;
+    while (count >= 0) {
+        errno = 0;
+        struct dirent *item = readdir(stream);
+        if (!item) {
+            if (errno)
+                count = -1;
+            break;
+        }
+        if (++visited > MAX_ENTRIES) {
+            count = -1;
+            break;
+        }
+        if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, ".."))
+            continue;
+        if (!fstatat(dir, item->d_name, &st, 0))
+            count += S_ISDIR(st.st_mode);
+        else if (!absent(dir, item->d_name))
+            count = -1;
+    }
+    closedir(stream);
+    return count;
+}
+
+/* Git prints a path relative to the directory where it ran. */
+static int open_common(struct output *o, const char *path, int dirfd, bool *reftable)
+{
+    if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--show-ref-format", "--git-common-dir"))
+        return -1;
+    char *common = strchr(o->data, '\n');
+    if (!common || o->data[o->len - 1] != '\n')
+        return -1;
+    *common++ = 0;
+    if (!*common)
+        return -1;
+    o->data[o->len - 1] = 0;
+    *reftable = !strcmp(o->data, "reftable");
+    return openat(dirfd >= 0 ? dirfd : AT_FDCWD, common, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+}
+
+static bool refs_complete(struct ref_names *b, const char *root, int common, bool reftable)
+{
+    if (common < 0 || !b->items)
+        return false;
+    /* Reftable has no per-ref files to compare. See docs/departure.md. */
+    if (reftable)
+        return true;
+    qsort(b->items, b->count, sizeof *b->items, compare_names);
+    return loose_listed(b, common, root, 0, 0);
+}
+
 static void branches(struct report *r, struct output *o, const struct session *s,
-                     const char *path, int dirfd)
+                     const char *path, int dirfd, bool damaged, int common,
+                     bool reftable)
 {
     /* Tab and LF cannot occur in ref names. Never print refs or remote URLs. */
     if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref",
-                      "--format=%(HEAD)%09%(upstream)%09%(upstream:trackshort)",
+                      "--format=%(HEAD)%09%(upstream)%09%(upstream:trackshort)%09"
+                      "%(refname:lstrip=2)",
                       "refs/heads")) {
         check(r, "branches", UNKNOWN, "cannot inspect cached tracking refs");
         return;
     }
+    size_t lines = 0;
+    for (const char *p = o->data; (p = strchr(p, '\n')); p++)
+        lines++;
+    struct ref_names names = {.items = malloc((lines + 1) * sizeof *names.items)};
     const char *current = NULL;
     enum state status = UNKNOWN;
     int missing = 0, ahead = 0, behind = 0, other = 0;
@@ -38,11 +245,16 @@ static void branches(struct report *r, struct output *o, const struct session *s
     for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
         char *sep = strchr(p, '\t');
         char *track = sep ? strchr(sep + 1, '\t') : NULL;
-        if (!track || sep != p + 1 || (*p != '*' && *p != ' ')) {
+        char *name = track ? strchr(track + 1, '\t') : NULL;
+        if (!name || sep != p + 1 || (*p != '*' && *p != ' ')) {
             check(r, "branches", UNKNOWN, "unexpected Git reply");
+            free(names.items);
             return;
         }
         *track++ = 0;
+        *name++ = 0;
+        if (names.items)
+            names.items[names.count++] = name;
         bool remote = !strncmp(sep + 1, "refs/remotes/", 13);
         bool equal = remote && !strcmp(track, "=");
         bool local = remote && (!strcmp(track, ">") || !strcmp(track, "<>"));
@@ -69,22 +281,145 @@ static void branches(struct report *r, struct output *o, const struct session *s
         }
     }
     if (!current)
-        current = !s->head[0] ? "no local commit" :
+        current = damaged ? "commit unavailable" :
+                  !s->head[0] ? "no local commit" :
                   !s->branch[0] ? "detached HEAD" : "branch unavailable";
-    check(r, "current_branch", status, current);
+    /* Git can omit damaged refs from a successful list. Never pass on absence. */
+    enum state clear = damaged ? UNKNOWN : PASS;
+    check(r, "current_branch", status == PASS ? clear : status, current);
+    bool complete = !o->warned && refs_complete(&names, "refs/heads", common, reftable);
+    free(names.items);
+    char summary[160];
+    snprintf(summary, sizeof summary,
+             "%d total, %d ahead or divergent, %d behind, %d without cached upstream%s",
+             other, ahead, behind, missing, complete ? "" : ", list incomplete");
+    status = missing || !complete ? UNKNOWN : ahead || behind ? WARNING : clear;
+    check(r, "other_branches", status, summary);
+    if (missing || ahead || behind || !complete)
+        hint(r, status, "Review individual branches with git branch -vv");
+}
+
+static void operation(struct report *r, struct output *o, int dirfd)
+{
+    struct operation op;
+    char detail[80];
+    if (pending_operation(&op, o, dirfd)) {
+        check(r, "operation", UNKNOWN, "operation state unavailable");
+        return;
+    }
+    if (!strcmp(op.kind, "none"))
+        strcpy(detail, op.autostash ? "edits held in autostash" : "none");
+    else
+        snprintf(detail, sizeof detail, "unfinished %s, %s", op.kind,
+                 op.autostash ? "edits held in autostash" : "review git status");
+    check(r, "operation", operation_pending(&op) ? WARNING : PASS, detail);
+}
+
+struct tag {
+    const char *id;
+    bool outside;
+};
+
+/* Tagged commits sorted by ID, plus the rev-list line being read. */
+struct tag_scan {
+    struct tag *items;
+    size_t count, length;
+    char id[65];
+};
+
+static int compare_tags(const void *a, const void *b)
+{
+    return strcmp(((const struct tag *)a)->id, ((const struct tag *)b)->id);
+}
+
+/* Mark every tag on a listed commit. Other commits need no memory. */
+static int scan_outside(void *context, const char *data, size_t len)
+{
+    struct tag_scan *scan = context;
+    for (size_t i = 0; i < len; i++) {
+        if (data[i] != '\n') {
+            if (scan->length == sizeof scan->id - 1)
+                return -1;
+            scan->id[scan->length++] = data[i];
+            continue;
+        }
+        scan->id[scan->length] = 0;
+        scan->length = 0;
+        if (!valid_oid(scan->id))
+            return -1;
+        size_t low = 0, high = scan->count;
+        while (low < high) {
+            size_t middle = low + (high - low) / 2;
+            if (strcmp(scan->items[middle].id, scan->id) < 0)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+        for (; low < scan->count && !strcmp(scan->items[low].id, scan->id); low++)
+            scan->items[low].outside = true;
+    }
+    return 0;
+}
+
+/* Offline evidence covers a tag's commit, never whether the tag was pushed. */
+static void tags(struct report *r, struct output *o, const char *path, int dirfd,
+                 bool damaged, int common, bool reftable)
+{
+    if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref",
+                      "--format=%(if)%(*objectname)%(then)%(*objecttype) %(*objectname)"
+                      "%(else)%(objecttype) %(objectname)%(end) %(refname:lstrip=2)",
+                      "refs/tags")) {
+        check(r, "tags", UNKNOWN, "cannot list tags");
+        return;
+    }
+    size_t lines = 1;
+    for (const char *p = o->data; (p = strchr(p, '\n')); p++)
+        lines++;
+    struct ref_names names = {.items = malloc(lines * sizeof *names.items)};
+    struct tag_scan scan = {.items = malloc(lines * sizeof *scan.items)};
+    struct output *reply = malloc(sizeof *reply);
+    bool valid = names.items && scan.items && reply;
+    char *save = NULL;
+    for (char *p = strtok_r(o->data, "\n", &save); p && valid;
+         p = strtok_r(NULL, "\n", &save)) {
+        char *id = strchr(p, ' ');
+        char *name = id ? strchr(id + 1, ' ') : NULL;
+        valid = name != NULL;
+        if (!valid)
+            break;
+        *id++ = *name++ = 0;
+        names.items[names.count++] = name;
+        if (!strcmp(p, "commit"))
+            scan.items[scan.count++] = (struct tag){.id = id};
+    }
+    if (valid && scan.count) {
+        qsort(scan.items, scan.count, sizeof *scan.items, compare_tags);
+        valid = !git_stream(reply, dirfd, (char *const[]){
+                    "-C", dirfd >= 0 ? "." : (char *)path, "rev-list", "--tags", "--not",
+                    "--remotes", "--", NULL}, scan_outside, &scan) &&
+                !reply->warned && !scan.length;
+    }
+    int total = (int)names.count, other = total - (int)scan.count, outside = 0;
+    for (size_t i = 0; i < scan.count; i++)
+        outside += scan.items[i].outside;
+    bool complete = !o->warned && refs_complete(&names, "refs/tags", common, reftable);
+    free(reply);
+    free(scan.items);
+    free(names.items);
+    if (!valid) {
+        check(r, "tags", UNKNOWN, "cannot compare tags with cached remote branches");
+        return;
+    }
     char summary[128];
     snprintf(summary, sizeof summary,
-             "%d total, %d ahead or divergent, %d behind, %d without cached upstream",
-             other, ahead, behind, missing);
-    status = missing ? UNKNOWN : ahead || behind ? WARNING : PASS;
-    check(r, "other_branches", status, summary);
-    if (status != PASS) {
-        const char *hint = "Review individual branches with git branch -vv";
-        if (r->row)
-            r->row(r, status, NULL, hint);
-        else if (!r->json)
-            printf("         %s\n", hint);
-    }
+             "%d total, %d outside cached remote branches, %d without a commit%s",
+             total, outside, other, complete ? "" : ", list incomplete");
+    /* A file or tree has no history to compare, so ask for a review. */
+    enum state status = !complete ? UNKNOWN : other || outside ? WARNING :
+                        damaged ? UNKNOWN : PASS;
+    check(r, "tags", status, summary);
+    if (total)
+        hint(r, status, "Uses cached remote branches only. Cannot tell if a tag was pushed.");
 }
 
 static bool same_snapshot(const struct session *before, const struct session *after)
@@ -102,44 +437,90 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     struct session s = {0};
     int snapshot = dirfd >= 0 ? snapshot_at_fd(&s, o, dirfd, path) :
                                 snapshot_at(&s, o, path);
+    /* A confirmed root can still hold readable branches and stashes. */
+    bool damaged = snapshot && *s.root;
     if (snapshot) {
-        check(r, "repository", UNKNOWN, "Git worktree unavailable");
-        return;
+        check(r, "repository", UNKNOWN, damaged ? "current branch or commit unreadable" :
+                                                  "Git worktree unavailable");
+        if (!damaged)
+            return;
+        s.staged = s.modified = s.untracked = -1;
     }
-    changes(r, "staged", s.staged);
-    changes(r, "modified", s.modified);
-    changes(r, "untracked", s.untracked);
-    if (DEPARTURE_GIT(o, dirfd, s.root, "ls-files", "--unmerged", "-z"))
+    const char *reason = damaged ? "not scanned, current commit unreadable" :
+                         s.scan == 1 ? "Git filters block the scan, run j doctor" :
+                         s.scan == 2 ? "index flags may hide edits, check git ls-files -v" :
+                         s.scan == 3 ? "files outside the sparse checkout, run git status" :
+                                       "Git scan failed, check git status";
+    changes(r, "staged", s.staged, reason);
+    changes(r, "modified", s.modified, reason);
+    changes(r, "untracked", s.untracked, reason);
+    if (DEPARTURE_GIT(o, dirfd, s.root, KEEP_SPARSE_INDEX, "ls-files", "--sparse",
+                      "--unmerged", "-z"))
         check(r, "conflicts", UNKNOWN, "index unavailable");
     else
         check(r, "conflicts", o->len ? FAIL : PASS, o->len ? "unmerged entries" : "none");
 
-    branches(r, o, &s, path, dirfd);
+    int embedded = embedded_repositories(o, dirfd, s.root);
+    if (embedded < 0)
+        check(r, "embedded_repos", UNKNOWN, "index or .gitmodules unavailable");
+    else if (embedded) {
+        check(r, "embedded_repos", WARNING, "embedded Git repository recorded without its files");
+        hint(r, WARNING, "Find mode 160000 with git ls-files --stage :/");
+    }
+
+    bool reftable = false;
+    int common = open_common(o, path, dirfd, &reftable);
+    branches(r, o, &s, path, dirfd, damaged, common, reftable);
     if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--is-shallow-repository") ||
         strcmp(o->data, "false\n"))
         check(r, "history", UNKNOWN, "history may be incomplete");
 
-    int rc = DEPARTURE_GIT(o, dirfd, path, "show-ref", "--verify", "--quiet",
-                           "refs/stash");
-    if (rc != 0 && rc != 1)
+    /* Only exit 2 means absent. --verify then rejects a missing stash object. */
+    int rc = DEPARTURE_GIT(o, dirfd, path, "show-ref", "--exists", "refs/stash");
+    if (rc != 2 && (rc || DEPARTURE_GIT(o, dirfd, path, "show-ref", "--verify", "--quiet",
+                                        "refs/stash")))
         check(r, "stash", UNKNOWN, "stash unavailable");
+    else if (rc && damaged)
+        check(r, "stash", UNKNOWN, "no readable stash");
     else
         check(r, "stash", rc ? PASS : WARNING, rc ? "none" : "review git stash list");
+    operation(r, o, dirfd);
+    tags(r, o, path, dirfd, damaged, common, reftable);
 
     if (DEPARTURE_GIT(o, dirfd, path, "worktree", "list", "--porcelain", "-z") ||
         !o->len) {
         check(r, "worktrees", UNKNOWN, "worktree list unavailable");
+        if (common >= 0)
+            close(common);
         return;
     }
-    int total = 0;
-    for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1)
-        total += !strncmp(o->data + i, "worktree ", 9);
+    int total = 0, prunable = 0;
+    bool current = false;
+    for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1) {
+        const char *field = o->data + i;
+        if (!strncmp(field, "worktree ", 9)) {
+            total++;
+            current |= !strcmp(field + 9, s.root);
+        } else
+            prunable += !strncmp(field, "prunable", 8);
+    }
+    /* A missing directory may only be unmounted or moved, so never call it deleted.
+     * A moved current checkout is itself prunable and matches no listed path. */
+    bool stale = current && prunable && prunable == total - 1;
+    int linked = common < 0 ? -1 : linked_entries(common);
+    if (common >= 0)
+        close(common);
     if (!total)
         check(r, "worktrees", UNKNOWN, "unexpected Git reply");
+    else if (linked < 0 || linked >= total)
+        check(r, "worktrees", UNKNOWN, "linked worktree list incomplete");
     else
         check(r, "worktrees", total > 1 ? WARNING : PASS,
+              stale ? "other entries look stale, check git worktree list before git worktree prune" :
               total > 1 ? "inspect other worktrees with git worktree list" : "current only");
 
+    if (damaged)
+        return;
     struct session after = {0};
     int final = dirfd >= 0 ? snapshot_at_fd(&after, o, dirfd, path) :
                              snapshot_at(&after, o, path);
@@ -158,9 +539,12 @@ static void inspect_saved(struct report *r, struct output *o, const char *projec
     size_t number = history_project(h, project);
     if (!number)
         check(r, "project", FAIL, "no unique saved project. Check j recent or use a longer path");
-    else if (!saved_git_allowed())
-        check(r, "project", UNKNOWN, "Git path overrides prevent saved project checks");
-    else {
+    else if (!saved_git_allowed()) {
+        char detail[96];
+        snprintf(detail, sizeof detail, "%s override prevents saved project checks",
+                 saved_git_override());
+        check(r, "project", UNKNOWN, detail);
+    } else {
         const char *root = h->items[number - 1].root;
         struct saved_worktree worktree;
         if (saved_worktree_open(&worktree, root) != SAVED_WORKTREE_AVAILABLE)

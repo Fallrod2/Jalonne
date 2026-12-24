@@ -18,10 +18,16 @@
 static volatile sig_atomic_t interrupted;
 static int (*cancel_requested)(void);
 static const char *ssh_command;
+static enum git_failure failure;
 
 void git_set_ssh_command(const char *command)
 {
     ssh_command = command;
+}
+
+enum git_failure git_last_failure(void)
+{
+    return failure;
 }
 
 void git_set_cancel(int (*requested)(void))
@@ -151,8 +157,11 @@ static char *git_executable(void)
             }
             memcpy(p, "git", sizeof "git");
             struct stat st;
-            if (!stat(candidate, &st) && S_ISREG(st.st_mode) && !access(candidate, X_OK))
-                result = realpath(candidate, NULL);
+            /* Keep a final symlink: wrappers dispatch on the invoked name. */
+            if (!stat(candidate, &st) && S_ISREG(st.st_mode) && !access(candidate, X_OK)) {
+                result = candidate;
+                candidate = NULL;
+            }
             free(candidate);
             if (result)
                 break;
@@ -166,7 +175,7 @@ static char *git_executable(void)
     return result;
 }
 
-static void child(int fd[2], int dirfd, const char *executable,
+static void child(int fd[2], int err[2], int dirfd, const char *executable,
                   char *const argv[], int remote)
 {
     struct sigaction action = {.sa_handler = SIG_DFL};
@@ -179,16 +188,24 @@ static void child(int fd[2], int dirfd, const char *executable,
     if (dirfd >= 0 && fchdir(dirfd) < 0)
         _exit(125);
     close(fd[0]);
+    if (err[0] >= 0)
+        close(err[0]);
     int nullfd = open("/dev/null", O_RDWR);
     if (nullfd < 0 || dup2(nullfd, STDIN_FILENO) < 0 ||
-        dup2(nullfd, STDERR_FILENO) < 0 || dup2(fd[1], STDOUT_FILENO) < 0)
+        dup2(err[1] >= 0 ? err[1] : nullfd, STDERR_FILENO) < 0 ||
+        dup2(fd[1], STDOUT_FILENO) < 0)
         _exit(125);
     if (fd[1] > 2)
         close(fd[1]);
+    if (err[1] > 2)
+        close(err[1]);
     if (nullfd > 2)
         close(nullfd);
-    /* GIT_CONFIG redirects git config alone and can hide filters used by status. */
+    /* GIT_CONFIG redirects git config alone and can hide filters used by status.
+     * Grafts invent ancestry like replacement refs. Name a file that cannot
+     * exist, as Git prints a deprecation hint for any graft file it can open. */
     if (unsetenv("GIT_CONFIG") ||
+        setenv("GIT_GRAFT_FILE", "/dev/null/none", 1) ||
         setenv("GIT_TERMINAL_PROMPT", "0", 1) ||
         setenv("GIT_ASKPASS", "/bin/false", 1) ||
         setenv("GIT_SSH_COMMAND", remote && ssh_command ? ssh_command :
@@ -205,48 +222,172 @@ static void child(int fd[2], int dirfd, const char *executable,
     _exit(127);
 }
 
-/* Limit both the reply and the time spent waiting for a transport. */
-static int collect(pid_t pid, int fd, struct output *out)
+/* The stderr line being read. It can hold a path, so never relay it. */
+struct diagnostic {
+    size_t len;
+    char line[8192];
+};
+
+static bool starts(const char *line, const char *prefix)
+{
+    return !strncmp(line, prefix, strlen(prefix));
+}
+
+/* Known warnings that leave the reported paths complete. */
+static bool harmless(const char *line, const char *reason)
+{
+    static const char *const known[] = {
+        /* Git drops such patterns by definition. */
+        "warning: Negative patterns are ignored in git attributes",
+        /* Git falls back to full pattern matching or drops a repetition. */
+        "warning: unrecognized pattern: '",
+        "warning: unrecognized negative pattern: '",
+        "warning: your sparse-checkout file may have issues: pattern '",
+        "warning: disabling cone pattern matching",
+        /* HEAD itself takes precedence over a branch or tag with that name. */
+        "warning: refname 'HEAD' is ambiguous.",
+        /* These settings affect only writes, display or foreign repositories. */
+        "warning: core.fsyncObjectFiles is deprecated",
+        "warning: ignoring unknown core.fsync",
+        "warning: Unknown value for 'diff.submodule' config variable: '",
+        "warning: Found errors in 'diff.dirstat' config variable:",
+        "warning: safe.directory '",
+        "warning: unknown trace value for '"
+    };
+    for (size_t i = 0; i < sizeof known / sizeof *known; i++)
+        if (starts(line, known[i]))
+            return true;
+    if (starts(line, "warning: could not open '") && strstr(line, "' for tracing: "))
+        return true;
+    /* Git never follows a symbolic link used as either file in the worktree.
+     * It does follow one in .git/info, so a loop there is a read failure. */
+    return starts(line, "warning: unable to access '") && !strcmp(reason, strerror(ELOOP)) &&
+           (strstr(line, ".gitignore': ") || strstr(line, ".gitattributes': "));
+}
+
+/* Git can skip what it cannot read and still exit 0. It then prints a warning,
+ * or only "path: system error" for a tracked file. Unfamiliar warnings count as
+ * incomplete. Hints, traces and wrapper output have neither form. */
+static bool incomplete(const char *line)
+{
+    const char *reason = NULL;
+    for (const char *p = line; (p = strstr(p, ": ")); p += 2)
+        reason = p + 2;
+    if (!reason || harmless(line, reason))
+        return false;
+    if (starts(line, "warning: ") || starts(line, "error: "))
+        return true;
+    /* Covers every errno value on Linux, macOS and the BSDs. */
+    for (int error = 1; error < 134; error++)
+        if (!strcmp(reason, strerror(error)))
+            return true;
+    return false;
+}
+
+/* Consume one available block. False means that none is available. */
+static bool drain(int fd, struct diagnostic *d, struct output *out)
+{
+    char block[1024];
+    if (fd < 0)
+        return false;
+    ssize_t n = read(fd, block, sizeof block);
+    if (n < 0)
+        return errno == EINTR;
+    for (ssize_t i = 0; i < n; i++) {
+        bool end = block[i] == '\n';
+        if (!end)
+            d->line[d->len++] = block[i];
+        if (end || d->len == sizeof d->line - 1) {
+            d->line[d->len] = 0;
+            out->warned = out->warned || !end || incomplete(d->line);
+            d->len = 0;
+        }
+    }
+    return n > 0;
+}
+
+/* Git has exited. Classify what is left without following a stray writer. */
+static void finish(int fd, struct diagnostic *d, struct output *out)
+{
+    int blocks = CAP / 1024;
+    while (blocks && drain(fd, d, out))
+        blocks--;
+    d->line[d->len] = 0;
+    out->warned = out->warned || !blocks || incomplete(d->line);
+}
+
+/* Limit both the reply and the time spent waiting for a transport. A consumer
+ * receives each read and may refuse it. Only the deadline then limits the
+ * total, since out is reused for every read. */
+static int collect(pid_t pid, int fd, int errfd, struct output *out,
+                   git_consumer consume, void *context)
 {
     int64_t start = millis();
+    struct diagnostic d = {.len = 0};
+    struct pollfd p[] = {{fd, POLLIN, 0}, {errfd, POLLIN, 0}};
     out->len = 0;
+    out->warned = false;
     int eof = 0;
     while (start >= 0 && !cancelled()) {
         int64_t now = millis();
-        if (now < 0 || now - start >= 10000)
+        if (now < 0)
             break;
+        if (now - start >= 10000) {
+            failure = GIT_TIMEOUT;
+            break;
+        }
         if (eof) {
+            if (drain(errfd, &d, out))
+                continue;
             int status;
             pid_t r = waitpid(pid, &status, WNOHANG);
             if (r == pid) {
                 out->data[out->len] = 0;
-                return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+                finish(errfd, &d, out);
+                if (!WIFEXITED(status)) {
+                    failure = GIT_KILLED;
+                    return -1;
+                }
+                /* child() and shells use these when nothing could be run. */
+                int code = WEXITSTATUS(status);
+                failure = code == 125 || code == 127 ? GIT_NOT_STARTED : GIT_COMPLETED;
+                return code;
             }
             if (r < 0 && errno != EINTR)
                 return -1;
             poll(NULL, 0, 1);
             continue;
         }
-        struct pollfd p = {fd, POLLIN, 0};
         /* Bound the race between testing interrupted and entering poll. */
         int remaining = (int)(10000 - (now - start));
-        int ready = poll(&p, 1, remaining < 100 ? remaining : 100);
+        int ready = poll(p, 2, remaining < 100 ? remaining : 100);
         if (ready == 0)
             continue;
         if (ready < 0 && errno == EINTR)
             continue;
         if (ready <= 0)
             break;
-        ssize_t n = read(fd, out->data + out->len, CAP + 1 - out->len);
+        /* Stop polling a closed stderr. poll ignores negative descriptors. */
+        if (p[1].revents && !drain(errfd, &d, out))
+            p[1].fd = -1;
+        if (!p[0].revents)
+            continue;
+        size_t room = consume ? CAP : CAP + 1 - out->len;
+        ssize_t n = read(fd, out->data + out->len, room);
         if (n < 0 && errno == EINTR)
             continue;
         if (n < 0)
             break;
         if (out->len + (size_t)n > CAP) {
-            out->over_limit = true;
+            failure = GIT_OUTPUT_LIMIT;
             break;
         }
-        out->len += (size_t)n;
+        if (!consume)
+            out->len += (size_t)n;
+        else if (n && consume(context, out->data, (size_t)n)) {
+            failure = GIT_REFUSED;
+            break;
+        }
         eof = n == 0;
     }
     kill(-pid, SIGKILL);
@@ -255,12 +396,12 @@ static int collect(pid_t pid, int fd, struct output *out)
     return -1;
 }
 
-static int run(struct output *out, int dirfd, const char *executable,
-               char *const argv[], int remote)
+static int open_pipe(int fd[2])
 {
-    int fd[2];
-    if (pipe(fd) < 0)
+    if (pipe(fd) < 0) {
+        failure = GIT_NOT_STARTED;
         return -1;
+    }
     /* A closed standard stream can become the write end of the pipe.
      * Keep it clear of the child's stdin and stderr redirections. */
     if (fd[1] <= STDERR_FILENO) {
@@ -268,27 +409,52 @@ static int run(struct output *out, int dirfd, const char *executable,
         if (moved < 0) {
             close(fd[0]);
             close(fd[1]);
+            failure = GIT_NOT_STARTED;
             return -1;
         }
         close(fd[1]);
         fd[1] = moved;
     }
-    pid_t pid = fork();
+    return 0;
+}
+
+static int run(struct output *out, int dirfd, const char *executable,
+               char *const argv[], int remote, git_consumer consume, void *context)
+{
+    int fd[2], err[2] = {-1, -1};
+    if (open_pipe(fd))
+        return -1;
+    /* A persistent SSH connection can outlive ls-remote and hold its stderr. */
+    if (!remote && open_pipe(err)) {
+        close(fd[0]);
+        close(fd[1]);
+        return -1;
+    }
+    pid_t pid = remote || fcntl(err[0], F_SETFL, O_NONBLOCK) >= 0 ? fork() : -1;
     if (pid == 0)
-        child(fd, dirfd, executable, argv, remote);
+        child(fd, err, dirfd, executable, argv, remote);
     close(fd[1]);
-    int result = pid < 0 ? -1 : collect(pid, fd[0], out);
+    if (!remote)
+        close(err[1]);
+    if (pid < 0)
+        failure = GIT_NOT_STARTED;
+    int result = pid < 0 ? -1 : collect(pid, fd[0], err[0], out, consume, context);
     close(fd[0]);
+    if (!remote)
+        close(err[0]);
     return result;
 }
 
-static int git_run_from(struct output *out, int dirfd, char *const args[])
+static int git_run_from(struct output *out, int dirfd, char *const args[],
+                        git_consumer consume, void *context)
 {
-    out->over_limit = false;
+    failure = GIT_FAILED;
     char *executable = dirfd >= 0 ? git_executable() : NULL;
     if (dirfd >= 0 && !executable) {
         out->len = 0;
+        out->warned = false;
         out->data[0] = 0;
+        failure = GIT_NOT_STARTED;
         return 127;
     }
     char *argv[40] = {
@@ -316,7 +482,8 @@ static int git_run_from(struct output *out, int dirfd, char *const args[])
     size_t count = 0;
     int result = -1;
     if (!watch(saved, &count) && !interrupted)
-        result = run(out, dirfd, executable, argv, !strcmp(args[0], "ls-remote"));
+        result = run(out, dirfd, executable, argv, !strcmp(args[0], "ls-remote"),
+                     consume, context);
     while (count) {
         count--;
         if (sigaction(signals[count], &saved[count], NULL))
@@ -333,10 +500,16 @@ static int git_run_from(struct output *out, int dirfd, char *const args[])
 
 int git_run(struct output *out, char *const args[])
 {
-    return git_run_from(out, -1, args);
+    return git_run_from(out, -1, args, NULL, NULL);
 }
 
 int git_run_at(struct output *out, int dirfd, char *const args[])
 {
-    return dirfd < 0 ? -1 : git_run_from(out, dirfd, args);
+    return dirfd < 0 ? -1 : git_run_from(out, dirfd, args, NULL, NULL);
+}
+
+int git_stream(struct output *out, int dirfd, char *const args[],
+               git_consumer consume, void *context)
+{
+    return git_run_from(out, dirfd, args, consume, context);
 }

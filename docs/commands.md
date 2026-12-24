@@ -19,7 +19,7 @@ Press **s** on the main list to [review all trusted paused projects offline](swe
 
 Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream (ahead and behind counts or null), sessions (all saved projects without notes), history_available and repository_unreadable. Cached counts require one complete `<ahead>\t<behind>\n` Git record; malformed or truncated output leaves cached_upstream null and is not copied into diagnostics. Unavailable history sets sessions to null and returns 2. A missing repository is normal outside a clone. Invalid options return 64. Reply validation does not change the schema.
 
-If Git cannot inspect the current repository, the text view shows `Git worktree unavailable` and suggests `j doctor`. JSON sets repository_unreadable to true and leaves current null. Plain and JSON output then return 2. Causes include Git missing from PATH, an ownership refusal, a damaged configuration or branch ref, a missing HEAD commit, and a timeout. The interactive view shows the same message and still returns 0 when you quit. Outside any repository, in a bare repository and inside a `.git` directory, repository_unreadable is false and the exit code stays 0. When Git fails, Jalonne looks for `.git` in the current directory and its parents, within `GIT_CEILING_DIRECTORIES` and one filesystem unless `GIT_DISCOVERY_ACROSS_FILESYSTEM` is set. It ignores an empty `.git` directory, as Git does. An inaccessible parent or an unusable `GIT_DIR` counts as unreadable. If only the edit counts are unavailable, for example with a corrupt index or an external filter such as Git LFS, the text shows `scan unavailable` (`unknown` in a narrow terminal). JSON keeps current with counts of -1, repository_unreadable is false and the exit code stays 0. Check for negative counts before treating a worktree as clean.
+If Git cannot inspect the current repository, the text view shows `Git worktree unavailable` and suggests `j doctor`. JSON sets repository_unreadable to true and leaves current null. Plain and JSON output then return 2. Causes include Git missing from PATH, an ownership refusal, a damaged configuration or branch ref, a missing HEAD commit, and a timeout. The interactive view shows the same message and still returns 0 when you quit. If Git finds the worktree but cannot read its branch or commit, **d** still opens the departure check. Outside any repository, in a bare repository and inside a `.git` directory, repository_unreadable is false and the exit code stays 0. When Git fails, Jalonne looks for `.git` in the current directory and its parents, within `GIT_CEILING_DIRECTORIES` and one filesystem unless `GIT_DISCOVERY_ACROSS_FILESYSTEM` is set. It ignores an empty `.git` directory, as Git does. An inaccessible parent or an unusable `GIT_DIR` counts as unreadable. If only the edit counts are unavailable, for example with a corrupt index or an external filter such as Git LFS, the text shows `scan unavailable` (`unknown` in a narrow terminal). JSON keeps current with counts of -1, repository_unreadable is false and the exit code stays 0. Check for negative counts before treating a worktree as clean.
 
 ## Receipt
 
@@ -56,6 +56,8 @@ A live receipt never prompts for a password, passphrase or new SSH host key. If 
 
 If Git's certificate checks are off for an HTTPS remote, `https_identity` is a WARNING (exit 1), even when `revision` says synchronized: the answer may come from another server. It is UNKNOWN (exit 2) when the settings that apply are unclear. [Trust your school's certificate](configuration.md#https-certificates) instead of turning the check off. With the check on, and for SSH, local and offline receipts, no line is added.
 
+When a Git call itself fails, the UNKNOWN check says so: Git check timed out (ten-second limit), Git output limit exceeded, Git could not start or Git process was killed. Git 2.45 or newer required means Git exited normally but rejected the version probe. Raw Git diagnostics are never shown.
+
 ## [Workspace](workspace.md)
 
     j pause [NOTE | --stdin | --keep-note] [--json]
@@ -74,7 +76,7 @@ Pause and forget wait up to 10 seconds for another process that is updating hist
 
 Run resume and sweep from a regular shell outside Git hooks. Inherited [repository overrides](privacy.md#saved-sessions) make saved worktree inspections unavailable (exit 2), including path lookup. You can still list or forget sessions.
 
-Ordinary resume returns 1 for a missing selection, or when the saved worktree is absent or is found moved or replaced while the command runs. A checkout [replaced between the pause and the command](workspace.md#checkout-replaced-after-a-pause) is not detected and does not cause exit 1. Inspection, process and I/O failures return 2 without changing its text or JSON shape. So do unavailable current counts, after the report is printed; `--path` is not affected.
+Ordinary resume returns 1 for a missing selection, or when the saved worktree is absent or is found moved or replaced while the command runs. A checkout [replaced between the pause and the command](workspace.md#checkout-replaced-after-a-pause) is not detected and does not cause exit 1. Inspection, process and I/O failures return 2 without changing its text or JSON shape. So do unavailable current counts, after the report is printed; `--path` does not read them. If Git confirms the saved root but cannot read its branch or commit, `--path` prints the root, warns on stderr and returns 0.
 
 Use [`j resume --changes`](workspace.md#compare-committed-paths) to inspect net path changes between the saved commit and local HEAD. The report excludes notes, working files and staged edits. A complete comparison returns 0 even if paths differ. Missing or ambiguous selection returns 1, an unavailable comparison returns 2, and invalid arguments including `--path` with `--changes` return 64.
 
@@ -84,7 +86,7 @@ Use [`j forget --project NAME`](workspace.md#forget-one-saved-session) to delete
 
     j departure [--project NAME | --project=NAME] [--json]
 
-Check local work, other branches, stashes, linked worktrees and conflicts in the current repository. Cached evidence can be stale. Git may also push to a different destination. Use receipt when you need the live remote.
+Check local work, other branches, stashes, unfinished operations, linked worktrees, conflicts and tags outside cached remote branches in the current repository. Cached evidence can be stale. Git may also push to a different destination. Use receipt when you need the live remote.
 
 Use `--project NAME` for one [trusted paused checkout](departure.md) instead of the current directory, or `--project=NAME` when the name begins with a dash. The name must select a unique saved project, as with resume. No match or ambiguous selection returns 1. Inaccessible history, a missing worktree or Git path overrides return 2. Invalid usage returns 64.
 

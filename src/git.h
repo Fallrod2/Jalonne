@@ -7,7 +7,10 @@
 enum { CAP = 1024 * 1024 };
 struct output {
     size_t len;
-    bool over_limit; /* The last run failed because its reply exceeded CAP. */
+    /* A local command warned that it could not read something, or gave a warning
+     * the adapter does not know, even if it exited 0. The text is discarded.
+     * Never set for ls-remote. */
+    bool warned;
     char data[CAP + 1];
 };
 
@@ -20,9 +23,24 @@ void git_set_cancel(int (*requested)(void));
  * string alive and clears it with NULL. It must already be non-interactive. */
 void git_set_ssh_command(const char *command);
 int git_run(struct output *out, char *const args[]);
+/* Why the latest run gave no usable Git exit status. No raw diagnostics.
+ * GIT_REFUSED means that a stream consumer stopped a malformed reply. */
+enum git_failure {
+    GIT_COMPLETED, GIT_TIMEOUT, GIT_OUTPUT_LIMIT, GIT_NOT_STARTED, GIT_KILLED,
+    GIT_REFUSED, GIT_FAILED
+};
+enum git_failure git_last_failure(void);
 /* Run Git with the child process rooted at an already opened directory.
  * The parent process never changes its working directory. */
 int git_run_at(struct output *out, int dirfd, char *const args[]);
+/* Pass stdout to consume piece by piece instead of keeping it. Pieces can split
+ * a record anywhere. A nonzero return stops Git and fails the call. The total
+ * may exceed CAP, but the deadline and cancellation still apply. The consumer
+ * sees data before Git's exit status is known: discard its result on failure.
+ * out is only scratch space. A negative dirfd means the current directory. */
+typedef int (*git_consumer)(void *context, const char *data, size_t len);
+int git_stream(struct output *out, int dirfd, char *const args[],
+               git_consumer consume, void *context);
 #define GIT(out, ...) git_run((out), (char *const[]){__VA_ARGS__, NULL})
 #define GIT_AT(out, dirfd, ...) \
     git_run_at((out), (dirfd), (char *const[]){__VA_ARGS__, NULL})

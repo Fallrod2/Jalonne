@@ -178,10 +178,22 @@ void git_set_ssh_command(const char *command)
     (void)command;
 }
 
+enum git_failure git_last_failure(void)
+{
+    return GIT_COMPLETED;
+}
+
 int git_run(struct output *o, char *const args[])
 {
-    while (args[0] && !strcmp(args[0], "-C"))
-        args += 2;
+    for (;; args++) { /* Global options, two of them with a value. */
+        REQUIRE_THAT(args[0]);
+        if (!strcmp(args[0], "-C") || !strcmp(args[0], "-c"))
+            args++;
+        else if (strcmp(args[0], "--no-literal-pathspecs"))
+            break;
+    }
+    /* An unknown option would hide the command and leave its reply unused. */
+    REQUIRE_THAT(args[0] && args[0][0] != '-');
     /* Receipt also lists only the modes, to look for submodules. */
     static const struct input modes = {7, "100644"};
     const char *command = args[0], *text = "";
@@ -204,7 +216,7 @@ int git_run(struct output *o, char *const args[])
         text = "/synthetic.git\n";
     else if (!strcmp(command, "cat-file"))
         text = "commit\n";
-    o->over_limit = false;
+    o->warned = false;
     ASAN_UNPOISON_MEMORY_REGION(o->data, sizeof o->data);
     o->len = raw ? raw->len : strlen(text);
     memcpy(o->data, raw ? (const void *)raw->data : (const void *)text, o->len);
@@ -218,6 +230,18 @@ int git_run_at(struct output *o, int dirfd, char *const args[])
 {
     (void)dirfd;
     return git_run(o, args);
+}
+
+/* Split the reply at a random place, as a pipe can. */
+int git_stream(struct output *o, int dirfd, char *const args[],
+               git_consumer consume, void *context)
+{
+    int rc = git_run_at(o, dirfd, args);
+    size_t first = o->len ? pick(o->len) : 0;
+    if ((first && consume(context, o->data, first)) ||
+        (o->len > first && consume(context, o->data + first, o->len - first)))
+        return -1;
+    return rc;
 }
 
 static bool contains(const struct input *in, const char *needle, size_t n)

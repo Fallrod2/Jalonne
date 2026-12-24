@@ -107,6 +107,18 @@
 - Warn in receipt when Git does not check the certificate of an HTTPS remote (#300), and document how to trust a school certificate.
 - Test departure, sweep and damaged Git replies that must stay UNKNOWN, stopped Git helpers, terminal signals, saved state refusals and repository programs that must not start.
 - Add `make fuzz`, which mutates parser inputs under AddressSanitizer and UndefinedBehaviorSanitizer, and run it in CI (#222).
+- Report changed submodule pointers and edits hidden by index flags, and count more than 1 MiB of tracked or untracked paths.
+- Report UNKNOWN when Git cannot read part of a worktree, and ignore Git graft files in history checks.
+- Detect a `.git` file rewritten during an inspection, and rescan a worktree before sweep reports CLEAN.
+- Keep the saved commit when Git cannot read the current one. `resume --path` and departure still help recover the project.
+- Say when a receipt check timed out or Git was killed, and run Git wrappers under their own name for saved projects.
+- Report an unfinished merge, cherry-pick, revert, am or rebase and its autostash in departure and sweep. A stash ref that exists but cannot be read is UNKNOWN instead of none.
+- Warn in departure and sweep when an embedded Git repository is recorded without its files and without a usable path and url in `.gitmodules`.
+- Report UNKNOWN in departure when Git omits a branch, tag or linked worktree that it cannot read.
+- Say why departure and sweep evidence is unknown. Name the inherited Git variable that blocks a saved-project inspection, never its value.
+- Warn in departure about local tags whose commit is missing from every cached remote branch, and about tags on a file or a tree. Tags are counted, not named.
+- Say in departure when the only other worktree entries look stale, and suggest reviewing `git worktree list` before pruning.
+- Write no Git objects when inspecting a repository with a sparse index. Counts are UNKNOWN when only a write could establish them.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

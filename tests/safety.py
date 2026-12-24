@@ -79,6 +79,15 @@ def passive_checks(repo, filtered=False, refresh=False):
         assert modified == (-1 if filtered else 0), (name, modified)
 
 
+def detail(repo, name):
+    result = sp.run([binary, "receipt", "--json"], cwd=repo, env=env, capture_output=True,
+                    timeout=16, check=False)
+    assert result.returncode == 2, (result.returncode, result.stdout[:200])
+    found = {c["id"]: c for c in json.loads(result.stdout)["checks"]}[name]
+    assert found["status"] == "UNKNOWN", found
+    return found["detail"]
+
+
 with tempfile.TemporaryDirectory(prefix="jarvis-safety-") as directory:
     tmp = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_GLOBAL=os.devnull,
@@ -168,16 +177,128 @@ exec {shlex.quote(shutil.which("git"))} "$@"
     env["PATH"] = original_path
     print("ok passive checks start no configured filter, hook or fsmonitor program")
 
-    # A disposable Git stand-in exercises the production adapter's reply bound.
+    def counts(code):
+        """Read status counts through the path and the descriptor entry points."""
+        result = sp.run([binary, "departure", "--json"], cwd=clone, env=env,
+                        capture_output=True, timeout=30)
+        assert result.returncode == code, result.stdout
+        rows = {c["id"]: (c["status"], c["detail"]) for c in json.loads(result.stdout)["checks"]}
+        result = sp.run([binary, "sweep", "--json"], cwd=tmp, env=env,
+                        capture_output=True, timeout=30)
+        assert result.returncode == code, result.stdout
+        current = json.loads(result.stdout)["projects"][0]["current"]
+        return ([rows[key] for key in ("staged", "modified", "untracked")],
+                [current[key] for key in ("staged", "modified", "untracked")])
+
+    flagged = ([("UNKNOWN", "index flags may hide edits, check git ls-files -v")] * 3, [-1] * 3)
+    unknown = ([("UNKNOWN", "Git scan failed, check git status")] * 3, [-1] * 3)
+    clone = tmp / "clone"
+    git("clone", src.as_uri(), clone)
+    sp.run([binary, "pause"], cwd=clone, env=env, check=True, capture_output=True, timeout=15)
+    folder = clone / "nm"
+    folder.mkdir()
+    for i in range(16000):
+        (folder / f"package-dependency-with-a-long-directory-name-and-file-{i:06}.js").touch()
+    assert counts(1) == ([("PASS", "0"), ("PASS", "0"), ("WARNING", "16000")], [0, 0, 16000])
+    print("ok exact count of 16,000 untracked files")
+    # Once committed, the same files make the list of tracked files exceed 1 MiB.
+    git("-C", clone, "add", ".")
+    git("-C", clone, "-c", "maintenance.auto=false", "-c", "user.name=Sample",
+        "-c", "user.email=a@example.invalid", "commit", "-m", "tracked")
+    listing = sp.run(["git", "-C", clone, "ls-files", "-v", "-z"], env=env, check=True,
+                     capture_output=True, timeout=15).stdout
+    assert len(listing) > 1024 * 1024
+    assert counts(1) == ([("PASS", "0")] * 3, [0, 0, 0])
+    git("-C", clone, "update-index", "--assume-unchanged", "nm/" + sorted(os.listdir(folder))[-1])
+    assert counts(2) == flagged
+    git("-C", clone, "reset", "--hard", "HEAD~1")
+    print("ok 16,000 tracked files, clean and with a late index flag")
+
+    # Replace only the status reply. The pause splits a record across two reads.
     helper = tmp / "git"
+    env["REAL_GIT"] = shutil.which("git")
     env["PATH"] = str(tmp) + os.pathsep + env["PATH"]
+    helper.write_text("""#!/bin/sh
+for arg in "$@"; do
+    if [ "$arg" = status ]; then
+        cat "$HOME/first"; sleep 0.05; cat "$HOME/second"
+        exit "$STATUS_EXIT"
+    fi
+done
+exec "$REAL_GIT" "$@"
+""")
+    helper.chmod(0o700)
+    long = b"?? " + b"n" * 100 + b"\0"
+    bulk = long * 12000
+    assert len(bulk) > 1024 * 1024
+    tail = b"MM both\0 M edit\0A  add\0?? a\nb\0"
+
+    def reply(data, split, code=0):
+        (tmp / "first").write_bytes(data[:split])
+        (tmp / "second").write_bytes(data[split:])
+        env["STATUS_EXIT"] = str(code)
+
+    exact = ([("WARNING", "2"), ("WARNING", "2"), ("WARNING", "12001")], [2, 2, 12001])
+    for offset in range(5):
+        reply(bulk + tail, len(bulk) + offset)
+        assert counts(1) == exact, offset
+    # Each bad record follows more than 1 MiB of good ones. A complete but
+    # malformed record must not merge with the good records after it either.
+    for bad in (b"?", b"??", b"?? ", b"?? cut", b"\0" + tail, b"??\0" + tail,
+                b"?? \0" + tail, b"??xpath\0" + tail):
+        reply(bulk + bad, len(bulk) + 1)
+        assert counts(2) == unknown, bad
+    reply(bulk + tail, len(bulk), 1)
+    assert counts(2) == unknown
+    print("ok split, truncated, malformed and failed status streams")
+
+    # A disposable Git stand-in exercises the production adapter's reply bound.
     helper.write_text("#!/bin/sh\nexec head -c 1048577 /dev/zero\n")
     helper.chmod(0o700)
     assert inspect(src, "receipt")["git"] == "UNKNOWN"
+    assert detail(src, "git") == "Git output limit exceeded"
     print("ok oversized Git output")
+
+    # Process failures must not be reported as an old Git or a bad remote.
+    real = shutil.which("git", path=os.environ["PATH"])
+    for body, expected in (("kill -9 $$", "Git process was killed"),
+                           ("exit 127", "Git could not start"),
+                           ("exit 129", "Git 2.45 or newer required")):
+        helper.write_text("#!/bin/sh\n" + body + "\n")
+        assert detail(src, "git") == expected
+    for command, body, check, expected in (
+            ("version", "kill -9 $$", "git", "Git process was killed"),
+            ("ls-remote", "kill -9 $$", "remote_commit", "Git process was killed"),
+            ("ls-remote", "exec sleep 30", "remote_commit", "Git check timed out"),
+            ("ls-remote", "exit 128", "remote_commit", "remote unavailable"),
+            ("ls-files", "kill -9 $$", "worktree", "Git process was killed"),
+            ("status", "kill -9 $$", "worktree", "Git process was killed"),
+            ("check-ref-format", "kill -9 $$", "target", "Git process was killed"),
+            ("check-ref-format", "exit 128", "target", "ref name check unavailable"),
+            ("get-url", "kill -9 $$", "remote", "Git process was killed"),
+            ("get-url", "exit 128", "remote", "origin"),
+            ("for-each-ref", "kill -9 $$", "head_tag", "Git process was killed"),
+            ("for-each-ref", "exit 128", "head_tag", "local tags unreadable"),
+            # Git answered, so a malformed stream is not a process failure.
+            ("status", "printf '??xa\\0'; exit 0", "worktree", "status unavailable")):
+        helper.write_text(f'#!/bin/sh\nfor a; do [ "$a" = {command} ] && {{ {body}; }}; done\n'
+                          f'exec "{real}" "$@"\n')
+        assert detail(partial, check) == expected, (command, body)
+    print("ok Git timeout and killed child reasons")
     if "--slow" in sys.argv:
         helper.write_text("#!/bin/sh\nexec sleep 30\n")
         start = time.monotonic()
         assert inspect(src, "receipt")["git"] == "UNKNOWN"
         assert 9 <= time.monotonic() - start < 15
         print("ok stalled Git process timeout")
+        # One endless record: neither its size nor steady output extends the deadline.
+        helper.write_text("""#!/bin/sh
+for arg in "$@"; do
+    if [ "$arg" = status ]; then exec yes '?? x'; fi
+done
+exec "$REAL_GIT" "$@"
+""")
+        start = time.monotonic()
+        assert inspect(src, "receipt")["worktree"] == "UNKNOWN"
+        assert 9 <= time.monotonic() - start < 15
+        print("ok endless status stream timeout")
