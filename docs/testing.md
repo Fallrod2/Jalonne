@@ -8,7 +8,7 @@ The integration suite creates a temporary user home, a bare local remote, two wo
 
 On Debian the integration suite and scripted checks passed with strict warnings and with AddressSanitizer and UndefinedBehaviorSanitizer. Tests also cover a separate push destination, restricted transport lists, global filters, option parsing and redaction of remote details. See [measurements](audit/performance.md) for the benchmark and coverage baseline.
 
-For coverage, use a temporary source copy and run `make CFLAGS="-O0 -g --coverage" test` followed by `gcov -b $(ls j-*.gcno | grep -v '^j-mock-')`. See [CI](ci.md) for the compiler and analyzer commands.
+For coverage, use a temporary source copy and run `make CFLAGS="-O0 -g --coverage" test` followed by `gcov -b $(ls j-*.gcno | grep -v '^j-mock-')`. The state file-size limit test redirects GCC coverage runtime diagnostics only for the limited subprocesses; profile writes there cannot complete, but assertions still check Jalonne’s stderr and saved state. See [CI](ci.md) for the compiler and analyzer commands.
 
 The workspace suite checks temporary worktrees, concurrent saves, local state permissions, path controls, unsafe state, private notes, missing directories and branch changes. It never uses the operator's home directory for application state. The [named session tests](../tests/named_sessions.py) cover exact suffix matching, ambiguous and missing projects, note retention, byte limits, CRLF, redirected input, terminal refusal and failed reads.
 
