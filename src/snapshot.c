@@ -724,7 +724,9 @@ static int read_status(struct session *s, struct output *o, const char *path, in
     struct index_scan index = {.flags = {.directory = dirfd}, .links = in ? in->links : NULL};
     struct flag_scan flags = index.flags;
     if (dirfd < 0)
-        flags.directory = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        /* With links, the listing below names every path from the top. */
+        flags.directory = open(index.links ? s->root : path,
+                               O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (flags.directory < 0)
         return -1;
     index.flags.directory = flags.directory;
@@ -1039,7 +1041,8 @@ int worktree_root(struct output *o, const char *path, char *root, size_t size)
     return -1;
 }
 
-int snapshot_at(struct session *s, struct output *o, const char *path)
+static int snapshot_in(struct session *s, struct output *o, const char *path,
+                       struct inspection *in)
 {
     memset(s, 0, sizeof *s);
     char *dir = (char *)path;
@@ -1062,10 +1065,15 @@ int snapshot_at(struct session *s, struct output *o, const char *path)
             return -1;
     } else if (rc != 1 || !*s->branch || head_status(o, -1, path) != 1)
         return -1;
-    if (scan_changes(s, o, path, s->root))
+    if (scan_worktree(s, o, path, -1, s->root, in))
         index_conflicts(s, o, -1, path);
     s->saved = (long long)time(NULL);
     return s->saved < 0 ? -1 : 0;
+}
+
+int snapshot_at(struct session *s, struct output *o, const char *path)
+{
+    return snapshot_in(s, o, path, NULL);
 }
 
 /* dir is the absolute Git directory that Git selected from dirfd. */
@@ -1786,7 +1794,8 @@ static int examine_folder(struct folder_scan *f, char *path, struct stat *folder
 {
     /* Git reports the link itself as deleted or changed when a part of its path
      * is missing, a symbolic link or a file. */
-    for (char *end = path; end;) {
+    char *end = path;
+    do {
         end = strchr(end, '/');
         if (end)
             *end = 0;
@@ -1799,7 +1808,7 @@ static int examine_folder(struct folder_scan *f, char *path, struct stat *folder
         }
         if (!S_ISDIR(folder->st_mode))
             return FOLDER_CLEAR;
-    }
+    } while (end);
     struct stat st;
     char *marker = f->markers[f->pending];
     size_t length = strlen(path);
@@ -2021,6 +2030,51 @@ void inspection_close(struct inspection *in)
 {
     free(in->links);
     in->links = NULL;
+}
+
+/* Whether anything already read or .gitmodules says that there are submodules. */
+static bool submodules_likely(const struct link_scan *links, int dirfd, const char *root)
+{
+    if (links && (links->used || *links->modules))
+        return true;
+    struct stat st;
+    int fd = dirfd >= 0 ? dirfd : open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    bool found = fd >= 0 && !fstatat(fd, ".gitmodules", &st, AT_SYMLINK_NOFOLLOW);
+    if (fd >= 0 && fd != dirfd)
+        close(fd);
+    return found;
+}
+
+int snapshot_folders(struct session *s, struct output *o, int dirfd, const char *root)
+{
+    struct inspection in = {.links = malloc(sizeof *in.links)};
+    if (in.links)
+        reset_links(in.links);
+    int rc = dirfd >= 0 ? observe_at_fd(s, o, dirfd, root, &in) : snapshot_in(s, o, ".", &in);
+    s->submodules = !rc && (in.listed || submodules_likely(in.links, dirfd, s->root)) ?
+        inspected_submodules(&in, o, dirfd, s->root, true) : SUBMODULES_UNCHECKED;
+    inspection_close(&in);
+    return rc;
+}
+
+const char *submodule_warning(const struct session *s, int room)
+{
+    const char *text = NO_SUBMODULE_COMMIT, *brief = "submodule without commit";
+    switch (s->submodules) {
+    case SUBMODULES_USABLE:
+    case SUBMODULES_UNCHECKED:
+        return NULL;
+    case SUBMODULES_UNKNOWN:
+        text = "submodule folders unavailable";
+        brief = "submodule folders unknown";
+        break;
+    case SUBMODULE_NO_COMMIT:
+        break;
+    default:
+        text = LOOSE_SUBMODULE_FILES;
+        brief = "submodule folder unusable";
+    }
+    return (int)strlen(text) > room ? brief : text;
 }
 
 bool inspection_same(const struct inspection *a, const struct inspection *b)

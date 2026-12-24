@@ -19,6 +19,8 @@ void session_json(const struct session *s, bool note);
 void current_json(const struct session *s);
 /* The operation member, after a comma. Null without complete evidence. */
 void operation_json(const struct operation *op);
+/* Two members about the submodule folders, null when folders does not tell. */
+void submodules_json(int folders);
 /* "1 conflict" followed by gap, or empty when none are known. */
 void conflict_label(const struct session *s, const char *gap, char text[32]);
 void recent_json(const struct history *h);

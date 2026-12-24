@@ -26,6 +26,14 @@ A worktree can look clean while a merge, cherry-pick, revert, am or rebase is un
 
 Run `git status` in that worktree, then finish or abort the operation. `operation state unavailable` means that Jalonne could not tell, not that nothing is pending. Without an unfinished operation, no line is added. The warning describes the worktree at the time of the command. It is not saved, so `recent` does not show it, and exit codes do not change. `resume --path` and `resume --changes` do not check for operations.
 
+## Submodule folders
+
+Git reports nothing about files in a [submodule folder without a usable `.git`](departure.md#submodule-folders-without-a-usable-git), or about a submodule repository without a readable commit, so a project can look clean while work there is in no repository. Pause and resume then add a warning with the words of the departure check:
+
+    Warning  files in a submodule folder without a usable .git, run j departure
+
+Like the warning above, it is not saved and does not change the exit code.
+
 ## Waiting for another writer
 
 In a [submodule folder that holds files but no usable `.git`](departure.md#submodule-folders-without-a-usable-git), Git would describe the outer project. Pause then returns 2 and saves nothing.
@@ -159,6 +167,8 @@ A successful `pause --json` also has two booleans beside `session`. Neither repe
 Both are always present. If they are missing, an older version saved the entry and did not check. A failure object has neither, even when its code is `saved_unconfirmed`.
 
 Successful `pause --json` and ordinary `resume --json` objects also have `operation`, the same object as in [sweep](sweep.md): `kind` names the unfinished operation or is `none`, and `autostash` is true while Git holds uncommitted edits outside the worktree and the stash list. It is null when the evidence is incomplete, including when `current` is null. The saved session never contains it.
+
+They also have `submodule_files` and `submodule_no_commit`, with the same values as in [sweep](sweep.md). The first is true when a submodule folder holds files without a usable `.git`, the second when a submodule repository has no readable commit. Null means that this was not checked or could not be established, including when `current` is null. The saved session never contains them.
 
 JSON strings keep printable UTF-8 characters as-is. Non-printable Unicode scalars above U+FFFF are escaped as UTF-16 surrogate pairs, so a conforming JSON decoder reconstructs the original scalar. This changes only the escaped representation; the version 1 objects and their fields are unchanged.
 

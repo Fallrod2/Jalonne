@@ -124,6 +124,7 @@ int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *r
  * in such a folder can describe the outer repository instead. Git also reports
  * nothing about a repository there whose HEAD it cannot resolve. */
 enum submodule_folders {
+    SUBMODULES_UNCHECKED = -2, /* Not looked for. Only from snapshot_folders. */
     SUBMODULES_UNKNOWN = -1, /* A listing or a folder could not be read. */
     SUBMODULES_USABLE,       /* None. An empty or absent folder is not reported. */
     SUBMODULE_UNUSABLE,
@@ -141,6 +142,16 @@ enum submodule_folders unusable_submodules(struct output *o, int dirfd, const ch
 int inside_unusable_submodule(struct output *o, const char *root);
 /* The same when the caller has no root. Also 0 outside any worktree. */
 int started_in_unusable_submodule(struct output *o);
+/* As snapshot_at_fd, or as snapshot when dirfd is negative. Also sets s->submodules to
+ * what unusable_submodules finds, commits included, from the index listing of the scan.
+ * If the scan gave no complete listing, a project that shows no sign of submodules
+ * stays unchecked instead of costing another Git process. root is unused with a
+ * negative dirfd. */
+int snapshot_folders(struct session *s, struct output *o, int dirfd, const char *root);
+/* The warning about s->submodules, in shorter words if the full text needs more than
+ * room columns. The shortest takes 25. NULL without a problem or a check. */
+const char *submodule_warning(const struct session *s, int room);
+#define LOOSE_SUBMODULE_FILES "files in a submodule folder without a usable .git"
 #define NO_SUBMODULE_COMMIT "submodule repository without a readable commit"
 #define OUTER_PROJECT_ONLY \
     "submodule folder without a usable .git, Git only sees the outer project"

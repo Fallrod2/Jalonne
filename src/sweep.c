@@ -244,12 +244,7 @@ static void row(const struct session *s, const struct observation *obs,
                obs->embedded ? "true" : "false");
         printf(",\"local_submodules\":%s", !obs->available || obs->local_modules < 0 ? "null" :
                obs->local_modules ? "true" : "false");
-        /* The search stops at the first kind of problem, so the other is unknown. */
-        bool loose = obs->submodules == SUBMODULE_UNUSABLE;
-        bool known = obs->available && obs->submodules >= 0;
-        printf(",\"submodule_files\":%s", !known ? "null" : loose ? "true" : "false");
-        printf(",\"submodule_no_commit\":%s", !known || loose ? "null" :
-               obs->submodules ? "true" : "false");
+        submodules_json(obs->available ? obs->submodules : SUBMODULES_UNKNOWN);
         if (code == 2)
             printf(",\"reason\":\"%s\"}", reason(obs));
         else
@@ -280,7 +275,7 @@ static void row(const struct session *s, const struct observation *obs,
     if (obs->submodules)
         fputs(obs->submodules < 0 ? "   submodule folders unknown" :
               obs->submodules == SUBMODULE_NO_COMMIT ? "   " NO_SUBMODULE_COMMIT :
-              "   files in a submodule folder without a usable .git", stdout);
+              "   " LOOSE_SUBMODULE_FILES, stdout);
     if (obs->tracked)
         printf("   %u ahead, %u behind%s", obs->ahead, obs->behind,
                obs->local < 0 ? "   upstream address unknown" :

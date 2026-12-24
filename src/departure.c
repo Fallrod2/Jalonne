@@ -944,7 +944,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         hint(r, local < 0 ? UNKNOWN : WARNING, "Review the urls in .gitmodules");
     }
     if (folders == SUBMODULE_UNUSABLE) {
-        check(r, "submodule_files", UNKNOWN, "files in a submodule folder without a usable .git");
+        check(r, "submodule_files", UNKNOWN, LOOSE_SUBMODULE_FILES);
         hint(r, UNKNOWN, "Find it with git submodule status, copy it before any repair");
     } else if (folders)
         check(r, "submodule_files", UNKNOWN, "submodule folders unavailable");
