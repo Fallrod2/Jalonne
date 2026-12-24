@@ -46,13 +46,13 @@ def snapshot():
     return {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()}
 
 
-def terminal_lines(cwd, columns):
+def terminal_lines(cwd, columns, code=0, **extra):
     master, slave = pty.openpty()
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
-        proc = sp.run([BIN, "--plain"], cwd=cwd, env={**env, "GIT_TRACE2_EVENT": str(trace)},
+        proc = sp.run([BIN, "--plain"], cwd=cwd, env={**env, "GIT_TRACE2_EVENT": str(trace), **extra},
                       stdin=sp.DEVNULL, stdout=slave, stderr=sp.PIPE, timeout=10)
-        assert proc.returncode == 0 and not proc.stderr, proc.stderr
+        assert proc.returncode == code and not proc.stderr, proc.stderr
         data = b""
         while select.select([master], [], [], 0.2)[0]:
             data += os.read(master, 8192)
@@ -197,6 +197,32 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
         row = next(line for line in lines if " gone " in line)
         assert heading.index("at pause") == row.index("clean"), (columns, heading, row)
         assert max(len(heading), len(row)) < columns, (columns, heading, row)
+
+    # Unreadable history names its cause and a command that explains it. Never
+    # suggest a pause, which would fail.
+    db = home / "state/jarvis/sessions.v1"
+    healthy = db.read_bytes()
+    unset = {"HOME": "", "XDG_STATE_HOME": ""}
+    for contents, mode, extra, kind, wide, narrow in (
+            (healthy[:-3], 0o600, {}, "history_damaged", "damaged or incompatible", "history damaged"),
+            (healthy, 0o644, {}, "state_unsafe", "Check permissions", "permissions"),
+            (healthy, 0o600, unset, "state_location", "state location", "state location")):
+        db.write_bytes(contents)
+        db.chmod(mode)
+        for cwd in (repo, unborn, home):
+            for columns in (38, 53, 54, 92):
+                lines = terminal_lines(cwd, columns, code=2, **extra)
+                recent = next(line for line in lines if "RECENT" in line)
+                following = next(line for line in lines if "NEXT" in line)
+                assert (wide if columns >= 54 else narrow) in recent, (kind, columns, recent)
+                assert ("ermission" in recent) == (kind == "state_unsafe"), recent
+                assert "j recent" in following, (kind, columns, following)
+                assert not any("j pause" in line for line in lines), lines
+                assert max(len(recent), len(following)) < columns, (columns, recent, following)
+        data = json.loads(run(repo, BIN, "--json", code=2, **extra).stdout)
+        assert data["sessions"] is None and data["error_code"] == kind
+    db.write_bytes(healthy)
+    db.chmod(0o600)
 
     # Trace the synthetic dashboard commands only. A blocked request is also a failure.
     names = {event["name"] for event in map(json.loads, trace.read_text().splitlines())

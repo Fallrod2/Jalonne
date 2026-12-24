@@ -26,15 +26,16 @@ struct history {
     struct session items[SESSION_LIMIT];
 };
 
-/* Losses caused by a successful save, observed under the writer lock. */
+/* What a successful save lost or did not find, observed under the writer lock. */
 struct save_effect {
     bool evicted, note_cleared;
+    bool nothing_kept; /* keep_note found no entry for this root. */
 };
 
 /* What a successful forget removed, observed under the writer lock. */
 struct removal {
     size_t count;     /* Zero if the whole history was unreadable. */
-    size_t leftovers; /* Session temporaries erased when removing all. */
+    size_t leftovers; /* Session temporaries erased with it. */
     bool unreadable;
     char root[4096];  /* The one removed entry. Empty after removing all. */
 };
@@ -42,9 +43,10 @@ struct removal {
 /* Caller owns all arguments. Unless noted, return 0 on success or -1 with errno set.
  * Most recent first. Saving a root replaces its previous entry.
  * Forget uses one-based positions. Zero explicitly removes all entries, even
- * damaged ones, and leftover session temporaries. It returns HISTORY_LEFTOVERS
- * when everything else is gone but entries with temporary names stay because
- * they are not private files of ours. */
+ * damaged ones. A successful removal also erases leftover session temporaries,
+ * which can hold a copy of any note. It returns HISTORY_LEFTOVERS when the
+ * removal is done but entries with temporary names stay because they are not
+ * private files of ours. */
 /* Return an owned handle for lookup below a directory, without following a
  * link at name. It may not support reading entries. */
 int directory_search(int parent, const char *name);
@@ -55,12 +57,14 @@ int state_directory(const char *worktree);
 /* Return 1 if the state path lies at or below this directory, 0 if not, or -1 if
  * the directory cannot be inspected. Never creates anything. */
 int state_inside(const char *worktree);
-/* Read-only probes for conditions that make a save fail. Neither creates or
- * opens anything. state_writable checks the deepest existing component of the
+/* Read-only probe for conditions that make a save fail. It neither creates nor
+ * opens anything. It checks the deepest existing component of the
  * state path. Call it only after state_directory(NULL) succeeded or failed with
- * ENOENT, which means that it trusts every link on the way. state_lock_usable
- * accepts an absent writer lock. */
+ * ENOENT, which means that it trusts every link on the way. */
 int state_writable(void);
+/* Probe the writer lock without creating it or waiting for its holder. Accept an
+ * absent one. Fail with ENOLCK if the filesystem refuses locks. An existing file
+ * is briefly locked for reading, so call this only while holding no lock. */
 int state_lock_usable(int dir);
 /* Create one private temporary without disturbing an existing collision.
  * name receives the relative name owned by the caller on success. */

@@ -147,6 +147,25 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
         assert cleared in result and dropped not in result
         assert b"PRIVATE" not in result
         assert b"Warning" not in run(*args, cwd=one, data=data)
+    # Without an entry for this path there is no note to keep. An entry whose
+    # note is empty is not a missing entry.
+    absent = b"Warning  No earlier note was found for this path."
+    assert absent not in run("pause", "--keep-note", cwd=one)
+    old, new = home / "PRIVATE_BEFORE", home / "renamed"
+    sp.run(["git", "init", "-q", "-b", "main", old], env=env, check=True, timeout=15)
+    run("pause", "PRIVATE_NOTE", cwd=old)
+    old.rename(new)
+    result = run("pause", "--keep-note", cwd=new)
+    assert absent in result and b"j recent" in result and result.count(b"Warning") == 1
+    assert b"PRIVATE" not in result
+    assert absent not in run("pause", "--keep-note", cwd=new)
+    kept = report("resume", "--project", old, code=1)
+    assert kept["session"]["note"] == "PRIVATE_NOTE"
+    # Follow the guide: save the note under the new path, then forget the old one.
+    assert b"Warning" not in run("pause", "PRIVATE_NOTE", cwd=new)
+    run("forget", "--project", old)
+    assert b"PRIVATE_NOTE" in run("resume", "--project", new)
+    run("forget", "--project", new)
     # JSON reports the same two losses as booleans that are always present.
     def losses(*args, **kwargs):
         raw = run("pause", *args, "--json", **kwargs)

@@ -1,4 +1,4 @@
-"""Keep state writes available beside old temporaries, and erase them on forget --all."""
+"""Keep state writes available beside old temporaries, and erase them on forget."""
 import fcntl
 import json
 import os
@@ -105,14 +105,17 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-temp-") as directory:
         path.chmod(mode)
         return path
 
-    def forget_all(code=0):
-        proc = sp.run((binary, "forget", "--all"), cwd=home, env=env, stdin=sp.DEVNULL,
+    def forget(*args, code=0):
+        proc = sp.run((binary, "forget", *args), cwd=home, env=env, stdin=sp.DEVNULL,
                       capture_output=True, timeout=15)
         assert proc.returncode == code, (code, proc.returncode, proc.stderr)
         output = proc.stdout + proc.stderr
         assert b"private-" not in output and os.fsencode(home) not in output
         assert b".sessions" not in output
         return proc.stdout
+
+    def forget_all(code=0):
+        return forget("--all", code=code)
 
     removed = b"Removed %d saved %s. Worktrees are unchanged.\n"
     erased = b"Also erased %d leftover session %s from interrupted saves.\n"
@@ -135,15 +138,20 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-temp-") as directory:
     ours = [leftover(".sessions.12"), leftover(".sessions.12.1"),
             leftover(".sessions.4194304.63"), leftover(".sessions.13", 0o400)]
 
-    # Removing one entry and refusing unsafe history leave temporaries alone.
+    # Failed selections and refused history leave temporaries alone.
     for args in (("9",), ("--project", "absent")):
         run(home, binary, "forget", *args, code=1)
     sessions.chmod(0o644)
     forget_all(code=2)
     assert sessions.exists() and all(path.exists() for path in ours)
     sessions.chmod(0o600)
-    run(home, binary, "forget", "1")
-    assert not sessions.exists() and all(path.exists() for path in ours)
+
+    # Removing one entry erases the same files as removing all, and nothing else.
+    out = forget("1")
+    assert out == (b"Saved context removed for saved-worktree. Worktrees are unchanged.\n"
+                   + erased % (4, b"files"))
+    assert entries() == {*unrelated, *others}, entries()
+    ours = [leftover(path.name) for path in ours]
 
     # Removal waits for the writer lock, even with no history file left.
     with (state / ".lock").open("r+b") as lock:
@@ -170,6 +178,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-temp-") as directory:
     hostile = {".sessions.21", ".sessions.22", ".sessions.23", ".sessions.24"}
     run(repo, binary, "pause", "private-note")
     leftover(".sessions.25")
+    out = forget("--project", "saved-worktree")
+    assert out.startswith(b"Saved context removed for ") and erased % (1, b"file") in out
+    assert b"\nWarning  " in out and out.count(b"\n") == 3, out
+    assert entries() == {*unrelated, *others, *hostile}, entries()
+    run(repo, binary, "pause", "private-note")
+    leftover(".sessions.25")
     out = forget_all()
     done = removed % (1, b"entry") + erased % (1, b"file")
     assert out.startswith(done + b"Warning  ") and out.count(b"\n") == 3, out
@@ -178,4 +192,4 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-temp-") as directory:
     assert (state / ".sessions.22" / "keep").read_text() == "private-nested"
     assert (state / ".sessions.23").is_fifo()
     assert target.read_text() == "private-target" and target.stat().st_nlink == 2
-    print("ok forget --all erases only its own leftover session temporaries under the lock")
+    print("ok forget erases only its own leftover session temporaries under the lock")
