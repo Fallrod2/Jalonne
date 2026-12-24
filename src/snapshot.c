@@ -998,8 +998,10 @@ bool worktree_absent(struct output *o)
 
 bool git_unsupported(struct output *o)
 {
+    if (git_last_failure() == GIT_TIMEOUT)
+        return false;
     int rc = GIT(o, "version");
-    return rc == 127 || (rc > 0 && git_last_failure() == GIT_COMPLETED);
+    return rc == 127 || rc == 129;
 }
 
 /* One listed path is enough, so stop Git there. */

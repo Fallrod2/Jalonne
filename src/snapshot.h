@@ -73,8 +73,9 @@ int snapshot(struct session *s, struct output *o);
  * cannot inspect. False for incomplete evidence. */
 bool worktree_absent(struct output *o);
 /* Call only after Git could not open a worktree. True if a version probe with the
- * flags of every Git call finds no Git or is refused. A timeout, a kill or a
- * failed fork proves nothing about the version, so it returns false. */
+ * flags of every Git call finds no Git or exits 129, as for an unknown option.
+ * Any other failure, such as a broken user configuration, a timeout or a kill,
+ * proves nothing about the version. After a timeout, Git does not run again. */
 bool git_unsupported(struct output *o);
 #define GIT_REQUIRED "Git 2.45 or newer required, run j doctor"
 #define GIT_REQUIRED_SENTENCE "Git 2.45 or newer is required. Run j doctor."
