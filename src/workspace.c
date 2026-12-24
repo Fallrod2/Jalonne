@@ -366,7 +366,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
                 if (saved_commit_text(commit, &fact, &advice))
                     printf("Warning  %s\n         %s\n", fact, advice);
                 /* A comparison needs a commit at both ends. */
-                if (*s->head && *now.head)
+                if (*s->head && *now.head && commit != SAVED_COMMIT_MISSING)
                     printf("Inspect  j resume %zu --changes\n", number);
                 if (commit == SAVED_COMMIT_UNREFERENCED)
                     printf("         git show %s   in that checkout\n", s->head);

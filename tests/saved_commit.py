@@ -220,6 +220,54 @@ def ordinary():
     print("ok a pull, a merge and a branch switch add no warning")
 
 
+def missing():
+    text = "The saved commit is not available in this checkout."
+    advice = "Look for the earlier checkout or a backup before you record a new pause."
+    repo = fresh("lab")
+    saved = commit(repo, "parser.c")
+    pause(repo)
+    repo.rename(home / "lab-old")
+    fresh("lab")
+    resumed, swept = reports(repo, "missing")
+    assert f"Warning  {text}\n         {advice}\n" in resumed, resumed
+    assert "--changes" not in resumed and "--changes" not in swept, (resumed, swept)
+    assert "   saved commit not in this checkout" in swept and saved not in swept, swept
+    assert "look for the earlier checkout or a backup" in swept, swept
+    report = json.loads(run(repo, binary, "resume", "--changes", "--json", code=2))
+    assert report["error_code"] == "saved_commit_missing" and report["error"] == f"{text} {advice}"
+    shown = " ".join(line.strip() for line in browse(b"\n")[0])
+    assert text in shown and advice in shown and "--changes" not in shown, shown
+    assert "Saved commit not here" in "\n".join(browse(b"s", rows=14, columns=38)[0])
+    # Git gives the same status when it cannot read what is there.
+    for word in ("rev-list", "cat-file", "--git-path"):
+        extra = {**wrapped, "FAIL_ON": word}
+        state = json.loads(run(repo, binary, "resume", "--json", **extra))["saved_commit"]
+        assert state == ("missing" if word == "rev-list" else "unknown"), (word, state)
+    extra = {**wrapped, "FAIL_ON": "cat-file"}
+    assert text not in run(repo, binary, "resume", **extra)
+    report = json.loads(run(repo, binary, "resume", "--changes", "--json", code=2, **extra))
+    assert report["error_code"] == "query_failed", report
+    store = repo / ".git/objects/info/alternates"
+    store.write_text(str(home / "unplugged") + "\n")
+    report = json.loads(run(repo, binary, "resume", "--json", code=2)) # Nor were edits counted.
+    assert report["saved_commit"] == "unknown", report
+    store.unlink()
+    folder = repo / ".git/objects" / saved[:2]
+    if os.geteuid():
+        folder.mkdir(exist_ok=True)
+        folder.chmod(0)
+        try:
+            report = json.loads(run(repo, binary, "resume", "--json"))
+        finally:
+            folder.chmod(0o700)
+        assert report["saved_commit"] == "unknown", report
+    # A damaged object is present, so it is not missing.
+    folder.mkdir(exist_ok=True)
+    (folder / saved[2:]).write_bytes(b"damaged")
+    assert json.loads(run(repo, binary, "resume", "--json"))["saved_commit"] == "unknown"
+    print("ok a missing saved commit is separate from one that cannot be read")
+
+
 with tempfile.TemporaryDirectory(prefix="jalonne-saved-commit-") as directory:
     home = Path(directory).resolve()
     real_git = shutil.which("git")
@@ -239,3 +287,4 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-commit-") as directory:
     git(home, "clone", "-q", "--bare", seed, server)
     unreferenced()
     ordinary()
+    missing()

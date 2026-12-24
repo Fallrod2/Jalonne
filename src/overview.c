@@ -157,7 +157,7 @@ static const char *reason(const struct observation *o)
         return "Same repository";
     if (o->commit > SAVED_COMMIT_CONTAINED)
         return o->commit == SAVED_COMMIT_UNREFERENCED ? "Commit in no branch" :
-                                                         "Commit unknown";
+               o->commit == SAVED_COMMIT_MISSING ? "Commit not here" : "Commit unknown";
     return o->changed ? "Revision changed" : "Matches cache";
 }
 
@@ -282,6 +282,7 @@ static void details(const struct history *h, const struct review *r, const struc
         strcpy(text, "Branch changed");
     else if (o->commit > SAVED_COMMIT_CONTAINED) /* 25 columns at most. */
         strcpy(text, o->commit == SAVED_COMMIT_UNREFERENCED ? "Saved in no branch or tag" :
+                     o->commit == SAVED_COMMIT_MISSING ? "Saved commit not here" :
                                                          "Saved commit unknown");
     else if (o->changed)
         snprintf(text, sizeof text, "%.9s -> %.9s", *saved->head ? saved->head : "unborn",

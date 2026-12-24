@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "alternates.h"
 #include "codes.h"
 #include "report.h"
 #include "snapshot.h"
@@ -56,8 +57,9 @@ enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *sa
                            "--branches", "--remotes", "--tags", "--");
     if (rc < 0 || o->warned)
         return SAVED_COMMIT_UNKNOWN;
-    if (rc)
-        return SAVED_COMMIT_UNKNOWN;
+    if (rc) /* Only this status proves absence, and only with every store open. */
+        return GIT_AT(o, dirfd, "cat-file", "-e", id) == 1 && !o->warned &&
+               alternates_available(o, dirfd) ? SAVED_COMMIT_MISSING : SAVED_COMMIT_UNKNOWN;
     if (!o->len)
         return SAVED_COMMIT_CONTAINED;
     char found[65];
@@ -74,10 +76,14 @@ enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *sa
 void saved_commit_json(enum saved_commit commit)
 {
     static const char *const names[] = {
-        "null", "\"contained\"", "\"unreferenced\"", "\"unknown\""
+        "null", "\"contained\"", "\"unreferenced\"", "\"missing\"", "\"unknown\""
     };
     printf(",\"saved_commit\":%s", names[commit]);
 }
+
+#define COMMIT_MISSING "The saved commit is not available in this checkout."
+#define COMMIT_MISSING_ADVICE \
+    "Look for the earlier checkout or a backup before you record a new pause."
 
 bool saved_commit_text(enum saved_commit commit, const char **fact, const char **advice)
 {
@@ -85,6 +91,10 @@ bool saved_commit_text(enum saved_commit commit, const char **fact, const char *
     case SAVED_COMMIT_UNREFERENCED:
         *fact = "No branch or tag in this checkout contains the saved commit.";
         *advice = "An amend or a rebase also causes this. Review it before you record a new pause.";
+        return true;
+    case SAVED_COMMIT_MISSING:
+        *fact = COMMIT_MISSING;
+        *advice = COMMIT_MISSING_ADVICE;
         return true;
     case SAVED_COMMIT_UNKNOWN:
         *fact = "Cannot tell whether a branch or tag still contains the saved commit.";
@@ -194,7 +204,9 @@ static const char *compare(struct output *o, const struct session *s,
         return fail(paths, CODE_WORKTREE_UNAVAILABLE, git_unsupported(o) ?
                     GIT_REQUIRED_SENTENCE : "Saved worktree or current commit unavailable.");
     if (!resolve_commit_at_fd(o, worktree->fd, s->head, from))
-        return fail(paths, CODE_OTHER, "Saved commit unavailable locally.");
+        return saved_commit_at_fd(o, worktree->fd, s->head, to) == SAVED_COMMIT_MISSING ?
+               fail(paths, CODE_SAVED_COMMIT_MISSING, COMMIT_MISSING " " COMMIT_MISSING_ADVICE) :
+               fail(paths, CODE_QUERY_FAILED, "Cannot read the saved commit.");
 
     int rc = GIT_AT(o, worktree->fd, KEEP_SPARSE_INDEX, "diff-tree", "-r", "--name-status", "-z",
                     "--no-renames", "--no-ext-diff", "--no-textconv", "--no-relative",

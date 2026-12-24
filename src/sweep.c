@@ -274,6 +274,7 @@ static void row(const struct session *s, const struct observation *obs,
         fputs("   revision changed", stdout);
     if (obs->commit > SAVED_COMMIT_CONTAINED)
         fputs(obs->commit == SAVED_COMMIT_UNREFERENCED ? "   saved commit in no branch or tag" :
+              obs->commit == SAVED_COMMIT_MISSING ? "   saved commit not in this checkout" :
               "   saved commit unknown", stdout);
     char conflicts[32];
     conflict_label(&obs->now, ", ", conflicts);
@@ -349,12 +350,13 @@ int sweep(int argc, char **argv)
     else
         puts("JALONNE   /   PAUSED PROJECTS   /   cached upstreams may be stale");
     int result = 0;
-    bool changed = false, commits[SAVED_COMMIT_UNKNOWN + 1] = {false};
+    bool changed = false, comparable = false, commits[SAVED_COMMIT_UNKNOWN + 1] = {false};
     for (size_t i = 0; i < h->count; i++) {
         struct observation obs = {0};
         int code = sweep_inspect(&h->items[i], &obs, o);
         row(&h->items[i], &obs, i + 1, code, json);
         changed |= obs.available && obs.changed;
+        comparable |= obs.changed && obs.commit != SAVED_COMMIT_MISSING;
         commits[obs.commit] = true;
         if (code > result)
             result = code;
@@ -365,13 +367,16 @@ int sweep(int argc, char **argv)
     else if (!h->count)
         puts("Nothing to inspect. Use j pause in each project you want to review.");
     else {
-        if (changed)
+        if (comparable)
             puts("Revision changed: j resume N --changes lists committed paths (N is the row number).");
         if (commits[SAVED_COMMIT_UNREFERENCED])
             puts("Saved commit in no branch or tag: an amend or a rebase also causes this.\n"
                  "Review it with j resume N before you record a new pause.");
         if (commits[SAVED_COMMIT_UNKNOWN])
             puts("Saved commit unknown: Git could not tell whether a branch or tag still contains it.");
+        if (commits[SAVED_COMMIT_MISSING])
+            puts("Saved commit not in this checkout: look for the earlier checkout or a backup\n"
+                 "before you record a new pause.");
         if (changed)
             puts("j pause --keep-note from that checkout records the new revision and keeps the note.");
         puts("Cached upstream only. Push destination may differ.\n"

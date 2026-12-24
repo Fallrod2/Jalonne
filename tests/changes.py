@@ -144,7 +144,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-changes-") as directory:
             assert result == changes("--project", "sha256/project")
         obj = repo / ".git/objects" / old[:2] / old[2:]
         obj.unlink()
-        changes(code=2, error_code="other")
+        changes(code=2, error_code="saved_commit_missing")
         run(binary, "resume", "--changes", code=2)
         repo.rename(repo.parent / "moved")
         changes(code=2, error_code="worktree_unavailable")
