@@ -121,6 +121,25 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         assert sweep(0)[0]["status"] == "CLEAN"
     operations(peer)
     assert sweep(0)[0]["status"] == "CLEAN"
+    # A tag alone can keep unpublished work. Sweep says it did not look.
+    run(peer, "git", "switch", "--detach")
+    run(peer, "git", "commit", "--allow-empty", "-m", "tagged only")
+    run(peer, "git", "tag", "private-tag")
+    run(peer, "git", "switch", "main")
+    assert sweep(0)[0]["status"] == "CLEAN"
+    plain = run(tmp, binary, "sweep")
+    assert b"CLEAN" in plain and b"Local tags are not inspected, even when CLEAN." in plain
+    advice = b"git log --oneline --tags --not --remotes"
+    assert b"j departure checks them." in plain and b"private-tag" not in plain
+    departure = json.loads(run(peer, binary, "departure", "--json", code=1))
+    assert {c["id"]: c["status"] for c in departure["checks"]}["tags"] == "WARNING"
+    assert b"tagged only" in run(peer, *advice.decode().split())
+    run(peer, "git", "tag", "-d", "private-tag")
+    run(peer, "git", "tag", "cached")
+    assert run(peer, *advice.decode().split()) == b""
+    run(peer, "git", "tag", "-d", "cached")
+    assert run(peer, *advice.decode().split()) == b""
+    assert b"Local tags are not inspected." in run(tmp, binary, "sweep", "--help")
     run(peer, "git", "commit", "--allow-empty", "-m", "local")
     (peer / "local file").touch()
     row = sweep(1)[0]

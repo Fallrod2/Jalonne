@@ -4,6 +4,8 @@ Run `j sweep` before changing computers. It visits only projects you explicitly 
 
 Each row links the project to its session number. Use `j resume N` to see the last note. In that checkout use `j departure` for other local branches, conflicts, stashes and worktrees. From elsewhere use [`j departure --project NAME`](departure.md) for a unique saved name. Use `j receipt` for a live comparison after checking the target.
 
+Sweep does not inspect local tags, in any output or in the interactive review. A commit made on a detached HEAD and kept only by a tag can exist on this machine alone while its project is CLEAN. In that checkout run `j departure`, whose [tags check](departure.md) counts such tags, then `git log --oneline --tags --not --remotes` to list the commits. Both work offline. The list contains commits reachable from a tag but from no **cached** remote branch. It cannot tell whether a tag was pushed, so a published tag outside every remote branch is listed too. Sweep leaves this out because reading every tag can make it several times slower.
+
 | Result | Scope |
 | --- | --- |
 | CLEAN | The current branch and commit agree with the snapshot, the passive worktree check is clean, no Git operation is unfinished and Git reports a match with a cached remote-tracking ref. |
