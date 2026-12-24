@@ -13,7 +13,7 @@ import tempfile
 import termios
 import time
 
-from pty_checks import assert_restored, visible
+from pty_checks import FRAME, assert_restored, screen, visible
 
 binary = str(Path(sys.argv[1]).resolve())
 if not __debug__:
@@ -23,7 +23,7 @@ if not __debug__:
 def until(needle):
     data = b""
     deadline = time.monotonic() + 6
-    while needle not in data:
+    while not (needle.search(data) if needle is FRAME else needle in data):
         if not select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
             raise AssertionError((needle, data[-250:]))
         data += os.read(master, 8192)
@@ -172,7 +172,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                 frames = data.split(b"\x1b[?1049l")[0].split(b"\x1b[H\x1b[2J")[1:]
                 frames[-1] = frames[-1].split(b"\x1b[?25h")[0]
                 assert len(frames) > 100
-                assert all(f.endswith(b"q quit\r\n") for f in frames), "partial frame"
+                assert all(re.search(FRAME.pattern + rb"\Z", f) for f in frames), "partial frame"
                 os.close(master)
                 os.close(slave)
             finally:
@@ -210,8 +210,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
 def frame(size, key=b""):
     if key:
         os.write(master, key)
-    data = until(b"q quit\r\n")
-    return visible(data, *size)
+    return visible(until(FRAME), *size)
 
 
 def pages(size, shown, pinned):
@@ -414,3 +413,93 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
     os.close(master)
     os.close(slave)
     print("ok paged departure and detail views at small sizes, during resize and with long notes")
+
+# Braille displays and magnifiers can follow the hidden cursor. A finished frame
+# leaves it on the selection, or on the first cell when nothing is selected.
+with tempfile.TemporaryDirectory(prefix="jarvis-cursor-") as tmp:
+    home = Path(tmp).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), TERM="xterm-256color",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+               GIT_ALLOW_PROTOCOL="file", GIT_CEILING_DIRECTORIES=str(home))
+    master, slave = pty.openpty()
+    original = termios.tcgetattr(slave)
+
+    def on(name, size, key=b""):
+        os.write(master, key)
+        lines, (row, column) = screen(until(FRAME), *size)
+        assert lines[row][:column + 1] == "  >" and name in lines[row], (size, row, column, lines)
+
+    def corner(text, size, key=b""):
+        os.write(master, key)
+        lines, position = screen(until(FRAME), *size)
+        assert position == (0, 0) and text in "\n".join(lines), (size, position, lines)
+
+    def follow(cwd, check, **extra):
+        resize(24, 80)
+        with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
+                      cwd=cwd, env={**env, **extra}) as proc:
+            def change(*size):
+                resize(*size)
+                proc.send_signal(signal.SIGWINCH)
+                return size
+
+            try:
+                check((24, 80), change)
+                os.write(master, b"q")
+                # A terminal without an alternate screen keeps its prompt below the frame.
+                assert until(b"\x1b[?1049l").endswith(b"\x1b[?25h\x1b[999H\x1b[?1049l")
+                assert proc.wait(timeout=5) == 0
+                assert_restored(slave, original)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+    def empty(size, change):
+        corner("No saved projects yet", size)
+        corner("Use j pause in a trusted clone.", size, b"s")
+        corner("No saved projects yet", size, b"\x1b")
+
+    def moves(size, change, key=b""):
+        # A page holds 11 of the 13 projects at 24 rows and a single one at 14.
+        on("p12", size, key)
+        for n in range(11, -1, -1):
+            on(f"p{n:02}", size, b"j")
+        on("p00", size, b"j")
+        on("p01", size, b"\x1b[A")
+        on("p02", size, b"k")
+        narrow = change(14, 38)
+        on("p02", narrow)
+        on("p03", narrow, b"k")
+        on("p02", narrow, b"j")
+        # The sweep has room for its bar from 17 rows.
+        for rows in (16, 17):
+            on("p02", change(rows, 63))
+        corner("Resize to 38 x 14.", change(10, 32))
+        on("p02", change(*size))
+
+    def views(size, change):
+        moves(size, change)
+        for key, text in ((b"\r", "RESUME   p02"), (b"c", "Comparison unavailable")):
+            corner(text, size, key)
+            corner("Resize to 38 x 14", change(10, 32))
+            corner(text, change(*size))
+            on("p02", size, b"\x1b")
+        for n in range(3, 13):
+            on(f"p{n:02}", size, b"k")
+        moves(size, change, b"s")
+        on("p02", size, b"\r")
+        on("p02", size, b"\x1b")
+        on("p02", size, b"\x1b")
+
+    follow(home, empty)
+    for n in range(13):
+        repo = home / f"p{n:02}"
+        sp.run(["git", "init", "-q", "-b", "main", repo], env=env, check=True)
+        sp.run([binary, "pause"], cwd=repo, env=env, capture_output=True, check=True)
+    follow(home, views)
+    # A readable worktree adds a line above the list. An unreadable one does not.
+    follow(repo, moves)
+    follow(repo, moves, GIT_TEST_ASSUME_DIFFERENT_OWNER="1")
+    os.close(master)
+    os.close(slave)
+    print("ok cursor on the selection after moving, paging and resizing the list and sweep")

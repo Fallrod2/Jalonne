@@ -40,7 +40,9 @@ void terminal_close(void)
     if (active) {
         active = 0;
         configure(&original);
-        fputs("\033[?25h\033[?1049l", stdout);
+        /* Without an alternate screen the last frame stays. Its bottom row is
+         * empty, so the shell prompt must not start on the selection. */
+        fputs("\033[?25h\033[999H\033[?1049l", stdout);
         fflush(stdout);
     }
     while (installed) {

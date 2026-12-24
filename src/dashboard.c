@@ -115,18 +115,19 @@ static void current(const struct board *b, const struct screen *v)
         puts("No upstream evidence");
 }
 
-static void projects(const struct board *b, const struct screen *v)
+/* Return the line of the selection marker in this section, or 0 without one. */
+static int projects(const struct board *b, const struct screen *v)
 {
     size_t count = b->history.count;
     label(v, "RECENT");
     if (b->history_error) {
         puts(v->width >= 54 ? "History unavailable. Check permissions." : "History unavailable");
-        return;
+        return 0;
     }
     if (!count) {
         puts("No saved projects yet");
         puts(v->width >= 42 ? "            j pause \"Finish edge cases\"" : "            j pause \"Next step\"");
-        return;
+        return 0;
     }
     int capacity = v->interactive ? v->rows - 13 : 5;
     if (capacity < 1)
@@ -161,6 +162,7 @@ static void projects(const struct board *b, const struct screen *v)
         paint(v, NORMAL);
         putchar('\n');
     }
+    return 2 + (int)(v->selected - from);
 }
 
 static void draw(const struct board *b, const struct screen *v)
@@ -187,12 +189,13 @@ static void draw(const struct board *b, const struct screen *v)
     putchar('\n');
     if (v->interactive && (v->rows < 14 || v->width < 38)) {
         puts("  Resize to 38 x 14.  q quit");
+        place_cursor(1, 1);
         return;
     }
     rule(v);
     current(b, v);
     putchar('\n');
-    projects(b, v);
+    int marker = projects(b, v);
     putchar('\n');
     label(v, "NEXT");
     if (b->failed)
@@ -227,6 +230,11 @@ static void draw(const struct board *b, const struct screen *v)
         else
             puts("  j/k move  Enter  c paths  s sweep\n"
                  "  d depart  r reload  q quit");
+        /* Five lines precede the section, and a readable worktree adds one. */
+        if (marker)
+            place_cursor(5 + b->repo + marker, 3);
+        else
+            place_cursor(1, 1);
     }
     else {
         puts(v->width >= 60 ? "  j -i   browse     j recent   list     j --help   commands" :
@@ -460,6 +468,7 @@ static void draw_page(struct page *p, const struct board *b, bool departing,
         printf("  %s  %zu-%zu of %zu   j/k page", more ? "MORE" : "END ",
                p->first + 1, more ? p->next : total, total);
     puts("\n  Enter back    q quit");
+    place_cursor(1, 1);
 }
 
 static int browse(struct board *b, struct screen *v)

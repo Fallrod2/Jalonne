@@ -141,7 +141,8 @@ static const char *reason(const struct observation *o)
     return o->changed ? "Revision changed" : "Matches cache";
 }
 
-static void table(const struct history *h, const struct review *r, const struct screen *v)
+/* Return the line of the selection marker in this section, or 0 without one. */
+static int table(const struct history *h, const struct review *r, const struct screen *v)
 {
     /* Reserve the final column to avoid triggering terminal auto-wrap. */
     int room = v->width - 19;
@@ -158,7 +159,7 @@ static void table(const struct history *h, const struct review *r, const struct 
     putchar('\n');
     if (!r->count) {
         puts(h->count ? "  No alerts. Press f for all." : "  Use j pause in a trusted clone.");
-        return;
+        return 0;
     }
     for (size_t k = start; k < r->count && k < start + capacity; k++) {
         size_t i = r->index[k];
@@ -180,6 +181,7 @@ static void table(const struct history *h, const struct review *r, const struct 
         paint(v, NORMAL);
         putchar('\n');
     }
+    return 2 + (int)(r->cursor - start);
 }
 
 static void line(const struct screen *v, const char *name, const char *text)
@@ -247,6 +249,7 @@ static void draw(const struct history *h, const struct review *r, const struct s
     fputs("\033[H\033[2J", stdout);
     if (v->width < 38 || v->rows < 14) {
         puts("  Resize to 38 x 14.  q quit");
+        place_cursor(1, 1);
         return;
     }
     paint(v, ACCENT);
@@ -262,7 +265,7 @@ static void draw(const struct history *h, const struct review *r, const struct s
     putchar('\n');
     rule(v);
     summary(r, v);
-    table(h, r, v);
+    int marker = table(h, r, v);
     rule(v);
     if (r->count)
         details(h, r, v);
@@ -275,6 +278,11 @@ static void draw(const struct history *h, const struct review *r, const struct s
                r->alerts ? "all" : "alerts");
     else
         puts("  j/k  f  Enter  r  Esc back  q quit");
+    /* The header, a rule and the counts come first, then the bar when it fits. */
+    if (marker)
+        place_cursor(3 + (v->rows >= 17) + marker, 3);
+    else
+        place_cursor(1, 1);
 }
 
 int overview(const struct history *h, struct screen *v)
@@ -288,6 +296,7 @@ int overview(const struct history *h, struct screen *v)
         if (rescan) {
             if (!saved_git_allowed()) {
                 puts("\033[H\033[2J  SWEEP   Git path overrides set\n  Esc back   q quit");
+                place_cursor(1, 1);
                 int key = terminal_key();
                 result = key == 'q' || key < 0;
                 break;
@@ -334,6 +343,7 @@ static void draw_paths(const struct screen *v, const struct history *h,
     fputs("\033[H\033[2J", stdout);
     if (!capacity) {
         puts("  Resize to 38 x 14\n  Esc back  q quit");
+        place_cursor(1, 1);
         return;
     }
     paint(v, ACCENT);
@@ -380,6 +390,7 @@ static void draw_paths(const struct screen *v, const struct history *h,
     }
     rule(v);
     puts(error ? "  Esc then c to retry    q quit" : "  j/k page   Esc back   q quit");
+    place_cursor(1, 1);
 }
 
 int browse_changes(const struct history *h, struct screen *v)
