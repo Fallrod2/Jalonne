@@ -7,7 +7,7 @@
 <path d="M42 20l10 10-10 10m16 0h14" fill="none" stroke="#5ce4de" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="94" y="37" fill="#fcfdff" font-weight="bold">j -i   /   s</text>
 <text x="958" y="36" text-anchor="end" fill="#a7b6ce" font-size="15" letter-spacing="1.5">DEMO   /   LOCAL WORKTREES</text>
-<text x="66" y="96" fill="#5ce4de" font-weight="bold">JALONNE</text>
+<text x="66" y="96" fill="#fcfdff" font-weight="bold">JALONNE</text>
 <text x="186" y="96" fill="#a7b6ce" font-weight="normal">/</text>
 <text x="234" y="96" fill="#a7b6ce" font-weight="normal">SWEEP</text>
 <text x="342" y="96" fill="#a7b6ce" font-weight="normal">1</text>
@@ -18,12 +18,12 @@
 <text x="834" y="96" fill="#a7b6ce" font-weight="normal">CACHED</text>
 <text x="918" y="96" fill="#a7b6ce" font-weight="normal">REFS</text>
 <path d="M42 118h912" stroke="#34475f"/>
-<text x="66" y="152" fill="#ffc674" font-weight="bold">1</text>
-<text x="90" y="152" fill="#ffc674" font-weight="bold">REVIEW</text>
-<text x="186" y="152" fill="#e6a3ff" font-weight="bold">1</text>
-<text x="210" y="152" fill="#e6a3ff" font-weight="bold">UNKNOWN</text>
-<text x="318" y="152" fill="#90e5ad" font-weight="normal">1</text>
-<text x="342" y="152" fill="#90e5ad" font-weight="normal">CLEAN</text>
+<text x="66" y="152" fill="#fcfdff" font-weight="bold">1</text>
+<text x="90" y="152" fill="#fcfdff" font-weight="bold">REVIEW</text>
+<text x="186" y="152" fill="#fcfdff" font-weight="bold">1</text>
+<text x="210" y="152" fill="#fcfdff" font-weight="bold">UNKNOWN</text>
+<text x="318" y="152" fill="#e0e7f2" font-weight="normal">1</text>
+<text x="342" y="152" fill="#e0e7f2" font-weight="normal">CLEAN</text>
 <text x="462" y="152" fill="#a7b6ce" font-weight="normal">/</text>
 <text x="510" y="152" fill="#a7b6ce" font-weight="normal">ALL</text>
 <text x="558" y="152" fill="#a7b6ce" font-weight="normal">PROJECTS</text>
@@ -35,46 +35,49 @@
 <text x="378" y="208" fill="#a7b6ce" font-weight="normal">BRANCH</text>
 <text x="630" y="208" fill="#a7b6ce" font-weight="normal">STATUS</text>
 <text x="738" y="208" fill="#a7b6ce" font-weight="normal">OBSERVATION</text>
-<rect x="42" y="215" width="912" height="28" rx="5" fill="#193742"/>
-<text x="66" y="236" fill="#5ce4de" font-weight="bold">&gt;</text>
-<text x="90" y="236" fill="#5ce4de" font-weight="bold">1</text>
-<text x="126" y="236" fill="#5ce4de" font-weight="bold">shell</text>
+<rect x="42" y="215" width="84" height="28" fill="#fcfdff"/>
+<text x="66" y="236" fill="#101825" font-weight="bold">&gt;</text>
+<text x="90" y="236" fill="#101825" font-weight="bold">1</text>
+<rect x="126" y="215" width="228" height="28" fill="#fcfdff"/>
+<text x="126" y="236" fill="#101825" font-weight="bold">shell</text>
 <text x="378" y="236" fill="#e0e7f2" font-weight="normal">redirects</text>
-<text x="630" y="236" fill="#ffc674" font-weight="bold">REVIEW</text>
+<text x="630" y="236" fill="#fcfdff" font-weight="bold">REVIEW</text>
 <text x="738" y="236" fill="#e0e7f2" font-weight="normal">Local</text>
 <text x="810" y="236" fill="#e0e7f2" font-weight="normal">edits</text>
 <text x="90" y="264" fill="#a7b6ce" font-weight="normal">2</text>
 <text x="126" y="264" fill="#fcfdff" font-weight="bold">lexer</text>
 <text x="378" y="264" fill="#e0e7f2" font-weight="normal">main</text>
-<text x="630" y="264" fill="#90e5ad" font-weight="normal">CLEAN</text>
+<text x="630" y="264" fill="#e0e7f2" font-weight="normal">CLEAN</text>
 <text x="738" y="264" fill="#e0e7f2" font-weight="normal">Matches</text>
 <text x="834" y="264" fill="#e0e7f2" font-weight="normal">cache</text>
 <text x="90" y="292" fill="#a7b6ce" font-weight="normal">3</text>
 <text x="126" y="292" fill="#fcfdff" font-weight="bold">allocator</text>
 <text x="378" y="292" fill="#e0e7f2" font-weight="normal">alignment</text>
-<text x="630" y="292" fill="#e6a3ff" font-weight="bold">UNKNOWN</text>
+<text x="630" y="292" fill="#fcfdff" font-weight="bold">UNKNOWN</text>
 <text x="738" y="292" fill="#e0e7f2" font-weight="normal">No</text>
 <text x="774" y="292" fill="#e0e7f2" font-weight="normal">cached</text>
 <text x="858" y="292" fill="#e0e7f2" font-weight="normal">counts</text>
 <path d="M42 314h912" stroke="#34475f"/>
-<text x="66" y="348" fill="#5ce4de" font-weight="bold">WORKTREE</text>
+<text x="66" y="348" fill="#fcfdff" font-weight="bold">WORKTREE</text>
 <text x="186" y="348" fill="#e0e7f2" font-weight="normal">1</text>
 <text x="210" y="348" fill="#e0e7f2" font-weight="normal">staged</text>
 <text x="318" y="348" fill="#e0e7f2" font-weight="normal">1</text>
 <text x="342" y="348" fill="#e0e7f2" font-weight="normal">modified</text>
 <text x="474" y="348" fill="#e0e7f2" font-weight="normal">1</text>
 <text x="498" y="348" fill="#e0e7f2" font-weight="normal">new</text>
-<text x="66" y="376" fill="#5ce4de" font-weight="bold">CACHED</text>
+<text x="66" y="376" fill="#fcfdff" font-weight="bold">CACHED</text>
 <text x="186" y="376" fill="#e0e7f2" font-weight="normal">1</text>
 <text x="210" y="376" fill="#e0e7f2" font-weight="normal">ahead</text>
 <text x="306" y="376" fill="#e0e7f2" font-weight="normal">0</text>
 <text x="330" y="376" fill="#e0e7f2" font-weight="normal">behind</text>
-<text x="66" y="404" fill="#5ce4de" font-weight="bold">REVISION</text>
+<text x="438" y="376" fill="#e0e7f2" font-weight="normal">local</text>
+<text x="510" y="376" fill="#e0e7f2" font-weight="normal">path</text>
+<text x="66" y="404" fill="#fcfdff" font-weight="bold">REVISION</text>
 <text x="186" y="404" fill="#e0e7f2" font-weight="normal">09629d15e</text>
 <text x="306" y="404" fill="#e0e7f2" font-weight="normal">-&gt;</text>
 <text x="342" y="404" fill="#e0e7f2" font-weight="normal">041af246a</text>
-<text x="66" y="432" fill="#5ce4de" font-weight="bold">IN</text>
-<text x="102" y="432" fill="#5ce4de" font-weight="bold">REPO</text>
+<text x="66" y="432" fill="#fcfdff" font-weight="bold">IN</text>
+<text x="102" y="432" fill="#fcfdff" font-weight="bold">REPO</text>
 <text x="186" y="432" fill="#e0e7f2" font-weight="normal">git</text>
 <text x="234" y="432" fill="#e0e7f2" font-weight="normal">status</text>
 <text x="318" y="432" fill="#e0e7f2" font-weight="normal">--short</text>

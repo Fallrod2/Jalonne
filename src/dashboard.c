@@ -158,9 +158,9 @@ static int projects(const struct board *b, const struct screen *v)
         bool active = v->interactive && v->selected == i;
         char date[32];
         local_date(s->saved, date);
-        paint(v, active ? ACCENT : MUTED);
+        paint(v, active ? SELECTED : MUTED);
         printf("  %s %2zu   ", active ? ">" : " ", i + 1);
-        paint(v, active ? ACCENT : TITLE);
+        paint(v, active ? SELECTED : TITLE);
         project_field(&b->history, s->root, room / 2, true);
         fputs("  ", stdout);
         paint(v, NORMAL);

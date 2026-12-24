@@ -31,7 +31,8 @@ def until(needle):
 
 
 def styles(data, *names):
-    """Apply SGR codes as a terminal does. Return the bold and color of each name."""
+    """Apply SGR codes as a terminal does. Return the bold and color of each name.
+    Reverse video counts as a color."""
     bold, color, cells = False, None, []
     for i, part in enumerate(re.split(rb"\x1b\[([0-9;]*)m", data)):
         if i % 2 == 0:
@@ -89,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                       cwd=repo, env=env) as proc:
             try:
                 first = until(b"q quit")
-                assert b"note-" not in first and b"\x1b[0;1;36m" not in first
+                assert b"note-" not in first and not re.search(rb"\x1b\[[0-9;]*m", first)
                 assert b"allocator" in first and b"parser" in first
                 if leave == "quit":
                     os.write(master, b"\x1b[B")
@@ -191,16 +192,32 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
     with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
                   cwd=home, env=colored) as proc:
         try:
-            # Parser is selected and its yellow status comes before a date.
+            # Parser is selected and its bold status comes before a date.
             frame = until(FRAME)
             date = re.search(rb"\d\d-\d\d \d\d:\d\d", frame[frame.rindex(b"parser"):])[0]
             muted, bold_default = (False, 90), (True, None)
             row = frame[frame.rindex(b"parser"):frame.rindex(b"allocator")]
-            assert styles(row, b"edits", date) == [(True, 33), muted], row
+            assert styles(row, b"edits", date) == [bold_default, muted], row
+            assert styles(frame, b">  1   parser") == [(True, 7)], frame
+            assert styles(frame, b"clean") == [(False, None)], frame
             assert styles(frame, b"allocator") == [bold_default], frame
             os.write(master, b"s")
             sweep = until(FRAME).rsplit(b"\x1b[2J", 1)[-1]
             assert styles(sweep, b"allocator") == [bold_default], sweep
+            assert styles(sweep, b"> 1  parser") == [(True, 7)], sweep
+            assert styles(sweep, b"UNKNOWN", b"2 UNKNOWN") == [bold_default] * 2, sweep
+            os.write(master, b"\x1b")
+            until(FRAME)
+            os.write(master, b"j")
+            until(FRAME)
+            os.write(master, b"\r")
+            detail = until(FRAME).rsplit(b"\x1b[2J", 1)[-1]
+            assert styles(detail, b"Warning  Branch or commit changed") == [bold_default], detail
+            # No fixed color is readable on every background. Only secondary text
+            # and the bar, which repeats the counts above it, may use one.
+            for codes, text in re.findall(rb"\x1b\[([0-9;]*)m([^\x1b]*)", frame + sweep + detail):
+                if codes not in (b"0", b"0;1", b"0;1;7", b"0;90"):
+                    assert set(text.decode()) <= {"\u2501", "-", "!", "?"}, (codes, text)
             os.write(master, b"q")
             assert proc.wait(timeout=5) == 0
             until(b"\x1b[?1049l")

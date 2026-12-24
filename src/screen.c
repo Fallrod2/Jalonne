@@ -10,9 +10,12 @@
 
 void paint(const struct screen *v, enum style style)
 {
-    /* Reset first. Otherwise the previous color or weight carries over. */
+    /* Reset first. Otherwise the previous color or weight carries over. Text
+     * that matters keeps the terminal's own colors, readable on any background:
+     * alerts are bold and the selected row is in reverse video. */
     static const char *const codes[] = {
-        "0", "0;1;36", "0;1", "0;90", "0;32", "0;1;33", "0;1;35"
+        "0", "0;1", "0;1", "0;90", "0", "0;1", "0;1", "0;1;7",
+        "0;32", "0;1;33", "0;1;35"
     };
     if (v->color)
         printf("\033[%sm", codes[style]);
