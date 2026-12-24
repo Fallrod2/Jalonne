@@ -7,7 +7,7 @@ DEFINES = -DJARVIS_VERSION='"$(VERSION)"'
 ifeq ($(shell uname -s),Darwin)
 DEFINES += -D_DARWIN_C_SOURCE
 endif
-COMMON = src/main.c src/dashboard.c src/departure.c src/doctor.c src/names.c src/projects.c \
+COMMON = src/main.c src/dashboard.c src/departure.c src/doctor.c src/https.c src/names.c src/projects.c \
          src/overview.c src/receipt.c src/report.c src/rules.c src/screen.c \
          src/shell.c src/ssh.c src/snapshot.c src/local_check.c src/changes.c src/missing.c \
          src/modules.c src/store.c src/sweep.c src/terminal.c src/workspace.c
@@ -62,6 +62,7 @@ test: j j-state-faults j-link-owners unit demo-receipt
 	python3 -B tests/safety.py ./j
 	python3 -B tests/process.py ./j
 	python3 -B tests/ssh_command.py ./j
+	python3 -B tests/https_certificate.py ./j
 	python3 -B tests/broken_pipe.py ./j
 	python3 -B tests/projects.py ./j
 	python3 -B tests/stored_formats.py ./j

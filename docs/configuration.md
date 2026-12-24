@@ -10,6 +10,22 @@ The command must be `ssh` or an absolute path ending in `/ssh`, followed by plai
 
 The receipt adds a SKIPPED `ssh_command` check when a repository or system setting is ignored, when your command is unsupported or cannot be read, or when the remote's user or host contains unusual characters. In the last three cases the built-in `ssh` runs instead. The check does not change the exit code and never prints the command.
 
+## HTTPS certificates
+
+Git checks the certificate of an HTTPS server unless you turn that off. With the check off, anyone between you and the server, for example on shared Wi-Fi, can answer in its place and receive the credentials that Git sends. A live receipt then adds an `https_identity` WARNING (exit 1), because the advertised commit may not come from the real server.
+
+If your school uses its own certificate authority, trust its certificate instead of turning the check off. Get the certificate file from your school through a channel you trust, confirm that the address below is the one in your remote, then run:
+
+    git config --global http.https://git.school.example/.sslCAInfo ~/certificates/school.pem
+
+Limit the setting to that server as shown, because the file replaces the usual list of authorities. Then find what turned the check off:
+
+    git config --show-origin --show-scope --get-regexp '^http\..*sslverify$'
+
+Remove each `false` value from the file shown, for example with `git config --global --unset http.sslVerify`, and stop setting `GIT_SSL_NO_VERIFY`. Git turns the check off whenever this variable exists, even if it is empty or 0. If you sent a password or token while the check was off, consider replacing it.
+
+Receipt follows Git's rules: the effective URL after `insteadOf`, every configuration scope and included file, and `http.<url>.sslVerify`, where the most specific match wins over the general setting. The check is UNKNOWN (exit 2) when the settings cannot be read, when one of them is not a boolean, or when the answer depends on a `http.<url>` setting whose user or path contains escapes, spaces or `.` segments. Write that setting for the server only, as above, to resolve it.
+
 ## Checklists
 
 Use repeated --require flags for individual paths or --spec FILE for a [reviewed assignment checklist](rules.md). No tracked configuration grants permission to run commands. See the decisions on [format](decisions/001-configuration.md) and [diagnostics](decisions/004-checklist-diagnostics.md).

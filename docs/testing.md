@@ -20,6 +20,8 @@ The process suite exercises closed descriptors, inherited signal policies, inter
 
 Run `python3 -B tests/ssh_command.py ./j` to check which SSH command a live receipt runs. A local stand-in records its arguments and serves a disposable bare repository, without network access.
 
+Run `python3 -B tests/https_certificate.py ./j` to check when a receipt reports that certificate checks are off. A local stand-in answers the queries, and Git's own URL matching confirms each decided case with synthetic addresses. Then a server on the loopback interface confirms how Git behaves, with a key generated in the temporary fixture. This last part is skipped, with a message, without `openssl` or Git's HTTPS helper.
+
 Project tests include duplicate names, unusual Unicode paths, control bytes, gitfiles, stale markers, permission errors, symlinks and scan depth limits. Sweep tests inspect only paused temporary worktrees, including a disconnected remote. Doctor runs in isolated environments and rejects truncated or malformed Git records without copying their private bytes into diagnostics. Bash is required to exercise the shell wrapper. Zsh and Fish are tested when installed. Set `JALONNE_REQUIRE_SHELLS=1` to fail instead of skipping a missing shell.
 
 `make test` also builds `j-state-faults`, the production sources with [wrappers](../tests/state_faults.h) around four file calls. Its driver, `python3 -B tests/state_faults.py ./j-state-faults`, commits a replacement or removal between a reader's open and its checks, records the order of sync calls and makes directory sync fail. It simulates no power loss.
