@@ -153,7 +153,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     no_case = [(*c[:3], None if c[3] == CASE else c[3]) for c in rules[:len(expected)]]
     for reply in ("", "garbage\\0", f"100644 blob {'a' * 40}\\tMAKEFILE"):
         extra = dict(PATH=path, BROKEN="-r -t", REPLY=reply)
-        assert rows(*receipt, code=1, extra=extra) == no_case
+        found = rows(*receipt, code=1, extra=extra)
+        assert found == no_case, [pair for pair in zip(found, no_case) if pair[0] != pair[1]]
         assert all(c[1] == "UNKNOWN" and not c[3] for c in rows(*local, code=2, extra=extra))
     # Inherited repository paths could describe another working tree.
     extra = dict(GIT_DIR=str(repo / ".git"), GIT_WORK_TREE=str(repo))
