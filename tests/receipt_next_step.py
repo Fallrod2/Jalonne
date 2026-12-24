@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -92,6 +93,34 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     assert "fetch" in text and "before you push" in text, text
     git(shallow, "fetch", "--depth", "1", "origin", "main")
     assert hint("revision", "FAIL", "different", code=2, cwd=shallow) == text
+
+    # Git knows why a query failed. Only that failure leads to it.
+    ask = "run git ls-remote with this remote to see why, then run receipt again"
+    git(repo, "remote", "add", "refused", "ssh://host.invalid/PRIVATE_MARKER")
+    git(repo, "remote", "add", "gone", root / "PRIVATE_MARKER")
+    for name in ("refused", "gone"):
+        assert hint("remote_commit", "UNKNOWN", "remote unavailable", "--remote", name,
+                    code=2) == ask
+        assert "PRIVATE_MARKER" not in run(repo, BIN, "receipt", "--remote", name, code=2).decode()
+        assert hint("remote_commit", "UNKNOWN", "offline by request", "--remote", name,
+                    "--offline", code=2) is None
+    # Replace only the answer to the query.
+    shim, real = root / "bin/git", shutil.which("git")
+    shim.parent.mkdir()
+    normal = env["PATH"]
+    for action, detail in (("kill -9 $$", "Git process was killed"),
+                           ("exit 127", "Git could not start"),
+                           ("echo malformed; exit 0", None)):
+        shim.write_text("#!/bin/sh\nfor a in \"$@\"; do\n"
+                        f"[ \"$a\" = ls-remote ] && {{ {action}; }}\ndone\n"
+                        f"exec '{real}' \"$@\"\n")
+        shim.chmod(0o700)
+        env["PATH"] = f"{shim.parent}:{normal}"
+        if detail:
+            assert hint("remote_commit", "UNKNOWN", detail, code=2) is None
+        else:
+            assert ask.encode() not in run(repo, BIN, "receipt", code=2)
+        env["PATH"] = normal
 
     # Git cannot transfer anything between the two object formats.
     foreign = ("server uses another Git object format; "

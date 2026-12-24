@@ -604,8 +604,11 @@ static bool advertised(struct report *r, struct output *o, char *remote, const c
         } else if (rc == 2) { /* A page or an empty reply holds no ref either. */
             r->hint = "check the address with git remote -v, then run receipt again";
             check(r, "remote_commit", UNKNOWN, "no proof that a Git server answered");
-        } else
+        } else {
+            if (git_last_failure() == GIT_COMPLETED)
+                r->hint = "run git ls-remote with this remote to see why, then run receipt again";
             check(r, "remote_commit", UNKNOWN, why("remote unavailable"));
+        }
         return false;
     }
     char base[65] = "", tag[65] = "";
