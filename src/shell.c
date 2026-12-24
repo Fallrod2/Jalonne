@@ -24,7 +24,14 @@ static const char fish_init[] =
     "        or return $status\n"
     "        test (count $jarvis_dir) -eq 1; and string match -q -- '/*' \"$jarvis_dir\"\n"
     "        or return 1\n"
-    "        builtin cd \"$jarvis_dir\"\n"
+    /* Fish's cd records the history behind cd - and prevd. A user's cd may
+       call j again or end elsewhere, so it runs once and arrival is checked.
+       The exported local reaches that call and vanishes with this one. */
+    "        if not set -q __jalonne_cd\n"
+    "            set -lx __jalonne_cd 1\n"
+    "            cd \"$jarvis_dir\"\n"
+    "        end\n"
+    "        test \"$PWD\" = \"$jarvis_dir\"; or builtin cd \"$jarvis_dir\"\n"
     "    else\n"
     "        command j $argv\n"
     "    end\n"
