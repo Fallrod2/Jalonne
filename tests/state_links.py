@@ -176,7 +176,11 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-links-") as directory:
     refused()
     env["XDG_STATE_HOME"] = str(link(system / "loop", "loop") / "state")
     refused()
-    env["XDG_STATE_HOME"] = str(link(system / "long", "x/" * 2040) / ("y" * 100))
+
+    # The joined path is too long, although the link and the setting both fit.
+    # macOS limits a link target to 1,023 bytes.
+    env["XDG_STATE_HOME"] = str(link(system / "long", "x/" * 500)) + "/y" * 1700
+    assert len(env["XDG_STATE_HOME"]) < 4000
     run("recent", code=2)
 
     # Without the test owners, a link in the user's own directory stays refused.
