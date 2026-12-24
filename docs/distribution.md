@@ -14,7 +14,7 @@ If you cloned the repository before the move, check `git remote -v` privately. O
 
 ## Install from source
 
-Use a C17 compiler and Make. Tests require Python 3.9+. CI [does not test](ci.md#floors-not-tested-in-ci) these minimum versions or musl. Verify the chosen commit with the maintainer, then run these commands from its checkout.
+Use a C17 compiler and GNU Make on Linux or macOS. The Makefile uses GNU syntax. Run `make --version` and check for “GNU Make”. If your platform installs GNU Make as `gmake`, check `gmake --version` and use `gmake` for the documented make commands. Tests require Python 3.9+. CI [does not test](ci.md#floors-not-tested-in-ci) these minimum versions or musl. Verify the chosen commit with the maintainer, then run these commands from its checkout.
 
     make
     make test
@@ -67,6 +67,25 @@ These limits apply to staged native candidates from the current source. The publ
 - Linux: glibc 2.34 or newer on x86_64 and arm64. Staging checks the required symbol versions with `readelf -V` and fails above this ceiling. There is no musl archive. Build from source on older or musl systems.
 
 A local `make dist` also targets macOS 13.0 but does not enforce the glibc ceiling. Check it with `python3 -B scripts/release.py floor linux PATH_TO_J`. The installer does not check these minimums, so run `j --version` after installing. Git 2.45 or newer is still required.
+
+### Git on Ubuntu LTS and Debian stable
+
+Check the Git on your PATH with `git --version`. The default Git packages
+in [Ubuntu 22.04](https://packages.ubuntu.com/jammy/git) (2.34.x),
+[Ubuntu 24.04](https://packages.ubuntu.com/noble/git) (2.43.x), and
+[Debian 12](https://packages.debian.org/bookworm/git) (2.39.x) are below
+the 2.45 minimum.
+
+On an Ubuntu machine you administer, the Git project lists its
+[Ubuntu package archive](https://git-scm.com/install/linux) as an option.
+Check whether it provides Git 2.45 or newer for your release before using
+it. On a shared lab machine, ask the administrator for a supported newer
+Git. If local builds are permitted, you can also build a reviewed Git
+release with a user prefix such as `$HOME/.local`.
+
+Put the chosen install's `bin` directory ahead of the system directories
+on PATH. Run `command -v git` and `git --version` again in the shell
+where you will run `j`.
 
 ## Build a candidate locally
 
