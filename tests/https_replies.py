@@ -3,6 +3,7 @@
 The same server gives web pages that are not Git and runs git http-backend for
 real repositories. It listens on a free port, with a certificate made for this run.
 """
+import base64
 import http.server
 import json
 import os
@@ -13,6 +14,7 @@ import subprocess as sp
 import sys
 import tempfile
 import threading
+import urllib.parse
 
 binary = str(Path(sys.argv[1]).resolve())
 if not __debug__:
@@ -21,6 +23,8 @@ if not __debug__:
 MARKER = "private-marker"
 NOT_GIT = "no proof that a Git server answered"
 MISSING = "ref not advertised"
+ACCOUNT = "student:synthetic"
+BASIC = "Basic " + base64.b64encode(ACCOUNT.encode()).decode()
 PAGE = b"<html><body>Sign in</body></html>"
 PAGES = {"empty": b"", "page": PAGE, "lines": PAGE + b"\n", "long": PAGE * 3000}
 
@@ -52,6 +56,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if kind in PAGES:
             self.reply(200, [("Content-Type", "text/html")], PAGES[kind])
             return
+        account = self.headers.get("Authorization")
+        if kind == "refused" or (kind == "account" and account != BASIC):
+            self.reply(401, [("WWW-Authenticate", 'Basic realm="x"')], PAGE)
+            return
         length = int(self.headers.get("Content-Length") or 0)
         result = sp.run(
             ["git", "http-backend"], input=self.rfile.read(length), capture_output=True,
@@ -73,14 +81,22 @@ class Server(http.server.ThreadingHTTPServer):
         pass  # Git can close a connection early.
 
 
-def receipt(kind, name, *args, environment={}, version=2):
-    git("config", "remote.origin.url", f"{address}/{MARKER}/{kind}/{name}")
+def files():
+    return {path: path.read_bytes() for path in work.rglob("*") if path.is_file()}
+
+
+def receipt(kind, name, *args, environment={}, version=2, account=""):
+    host = address.replace("://", f"://{account}@") if account else address
+    git("config", "remote.origin.url", f"{host}/{MARKER}/{kind}/{name}")
     git("config", "protocol.version", version)
     queries.clear()
     result = sp.run([binary, "receipt", "--json", "--require", "a.c", *args], cwd=work,
                     env=dict(env, **environment), capture_output=True, timeout=40)
-    assert not result.stderr and queries == [kind], (result, queries)
-    for private in (MARKER, "localhost", "packet", "Sign in"):
+    # One query. Git repeats it only with the credentials that a server asks for.
+    count = 0 if "--offline" in args else 2 if kind in ("refused", "account") else 1
+    assert not result.stderr and queries.count(kind) == len(queries), (result, queries)
+    assert min(count, 1) <= len(queries) <= count, (kind, queries)
+    for private in (MARKER, *ACCOUNT.split(":"), "localhost", "packet", "Sign in"):
         assert private.encode() not in result.stdout, result.stdout
     report = json.loads(result.stdout)
     assert report["exit_code"] == result.returncode, report
@@ -161,6 +177,28 @@ with tempfile.TemporaryDirectory(prefix="jarvis-replies-") as directory:
         assert receipt("git", "vacant.git", environment=traced)[0] == (
             "UNKNOWN", NOT_GIT, "UNKNOWN", 2)
         print("ok an inherited packet trace still works")
+
+        # Git tells the credential helper what worked and what the server refused.
+        # This is Git's behavior, which docs/privacy.md describes.
+        saved = tmp / "credentials"
+        git("config", "--global", "credential.helper", f"store --file={saved}")
+        entry = address.replace("://", f"://{ACCOUNT}@") + "\n"
+        for kind, before, after, account in (("refused", entry, "", ""),
+                                             ("account", "", entry, ACCOUNT)):
+            saved.write_text(before)
+            got = receipt(kind, "full.git", "--offline", account=account)[0]
+            assert got[0] == "UNKNOWN" and saved.read_text() == before, (kind, got)
+            clone = files()
+            got = receipt(kind, "full.git", account=account)[0]
+            assert got[0] == ("PASS" if after else "UNKNOWN"), (kind, got)
+            held = urllib.parse.unquote(saved.read_text())  # Git escapes the port's colon.
+            assert held == after and files() == clone, (kind, held)
+        # The erased entry is why a later receipt fails on a healthy server.
+        saved.write_text("")
+        got, hint = receipt("account", "full.git")
+        assert got[1] == "remote unavailable" and "git ls-remote" in hint, (got, hint)
+        git("config", "--global", "--unset", "credential.helper")
+        print("ok Git saves and erases credentials outside the clone")
 
         # The trace is far larger than a pipe, so it must be read while Git runs.
         with (served / "full.git/packed-refs").open("w") as refs:
