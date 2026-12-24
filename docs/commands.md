@@ -79,7 +79,7 @@ A live receipt never prompts for a password, passphrase or new SSH host key. If 
 
 If Git's certificate checks are off for an HTTPS remote, `https_identity` is a WARNING (exit 1), even when `revision` says synchronized: the answer may come from another server. It is UNKNOWN (exit 2) when the settings that apply are unclear. [Trust your school's certificate](configuration.md#https-certificates) instead of turning the check off. With the check on, and for SSH, local and offline receipts, no line is added.
 
-When a Git call itself fails, the UNKNOWN check says so: Git check timed out (see the [Git time limit](#git-time-limit)), Git output limit exceeded, Git could not start or Git process was killed. Git 2.45 or newer required means Git exited normally but rejected the version probe. Raw Git diagnostics are never shown.
+When a Git call itself fails, the UNKNOWN check says so: Git check timed out (see the [Git time limit](#git-time-limit)), Git output limit exceeded, Git could not start or Git process was killed. Git 2.45 or newer required means that Git refused a required option. Git cannot start, run j doctor means that even `git version` failed for another reason, such as a broken user configuration. Raw Git diagnostics are never shown.
 
 ### Next step after a failed comparison
 

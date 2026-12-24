@@ -193,7 +193,7 @@
 - Draw alerts and the selected row in the terminal's own text colors, so they stay readable on light backgrounds (#360).
 - Return to the starting directory with `cd -` and `prevd` in Fish after `j go` (#341).
 - Do not accept in departure and sweep a match with a cached ref that a remote leading back to this repository also writes (#381).
-- Name in `j doctor` the version of a too old Git, or say that none was found (#361). Do not ask to install Git when it cannot start, for example with a broken user configuration (#382).
+- Name in `j doctor` the version of a too old Git, or say that none was found (#361). Do not ask to install Git when it cannot start, for example with a broken user configuration (#382). Receipt and `j spec check` follow the same rule (#391).
 - Do not suggest in departure pruning a worktree that may belong to Windows Git (#363).
 - Point to `j doctor` in departure, receipt, `j spec check` and `j pause` when Git refuses to open a repository (#366).
 

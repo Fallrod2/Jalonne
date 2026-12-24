@@ -97,6 +97,8 @@ bool worktree_absent(struct output *o);
  * Any other failure, such as a broken user configuration, a timeout or a kill,
  * proves nothing about the version. After a timeout, Git does not run again. */
 bool git_unsupported(struct output *o);
+/* What a failed version probe with this exit status shows, by the same rule. */
+const char *git_probe_failure(int rc);
 #define GIT_REQUIRED "Git 2.45 or newer required, run j doctor"
 #define GIT_REQUIRED_SENTENCE "Git 2.45 or newer is required. Run j doctor."
 /* Call only after Git could not open a worktree. True if a .git entry is there

@@ -1099,8 +1099,9 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     char root[WIDTH], local[65], live[65], tag_object[65], type[16], after[65];
     struct destination initial = {0}, final = {0};
     char *remote = initial.remote, *ref = initial.ref, fetch[WIDTH], final_fetch[WIDTH];
-    if (GIT(o, "version")) {
-        check(r, "git", UNKNOWN, why("Git 2.45 or newer required"));
+    int probe = GIT(o, "version");
+    if (probe) {
+        check(r, "git", UNKNOWN, why(git_probe_failure(probe)));
         return;
     }
     if (worktree_root(o, ".", root, sizeof root)) {

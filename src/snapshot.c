@@ -1188,6 +1188,12 @@ bool git_unsupported(struct output *o)
     return rc == 127 || rc == 129;
 }
 
+const char *git_probe_failure(int rc)
+{
+    return rc == 127 || rc == 129 ? "Git 2.45 or newer required" :
+                                    "Git cannot start, run j doctor";
+}
+
 bool repository_refused(struct output *o, int dirfd)
 {
     struct stat marker;

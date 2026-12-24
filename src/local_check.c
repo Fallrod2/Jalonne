@@ -17,8 +17,9 @@ static const char help[] =
 /* Probe only after a failure so that successful checks run no extra command. */
 static const char *unresolved(struct report *r, struct output *o)
 {
-    if (GIT(o, "version"))
-        return "Git 2.45 or newer required";
+    int probe = GIT(o, "version");
+    if (probe)
+        return git_probe_failure(probe);
     /* A bare repository has no worktree but can still be checked. */
     int rc = GIT(o, "rev-parse", "--git-dir");
     if (rc) {
