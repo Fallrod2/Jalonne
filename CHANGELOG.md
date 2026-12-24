@@ -137,6 +137,7 @@
 - Set `JALONNE_GIT_TIMEOUT` from 1 to 600 seconds when a slow filesystem needs more than the ten seconds allowed for each Git call (#208). Any other value returns 64. Departure names the variable after a timeout and no longer repeats a scan that failed.
 - Do not count time spent stopped or asleep toward the Git time limit (#146).
 - Say in resume and in the saved context view that the current commit is unreadable, instead of calling an intact worktree unavailable (#226).
+- Say in receipt that the current commit is unreadable, instead of "no local commit" (#226).
 - Say in sweep that local tags are not inspected, even for CLEAN projects, and that departure checks them (#227).
 - Look for Git and SSH in absolute PATH entries only. Relative and empty entries, such as `.` or one left by an unset variable, are skipped (#299).
 
