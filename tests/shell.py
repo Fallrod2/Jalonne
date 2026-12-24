@@ -100,6 +100,7 @@ def documented_bash():
     for _ in range(2):
         out = run(shell, "--noprofile", "--norc", "-c", code, extra=extra)
         assert out.startswith(b"function\n") and b"_jarvis_complete" in out, out
+    return commands
 
 
 with tempfile.TemporaryDirectory(prefix="jarvis-shell-") as directory:
@@ -131,13 +132,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-shell-") as directory:
     for cmd in ("init", "completion"):
         run(binary, cmd, "bad", expected=64)
         run(binary, cmd, "bash", "bad", expected=64)
-    documented_bash()
+    bash_commands = documented_bash()
     exercise("bash", ["--noprofile", "--norc"])
     exercise("zsh", ["-f"])
     exercise("fish", ["--no-config"])
     assert not (home / ".bashrc").exists() and not (home / ".zshrc").exists()
     for cmd in ("init", "completion"):
         help_text = run(binary, cmd, "--help")
-        for example in (b"source <(command j init bash)", b"source <(command j init zsh)",
+        assert b"source <(command j init bash)" not in help_text
+        assert bash_commands.encode() in b"\n".join(line.strip() for line in help_text.splitlines())
+        for example in (b"source <(command j init zsh)",
                         b"command j init fish | source", b"autoload -Uz compinit && compinit"):
             assert example in help_text

@@ -15,8 +15,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <wchar.h>
-#include <wctype.h>
 
 #define INDEX "projects.v1"
 #define MAGIC "JARVIS-PROJECTS-1"
@@ -441,21 +439,6 @@ static int rank_path(const char *root, const char *path, const char *query, bool
         return 9;
     int score = fuzzy(base, query, either);
     return score ? score + 4 : fuzzy(relative, query, either);
-}
-
-/* Text the terminal and the shell would show exactly as stored. */
-static bool printable_path(const char *path)
-{
-    mbstate_t state = {0};
-    for (const char *p = path; *p;) {
-        wchar_t wc;
-        size_t n = mbrtowc(&wc, p, MB_CUR_MAX, &state);
-        if (n == (size_t)-1 || n == (size_t)-2 || !iswprint(wc) ||
-            (wc >= 0x202a && wc <= 0x202e) || (wc >= 0x2066 && wc <= 0x2069))
-            return false;
-        p += n;
-    }
-    return true;
 }
 
 /* Reopen every component without following links. Reject paths that the

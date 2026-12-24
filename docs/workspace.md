@@ -54,6 +54,8 @@ Resume without a selector opens the most recent session. Resume compares the sav
 
     project=$(j resume 2 --path) && cd -- "$project"
 
+`--path` prints the exact bytes of the saved path or nothing. As with [`j go`](projects.md), it refuses a path with invalid UTF-8, a character that is not printable or a bidirectional control such as U+202E or U+200F. It then prints `j: Unsafe terminal path.` on standard error and returns 2. Other non-ASCII names are printed unchanged. Plain `j resume` still shows the note of such a project, and `j resume --json` gives [the exact path](#automation).
+
 ### Checkout replaced after a pause
 
 The path alone identifies a saved project. If you move or delete a checkout after a pause and clone again at the same path, resume, `resume --changes`, sweep and `departure --project` inspect the new checkout as the saved project. They can return 0, and sweep can report CLEAN. Jalonne does not look for stashes, local branches or edits that existed only in the earlier checkout, and does not mention them.
@@ -104,7 +106,7 @@ Pause, recent, resume and forget exit 2 and name the cause when Jalonne can iden
 | --- | --- |
 | No space, quota or file size limit | Free space or raise the limit, then retry. |
 | State directory inside the worktree or scan root | Common when your home directory is itself a Git repository. `j doctor` reports it from that worktree. Set `XDG_STATE_HOME` to an absolute directory outside it, and keep the same value for later commands. |
-| Symbolic link in the state path | Jalonne follows no links, including a linked home directory. Point `XDG_STATE_HOME`, or `HOME` if you use the default location, to the physical path. |
+| Symbolic link in the state path | Jalonne follows only [trusted links above the state directory](decisions/002-session-storage.md#symlinks-above-the-state-directory). The `jarvis` directory itself and its files cannot be links. If a link is refused, point `XDG_STATE_HOME`, or `HOME` if you use the default location, to the physical path. |
 | Unsafe or unwritable state | Check ownership, directory mode 0700, file mode 0600, file types, hard links and that the filesystem is writable. |
 | Unset, empty, or relative `XDG_STATE_HOME` | Jalonne silently uses `$HOME/.local/state`. A quoted tilde such as `XDG_STATE_HOME='~/private'` stays literal, so it also uses the fallback. |
 | No usable state location | Set `XDG_STATE_HOME` to an absolute path without `..`, or set `HOME` to such a path to use the default below it. |
@@ -112,6 +114,12 @@ Pause, recent, resume and forget exit 2 and name the cause when Jalonne can iden
 | Change visible but not confirmed on disk | The entry was updated. Check `j recent` before retrying. |
 
 Other failures keep the general advice to check state permissions and format. With `--json`, the failure object names the same cause as a [stable code](specifications/codes.md). See [privacy](privacy.md#saved-sessions) for the storage rules.
+
+If the entry was saved or removed but standard output cannot be written, for example on a full disk, a closed descriptor or a pipe that closed early, pause and forget exit 2 and print one line on standard error:
+
+    j: Saved history was changed, but the result could not be printed. Check j recent before retrying.
+
+Do not repeat `j forget 1` before that check, because position 1 now holds another project. The line never contains a path or a note. It is absent when nothing changed, as after `j forget --all` with no saved session.
 
 ## Automation
 
