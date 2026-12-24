@@ -68,6 +68,25 @@ These limits apply to staged native candidates from the current source. The publ
 
 A local `make dist` also targets macOS 13.0 but does not enforce the glibc ceiling. Check it with `python3 -B scripts/release.py floor linux PATH_TO_J`. The installer does not check these minimums, so run `j --version` after installing. Git 2.45 or newer is still required.
 
+### Git on Ubuntu LTS and Debian stable
+
+Check the Git on your PATH with `git --version`. The default Git packages
+in [Ubuntu 22.04](https://packages.ubuntu.com/jammy/git) (2.34.x),
+[Ubuntu 24.04](https://packages.ubuntu.com/noble/git) (2.43.x), and
+[Debian 12](https://packages.debian.org/bookworm/git) (2.39.x) are below
+the 2.45 minimum.
+
+On an Ubuntu machine you administer, the Git project lists its
+[Ubuntu package archive](https://git-scm.com/install/linux) as an option.
+Check whether it provides Git 2.45 or newer for your release before using
+it. On a shared lab machine, ask the administrator for a supported newer
+Git. If local builds are permitted, you can also build a reviewed Git
+release with a user prefix such as `$HOME/.local`.
+
+Put the chosen install's `bin` directory ahead of the system directories
+on PATH. Run `command -v git` and `git --version` again in the shell
+where you will run `j`.
+
 ## Build a candidate locally
 
 1. Review the complete committed tree and history for secrets, ownership and redistribution rights. Verify VERSION, LICENSE, changelog, tests and the candidate commit. Build from a clean trusted Git checkout with native tools. The packager reads the repository containing `scripts/dist.py`, not a repository selected by the caller's directory or inherited Git repository, worktree, index or object-store variables. It also ignores Git replacement refs. Packaging deliberately ignores local and staged changes.

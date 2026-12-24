@@ -8,6 +8,8 @@ Use a trusted checkout. On Linux or macOS, check for a C17 compiler, Make, Pytho
     ./j doctor
     ./j spec validate examples/c.rules
 
+See [Git on Ubuntu LTS and Debian stable](distribution.md#git-on-ubuntu-lts-and-debian-stable) if your Git is older than 2.45.
+
 Doctor may flag missing tracking or an existing Git filter. Read [its checks](doctor.md) before changing any settings. For a permanent install, check `command -v j`, then follow [installation](distribution.md).
 
 ## One command, two revisions
