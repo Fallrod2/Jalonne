@@ -132,11 +132,11 @@ with tempfile.TemporaryDirectory(prefix="jalonne-same-remote-tags-") as director
             tags(status, int(status == "WARNING"))
         print("ok", object_format, "push addresses count, other repositories are unaffected")
 
-        # A remote without an address cannot be judged, so its refs decide nothing.
+        # A remote without an address cannot be judged. It matters only if it holds a tag.
         for name in ("backup", "school/me"):
             reset()
             git("config", f"remote.{name}.fetch", ALL.format(name))
-            tags("UNKNOWN", 1, note=", remotes not compared")
+            tags("WARNING", 1)
             git("update-ref", f"refs/remotes/{name}/work", "private-marker")
             tags("UNKNOWN", 1, note=", remotes not compared")
             git("update-ref", "refs/remotes/school/work", "private-marker")
@@ -159,6 +159,53 @@ with tempfile.TemporaryDirectory(prefix="jalonne-same-remote-tags-") as director
     assert rows["current_branch"] == ("PASS", "commits on a cached remote branch"), rows
     git("switch", "main")
     print("ok branches do not count refs of a nested remote either")
+
+    def sweep(code, local, same):
+        proc = sp.run([binary, "sweep", "--json"], cwd=root, env=env, capture_output=True,
+                      timeout=30)
+        assert proc.returncode == code, (proc.returncode, proc.stdout, proc.stderr)
+        row, = json.loads(proc.stdout)["projects"]
+        assert (row["upstream_local_path"], row["upstream_same_repository"]) == (local, same), row
+
+    # An upstream of the hosted remote can name a ref that another remote writes.
+    folder = root / "folder"
+    git("init", "--bare", f"--object-format={object_format}", folder, cwd=root)
+    for name, url, specs in (("school/me", ".", ()), ("self", ".", (ALL.format("school/me"),)),
+                             ("self", ".", ("refs/heads/work:remotes/school/me/work",)),
+                             ("school/usb", str(folder), (ALL.format("school/me"),)),
+                             ("backup", str(folder), ())):
+        own, nested = url == ".", name != "backup"
+        reset()
+        remote(name, url, *specs)
+        git("branch", "work", "private-marker")
+        if not own:
+            git("push", name, "work")
+        git("fetch", "--no-tags", name)
+        git("update-ref", "refs/remotes/school/me/work", "work")
+        git("config", "branch.work.remote", "school")
+        git("config", "branch.work.merge", "refs/heads/me/work")
+        rows = departure(int(own))
+        assert (", 1 matching only this same repository" in rows["other_branches"][1]) == own, rows
+        assert ("other_remotes" in rows) == (nested and not own), rows
+        git("switch", "work")
+        rows = departure(int(own))
+        assert rows["current_branch"][0] == ("WARNING" if own else "PASS"), rows
+        assert ("upstream_remote" in rows) == nested, rows
+        sp.run([binary, "pause"], cwd=repo, env=env, check=True, capture_output=True, timeout=30)
+        sweep(int(own), nested, own)
+        git("switch", "main")
+        git("branch", "-D", "work")
+    # A folder below the name of a hosted remote is still only a folder.
+    reset()
+    remote("school/usb", str(folder))
+    git("branch", "work", "private-marker")
+    git("push", "-u", "school/usb", "work")
+    assert departure(0)["other_remotes"][1].startswith("1 only on a local path")
+    git("update-ref", "refs/remotes/school/work", "work")
+    assert "other_remotes" not in departure(0)
+    git("branch", "-D", "work")
+    sp.run([binary, "pause"], cwd=repo, env=env, check=True, capture_output=True, timeout=30)
+    print("ok a cached ref that another remote writes follows that remote")
 
     # A failed query is unknown, and the process count follows the remotes only.
     wrapper, log = top / "bin" / "git", top / "calls"

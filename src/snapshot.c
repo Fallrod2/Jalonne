@@ -1369,15 +1369,106 @@ int remote_is_local(struct output *o, const struct output *list, int dirfd,
     return result;
 }
 
+int combined_place(int a, int b)
+{
+    if (a > 1 || b > 1)
+        return 2;
+    return ((a < 0 || b < 0) == (a < b)) ? a : b;
+}
+
+bool other_path_remote(const struct output *list, const char *remote)
+{
+    size_t length = strlen(remote);
+    const char *next;
+    for (const char *p = list->data; *p; p = next) {
+        size_t n = strcspn(p, "\n");
+        next = p + n + (p[n] == '\n');
+        const char *tab = memchr(p, '\t', n);
+        if (tab && ((size_t)(tab - p) != length || memcmp(p, remote, length)) &&
+            local_url(tab + 1))
+            return true;
+    }
+    return false;
+}
+
+bool next_refspec(struct output *config, size_t *at, char **name, char **spec, char **ref)
+{
+    while (*at < config->len) {
+        char *entry = config->data + *at;
+        *at += strlen(entry) + 1;
+        char *value = strchr(entry, '\n');
+        char *colon = value ? strchr(value, ':') : NULL;
+        if (!colon || value[1] == '^')
+            continue;
+        value[-(int)(sizeof ".fetch" - 1)] = 0;
+        *name = entry + sizeof "remote." - 1;
+        *spec = value + 1;
+        *ref = colon + 1;
+        return true;
+    }
+    return false;
+}
+
+bool refspec_caches(const char *spec, const char *ref)
+{
+    const char *star = strchr(ref, '*');
+    spec += *spec == '+';
+    size_t n = (size_t)(ref - spec) - 1;
+    if (strlen(ref) == n && !memcmp(spec, ref, n))
+        return false;
+    /* Git completes the short form, but only without a pattern. */
+    return !strncmp(ref, "refs/remotes/", 13) ||
+           (star ? !strncmp(ref, "refs/remotes/", (size_t)(star - ref)) :
+                   !strncmp(ref, "remotes/", 8));
+}
+
+bool refspec_covers(const char *target, const char *ref)
+{
+    if (strncmp(target, "refs/", 5))
+        ref += 5;
+    const char *star = strchr(target, '*');
+    if (!star)
+        return !strcmp(target, ref);
+    size_t n = strlen(ref), before = (size_t)(star - target), after = strlen(star + 1);
+    return n >= before + after && !strncmp(ref, target, before) &&
+           !strcmp(ref + n - after, star + 1);
+}
+
+/* Look only when another remote is a path, so most projects need no more Git. */
+static int other_writers(struct output *o, const struct output *list, int dirfd,
+                         const char *path, const char *root, const char *remote,
+                         const char *ref)
+{
+    if (!other_path_remote(list, remote))
+        return 0;
+    struct output *config = malloc(sizeof *config);
+    int place = !config || UPSTREAM_GIT(config, dirfd, path, "config", "-z", "--get-regexp",
+                                        "^remote\\..*\\.fetch$") ? -2 : 0;
+    char *name, *spec, *target;
+    for (size_t i = 0; !place || place == 1;) {
+        if (!next_refspec(config, &i, &name, &spec, &target))
+            break;
+        if (strcmp(name, remote) && refspec_caches(spec, target) && refspec_covers(target, ref))
+            place = combined_place(place, remote_is_local(o, list, dirfd, root, name));
+    }
+    free(config);
+    return place;
+}
+
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
                       const char *branch)
 {
-    char ref[sizeof ((struct session *)0)->branch + 11], remote[4096];
+    char ref[sizeof ((struct session *)0)->branch + 11], remote[8192];
     int n = snprintf(ref, sizeof ref, "refs/heads/%s", branch);
     if (n < 0 || (size_t)n >= sizeof ref ||
-        UPSTREAM_GIT(o, dirfd, path, "for-each-ref", "--format=%(upstream:remotename)", ref) ||
+        UPSTREAM_GIT(o, dirfd, path, "for-each-ref",
+                     "--format=%(upstream:remotename)%09%(upstream)", ref) ||
         read_line(o, remote, sizeof remote))
         return -1;
+    char *upstream = strrchr(remote, '\t');
+    if (!upstream)
+        return -1;
+    *upstream++ = 0;
     /* This resolves url.*.insteadOf. The addresses are never printed. Unlike
      * remote get-url, it accepts remotes from any configuration file and does not
      * repeat the name of a remote without a URL. */
@@ -1387,6 +1478,9 @@ int upstream_is_local(struct output *o, int dirfd, const char *path, const char 
     int local = !list || UPSTREAM_GIT(list, dirfd, path, "remote", "-v") ||
                 memchr(list->data, 0, list->len) ? -2 :
                 remote_is_local(o, list, dirfd, root, remote);
+    if ((!local || local == 1) && !strncmp(upstream, "refs/remotes/", 13))
+        local = combined_place(local, other_writers(o, list, dirfd, path, root, remote,
+                                                    upstream));
     free(list);
     return local;
 }

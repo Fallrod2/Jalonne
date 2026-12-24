@@ -308,8 +308,8 @@ static bool same_repository(struct output *o, struct places *places, const char 
 }
 
 /* Refs that configured remotes fetch into, as --glob options, and those written by
- * a remote that is or may be this same repository, as --exclude options. Git
- * forgets the latter after each glob, so GLOBS * (EXCLUDES + 1) options must fit
+ * a remote that is or may be this same repository, or is a path, as --exclude
+ * options. Git forgets the latter after each glob, so GLOBS * (EXCLUDES + 1) options must fit
  * the argument limit of git_run, and their text that of the system. */
 enum { GLOBS = 16, EXCLUDES = 100, EXCLUDE_BYTES = 16384 };
 struct evidence {
@@ -318,13 +318,14 @@ struct evidence {
     bool folder[GLOBS]; /* The remote is a path, which others may not reach. */
     size_t count;
     char *excludes[EXCLUDES];
+    int writers[EXCLUDES]; /* Who writes these refs. See remote_is_local. */
     size_t excluded, bytes;
     bool read, known, nearby; /* One of the counted remotes is a path. */
     bool unjudged; /* Some excluded refs may come from another repository. */
 };
 
 /* Too many excluded refs leave the evidence unknown. */
-static void exclude(struct evidence *e, const char *prefix, const char *ref,
+static void exclude(struct evidence *e, int place, const char *prefix, const char *ref,
                     const char *suffix)
 {
     size_t size = sizeof "--exclude=" + strlen(prefix) + strlen(ref) + strlen(suffix);
@@ -334,6 +335,7 @@ static void exclude(struct evidence *e, const char *prefix, const char *ref,
     for (size_t i = 0; option && i < e->excluded; i++)
         if (!strcmp(e->excludes[i], option)) {
             free(option);
+            e->writers[i] = combined_place(e->writers[i], place);
             return;
         }
     if (!option || e->excluded == EXCLUDES || size > EXCLUDE_BYTES - e->bytes) {
@@ -342,32 +344,19 @@ static void exclude(struct evidence *e, const char *prefix, const char *ref,
         return;
     }
     e->bytes += size;
+    e->writers[e->excluded] = place;
     e->excludes[e->excluded++] = option;
 }
 
-/* Whether a refspec such as +source:ref can put another ref's commit below
- * refs/remotes. A mirror of this repository copies each ref onto itself. */
-static bool caches(const char *spec, const char *ref)
+static void exclude_target(struct evidence *e, int place, const char *remote,
+                           const char *ref)
 {
-    const char *star = strchr(ref, '*');
-    spec += *spec == '+';
-    size_t n = (size_t)(ref - spec) - 1;
-    if (strlen(ref) == n && !memcmp(spec, ref, n))
-        return false;
-    /* Git completes the short form, but only without a pattern. */
-    return !strncmp(ref, "refs/remotes/", 13) ||
-           (star ? !strncmp(ref, "refs/remotes/", (size_t)(star - ref)) :
-                   !strncmp(ref, "remotes/", 8));
-}
-
-static void exclude_target(struct evidence *e, const char *remote, const char *ref)
-{
-    exclude(e, strncmp(ref, "refs/", 5) ? "refs/" : "", ref, "");
+    exclude(e, place, strncmp(ref, "refs/", 5) ? "refs/" : "", ref, "");
     /* The symbolic HEAD of a remote is no target of a narrower refspec. */
     size_t n = strlen(remote);
     if (strncmp(ref, "refs/remotes/", 13) || strncmp(ref + 13, remote, n) ||
         strcmp(ref + 13 + n, "/*"))
-        exclude(e, "refs/remotes/", remote, "/HEAD");
+        exclude(e, place, "refs/remotes/", remote, "/HEAD");
 }
 
 /* Any other ref below refs/remotes can be hand-made or left by a removed remote.
@@ -375,28 +364,21 @@ static void exclude_target(struct evidence *e, const char *remote, const char *r
 static void read_evidence(struct evidence *e, const char *path, const char *root, int dirfd)
 {
     struct output *o = malloc(sizeof *o), *config = malloc(sizeof *config);
-    size_t next;
+    char *name, *spec, *ref;
     int rc = !o || !config ? -1 : DEPARTURE_GIT(config, dirfd, path, "config", "-z",
                                                "--get-regexp", "^remote\\..*\\.fetch$");
     e->read = true;
     e->known = !rc || rc == 1; /* Git exits 1 when there is none. */
     if (rc)
         goto done;
-    for (size_t i = 0; i < config->len && e->known; i = next) {
-        char *name = config->data + i + sizeof "remote." - 1;
-        next = i + strlen(config->data + i) + 1;
-        char *spec = strchr(config->data + i, '\n');
-        char *ref = spec ? strchr(spec, ':') : NULL;
-        if (!ref || spec[1] == '^')
-            continue;
-        spec[-(int)(sizeof ".fetch" - 1)] = 0;
-        if (caches(spec + 1, ++ref)) {
+    for (size_t i = 0; e->known && next_refspec(config, &i, &name, &spec, &ref);) {
+        if (refspec_caches(spec, ref)) {
             int place = locate(&e->places, path, root, dirfd, name);
-            if (place > 1 || place < 0) {
-                e->unjudged |= place < 0;
-                exclude_target(e, name, ref);
+            if (place)
+                exclude_target(e, place, name, ref);
+            e->unjudged |= place < 0;
+            if (place && place != 1)
                 continue;
-            }
         }
         bool local = false;
         if (e->count == GLOBS || strncmp(ref, "refs/remotes/", 13) || !ref[13] ||
@@ -414,13 +396,29 @@ static void read_evidence(struct evidence *e, const char *path, const char *root
         else
             snprintf(glob, size, "--glob=%.*s[%s]", (int)strlen(ref) - 1, ref,
                      ref + strlen(ref) - 1);
+        e->nearby |= local;
         e->folder[e->count] = local;
         e->globs[e->count++] = glob;
-        e->nearby |= local;
     }
 done:
     free(o);
     free(config);
+}
+
+/* Who else writes the cached ref that a branch of this remote tracks. Read more
+ * only when another remote is a path. */
+static int other_writers(struct evidence *e, const char *path, const char *root, int dirfd,
+                         const char *remote, const char *ref)
+{
+    if (e->places.unread || !other_path_remote(e->places.list, remote))
+        return 0;
+    if (!e->read)
+        read_evidence(e, path, root, dirfd);
+    int place = e->known ? 0 : -2;
+    for (size_t i = 0; i < e->excluded; i++)
+        if (refspec_covers(e->excludes[i] + sizeof "--exclude=" - 1, ref))
+            place = combined_place(place, e->writers[i]);
+    return place;
 }
 
 static void evidence_free(struct evidence *e)
@@ -456,7 +454,8 @@ static struct output *unpublished_commits(const struct evidence *e, const char *
             continue;
         /* A glob can also match the refs of a remote named below this one. */
         for (size_t k = 0; k < e->excluded; k++)
-            args[n++] = e->excludes[k];
+            if (hosted || e->writers[k] != 1)
+                args[n++] = e->excludes[k];
         args[n++] = e->globs[i];
     }
     args[n++] = "--";
@@ -559,6 +558,9 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         bool older = remote && !strcmp(track, "<");
         int place = equal || (remote && *p == '*') ?
             locate(&evidence->places, path, s->root, dirfd, source) : 0;
+        if (equal && (!place || place == 1))
+            place = combined_place(place, other_writers(evidence, path, s->root, dirfd,
+                                                       source, sep + 1));
         /* A match with a cache of this same repository proves nothing. */
         bool own = equal && place > 1;
         equal = equal && !own;
@@ -568,7 +570,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         if (!evidence->read && complete && ((!equal && !older) || review))
             read_evidence(evidence, path, s->root, dirfd);
         if (!equal && !older) {
-            if (!unpublished && evidence->read && !failed)
+            if (!unpublished && complete && evidence->read && !failed)
                 failed = !(unpublished = unpublished_commits(evidence, path, dirfd, false));
             published = unpublished && !strstr(unpublished->data, tip);
         }
@@ -581,7 +583,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         if (*p != '*') {
             other++;
             review |= published && evidence->nearby;
-            if (review && !compared) {
+            if (review && complete && !compared) {
                 unhosted = unpublished_commits(evidence, path, dirfd, true);
                 compared = true;
             }
@@ -738,6 +740,34 @@ static int scan_outside(void *context, const char *data, size_t len)
     return 0;
 }
 
+/* Mark the tags outside refs/remotes, less the refs of a remote that is this same
+ * repository. strict also leaves out those of a remote that cannot be compared. */
+static bool find_outside(struct tag_scan *scan, struct output *reply,
+                         const struct evidence *e, const char *path, int dirfd, bool strict)
+{
+    char *args[EXCLUDES + 8] = {"-C", dirfd >= 0 ? "." : (char *)path, "rev-list",
+                                "--tags", "--not"};
+    size_t n = 5;
+    for (size_t i = 0; i < e->excluded; i++)
+        if (e->writers[i] > 1 || (strict && e->writers[i] < 0))
+            args[n++] = e->excludes[i];
+    /* With --remotes, Git would expect the excluded names without refs/remotes/. */
+    args[n] = n > 5 ? "--glob=refs/remotes/*" : "--remotes";
+    args[n + 1] = "--";
+    for (size_t i = 0; i < scan->count; i++)
+        scan->items[i].outside = false;
+    return !git_stream(reply, dirfd, args, scan_outside, scan) && !reply->warned &&
+           !scan->length;
+}
+
+static int count_outside(const struct tag_scan *scan)
+{
+    int count = 0;
+    for (size_t i = 0; i < scan->count; i++)
+        count += scan->items[i].outside;
+    return count;
+}
+
 /* Offline evidence covers a tag's commit, never whether the tag was pushed. */
 static void tags(struct report *r, struct output *o, const char *path, int dirfd,
                  bool damaged, int common, bool reftable, const char *root,
@@ -756,7 +786,8 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
     struct ref_names names = {.items = malloc(lines * sizeof *names.items)};
     struct tag_scan scan = {.items = malloc(lines * sizeof *scan.items)};
     struct output *reply = malloc(sizeof *reply);
-    bool valid = names.items && scan.items && reply;
+    bool valid = names.items && scan.items && reply, unjudged = false;
+    int outside = 0;
     char *save = NULL;
     for (char *p = strtok_r(o->data, "\n", &save); p && valid;
          p = strtok_r(NULL, "\n", &save)) {
@@ -774,20 +805,14 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
         qsort(scan.items, scan.count, sizeof *scan.items, compare_tags);
         if (!evidence->read)
             read_evidence(evidence, path, root, dirfd);
-        char *args[EXCLUDES + 8] = {"-C", dirfd >= 0 ? "." : (char *)path, "rev-list",
-                                    "--tags", "--not"};
-        size_t n = 5;
-        for (size_t i = 0; i < evidence->excluded; i++)
-            args[n++] = evidence->excludes[i];
-        /* With --remotes, Git would expect the excluded names without refs/remotes/. */
-        args[n++] = evidence->excluded ? "--glob=refs/remotes/*" : "--remotes";
-        args[n] = "--";
-        valid = evidence->known && !git_stream(reply, dirfd, args, scan_outside, &scan) &&
-                !reply->warned && !scan.length;
+        valid = evidence->known && find_outside(&scan, reply, evidence, path, dirfd, true);
+        outside = count_outside(&scan);
+        /* A remote that could not be compared matters only if its refs hold a tag. */
+        if (valid && outside && evidence->unjudged)
+            unjudged = !find_outside(&scan, reply, evidence, path, dirfd, false) ||
+                       count_outside(&scan) != outside;
     }
-    int total = (int)names.count, other = total - (int)scan.count, outside = 0;
-    for (size_t i = 0; i < scan.count; i++)
-        outside += scan.items[i].outside;
+    int total = (int)names.count, other = total - (int)scan.count;
     bool complete = !o->warned && refs_complete(&names, "refs/tags", common, reftable);
     free(reply);
     free(scan.items);
@@ -796,8 +821,6 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
         check(r, "tags", UNKNOWN, "cannot compare tags with cached remote branches");
         return;
     }
-    /* Refs of a remote that could not be compared prove nothing either way. */
-    bool unjudged = outside && evidence->unjudged;
     char summary[192];
     snprintf(summary, sizeof summary,
              "%d total, %d outside cached remote branches, %d without a commit%s%s",
