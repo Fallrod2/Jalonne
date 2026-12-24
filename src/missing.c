@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "missing.h"
+#include "names.h"
 #include "snapshot.h"
 #include <dirent.h>
 #include <fcntl.h>
@@ -9,6 +10,8 @@
 #include <unistd.h>
 
 static const char other_case[] = "this revision has the path with different letter case";
+static const char accents[] =
+    "this revision has the path with its accented letters stored in another form";
 static const char ignored[] = "in the working tree, but ignored by Git and not in this revision";
 static const char uncommitted[] = "in the working tree, but not in this revision";
 
@@ -48,9 +51,14 @@ void compare_name(struct near_name *near, const char *record, const char *name,
     if (!strcmp(name, path)) {
         near->exact = true;
         near->hint = entry_hint(record);
-    } else if (!near->exact && (!strncmp(record, "100644 ", 7) || !strncmp(record, "100755 ", 7)) &&
-               same_letters(name, path))
-        near->hint = other_case;
+    } else if (!near->exact && !near->letters &&
+               (!strncmp(record, "100644 ", 7) || !strncmp(record, "100755 ", 7))) {
+        near->letters = same_letters(name, path);
+        if (near->letters)
+            near->hint = other_case;
+        else if (same_name(name, path, true))
+            near->hint = accents;
+    }
 }
 
 /* Open the top level only if Git finds the same repository from there and can

@@ -10,8 +10,8 @@ static const char help[] =
     "Use a full lowercase commit ID to inspect a specific local revision.\n"
     "Staged and working files are excluded. Use j receipt for a live target.\n"
     "--show-paths explains failed rules and may print private committed names.\n"
-    "A hint may explain a failed file or a forbidden name in other letter case.\n"
-    "It changes no result.\n"
+    "A hint may explain a failed file, or a forbidden name in other letter case or\n"
+    "with accented letters stored in another form. It changes no result.\n"
     "Exit 0 all rules pass, 1 mismatch, 2 incomplete, 64 invalid usage or file.";
 
 /* Probe only after a failure so that successful checks run no extra command. */

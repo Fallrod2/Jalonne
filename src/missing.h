@@ -10,7 +10,7 @@ enum { MISSING_LIMIT = 64 };
 const char *entry_hint(const char *record);
 /* The closest entry seen so far for one required path. Start from zero. */
 struct near_name {
-    bool exact;
+    bool exact, letters; /* A name with other letter case outweighs other accents. */
     const char *hint; /* Fixed text, or NULL. */
 };
 /* Compare one entry of a validated ls-tree record with a path. The hint is certain

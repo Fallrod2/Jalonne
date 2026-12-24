@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "rules.h"
 #include "missing.h"
+#include "names.h"
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -162,6 +163,20 @@ static bool matches_any_case(const struct rule *rule, const char *name, size_t l
         text++;
     }
     return !n;
+}
+
+/* The same comparison when both spellings of an accented letter are equal. A suffix
+ * starts with a dot, so only the dots of the name can start it. */
+static bool matches_any_accent(const struct rule *rule, const char *name)
+{
+    if (*rule->path != '*')
+        return same_name(name, rule->path, true);
+    while ((name = strchr(name, '.'))) {
+        if (same_name(name, rule->path + 1, true))
+            return true;
+        name++;
+    }
+    return false;
 }
 
 /* Selectors can end a visible emoji name, so they do not count as blank. */
@@ -477,7 +492,8 @@ struct finding {
     const struct rule *rule;
     enum state result;
     struct near_name near; /* For a requirement. */
-    bool other_case;       /* An exclusion has an entry in different letter case. */
+    bool other_case;       /* An exclusion has an entry in different letter case, */
+    bool other_accents;    /* or with accented letters stored in another form. */
     const char *observed;  /* The entry at the exact path of a requirement. */
     size_t shown, total;   /* Matches of an exclusion. */
     char *names[SHOWN_PATHS]; /* Owned. Only for --show-paths. */
@@ -522,6 +538,7 @@ static int inspect_entry(void *context, const char *record, const char *name, si
             f->result = UNKNOWN;
         if (!match) {
             f->other_case = f->other_case || matches_any_case(rule, name, len);
+            f->other_accents = f->other_accents || matches_any_accent(rule, name);
             continue;
         }
         f->result = FAIL;
@@ -588,8 +605,10 @@ int rules_check(const struct rules *rules, struct report *r, struct output *o,
             r->extra_data = f;
         }
         r->hint = hints[i];
-        if (complete && f->rule->kind == FORBID && f->result == PASS && f->other_case)
-            r->hint = "this revision has a match in different letter case";
+        if (complete && f->rule->kind == FORBID && f->result == PASS)
+            r->hint = f->other_case ? "this revision has a match in different letter case" :
+                      f->other_accents ? "this revision has a match with its accented letters "
+                                         "stored in another form" : NULL;
         check_at(r, ids[f->rule->kind], complete ? f->result : UNKNOWN, f->rule->path,
                  show_lines ? f->rule->line : 0);
         r->extra = NULL;

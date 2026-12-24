@@ -38,7 +38,7 @@ Text pasted from a PDF or a web page can carry characters that you cannot see. A
 - Joiners are needed in Persian, in Indic scripts and in emoji. Variation selectors and tags (U+180B to U+180D, U+180F, U+FE00 to U+FE0F, U+E0000 to U+E0FFF) are needed in emoji, Mongolian and some Japanese names. Both are valid after a visible character other than a dot or a slash.
 - An operand that contains a joiner, a selector or a Unicode space is compared by appearance: joiners and selectors are ignored and every space counts as an ordinary one, in the rule and in committed names. `forbid TP 1` typed with a no-break space therefore rejects a committed `TP 1`. Any other operand is compared byte for byte.
 
-These comparisons do not fold letter case or normalize composed and decomposed Unicode. For example, a composed `é` (U+00E9) and an `e` followed by a combining accent (U+0065 U+0301) can look identical but have different bytes. From the repository root, use `git ls-tree -r --name-only -z HEAD | od -An -tx1c` to inspect the committed path bytes. A literal `forbid` result of `PASS` rules out the spelling matched by that rule. It does not rule out other Unicode spellings that look the same.
+These comparisons do not fold letter case or normalize composed and decomposed Unicode. For example, a composed `é` (U+00E9) and an `e` followed by a combining accent (U+0065 U+0301) can look identical but have different bytes. A [hint](#check-a-local-commit) points out such a difference for the letters from U+00C0 to U+017F, without changing the result. From the repository root, use `git ls-tree -r --name-only -z HEAD | od -An -tx1c` to inspect the committed path bytes. A literal `forbid` result of `PASS` rules out the spelling matched by that rule. It does not rule out other Unicode spellings that look the same.
 
 Retype the operand by hand to remove an unwanted character. A real name that contains a refused character can only be excluded through its parent directory or a `*.` suffix without that character. `require` and `executable` accept all these characters and report `FAIL` unless a file has that exact name.
 
@@ -83,6 +83,7 @@ For example, if line 3 requires `Makefile` and you have only staged the file, th
 A failed `require` or `executable` rule can be followed by one hint when the reason is certain:
 
 - `this revision has the path with different letter case`: the commit holds `makefile` and the rule asks for `Makefile`. Only the letters A to Z are compared this way. Use `git mv` to rename the file, then commit.
+- `this revision has the path with its accented letters stored in another form`: both names look the same, but one holds `é` as a single character and the other as an `e` followed by a combining accent, as in some archives made on a Mac. Rename the file in two steps, `git mv OLD temporary` then `git mv temporary résumé.md`, and commit. Complete `OLD` with the Tab key so that you do not retype it, and type the new name on your keyboard. If the committed name is the right one, copy it into the checklist instead. Only the letters from U+00C0 to U+017F are compared this way, as in `j find`.
 - `in the working tree, but ignored by Git and not in this revision`: an ignore rule hides the file from `git status`. Use `git add -f FILE` if it belongs in the submission.
 - `in the working tree, but not in this revision`: the file was never committed, or not in this revision. Add, commit and push as needed.
 - `this revision has a directory with this name; require a file inside it`: a rule needs a file, such as `src/main.c` instead of `src`.
@@ -90,7 +91,7 @@ A failed `require` or `executable` rule can be followed by one hint when the rea
 - `this revision has a submodule with this name, not a regular file`: files inside a submodule belong to another repository and cannot satisfy a rule.
 - `this revision has the file without the executable bit`: run `git update-index --chmod=+x FILE`, then commit. This also works with `core.fileMode=false`, where Git ignores `chmod +x`.
 
-A passing `forbid` rule can also have a hint: `this revision has a match in different letter case`. The commit has for example `Build/` or `MAIN.O` while the rules are `forbid build` and `forbid *.o`. The result stays `PASS` because names are compared exactly. If the entry should be excluded too, add a rule with its spelling. Only the letters A to Z are compared this way.
+A passing `forbid` rule can also have a hint: `this revision has a match in different letter case`. The commit has for example `Build/` or `MAIN.O` while the rules are `forbid build` and `forbid *.o`. The result stays `PASS` because names are compared exactly. If the entry should be excluded too, add a rule with its spelling. Only the letters A to Z are compared this way. In the same way, `this revision has a match with its accented letters stored in another form` means that the commit has an entry that looks the same as the excluded name.
 
 A hint never changes a result. It never names another file. No hint means that no reason was certain. `j receipt` gives the same hints for its rules and for `--require`.
 

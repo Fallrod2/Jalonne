@@ -17,6 +17,8 @@ LINK = "this revision has a symbolic link with this name, not a regular file"
 MODULE = "this revision has a submodule with this name, not a regular file"
 MODE = "this revision has the file without the executable bit"
 MATCH = "this revision has a match in different letter case"
+ACCENTS = "this revision has the path with its accented letters stored in another form"
+MATCH_ACCENTS = "this revision has a match with its accented letters stored in another form"
 COMMITTED = (CASE, DIRECTORY, LINK, MODULE, MODE)  # Proved by the commit alone.
 if not __debug__:
     raise RuntimeError("Run with Python assertions enabled")
@@ -345,3 +347,68 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     git("commit", "-qm", "submodule")
     exclusions({"mod/File": ("UNKNOWN", None), "Build": ("FAIL", None), "build": near}, 2)
     print("ok passing exclusions mention another letter case")
+
+    # An accented letter has two spellings that look the same. Commit both without any
+    # file, since a file system can turn one into the other.
+    repo = tmp / "accents"
+    git("init", "-q", "-b", "main", repo, cwd=tmp)
+    acute, grave = "e\u0301", "e\u0300"  # The decomposed forms of U+00E9 and U+00E8.
+    blob = sp.run(["git", "-C", repo, "hash-object", "-w", "--stdin"], input=b"", env=env,
+                  capture_output=True, check=True, timeout=30).stdout.decode().strip()
+    entries = {f"r{acute}sum{acute}.md": 100644, "th\u00e8se.txt": 100755,
+               f"No{acute}l/a.txt": 100644, f"Di{acute}/b": 100644,
+               f"notes-{acute}.bak": 100644,
+               f"x.sav{acute}": 100644, f"li{acute}.txt": 120000,
+               "both-\u00e9.C": 100644, f"both-{acute}.c": 100644,
+               f"own-{acute}.c": 100644, "own-\u00e9.c": 100644,
+               "deep/viet-e\u0302\u0301.c": 100644}
+    for name, mode in entries.items():
+        git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{name}")
+    git("commit", "-qm", "accents")
+    git("clone", "-q", "--bare", repo, tmp / "accents.git", cwd=tmp)
+    git("remote", "add", "origin", tmp / "accents.git")
+    required = {
+        "r\u00e9sum\u00e9.md": ACCENTS, f"r\u00e9sum{acute}.md": ACCENTS,  # One letter differs.
+        f"th{grave}se.txt": ACCENTS, "No\u00e9l/a.txt": ACCENTS,
+        # Another letter, a different accent, letter case too, a link or another name.
+        "resume.md": None, f"r{grave}sum{acute}.md": None, "R\u00e9sum\u00e9.md": None,
+        "li\u00e9.txt": None, "\u00e9": None,
+        # Letter case is named first. Letters that j find does not know give no hint.
+        "both-\u00e9.c": CASE, "deep/viet-\u1ebf.c": None,
+    }
+    spec.write_text("jarvis-spec 1\n" + "".join(f"require {n}\n" for n in required) +
+                    "executable own-\u00e9.c\nexecutable th\u00e8se.txt\n"
+                    f"forbid notes-\u00e9.bak\nforbid *.sav\u00e9\nforbid Di\u00e9\n"
+                    f"forbid notes-{grave}.bak\nforbid *.av\u00e9\nforbid x.sav{acute}\n"
+                    "forbid BOTH-\u00e9.C\n", encoding="utf-8")
+
+    def printed_rows(kind, found):
+        return [(kind, "FAIL", printed(name), hint) for name, hint in found.items()]
+
+    expected = printed_rows("required_file", required) + [
+        ("executable_file", "FAIL", printed("own-\u00e9.c"), MODE),
+        ("executable_file", "PASS", printed("th\u00e8se.txt"), None),
+        ("forbidden_path", "PASS", printed("notes-\u00e9.bak"), MATCH_ACCENTS),
+        ("forbidden_path", "PASS", printed("*.sav\u00e9"), MATCH_ACCENTS),
+        ("forbidden_path", "PASS", printed("Di\u00e9"), MATCH_ACCENTS),
+        ("forbidden_path", "PASS", printed(f"notes-{grave}.bak"), None),
+        ("forbidden_path", "PASS", printed("*.av\u00e9"), None),
+        ("forbidden_path", "FAIL", printed(f"x.sav{acute}"), None),
+        ("forbidden_path", "PASS", printed("BOTH-\u00e9.C"), MATCH)]
+    assert rows(*local, code=1) == expected
+    assert rows("receipt", "--spec", spec, code=1) == expected
+    # Git for macOS composes its arguments, so a decomposed name can pass there.
+    alone = {n: h for n, h in required.items() if sys.platform != "darwin" or
+             "\u0301" not in n and "\u0300" not in n}
+    options = [part for name in alone for part in ("--require", name)]
+    assert rows("receipt", *options, code=1) == printed_rows("required_file", alone)
+    # The names are listed, but the listing has no proper end.
+    (wrapper / "git").write_text(
+        "#!/bin/sh\n"
+        f"case \" $* \" in *' -r -t '*) '{shutil.which('git')}' \"$@\"; exit 1 ;; esac\n"
+        f"exec '{shutil.which('git')}' \"$@\"\n")
+    extra = dict(PATH=path)
+    assert rows(*local, code=2, extra=extra) == [(c[0], "UNKNOWN", c[2], None) for c in expected]
+    assert rows("receipt", *options, code=1, extra=extra) == [
+        (*c[:3], None) for c in printed_rows("required_file", alone)]
+    print("ok names that differ only by the form of their accented letters")
