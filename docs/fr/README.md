@@ -129,6 +129,16 @@ Depuis la version 0.3.0, `j pause --keep-note` actualise les compteurs sans effa
 
 Le tableau de bord, `j sweep` et `j departure` s’appuient sur les informations locales. Le cache Git peut être obsolète. `j sweep` ne parcourt pas tous les projets de l’index. Pour automatiser ces contrôles, utilise `j sweep --json` ou `j departure --json`. Consulte les guides des [sessions](../workspace.md) et du [départ](../departure.md).
 
+`j departure` et `j sweep` laissent de côté les fichiers ignorés par Git et le contenu des sous-modules. `j sweep` ignore aussi les autres branches et les mises de côté (`git stash`). Pour les examiner, lance `j departure` dans la copie de travail concernée.
+
+| Résultat de `j sweep` | Signification |
+| --- | --- |
+| `CLEAN` | La branche et le commit correspondent à la session, la copie est propre et la référence distante en cache concorde. |
+| `REVIEW` | Un changement local, une branche ou un commit différent, ou un écart avec le cache est à examiner. |
+| `UNKNOWN` | Le dossier ou les données Git nécessaires sont indisponibles, ou l’inspection ne peut pas se faire en sécurité. |
+
+Pour le détail, consulte le [guide de sweep](../sweep.md).
+
 ## Vérifier un rendu
 
 Confirme le dépôt et la branche ou le tag attendus dans les consignes. Depuis le dépôt concerné, choisis la commande qui correspond au mode de rendu.
