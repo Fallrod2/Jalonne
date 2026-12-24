@@ -218,10 +218,17 @@ with tempfile.TemporaryDirectory(prefix="jarvis-conflicts-") as directory:
     shim.mkdir()
     (shim / "git").write_text(
         f"#!{sys.executable}\n"
-        "import os, sys\n"
+        "import os, subprocess, sys\n"
         "if 'status' in sys.argv:\n"
         "    if os.environ['STATUS'] == 'failed':\n"
         "        raise SystemExit(128)\n"
+        "    if '100644' in os.environ['STATUS']:\n"
+        "        try:\n"
+        "            os.close(os.open(os.environ['FIRST'], os.O_CREAT | os.O_EXCL))\n"
+        "        except FileExistsError:\n"
+        "            subprocess.run([os.environ['REAL_GIT'], 'update-index', '--index-info'],\n"
+        "                           input=os.environ['STATUS'].encode(), check=True)\n"
+        "        os.execv(os.environ['REAL_GIT'], ['git', *sys.argv[1:]])\n"
         "    os.write(1, b'?? generated')\n"
         "    raise SystemExit(0)\n"
         "os.execv(os.environ['REAL_GIT'], ['git', *sys.argv[1:]])\n")
@@ -235,11 +242,25 @@ with tempfile.TemporaryDirectory(prefix="jarvis-conflicts-") as directory:
         for current in (report("sweep", code=2)["projects"][0]["current"],
                         report("dashboard")["current"], report("resume")["current"]):
             assert current["staged"] == -1 and current["conflicts"] == 3, current
-    env["PATH"] = path
-    del env["REAL_GIT"], env["STATUS"]
-
     git("merge", "--abort")
     assert report("resume")["current"]["conflicts"] == 0
+
+    # Sweep scans a clean project twice. A conflict found by the second scan counts.
+    blob = git("rev-parse", "HEAD:nested/keep")
+    # Mode 0 removes the ordinary entry, which Git never keeps beside a conflict.
+    env["STATUS"] = "".join(f"{mode} {blob} {stage}\tnested/keep\n" for mode, stage in (
+        ("0", 0), ("100644", 1), ("100644", 2), ("100644", 3)))
+    for name in ("json", "plain"):
+        env["FIRST"] = str(root / name)
+        if name == "json":
+            current = report("sweep", code=2)["projects"][0]["current"]
+            assert current["staged"] == -1 and current["conflicts"] == 1, current
+        else:
+            assert "1 conflict, changes unknown (files changed during inspection)" in run(
+                repo, binary, "sweep", code=2)
+        git("reset", "--quiet")
+    env["PATH"] = path
+    del env["REAL_GIT"], env["STATUS"], env["FIRST"]
 
     # The other unmerged codes: both added (AA) and a rename/rename (DD, AU, UA).
     git("switch", "-c", "other", "HEAD~1")

@@ -65,6 +65,7 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     int failed = snapshot_at_fd(&again, o, worktree.fd, saved->root);
     if (failed || again.staged || again.modified || again.untracked) {
         obs->now.staged = obs->now.modified = obs->now.untracked = -1;
+        obs->now.conflicts = failed ? -1 : again.conflicts;
         obs->now.scan = failed ? -1 : again.scan;
         goto done;
     }
