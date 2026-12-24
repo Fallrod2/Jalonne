@@ -57,6 +57,22 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
     result = run("pause", "--stdin", data=note.encode() + b"\r\n", cwd=one)
     assert note.encode() not in result
     assert report("resume", "--project", "api")["session"]["note"] == note
+    saved = db.read_bytes()
+    too_long = "x" * 1025
+    for args, message in (
+        (("pause", "-todo"), b'See j pause --help.'),
+        (("recent", "3"), b'See j recent --help.'),
+        (("resume", "oops"), b'See j resume --help.'),
+        (("forget",), b'See j forget --help.'),
+        (("pause", too_long), b'at most 1024 bytes'),
+    ):
+        proc = sp.run([binary, *args], cwd=one, env=env, capture_output=True, timeout=15)
+        assert proc.returncode == 64 and not proc.stdout
+        assert message in proc.stderr and too_long.encode() not in proc.stderr
+        if args == ("pause", "-todo"):
+            assert b'j pause -- "-note"' in proc.stderr
+    assert db.read_bytes() == saved
+    assert b'j pause -- "-note"' in run("pause", "--help")
     run("pause", "other", cwd=third)
     assert run("resume", "--path", "--project", "api") == os.fsencode(one) + b"\n"
     (one / "scratch").touch()
@@ -106,8 +122,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
         for ending in (b"", b"\n", b"\r\n"):
             obj = report("pause", "--stdin", cwd=one, data=raw + ending)
             assert obj["session"]["note"] == raw.decode()
-    run("pause", "--", "--stdin", cwd=one)
-    assert report("resume")["session"]["note"] == "--stdin"
+    for literal in ("--stdin", "-h"):
+        run("pause", "--", literal, cwd=one)
+        assert report("resume")["session"]["note"] == literal
     assert report("pause", cwd=one)["session"]["note"] == ""
     # Plain output names a loss without repeating the note or the dropped path.
     cleared = b"Warning  Previous note cleared."

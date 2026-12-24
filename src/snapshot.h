@@ -34,6 +34,9 @@ bool resolve_commit_at(struct output *o, const char *path, const char *id, char 
 int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned *behind);
 int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *behind);
 int snapshot(struct session *s, struct output *o);
+/* After snapshot fails, tell a directory without a worktree from one that Git
+ * cannot inspect. False for incomplete evidence. */
+bool worktree_absent(struct output *o);
 int snapshot_at(struct session *s, struct output *o, const char *path);
 /* Inspect the saved root through a directory descriptor pinned by the caller. */
 int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root);

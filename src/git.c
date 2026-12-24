@@ -17,6 +17,12 @@
  * the original disposition only after closing the pipe and reaping Git. */
 static volatile sig_atomic_t interrupted;
 static int (*cancel_requested)(void);
+static const char *ssh_command;
+
+void git_set_ssh_command(const char *command)
+{
+    ssh_command = command;
+}
 
 void git_set_cancel(int (*requested)(void))
 {
@@ -185,7 +191,10 @@ static void child(int fd[2], int dirfd, const char *executable,
     if (unsetenv("GIT_CONFIG") ||
         setenv("GIT_TERMINAL_PROMPT", "0", 1) ||
         setenv("GIT_ASKPASS", "/bin/false", 1) ||
-        setenv("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no", 1) ||
+        setenv("GIT_SSH_COMMAND", remote && ssh_command ? ssh_command :
+               "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no", 1) ||
+        /* Repository configuration must not choose the option syntax either. */
+        (remote && ssh_command && setenv("GIT_SSH_VARIANT", "ssh", 1)) ||
         (remote ? restrict_protocols() : setenv("GIT_ALLOW_PROTOCOL", "", 1)) ||
         setenv("LC_ALL", "C", 1))
         _exit(125);
@@ -231,8 +240,12 @@ static int collect(pid_t pid, int fd, struct output *out)
         ssize_t n = read(fd, out->data + out->len, CAP + 1 - out->len);
         if (n < 0 && errno == EINTR)
             continue;
-        if (n < 0 || out->len + (size_t)n > CAP)
+        if (n < 0)
             break;
+        if (out->len + (size_t)n > CAP) {
+            out->over_limit = true;
+            break;
+        }
         out->len += (size_t)n;
         eof = n == 0;
     }
@@ -271,6 +284,7 @@ static int run(struct output *out, int dirfd, const char *executable,
 
 static int git_run_from(struct output *out, int dirfd, char *const args[])
 {
+    out->over_limit = false;
     char *executable = dirfd >= 0 ? git_executable() : NULL;
     if (dirfd >= 0 && !executable) {
         out->len = 0;

@@ -19,11 +19,26 @@ Try the [synthetic C checklist](../examples/c.rules) with `./j spec validate exa
 
 ## Format and limits
 
-Use a regular file up to 65,536 bytes. The final path component cannot be a symlink. Empty lines and lines beginning with # are ignored. Use LF or CRLF. Start with the exact version header and add 1 to 64 rules. Separate each keyword and its operand with one space. Paths are literal, case-sensitive, repository-relative and at most 4,095 bytes. Spaces inside names are allowed. Do not quote names. Leading or trailing spaces, control bytes, backslashes, glob characters, empty components and dot segments are invalid.
+Use a regular file up to 65,536 bytes. The final path component cannot be a symlink. Empty lines and lines beginning with # are ignored. Use LF or CRLF. Start with the exact version header and add 1 to 64 rules. Separate each keyword and its operand with one space. Paths are literal (with [one exception](#unseen-characters) for `forbid`), case-sensitive, repository-relative and at most 4,095 bytes. Spaces inside names are allowed. Do not quote names: quotes are matched as part of the name, and a `forbid` operand wrapped in matching single or double quotes is invalid because it would pass while the unquoted file is committed. A file really named that way cannot be listed; forbid its parent directory or a `*.` suffix instead. Leading or trailing spaces, control bytes, backslashes, glob characters, empty components and dot segments are invalid.
 
 - `require` checks for a regular file. Symlinks and directories fail.
 - `executable` also requires the tracked Git mode 100755. It never runs the file.
 - `forbid` rejects any matching entry including trees and symlinks. The only pattern syntax is a leading `*.` followed by a literal suffix without slashes. It applies at every depth, including hidden names.
+
+Trailing comments are not supported. Put each comment on its own line starting with #. A `forbid` operand that contains a space, a joiner or an invisible character (listed below) followed by #, or starts with # followed by one of them, is invalid because the comment would become part of the name and the rule would never match. This also excludes real names of that form. Forbid its parent directory or a `*.` suffix instead. A name at the repository root without a suffix, such as `notes #1`, cannot be forbidden in this version. A # without that spacing is part of the name, as in `a#b` or `#main.c#`. `require` and `executable` accept names such as `TP #1.pdf`, so a trailing comment there reports `FAIL` unless a file has that exact name.
+
+### Unseen characters
+
+Text pasted from a PDF or a web page can carry characters that you cannot see. A `forbid` rule holding one would never match and always pass, so these limits apply to its operand:
+
+- It cannot contain an invisible character: U+00AD, U+034F, U+061C, U+115F, U+1160, U+17B4, U+17B5, U+180E, U+200B, U+200E, U+200F, U+202A to U+202E, U+2060 to U+206F, U+2800, U+3164, U+FEFF, U+FFA0, U+FFF0 to U+FFFB, U+1BCA0 to U+1BCA3 or U+1D173 to U+1D17A.
+- It cannot start or end with a space, including Unicode White_Space such as the no-break space U+00A0, or with a joiner (U+200C or U+200D).
+- Joiners are needed in Persian, in Indic scripts and in emoji. Variation selectors and tags (U+180B to U+180D, U+180F, U+FE00 to U+FE0F, U+E0000 to U+E0FFF) are needed in emoji, Mongolian and some Japanese names. Both are valid after a visible character other than a dot or a slash.
+- An operand that contains a joiner, a selector or a Unicode space is compared by appearance: joiners and selectors are ignored and every space counts as an ordinary one, in the rule and in committed names. `forbid TP 1` typed with a no-break space therefore rejects a committed `TP 1`. Any other operand is compared byte for byte.
+
+Retype the operand by hand to remove an unwanted character. A real name that contains a refused character can only be excluded through its parent directory or a `*.` suffix without that character. `require` and `executable` accept all these characters and report `FAIL` unless a file has that exact name.
+
+### Other invalid input
 
 Invalid input, duplicate operands and a required path matching a forbidden operand return 64. Use executable alone for a required executable. Validate the rules against your instructions separately. The parser cannot infer which files or destinations your instructor intended.
 
@@ -46,8 +61,27 @@ The first command reads the last commit (HEAD). The second requires a full lower
 
 For example, if line 3 requires `Makefile` and you have only staged the file, the result stays `FAIL` at line 3. Check what you intend to commit and run the command again after committing. Use `j receipt --spec "$HOME/handin.rules"` separately to verify the intended server target.
 
-Results follow checklist order and show physical line numbers. Missing objects, an incomplete listing or a change to HEAD during a default check produce exit 2. A commit can satisfy the rules even with uncommitted changes. The command never checks remote status. See [local schema 1](specifications/local-check.md).
+Results follow checklist order and show physical line numbers. Missing objects, an incomplete listing or a change to HEAD during a default check produce exit 2. An incomplete listing also adds a [`tree_listing` row](#evidence). A commit can satisfy the rules even with uncommitted changes. The command never checks remote status.
+
+Submodule contents are not inspected. When the commit contains a submodule, the report ends with `SKIPPED submodules not inspected` and the exit code is unchanged. Inside a submodule directory the command checks that submodule's repository, so run it from the project you intend to submit.
+
+If the commit cannot be resolved, its row says whether Git 2.45 or newer is required, no Git repository was found, or the commit is unavailable (for example before the first commit). See [local schema 1](specifications/local-check.md).
+
+## See why a rule failed
+
+A report normally names only what the checklist names. Add `--show-paths` to `j spec check` to see what made each failed rule fail.
+
+    j spec check "$HOME/handin.rules" --show-paths
+
+    FAIL     required_file    line 3    Makefile
+      found symlink
+    FAIL     forbidden_path   line 5    *.o
+      match src/main.o
+
+For `require` and `executable`, `found` is the entry that the commit has at that exact path: `absent`, `mode 100644` (a regular file without the executable bit), `symlink`, `directory` or `submodule`. Submodule contents are not listed, so a path below a submodule is `absent`. For `forbid`, up to 10 matching entries are listed per rule in Git tree order, followed by the number of other matches. A name longer than 4,095 bytes is counted without being printed. A matching directory is listed by its own name, not by the files inside it. Names use the same byte escaping as other report output. Nothing is added to passing or `UNKNOWN` rules, and `j receipt` has no such option. Read [privacy and limits](privacy.md) before sharing this output.
 
 ## Evidence
 
-Receipt checks the advertised commit tree using local objects. It never substitutes the working copy. A missing tree or a recursive Git listing over 1 MiB makes the spec checks UNKNOWN. No submodule contents are inspected. Separate `--require` checks remain independent. JSON check IDs are `required_file`, `executable_file` and `forbidden_path`. Each detail is the supplied operand. A passing result means the reviewed conditions held for this revision.
+Receipt checks the advertised commit tree using local objects. It never substitutes the working copy. A missing tree or a recursive Git listing over 1 MiB makes the spec checks UNKNOWN. If the remote answers without the requested ref, they are SKIPPED: no rule was checked, and the missing ref makes the receipt exit 1. No submodule contents are inspected. Separate `--require` checks remain independent. JSON check IDs are `required_file`, `executable_file` and `forbidden_path`. Each detail is the supplied operand. A passing result means the reviewed conditions held for this revision.
+
+Receipt checks the advertised commit tree using local objects. It never substitutes the working copy. A missing tree or a recursive Git listing over 1 MiB makes the spec checks UNKNOWN. A `tree_listing` UNKNOWN row then follows them, in both receipt and spec check. Its detail is `Git tree listing incomplete`, with `: over the 1 MiB limit` appended when size is the cause. Retrying the same commit cannot succeed in that case. The listing covers the whole commit, so large tracked vendor or generated folders count toward the limit. Use `receipt --require PATH` to check that individual files are present; it does not check executable or forbidden rules. No submodule contents are inspected. A `forbid` path inside a submodule is therefore UNKNOWN and the command exits 2. Forbid the submodule path itself to reject the whole submodule. A `*.` pattern covers only entries listed in this repository and can pass while a submodule contains a match. `require` and `executable` need a file tracked by this repository, so a path inside a submodule fails. Separate `--require` checks remain independent. The JSON IDs of rule checks are `required_file`, `executable_file` and `forbidden_path`. Each of their details is the supplied operand. A passing result means the reviewed conditions held for this revision.

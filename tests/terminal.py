@@ -3,6 +3,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import struct
@@ -12,7 +13,7 @@ import tempfile
 import termios
 import time
 
-from pty_checks import assert_restored
+from pty_checks import assert_restored, visible
 
 binary = str(Path(sys.argv[1]).resolve())
 if not __debug__:
@@ -45,6 +46,19 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                capture_output=True, check=True)
     master, slave = pty.openpty()
     original = termios.tcgetattr(slave)
+    # An inspection failure fits a narrow list. Quitting the view stays normal.
+    resize(14, 38)
+    with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave, cwd=repo,
+                  env={**env, "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}) as proc:
+        try:
+            first = until(b"q quit")
+            assert b"Git inspection failed." in first and b"j doctor" in first, first
+            os.write(master, b"q")
+            assert proc.wait(timeout=5) == 0
+            until(b"\x1b[?1049l")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
     for leave in ("quit", "interrupt", "signal"):
         resize(24, 80)
         with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
@@ -67,8 +81,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                     resize(24, 80)
                     proc.send_signal(signal.SIGWINCH)
                     until(b"j/k move")
+                    # The list highlights parser, but d inspects the current directory.
                     os.write(master, b"d")
-                    assert b"Departure check" in until(b"Enter back")
+                    departed = until(b"Enter back")
+                    name = b"Current worktree: allocator\r\n"
+                    assert departed.index(name) < departed.index(b"Departure check"), departed
+                    assert b"parser" not in departed
                     os.write(master, b"\r")
                     until(b"j/k move")
                     os.write(master, b"r")
@@ -84,6 +102,315 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
             finally:
                 if proc.poll() is None:
                     proc.kill()
+
+    # Redraws reuse the startup snapshot, so they must keep its time, not the clock.
+    # Crossing a real minute is too slow here; the label ties the time to the data.
+    late = home / ("late\033[31m" + "x" * 80)
+    sp.run(["git", "init", "-q", "-b", "main", late], env=env, check=True)
+    for columns, pattern in ((80, rb"as of \d{4}-\d\d-\d\d \d\d:\d\d\r\n"),
+                             (38, rb"as of \d\d-\d\d \d\d:\d\d\r\n")):
+        resize(24, columns)
+        with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
+                      cwd=late, env=env) as proc:
+            try:
+                first = until(b"q quit\r\n")
+                stamp = re.search(pattern, first)
+                assert stamp and b"clean" in first, first
+                (late / "added").touch()
+                os.write(master, b"j")
+                redrawn = until(b"q quit\r\n")
+                assert stamp[0] in redrawn and b"clean" in redrawn, redrawn
+                os.write(master, b"d")
+                departed = until(b"q quit\r\n")
+                names = [line for line in departed.split(b"\r\n") if b"worktree: " in line]
+                assert len(names) == 1 and b"late?[31mx" in names[0], departed
+                assert names[0].endswith(b"~") and len(names[0].split(b"\x1b[2J")[-1]) < columns
+                os.write(master, b"\r")
+                back = until(b"q quit\r\n")
+                assert stamp[0] in back and b"clean" in back, back
+                os.write(master, b"r")
+                reloaded = until(b"q quit\r\n")
+                assert b"clean" not in reloaded.split(b"NOW")[1].split(b"CACHED")[0], reloaded
+                os.write(master, b"q")
+                until(b"\x1b[?1049l")
+                assert proc.wait(timeout=5) == 0
+                (late / "added").unlink()
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
     os.close(master)
     os.close(slave)
-    print("ok terminal movement, private detail, resize, refresh and signal cleanup")
+
+    # Resizing while stdout is blocked is not a write error. A closed terminal is.
+    for closed in (False, True):
+        master, slave = pty.openpty()
+        original = termios.tcgetattr(slave)
+        resize(24, 80)
+        with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
+                      cwd=repo, env=env) as proc:
+            try:
+                data = until(b"q quit")
+                # Stop reading until the frames fill the PTY buffer.
+                os.write(master, b"jk" * 50)
+                time.sleep(0.5)
+                if closed:
+                    os.close(master)
+                    assert proc.wait(timeout=5) == 2
+                    os.close(slave)
+                    continue
+                for _ in range(3):
+                    proc.send_signal(signal.SIGWINCH)
+                    time.sleep(0.3)
+                assert proc.poll() is None
+                os.write(master, b"q")
+                deadline = time.monotonic() + 10
+                while b"\x1b[?1049l" not in data:
+                    assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0]
+                    data += os.read(master, 8192)
+                assert proc.wait(timeout=5) == 0
+                assert_restored(slave, original)
+                frames = data.split(b"\x1b[?1049l")[0].split(b"\x1b[H\x1b[2J")[1:]
+                frames[-1] = frames[-1].split(b"\x1b[?25h")[0]
+                assert len(frames) > 100
+                assert all(f.endswith(b"q quit\r\n") for f in frames), "partial frame"
+                os.close(master)
+                os.close(slave)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+    def plain(cwd):
+        return sp.run([binary, "dashboard", "--plain"], cwd=cwd, env=env, check=True,
+                      capture_output=True, timeout=15).stdout
+
+    def project(name):
+        repo = home / name
+        sp.run(["git", "init", "-q", "-b", "main", repo], env=env, check=True)
+        return repo
+
+    # Marks follow a base. Controls, bidi overrides and unattached marks do not pass.
+    for name, shown in (("cafe\u0301-nfd", "cafe\u0301-nfd"),
+                        ("\u0915\u093f\u0924\u093e\u092c", "\u0915\u093f\u0924\u093e\u092c"),
+                        ("\u1112\u1161\u11ab", "\u1112\u1161\u11ab"),
+                        ("\u0301lead", "?lead"),
+                        ("a\u202eb\u200dc\u061cd", "a?b?c?d"),
+                        ("e\x1b\u0301", "e??")):
+        line = next(x for x in plain(project(name)).decode().splitlines() if "NOW" in x)
+        assert line.split("NOW")[1].split("  /  ")[0].strip() == shown, (name, line)
+    # At width 80 the current name gets 31 cells. A final mark is not clipped away,
+    # and a wide character is never split at the boundary.
+    for name, shown in (("x" * 30 + "e\u0301", "x" * 30 + "e\u0301"),
+                        ("y" * 29 + "\u754c\u754c", "y" * 29 + "~"),
+                        ("z" * 30 + "\u2764\ufe0f", "z" * 30 + "~")):
+        assert ("NOW       " + shown + "  /  ").encode() in plain(project(name)), name
+    print("ok combining marks, unsafe characters and cell clipping")
+    print("ok terminal movement, private detail, snapshot time, resize, refresh and signal cleanup, blocked-output resize")
+
+
+def frame(size, key=b""):
+    if key:
+        os.write(master, key)
+    data = until(b"q quit\r\n")
+    return visible(data, *size)
+
+
+def pages(size, shown, pinned):
+    """Read every page forward, then return to the first one."""
+    body = []
+    for step in range(200):
+        text = "\n".join(shown)
+        assert "q quit" in text and all(line in text for line in pinned), (size, text)
+        body += [line for line in shown[len(pinned) + 1:] if line and "q quit" not in line]
+        if "  MORE  " not in text:
+            break
+        assert "  MORE  " in body.pop()
+        shown = frame(size, b"j")
+    if step:
+        assert "  END   " in body.pop()
+        assert frame(size, b"j") == shown, "paged past the end"
+        for _ in range(step):
+            shown = frame(size, b"k")
+        assert frame(size, b"k") == shown, "paged before the start"
+    return " ".join(" ".join(body).split()), step + 1
+
+
+# The inspected directory stays named on every page, not only on the first one.
+CHECKED = "Current worktree: project", "Departure check"
+SIZES = (14, 38), (14, 80), (24, 80), (15, 39), (18, 47), (40, 120)
+
+with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
+    home = Path(tmp).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), TERM="xterm-256color",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+               GIT_ALLOW_PROTOCOL="file", NO_COLOR="1")
+    for role in ("AUTHOR", "COMMITTER"):
+        env.update({f"GIT_{role}_NAME": "Fixture", f"GIT_{role}_EMAIL": "a@example.invalid"})
+    repo = home / "project"
+
+    def run(*args):
+        return sp.run(args, cwd=repo if repo.exists() else home, env=env, check=True,
+                      capture_output=True, timeout=15).stdout.decode()
+
+    def git(*args):
+        return run("git", *args).strip()
+
+    git("init", "-q", "--bare", "-b", "main", home / "origin.git")
+    git("clone", "-q", home / "origin.git", repo)
+    (repo / "f").write_text("0")
+    git("add", "f")
+    git("commit", "-qm", "one")
+    git("push", "-qu", "origin", "HEAD:main")
+    old = git("rev-parse", "--short=10", "HEAD")
+    words = " ".join(f"word{n:03}" for n in range(1, 114))
+    # Exactly 1024 bytes, with wide and combining characters and a control.
+    note = words + " \u754c\u754c e\u0301\x1b[31m "
+    note += "z" * (1024 - len(note.encode()))
+    escaped = note.replace("\x1b", "\\u001b")
+    run(binary, "pause", note)
+    (repo / "f").write_text("1")
+    git("add", "f")
+
+    master, slave = pty.openpty()
+    original = termios.tcgetattr(slave)
+
+    def browse(size, check):
+        resize(*size)
+        with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
+                      cwd=repo, env=env) as proc:
+            try:
+                frame(size)
+                check(proc)
+                os.write(master, b"q")
+                assert proc.wait(timeout=5) == 0
+                until(b"\x1b[?1049l")
+                assert_restored(slave, original)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+    def staged(proc):
+        shown = frame(size, b"d")
+        assert "WARNING  staged           1" in shown, (size, shown)
+        text, count = pages(size, shown, CHECKED + ("1 alert   0 unknown",))
+        # Every line of the command remains reachable, whatever the width.
+        report = sp.run([binary, "departure"], cwd=repo, env=env, capture_output=True, timeout=15)
+        assert report.returncode == 1
+        for line in report.stdout.decode().splitlines()[1:]:
+            assert " ".join(line.split()) in text, (size, line, text)
+        assert (count > 1) == (size[0] < 20), (size, count)
+
+    for size in SIZES:
+        browse(size, staged)
+
+    # Conflicting evidence stays first and counted on every page.
+    git("stash", "-q")
+    git("branch", "alone")
+
+    def mixed(proc):
+        shown = frame(size, b"d")
+        assert any(line.startswith("UNKNOWN  other_branches") for line in shown)
+        assert any(line.startswith("WARNING  stash") for line in shown)
+        text, _ = pages(size, shown, CHECKED + ("1 alert   1 unknown",))
+        assert "Review individual branches with git branch -vv" in text
+
+    for size in SIZES:
+        browse(size, mixed)
+
+    branch = "topic/" + "long-" * 20 + "end"
+    git("checkout", "-qb", branch)
+    git("commit", "-q", "--allow-empty", "-m", "two")
+    new = git("rev-parse", "--short=10", "HEAD")
+    pinned = "RESUME   project", old, new, "Warning  Branch or commit changed"
+
+    def detail(proc):
+        shown = frame(size, b"\r")
+        text, count = pages(size, shown, pinned)
+        packed = text.replace(" ", "")
+        assert escaped.replace(" ", "") in packed, (size, text)
+        assert str(repo) in packed and "word001 word002" in text
+        assert "Branchmain" in packed and "Nowon" + branch in packed
+        assert (count > 1) == (size[0] < 40), (size, count)
+
+    for size in SIZES:
+        browse(size, detail)
+
+    def resized(proc):
+        def change(rows, columns):
+            resize(rows, columns)
+            proc.send_signal(signal.SIGWINCH)
+            return frame((rows, columns))
+
+        for key, fixed in ((b"\r", pinned), (b"d", CHECKED + ("1 alert   2 unknown",))):
+            frame((14, 38), key)
+            assert any("  MORE  7-" in line or "  MORE  8-" in line
+                       for line in frame((14, 38), b"j"))
+            # Growing past the current page must not leave an empty body.
+            for new_size in ((24, 80), (50, 200), (14, 38), (10, 32), (14, 80), (14, 38)):
+                shown = change(*new_size)
+                if new_size == (10, 32):
+                    for ignored in (b"j", b"k"):
+                        assert "Resize" in "\n".join(shown), shown
+                        shown = frame(new_size, ignored)
+                    continue
+                assert all(any(line in row for row in shown) for line in fixed), shown
+                assert len([line for line in shown if line]) > len(fixed) + 3, shown
+            while "  MORE  1-" not in "\n".join(shown):
+                shown = frame((14, 38), b"k")
+            pages((14, 38), shown, fixed)
+            frame((14, 38), b"\x1b")
+
+    browse((14, 38), resized)
+
+    # A missing worktree keeps its warning above the same note.
+    repo.rename(home / "moved")
+    repo = home / "moved"
+
+    def missing(proc):
+        pages(size, frame(size, b"\r"),
+              ("RESUME   project", old, "Warning  Saved worktree unavailable."))
+
+    for size in SIZES[:3]:
+        browse(size, missing)
+
+    # Opened views name the right one of two equal folders. Notes that terminals
+    # may draw wider than wcwidth reports must not scroll the pinned rows away.
+    for name in ("one", "two"):
+        repo = home / name / "tiger"
+        repo.mkdir(parents=True)
+        git("init", "-q", "-b", "main")
+        git("commit", "-q", "--allow-empty", "-m", name)
+        run(binary, "pause", "\u2764\ufe0f" * 170)
+        git("commit", "-q", "--allow-empty", "-m", "later")
+    repo = home / "one" / "tiger"
+    (repo / "f").write_text("1")
+    git("add", "f")
+    # Both sides of each width where a layout changes, at the minimum height.
+    WIDTHS = 38, 39, 41, 42, 43, 44, 45, 46, 47, 48, 51, 52, 59, 60, 61, 62, 63, 64, 70, 71, 92, 93, 120
+
+    def every_width(proc):
+        def follow(top, pinned):
+            for columns in WIDTHS:
+                resize(14, columns)
+                proc.send_signal(signal.SIGWINCH)
+                shown = frame((14, columns))
+                assert shown[0].startswith(top), (columns, shown)
+                assert all(any(line in row for row in shown) for line in pinned), (columns, shown)
+
+        follow("  JALONNE", ("NOW       one/tiger", "at pause", "q quit"))
+        # Another project is highlighted, but d inspects the current one.
+        shown = frame(size, b"d")
+        assert "WARNING  staged           1" in shown, shown
+        follow("Current worktree: one/tiger", ("1 alert   1 unknown", "MORE", "q quit"))
+        frame(size, b"\x1b")
+        frame(size, b"\r")
+        follow("RESUME   two/tiger", ("Saved", "Now", "Warning  Branch or commit changed", "q quit"))
+        frame(size, b"\x1b")
+        frame(size, b"c")
+        follow("  COMMITTED PATHS / two/tiger", ("pause ", "q quit"))
+        frame(size, b"\x1b")
+
+    size = 14, WIDTHS[-1]
+    browse(size, every_width)
+    os.close(master)
+    os.close(slave)
+    print("ok paged departure and detail views at small sizes, during resize and with long notes")

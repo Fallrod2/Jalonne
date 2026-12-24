@@ -1,6 +1,6 @@
 # Command reference
 
-Run `j` for the offline dashboard, `j --help` for the command list or `j receipt --help` for receipt options.
+Run `j` for the offline dashboard or `j -h` for the command list. Every command accepts `-h` or `--help` as its only argument. For example, `j receipt -h` and `j receipt --help` print the same help and exit 0. Combining a help request with other options, as in `j receipt -h --json`, returns 64.
 
 All commands return 2 if their standard output cannot be written. This includes a pipe that closes early, allowing shells with `pipefail` enabled to detect truncated output.
 
@@ -9,28 +9,38 @@ All commands return 2 if their standard output cannot be written. This includes 
     j [--plain | --json | -i]
     j dashboard [--plain | --json | --interactive]
 
-The current worktree is inspected once. Ahead and behind counts use the local upstream ref, which can be stale. The recent section shows saved snapshots. Only the five newest are shown in the compact view. Use `j recent` for the complete list. A tilde marks clipped text. Counts on narrow displays use S for staged, M for modified and ? for untracked.
+The current worktree is inspected once. Ahead and behind counts use the local upstream ref, which can be stale. The recent section shows saved snapshots. Its status column, headed `at pause`, holds what `j pause` recorded. The project may have changed or disappeared since. Only the five newest are shown in the compact view. Use `j recent` for the complete list. A tilde marks clipped text. When projects share a folder name, the current worktree, saved rows and opened views show the shortest path suffix that tells them apart. A narrow column may shorten that suffix around a tilde; the row number stays authoritative. Printable combining marks stay with their base character, while control characters, bidi overrides and invalid bytes show as ?. Counts on narrow displays use S for staged, M for modified and ? for untracked.
 
-The interactive view requires a terminal of at least 38 columns and 14 rows. Move with arrows or j and k. Enter opens a saved context. Enter or Escape returns to the list. Press d to check the current worktree before departure, even when a different saved project is highlighted. Refresh with r. Press q to exit. Ctrl-C and Ctrl-Z also exit and restore the terminal. No action checks out a branch. The compact view never waits for input. Pipes and `--plain` use unstyled text. Setting `NO_COLOR` disables color.
+The interactive view requires a terminal of at least 38 columns and 14 rows. Move with arrows or j and k. Enter opens a saved context. Enter or Escape returns to the list. Press d to check the current worktree before departure, even when a different saved project is highlighted. Both views keep their key facts on screen: the inspected worktree directory and the number of alerts and unknown checks before departure, or the project, saved and current revisions and any warning for a saved context. The departure view lists checks needing review first. When the rest does not fit, the footer shows MORE with the row range. Page with j and k or the arrow keys. Paging and resizing reuse the evidence collected when the view opened. Reopen the view to check again. The header's `as of` time is when the current worktree and history were read. Moving, resizing and returning from another view reuse that reading. Narrow terminals omit the year. Refresh with r. Press q to exit. Ctrl-C and Ctrl-Z also exit and restore the terminal. While a departure check, saved context or reload is waiting for Git, Escape cancels it and returns to the list, and q or Ctrl-C exit. A cancelled check is cleared, a cancelled reload keeps the previous list, and other keys pressed during the wait are ignored. A blocking filesystem call can delay cancellation. Resizing the terminal does not end the session, even while output is stalled. No action checks out a branch. The compact view never waits for input. Pipes and `--plain` use unstyled text. Setting `NO_COLOR` disables color.
 
 Press **c** on the main list to compare the highlighted pause with that project's local HEAD. The [committed paths view](demo/README.md) shows added, modified, deleted and type-changed paths. Working edits, staged changes and saved notes stay hidden. Page with **j** and **k** or the arrow keys. Escape cancels or returns to the same selection. Press **c** again from the list to run a fresh comparison.
 
 Press **s** on the main list to [review all trusted paused projects offline](sweep.md). Use **f** to filter alerts, **Enter** to toggle a saved note, **r** to rescan and **Esc** to cancel or go back. Only the main list reloads the history file on refresh.
 
-Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream (ahead and behind counts or null), sessions (all saved projects without notes) and history_available. Cached counts require one complete `<ahead>\t<behind>\n` Git record; malformed or truncated output leaves cached_upstream null and is not copied into diagnostics. Unavailable history sets sessions to null and returns 2. A missing repository is normal outside a clone. Invalid options return 64. Reply validation does not change the schema.
+Dashboard JSON schema 1 has current (a local snapshot or null), cached_upstream (ahead and behind counts or null), sessions (all saved projects without notes), history_available and repository_unreadable. Cached counts require one complete `<ahead>\t<behind>\n` Git record; malformed or truncated output leaves cached_upstream null and is not copied into diagnostics. Unavailable history sets sessions to null and returns 2. A missing repository is normal outside a clone. Invalid options return 64. Reply validation does not change the schema.
+
+If Git cannot inspect the current repository, the text view shows `Git worktree unavailable` and suggests `j doctor`. JSON sets repository_unreadable to true and leaves current null. Plain and JSON output then return 2. Causes include Git missing from PATH, an ownership refusal, a damaged configuration or branch ref, a missing HEAD commit, and a timeout. The interactive view shows the same message and still returns 0 when you quit. Outside any repository, in a bare repository and inside a `.git` directory, repository_unreadable is false and the exit code stays 0. When Git fails, Jalonne looks for `.git` in the current directory and its parents, within `GIT_CEILING_DIRECTORIES` and one filesystem unless `GIT_DISCOVERY_ACROSS_FILESYSTEM` is set. It ignores an empty `.git` directory, as Git does. An inaccessible parent or an unusable `GIT_DIR` counts as unreadable. If only the edit counts are unavailable, for example with a corrupt index or an external filter such as Git LFS, the text shows `scan unavailable` (`unknown` in a narrow terminal). JSON keeps current with counts of -1, repository_unreadable is false and the exit code stays 0. Check for negative counts before treating a worktree as clean.
 
 ## Receipt
 
     j receipt [--json] [--offline] [--remote NAME]
               [--branch NAME | --tag NAME] [--require PATH]... [--spec FILE] [--expect OID]
 
-- --remote chooses a configured remote with a simple name. Different fetch and push URLs or multiple URLs leave the target unresolved. A live receipt rechecks both URLs locally after the query. A detected change makes the snapshot UNKNOWN (exit 2).
-- --branch and --tag select an exact ref. Use one on a detached HEAD. Without either, the current branch supplies the target, subject to upstream rules in [configuration](configuration.md).
+- --remote chooses a configured remote with a simple name. Different fetch and push URLs or multiple URLs leave the target unresolved. A remote that is the inspected repository itself, or a local remote whose identity cannot be verified, leaves remote UNKNOWN (exit 2). A remote that is a local file, such as a `.bundle`, cannot receive a push, so remote is UNKNOWN with `bundle cannot receive pushes` (exit 2). Set the remote to the repository that accepts your submission. A live receipt rechecks both URLs locally after the query. A detected change makes the snapshot UNKNOWN (exit 2).
+- --branch and --tag select an exact ref. Use one on a detached HEAD. Without either, the current branch supplies the target, subject to upstream rules in [configuration](configuration.md). If no target can be chosen, the target detail names the cause, such as a detached HEAD, a different push remote, ambiguous configuration, an unsupported remote name or an invalid ref name.
 - --require checks a literal repository-relative regular file in the advertised revision. Repeat up to 64 times. Symlinks and directories fail. Absolute paths, empty components and dot segments are invalid.
 - --spec reads one explicitly selected [assignment checklist](rules.md). Its checks follow any --require paths.
-- --expect compares the advertised revision to a full lowercase commit ID (40 or 64 hex digits). Use the commit from a previous verified receipt to detect a changed tag or branch even after updating your local copy. Always recheck the remote and target independently.
+- --expect compares the advertised revision to a full lowercase commit ID (40 or 64 hex digits). Use the commit from a previous verified receipt to detect a changed tag or branch even after updating your local copy. For an annotated tag, `git rev-parse NAME` and `git ls-remote` print the ID of the tag object first. Supply the commit ID shown in remote_commit, or `git rev-parse 'NAME^{commit}'`. The tag object ID fails with a detail that says so. Always recheck the remote and target independently.
+- Files matched by an ignore rule are not inspected, as the ignored_files line says. A broad pattern such as `core` can leave a source directory out of a submission while untracked reports none. Assert each needed file with --require.
 - --offline skips the live query. It reports incomplete evidence.
+- The submodule_links line says whether the advertised commit contains submodules. Their contents and remotes are never checked, so verify them separately. It does not affect the exit code.
 - --json selects a single schema 1 object. Plain text never uses terminal color or interactive prompts.
+
+With `--tag NAME`, a tag of the same name in your clone is compared with the advertised one. If they lead to different commits, `local_tag` is a WARNING (exit 1). This happens after a rejected tag push, or when someone moved the tag on the server and your copy is stale. Decide which commit you intend to submit before moving either tag. All other checks still describe the advertised tag.
+
+If the remote answers but does not advertise the ref, for example after a forgotten tag push, `remote_commit` is FAIL, the path and checklist checks are SKIPPED and the exit code is 1. These checks stay UNKNOWN (exit 2) with `--offline`, an unreachable remote or an advertised commit missing from your clone.
+
+SKIPPED never means passed. Exit 1 covers this case as well as plain warnings, so a script must not continue on exit 1 as if the rules had been checked. Require exit 0, or PASS for each rule in the JSON.
 
 Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure or warning. Exit 2 takes precedence for incomplete evidence or output failure. Usage errors return 64 and print to stderr. Option values starting with two hyphens are rejected to prevent a missing argument from consuming --offline. Inspect all checks even when the exit code is 2.
 
@@ -42,7 +52,7 @@ Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure
     j resume [N | --project NAME | --project=NAME] --changes [--json]
     j forget N | --project NAME | --project=NAME | --all
 
-Save context explicitly, list projects in newest-first order and compare a saved branch and commit with the current worktree. No checkout or upload occurs.
+Save context explicitly, list projects in newest-first order and compare a saved branch and commit with the current worktree. No checkout or upload occurs. To save the literal note `-h`, run `j pause -- -h`.
 
 Use `j pause --stdin` with a pipe or redirected file, or `j pause --keep-note` to refresh counts and the revision while preserving the previous note for this worktree. Plain `j pause` still clears the note. Use `j resume --project api` to select a unique saved directory name, or `--project lab/api` to disambiguate. For a name beginning with a dash, use the unambiguous form `--project=-lab`. No match or multiple matches return 1. See [workspace input and matching](workspace.md#resume-by-project).
 
@@ -70,15 +80,15 @@ Use `--project NAME` for one [trusted paused checkout](departure.md) instead of 
 
     j spec template
     j spec validate FILE
-    j spec check FILE [--commit OID] [--json]
+    j spec check FILE [--commit OID] [--json] [--show-paths]
     j receipt --spec FILE
 
-Each `spec` subcommand accepts `--help`, or use `j help spec SUBCOMMAND`.
-To validate a checklist literally named `--help`, use `j spec validate ./--help`.
+Each `spec` subcommand accepts `-h` or `--help`, or use `j help spec SUBCOMMAND`.
+To validate a checklist [named like a help flag](decisions/007-short-help.md), use `j spec validate ./-h` or `j spec validate ./--help`.
 
 The first two commands need neither a Git repository nor a network. Save a reviewed checklist outside the project. The last command checks the exact advertised revision.
 
-Use `spec check` for an offline preview of HEAD. Supply a full lowercase commit ID (40 or 64 hex digits) to inspect that exact local commit. Each rule shows its line number. Staged, modified and untracked files cannot change the result. See the [local JSON contract](specifications/local-check.md).
+Use `spec check` for an offline preview of HEAD. Supply a full lowercase commit ID (40 or 64 hex digits) to inspect that exact local commit. Each rule shows its line number. Add `--show-paths` to see [what made a rule fail](rules.md#see-why-a-rule-failed). Staged, modified and untracked files cannot change the result. See the [local JSON contract](specifications/local-check.md).
 
 Exit 0 means every rule passed on the selected commit. Exit 1 means a rule failed. Exit 2 means incomplete evidence or an output error. If HEAD moves during the default check, rerun it. Use `receipt` to check a remote target.
 

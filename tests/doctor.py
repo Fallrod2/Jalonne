@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     cwd = root = Path(home).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(root), GIT_CONFIG_GLOBAL=os.devnull,
                GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C",
-               GIT_CEILING_DIRECTORIES=str(root), XDG_STATE_HOME=str(root / "state"))
+               GIT_CEILING_DIRECTORIES=str(root.parent), XDG_STATE_HOME=str(root / "state"))
     check(git="PASS", state="SKIPPED", worktree="SKIPPED")
     run(binary, "doctor", "--unknown", code=64)
     run(binary, "doctor", "--help")

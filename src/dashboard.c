@@ -14,7 +14,8 @@
 struct board {
     struct history history;
     struct session here;
-    bool repo, history_error, tracking;
+    long long taken;
+    bool repo, failed, history_error, tracking;
     unsigned ahead, behind;
 };
 
@@ -23,8 +24,13 @@ static int refresh(struct board *b)
     struct output *o = malloc(sizeof *o);
     if (!o)
         return -1;
+    b->taken = (long long)time(NULL);
     b->history_error = history_load(&b->history) != 0;
     b->repo = !snapshot(&b->here, o);
+    /* HEAD still resolves to an ID when its commit is missing. Exit 1 alone means unborn. */
+    if (b->repo && !*b->here.head)
+        b->repo = GIT(o, "rev-parse", "--verify", "--quiet", "HEAD") == 1;
+    b->failed = !b->repo && (*b->here.root || !worktree_absent(o));
     b->tracking = b->repo && *b->here.head && *b->here.branch &&
         !cached_counts(o, ".", &b->ahead, &b->behind);
     free(o);
@@ -48,7 +54,8 @@ static void json_board(const struct board *b)
         fputs("null", stdout);
     else
         recent_json(&b->history);
-    printf(",\"history_available\":%s}\n", b->history_error ? "false" : "true");
+    printf(",\"history_available\":%s,\"repository_unreadable\":%s}\n",
+           b->history_error ? "false" : "true", b->failed ? "true" : "false");
 }
 
 static const char *status(const struct session *s)
@@ -61,6 +68,13 @@ static void current(const struct board *b, const struct screen *v)
 {
     const struct session *s = &b->here;
     label(v, "NOW");
+    if (b->failed) {
+        puts("Git worktree unavailable");
+        puts(v->width < 64 ? "            Git inspection failed." :
+             *s->root ? "            Inspection failed. Cannot read branch or commit." :
+                        "            Inspection failed. Check Git and repository access.");
+        return;
+    }
     if (!b->repo) {
         puts("No active Git worktree");
         puts(v->width >= 52 ? "            Open a clone to inspect local changes." :
@@ -69,7 +83,7 @@ static void current(const struct board *b, const struct screen *v)
     }
     int room = v->width - 13;
     paint(v, TITLE);
-    field(project_name(s), room / 2 - 2, false);
+    project_field(&b->history, s->root, room / 2 - 2, false);
     paint(v, MUTED);
     fputs("  /  ", stdout);
     paint(v, NORMAL);
@@ -121,8 +135,11 @@ static void projects(const struct board *b, const struct screen *v)
     size_t to = from + (size_t)capacity;
     if (to > count)
         to = count;
+    int room = v->width - (v->width >= 62 ? 36 : 21);
     paint(v, MUTED);
-    printf("%zu-%zu of %zu   %s\n", from + 1, to, count, v->width >= 43 ? "saved locally" : "saved");
+    /* Head the status column: these counts were recorded by j pause. */
+    int gap = 1 + 2 * (room / 2) - printf("%zu-%zu of %zu", from + 1, to, count);
+    printf("%*sat pause\n", gap > 2 ? gap : 2, "");
     paint(v, NORMAL);
     for (size_t i = from; i < to; i++) {
         const struct session *s = &b->history.items[i];
@@ -132,8 +149,7 @@ static void projects(const struct board *b, const struct screen *v)
         paint(v, active ? ACCENT : MUTED);
         printf("  %s %2zu   ", active ? ">" : " ", i + 1);
         paint(v, active ? ACCENT : TITLE);
-        int room = v->width - (v->width >= 62 ? 36 : 21);
-        field(project_name(s), room / 2, true);
+        project_field(&b->history, s->root, room / 2, true);
         fputs("  ", stdout);
         paint(v, NORMAL);
         field(*s->branch ? s->branch : "detached", room / 2, true);
@@ -150,14 +166,22 @@ static void projects(const struct board *b, const struct screen *v)
 static void draw(const struct board *b, const struct screen *v)
 {
     char date[32];
-    local_date((long long)time(NULL), date);
+    local_date(b->taken, date);
+    /* Interactive redraws reuse the snapshot, so date it instead of the screen. */
+    bool narrow = v->interactive && v->width < 48;
     if (v->interactive)
         fputs("\033[H\033[2J", stdout);
     paint(v, ACCENT);
     fputs("  JALONNE", stdout);
     paint(v, MUTED);
-    fputs("   /   OFFLINE", stdout);
-    if (v->width > 44)
+    fputs(narrow ? " / OFFLINE" : "   /   OFFLINE", stdout);
+    if (v->interactive) {
+        char stamp[40];
+        snprintf(stamp, sizeof stamp, "as of %s",
+                 narrow && strlen(date) == 16 ? date + 5 : date);
+        if (v->width >= 38)
+            printf("%*s", v->width - (narrow ? 20 : 25), stamp);
+    } else if (v->width > 44)
         printf("%*s", v->width - 25, date);
     paint(v, NORMAL);
     putchar('\n');
@@ -171,7 +195,9 @@ static void draw(const struct board *b, const struct screen *v)
     projects(b, v);
     putchar('\n');
     label(v, "NEXT");
-    if (!b->repo)
+    if (b->failed)
+        puts(*b->here.root ? "j doctor   /   git fsck" : "j doctor");
+    else if (!b->repo)
         puts(b->history.count ? "j resume 1" : "cd to your project");
     else if (b->here.staged < 0)
         puts(v->width >= 43 ? "Review Git filters and status" : "j doctor");
@@ -212,29 +238,244 @@ static void draw(const struct board *b, const struct screen *v)
     }
 }
 
+/* Evidence behind one open view, collected once. Paging and resizing only lay
+ * it out again, so they never run Git or mix two inspections. */
+struct page {
+    struct report report;       /* First member, add_check receives it. */
+    FILE *review, *rest;
+    unsigned alerts, unknown;
+    struct session now;
+    enum saved_worktree_state state;
+    char *text;
+    size_t first, next, previous;
+};
+
+static void add_check(struct report *r, enum state state, const char *id, const char *detail)
+{
+    struct page *p = (struct page *)r;
+    bool passed = state == PASS || state == SKIPPED;
+    FILE *out = passed ? p->rest : p->review;
+    if (!id) {
+        fputs("         ", out);
+        write_text(out, detail, false);
+        fputc('\n', out);
+        return;
+    }
+    p->unknown += state == UNKNOWN;
+    p->alerts += !passed && state != UNKNOWN;
+    fprintf(out, "%-8s %-16s ", state_name(state), id);
+    write_text(out, detail, false);
+    fputc('\n', out);
+}
+
+static int finish(FILE *out)
+{
+    int failed = ferror(out);
+    return fclose(out) || failed;
+}
+
+/* Lines needing review come first. The caller frees p->text. */
+static int load_departure(struct page *p)
+{
+    char *rest = NULL;
+    size_t length, unused;
+    p->report.row = add_check;
+    p->review = open_memstream(&p->text, &length);
+    p->rest = open_memstream(&rest, &unused);
+    int failed = !p->review || !p->rest;
+    if (!failed)
+        departure_inspect(&p->report, NULL);
+    if (p->rest && finish(p->rest))
+        failed = 1;
+    if (!failed)
+        fprintf(p->review, "%sCached upstream only. Push destination may differ. Try j receipt.\n",
+                rest);
+    if (p->review && finish(p->review))
+        failed = 1;
+    free(rest);
+    return failed;
+}
+
+static void write_counts(FILE *out, const struct session *s)
+{
+    if (s->staged < 0)
+        fputs("changes unknown\n", out);
+    else if (!s->staged && !s->modified && !s->untracked)
+        fputs("clean\n", out);
+    else
+        fprintf(out, "%d staged  %d modified  %d untracked\n",
+                s->staged, s->modified, s->untracked);
+}
+
+/* Revisions and warnings are drawn apart. The rest may need several pages. */
+static int load_detail(struct page *p, const struct session *s)
+{
+    if (!saved_git_allowed())
+        return 0;
+    struct output *o = malloc(sizeof *o);
+    if (!o)
+        return -1;
+    p->state = session_now(s, &p->now, o);
+    free(o);
+    size_t length;
+    FILE *out = open_memstream(&p->text, &length);
+    if (!out)
+        return -1;
+    char date[32];
+    local_date(s->saved, date);
+    fprintf(out, "Paused   %s   ", date);
+    write_counts(out, s);
+    if (p->state == SAVED_WORKTREE_AVAILABLE) {
+        fputs("Current  ", out);
+        write_counts(out, &p->now);
+    }
+    if (*s->note) {
+        fputs("Note     ", out);
+        write_text(out, s->note, false);
+        fputc('\n', out);
+    }
+    /* The header clips long branch names. */
+    if (*s->branch) {
+        fputs("Branch   ", out);
+        write_text(out, s->branch, false);
+        fputc('\n', out);
+    }
+    if (p->state == SAVED_WORKTREE_AVAILABLE && *p->now.branch &&
+        strcmp(s->branch, p->now.branch)) {
+        fputs("Now on   ", out);
+        write_text(out, p->now.branch, false);
+        fputc('\n', out);
+    }
+    fputs("Path     ", out);
+    write_text(out, s->root, false);
+    fputc('\n', out);
+    return finish(out);
+}
+
+/* Bytes that fit in one row, preferably ending at a space. */
+static size_t row_length(const char *p, int width)
+{
+    size_t used = 0, space = 0;
+    int cells = 0;
+    while (p[used] && p[used] != '\n') {
+        int size;
+        bool unsafe; /* The text is already escaped. */
+        size_t n = glyph(p + used, &size, &unsafe);
+        if (cells + size > width)
+            return space && p[used] != ' ' ? space : used;
+        if (p[used] == ' ' && cells > width / 2)
+            space = used;
+        cells += size;
+        used += n;
+    }
+    return used;
+}
+
+/* Wrap escaped text under its nine-column labels. Print up to room rows
+ * starting at first and return the total number of rows. */
+static size_t rows(const char *p, int width, size_t first, size_t room)
+{
+    enum { INDENT = 9 };
+    size_t row = 0;
+    bool wrapped = false;
+    while (p && *p) {
+        size_t n = row_length(p, width - (wrapped ? INDENT : 0));
+        if (row >= first && row - first < room)
+            printf("%*s%.*s\n", wrapped ? INDENT : 0, "", (int)n, p);
+        row++;
+        p += n;
+        wrapped = *p && *p != '\n';
+        if (*p == '\n' || *p == ' ')
+            p++;
+    }
+    return row;
+}
+
+static void revision(const char *name, const struct session *s, const struct screen *v)
+{
+    printf("%-9s", name);
+    field(*s->branch ? s->branch : "detached", v->width - 22, false);
+    printf("  %.10s\n", *s->head ? s->head : "unborn");
+}
+
+/* Both headers return their row count and stay on every page. */
+static int detail_header(const struct page *p, const struct history *h,
+                         const struct session *s, const struct screen *v)
+{
+    if (!saved_git_allowed()) {
+        puts("RESUME   Git path overrides set");
+        return 1;
+    }
+    fputs("RESUME   ", stdout);
+    project_field(h, s->root, v->width - 10, false);
+    putchar('\n');
+    revision("Saved", s, v);
+    bool available = p->state == SAVED_WORKTREE_AVAILABLE;
+    if (available) {
+        revision("Now", &p->now, v);
+        if (!strcmp(s->head, p->now.head) && !strcmp(s->branch, p->now.branch))
+            return 3;
+    }
+    paint(v, REVIEW);
+    fputs(!available ? "Warning  Saved worktree unavailable." :
+          v->width > 46 ? "Warning  Branch or commit changed since pause." :
+                          "Warning  Branch or commit changed.", stdout);
+    paint(v, NORMAL);
+    putchar('\n');
+    return available ? 4 : 3;
+}
+
+static int departure_header(const struct page *p, const struct history *h,
+                            const struct session *here, const struct screen *v)
+{
+    fputs("Current worktree: ", stdout);
+    project_field(h, here->root, v->width - 19, false);
+    puts("\nJalonne | Departure check");
+    paint(v, p->unknown ? UNKNOWN_STYLE : p->alerts ? REVIEW : GOOD);
+    printf("%u alert%s   %u unknown", p->alerts, p->alerts == 1 ? "" : "s", p->unknown);
+    paint(v, NORMAL);
+    putchar('\n');
+    return 3;
+}
+
+static void draw_page(struct page *p, const struct board *b, bool departing,
+                      const struct screen *v)
+{
+    fputs("\033[H\033[2J", stdout);
+    const struct history *h = &b->history;
+    int used = departing ? departure_header(p, h, &b->here, v) :
+                           detail_header(p, h, &h->items[v->selected], v);
+    rule(v);
+    /* The rule, two footer rows and the cursor row also need space. */
+    size_t room = (size_t)(v->rows - used - 4);
+    size_t total = rows(p->text, v->width - 1, 0, 0);
+    if (p->first >= total)
+        p->first = total ? total - 1 : 0;
+    p->first -= p->first % room;
+    rows(p->text, v->width - 1, p->first, room);
+    bool more = total - p->first > room;
+    p->next = more ? p->first + room : p->first;
+    p->previous = p->first ? p->first - room : 0;
+    if (total > room)
+        printf("  %s  %zu-%zu of %zu   j/k page", more ? "MORE" : "END ",
+               p->first + 1, more ? p->next : total, total);
+    puts("\n  Enter back    q quit");
+}
+
 static int browse(struct board *b, struct screen *v)
 {
     if (terminal_open())
         return 2;
     enum { LIST, DETAIL, DEPARTURE } view = LIST;
     int result = 0;
+    struct page page = {0};
     for (;;) {
         dimensions(v);
         bool small = v->width < 38 || v->rows < 14;
         if (small || view == LIST)
             draw(b, v);
-        else {
-            fputs("\033[H\033[2J", stdout);
-            if (view == DETAIL && !saved_git_allowed())
-                puts("  RESUME   Git path overrides set");
-            else if (view == DETAIL)
-                show_session(&b->history.items[v->selected], v->selected + 1, false, false);
-            else {
-                char *args[] = {"departure", NULL};
-                departure(1, args);
-            }
-            puts("\n  Enter back    q quit");
-        }
+        else
+            draw_page(&page, b, view == DEPARTURE, v);
         if (fflush(stdout) == EOF) {
             result = 2;
             break;
@@ -243,36 +484,70 @@ static int browse(struct board *b, struct screen *v)
         do {
             key = terminal_key();
         } while (key >= 0 && view != LIST && key != 'q' && key != 27 &&
-                 key != '\n' && key != 'w' && key != 'r');
+                 key != '\n' && key != 'w' && key != 'r' && key != 'j' && key != 'k');
         if (key == 'q' || key < 0 || (key == 27 && view == LIST))
             break;
         bool changes = key == 'c' && b->history.count;
         if ((key == 's' || changes) && !small && !b->history_error && view == LIST) {
-            int action = changes ? browse_changes(&b->history.items[v->selected], v)
+            int action = changes ? browse_changes(&b->history, v)
                                  : overview(&b->history, v);
             if (action) {
                 result = action == 2 ? 2 : 0;
                 break;
             }
         } else if (key == 'r') {
-            if (refresh(b)) {
+            /* Replace the board only after a reload that was not cancelled. */
+            struct board *next = calloc(1, sizeof *next);
+            cancel_begin();
+            bool failed = !next || refresh(next);
+            int stop = cancel_end();
+            if (!failed && !stop) {
+                *b = *next;
+                v->selected = 0;
+            }
+            free(next);
+            if (failed) {
                 result = 2;
                 break;
             }
+            if (stop && stop != 27)
+                break;
             view = LIST;
-            v->selected = 0;
         } else if (key == 27 || key == '\n') {
             if (view != LIST)
                 view = LIST;
             else if (b->history.count && !small)
                 view = DETAIL;
+        } else if (view != LIST) {
+            if (!small && key != 'w')
+                page.first = key == 'j' ? page.next : page.previous;
+            continue;
         } else if (key == 'd' && !small && b->repo)
             view = DEPARTURE;
         else if (key == 'j' && v->selected + 1 < b->history.count)
             v->selected++;
         else if (key == 'k' && v->selected)
             v->selected--;
+        if (view != LIST) {
+            free(page.text);
+            page = (struct page){0};
+            puts("\033[H\033[2J  Checking locally. Esc cancel");
+            cancel_begin();
+            bool failed = view == DETAIL ? load_detail(&page, &b->history.items[v->selected])
+                                         : load_departure(&page);
+            int stop = cancel_end();
+            if (stop && stop != 27)
+                break;
+            if (stop) {
+                /* A stopped inspection is partial, so never show its rows. */
+                view = LIST;
+            } else if (failed) {
+                result = 2;
+                break;
+            }
+        }
     }
+    free(page.text);
     terminal_close();
     return result;
 }
@@ -314,7 +589,7 @@ int dashboard(int argc, char **argv)
         result = browse(b, &v);
     else
         draw(b, &v);
-    if (b->history_error)
+    if (b->history_error || (b->failed && !interactive))
         result = 2;
     free(b);
     return result;

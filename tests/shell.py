@@ -22,7 +22,7 @@ def exercise(shell, flags):
     completions = run(binary, "completion", shell)
     for token in (b"go", b"receipt", b"--spec", b"scan", b"--clear", b"doctor", b"sweep",
                   b"init", b"completion", b"--version", b"--json", b"--stdin", b"--keep-note",
-                  b"--project", b"--commit"):
+                  b"--project", b"--commit", b" -h "):
         assert token in completions, token
     assert b"eval " not in wrapper + completions
     if shell == "zsh":
@@ -31,6 +31,8 @@ def exercise(shell, flags):
     if not shutil.which(shell):
         if shell == "bash":
             raise RuntimeError("Bash is required for shell integration tests")
+        if os.environ.get("JALONNE_REQUIRE_SHELLS") == "1":
+            raise RuntimeError(f"{shell} is required when JALONNE_REQUIRE_SHELLS=1")
         print(f"skip shell runtime {shell} (not installed)")
         return
     init = home / "init"
@@ -48,7 +50,7 @@ def exercise(shell, flags):
     assert run(*cmd, prefix + "j go unknown || pwd", extra=extra) == os.fsencode(home) + b"\n"
     run(*cmd, prefix + "j go unknown", expected=1, extra=extra)
     run(*cmd, prefix + "j go extra words", expected=64, extra=extra)
-    for tail in ("go --help", "find --json", "--version"):
+    for tail in ("go --help", "go -h", "find --json", "--version"):
         assert run(*cmd, prefix + "j " + tail, extra=extra) == run(binary, *tail.split())
     if shell == "bash":
         code = ('source "$HOME/comp"\nCOMP_CWORD=2\nCOMP_WORDS=(j receipt --spe)\n'
@@ -71,8 +73,14 @@ def exercise(shell, flags):
                                ("j receipt --spec", b"files\n"),
                                ("j receipt --require", b"files\n")):
             assert run(*cmd, code, extra={**extra, "LINE": line}) == expected, line
+        # Capture the candidates handed to compadd. Zsh applies the prefix match.
+        code = ('compdef() { : }\ncompadd() { shift; print -rl -- "$@" }\nsource "$HOME/comp"\n'
+                'words=(j receipt --spe)\nCURRENT=3\n_jarvis_complete')
+        choices = run(*cmd, code, extra=extra).splitlines()
+        assert [word for word in choices if word.startswith(b"--spe")] == [b"--spec"], choices
     else:
         code = 'source "$HOME/comp"\ncomplete -C "j rece"'
+        # Recent Fish versions bundle another completion for j, loaded from PATH.
         assert b"receipt" in run(*cmd, code, extra=extra)
         assert b"--spec" in run(*cmd, code.replace("j rece", "j receipt --spe"), extra=extra)
     print("ok shell", shell)
@@ -104,8 +112,23 @@ with tempfile.TemporaryDirectory(prefix="jarvis-shell-") as directory:
                XDG_STATE_HOME=str(home / "state"))
     run("git", "init", "-b", "main", repo)
     run(binary, "scan", root)
+    commands = (
+        "dashboard", "scan", "find", "go", "pause",
+        "recent", "resume", "forget", "sweep",
+        "departure", "receipt", "spec", "doctor",
+        "init", "completion",
+    )
+    for args in [()] + [(cmd,) for cmd in commands] + [
+        ("spec", "validate"),
+        ("spec", "template"),
+        ("spec", "check"),
+    ]:
+        help_text = run(binary, *args, "--help")
+        assert help_text and run(binary, *args, "-h") == help_text, args
+        for flags in (("-h", "--json"), ("--json", "-h")):
+            assert not run(binary, *args, *flags, expected=64), args
+    run(binary, "spec", "unknown", "-h", expected=64)
     for cmd in ("init", "completion"):
-        run(binary, cmd, "--help")
         run(binary, cmd, "bad", expected=64)
         run(binary, cmd, "bash", "bad", expected=64)
     documented_bash()
@@ -113,3 +136,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-shell-") as directory:
     exercise("zsh", ["-f"])
     exercise("fish", ["--no-config"])
     assert not (home / ".bashrc").exists() and not (home / ".zshrc").exists()
+    for cmd in ("init", "completion"):
+        help_text = run(binary, cmd, "--help")
+        for example in (b"source <(command j init bash)", b"source <(command j init zsh)",
+                        b"command j init fish | source", b"autoload -Uz compinit && compinit"):
+            assert example in help_text

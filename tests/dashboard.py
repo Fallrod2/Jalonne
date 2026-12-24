@@ -1,10 +1,16 @@
 """Noninteractive dashboard tests. All Git state is synthetic and local."""
+import fcntl
 import json
 import os
 from pathlib import Path
+import pty
+import select
+import shutil
+import struct
 import subprocess as sp
 import sys
 import tempfile
+import termios
 
 BIN = Path(sys.argv[1]).resolve()
 NOTE = "PRIVATE_NOTE_MARKER"
@@ -36,6 +42,22 @@ def dashboard(cwd, *args, **extra):
 
 def snapshot():
     return {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()}
+
+
+def terminal_lines(cwd, columns):
+    master, slave = pty.openpty()
+    try:
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
+        proc = sp.run([BIN, "--plain"], cwd=cwd, env={**env, "GIT_TRACE2_EVENT": str(trace)},
+                      stdin=sp.DEVNULL, stdout=slave, stderr=sp.PIPE, timeout=10)
+        assert proc.returncode == 0 and not proc.stderr, proc.stderr
+        data = b""
+        while select.select([master], [], [], 0.2)[0]:
+            data += os.read(master, 8192)
+        return data.decode().splitlines()
+    finally:
+        os.close(master)
+        os.close(slave)
 
 
 with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
@@ -90,6 +112,78 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
     outside = dashboard(home, "--json")
     assert outside["current"] is None and outside["sessions"] == [saved]
     assert snapshot() == before, "dashboard changed repository or saved history"
+
+    # A repository that Git cannot inspect is not the same as no repository.
+    nested = repo / "nested"
+    nested.mkdir()
+    ref, config = repo / ".git/refs/heads/main", repo / ".git/config"
+    marker = repo / ".git/HEAD"
+    cases = [(None, {"PATH": str(tmp / "missing")}),
+             (None, {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}),
+             (ref, {}), (config, {}), (marker, {}), (ref, {}, "1" * 40 + "\n")]
+    for path, extra, *content in cases:
+        intact = path and path.read_bytes()
+        if path:
+            path.write_text(content[0] if content else "[garbage\n")
+        for cwd in (repo, nested):
+            for args in ((), ("--plain",), ("dashboard", "--plain")):
+                text = dashboard(cwd, *args, code=2, **extra)
+                assert b"Git worktree unavailable" in text and b"nspection failed" in text
+                assert b"j doctor" in text and b"No active Git worktree" not in text, text
+            data = dashboard(cwd, "--json", code=2, **extra)
+            assert data["repository_unreadable"] is True and data["history_available"] is True
+            assert data["current"] is None and data["cached_upstream"] is None
+            assert data["sessions"] == [saved]
+        if path:
+            path.write_bytes(intact)
+    assert dashboard(repo, "--json")["repository_unreadable"] is False
+    dashboard(home, "--json", code=2, GIT_DIR=str(tmp / "missing"))
+
+    # Unknown edit counts are never clean, but the repository itself is readable.
+    index = repo / ".git/index"
+    for path, content in ((index, b"garbage"),
+                          (config, config.read_bytes() + b'[filter "x"]\n\tclean = cat\n')):
+        intact = path.read_bytes()
+        path.write_bytes(content)
+        text = dashboard(repo, "--plain")
+        assert b"scan unavailable" in text and b"clean worktree" not in text, text
+        data = dashboard(repo, "--json")
+        assert data["repository_unreadable"] is False and data["current"]["head"] == head
+        assert all(data["current"][key] == -1 for key in ("staged", "modified", "untracked"))
+        path.write_bytes(intact)
+
+    # A new repository has no commit and is healthy.
+    unborn = home / "unborn"
+    run(home, "git", "init", "-b", "main", unborn)
+    assert b"unborn" in dashboard(unborn, "--plain")
+    data = dashboard(unborn, "--json")
+    assert data["current"]["head"] == "" and data["repository_unreadable"] is False
+
+    # Without a worktree, the output and exit code stay normal, even without Git.
+    bare, stray = home / "bare.git", home / "stray"
+    run(home, "git", "init", "--bare", bare)
+    (stray / ".git").mkdir(parents=True)
+    ref.write_text("garbage\n")
+    for cwd, extra in ((home, {}), (home, {"PATH": str(tmp / "missing")}), (bare, {}),
+                       (repo / ".git", {}), (stray, {}),
+                       (nested, {"GIT_CEILING_DIRECTORIES": str(repo)})):
+        text = dashboard(cwd, "--plain", **extra)
+        assert b"No active Git worktree" in text and b"unavailable" not in text, (cwd, text)
+        data = dashboard(cwd, "--json", **extra)
+        assert data["current"] is None and data["repository_unreadable"] is False, (cwd, data)
+    ref.write_text(head + "\n")
+
+    # A saved status is history: head its column, without opening the saved project.
+    gone = home / "gone"
+    run(home, "git", "init", "-b", "main", gone)
+    run(gone, BIN, "pause")
+    shutil.rmtree(gone)
+    for columns in (38, 62, 92):
+        lines = terminal_lines(home, columns)
+        heading = next(line for line in lines if "RECENT" in line)
+        row = next(line for line in lines if " gone " in line)
+        assert heading.index("at pause") == row.index("clean"), (columns, heading, row)
+        assert max(len(heading), len(row)) < columns, (columns, heading, row)
 
     # Trace the synthetic dashboard commands only. A blocked request is also a failure.
     names = {event["name"] for event in map(json.loads, trace.read_text().splitlines())

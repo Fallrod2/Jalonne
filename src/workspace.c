@@ -11,17 +11,17 @@
 #include <wctype.h>
 
 /* Preserve printable UTF-8 while keeping terminal controls out of reports. */
-void write_string(const char *text, bool json)
+void write_text(FILE *out, const char *text, bool json)
 {
     if (json)
-        putchar('"');
+        fputc('"', out);
     mbstate_t state = {0};
     for (const char *p = text; *p;) {
         wchar_t wc;
         size_t n = mbrtowc(&wc, p, MB_CUR_MAX, &state);
         if (n == (size_t)-1 || n == (size_t)-2) {
             memset(&state, 0, sizeof state);
-            printf(json ? "\\u%04x" : "\\x%02x", (unsigned)(unsigned char)*p++);
+            fprintf(out, json ? "\\u%04x" : "\\x%02x", (unsigned)(unsigned char)*p++);
             continue;
         }
         if (!iswprint(wc) || (wc >= 0x202a && wc <= 0x202e) ||
@@ -29,21 +29,26 @@ void write_string(const char *text, bool json)
             unsigned value = (unsigned)wc;
             if (json && value > 0xffff) {
                 value -= 0x10000;
-                printf("\\u%04x\\u%04x", 0xd800 + (value >> 10),
+                fprintf(out, "\\u%04x\\u%04x", 0xd800 + (value >> 10),
                        0xdc00 + (value & 0x3ff));
             } else if (value > 0xffff)
-                printf("\\U%08x", value);
+                fprintf(out, "\\U%08x", value);
             else
-                printf("\\u%04x", value);
+                fprintf(out, "\\u%04x", value);
         } else {
             if (json && (*p == '"' || *p == '\\'))
-                putchar('\\');
-            fwrite(p, 1, n, stdout);
+                fputc('\\', out);
+            fwrite(p, 1, n, out);
         }
         p += n;
     }
     if (json)
-        putchar('"');
+        fputc('"', out);
+}
+
+void write_string(const char *text, bool json)
+{
+    write_text(stdout, text, json);
 }
 
 static const char *folder_name(const char *root)
@@ -145,6 +150,21 @@ static int error_result(bool json, int code, const char *message)
     return code;
 }
 
+enum saved_worktree_state session_now(const struct session *s, struct session *now,
+                                     struct output *o)
+{
+    struct saved_worktree worktree;
+    enum saved_worktree_state state = saved_worktree_open(&worktree, s->root);
+    if (state == SAVED_WORKTREE_AVAILABLE) {
+        int inspected = snapshot_at_fd(now, o, worktree.fd, s->root);
+        enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
+        state = after != SAVED_WORKTREE_AVAILABLE ? after :
+                inspected ? SAVED_WORKTREE_ERROR : SAVED_WORKTREE_AVAILABLE;
+        saved_worktree_close(&worktree);
+    }
+    return state;
+}
+
 int show_session(const struct session *s, size_t number, bool json, bool path_only)
 {
     if (!saved_git_allowed())
@@ -153,15 +173,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
     struct output *o = malloc(sizeof *o);
     if (!o)
         return error_result(json, 2, "Out of memory.");
-    struct saved_worktree worktree;
-    enum saved_worktree_state state = saved_worktree_open(&worktree, s->root);
-    if (state == SAVED_WORKTREE_AVAILABLE) {
-        int inspected = snapshot_at_fd(&now, o, worktree.fd, s->root);
-        enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
-        state = after != SAVED_WORKTREE_AVAILABLE ? after :
-                inspected ? SAVED_WORKTREE_ERROR : SAVED_WORKTREE_AVAILABLE;
-        saved_worktree_close(&worktree);
-    }
+    enum saved_worktree_state state = session_now(s, &now, o);
     free(o);
     bool available = state == SAVED_WORKTREE_AVAILABLE;
     int unavailable = state == SAVED_WORKTREE_UNAVAILABLE;
@@ -387,6 +399,7 @@ int workspace(int argc, char **argv)
     const char *arg = NULL, *project = NULL;
     if (argc == 2 && !strcmp(argv[1], "--help")) {
         puts("j pause [NOTE | --stdin | --keep-note] [--json]   Save context and up to 1024 note bytes\n"
+             "  j pause -- \"-note\"   Save a note that starts with a dash\n"
              "j recent [--json]        List saved projects, newest first\n"
              "j resume [N | --project NAME | --project=NAME] [--path | [--changes] [--json]]\n"
              "  --changes   List committed path changes since pause, without the note\n"
@@ -420,7 +433,11 @@ int workspace(int argc, char **argv)
             goto usage;
     }
     if (pause) {
-        if ((arg && (keep_note || from_stdin || strlen(arg) > NOTE_LIMIT)) ||
+        if (arg && strlen(arg) > NOTE_LIMIT) {
+            fprintf(stderr, "A note can contain at most %d bytes.\n", NOTE_LIMIT);
+            return 64;
+        }
+        if ((arg && (keep_note || from_stdin)) ||
             (keep_note && from_stdin))
             goto usage;
         char input[NOTE_LIMIT + 3];
@@ -511,6 +528,8 @@ int workspace(int argc, char **argv)
     free(h);
     return result;
 usage:
-    fputs("Invalid arguments. See j resume --help.\n", stderr);
+    fprintf(stderr, "Invalid arguments. See j %s --help.\n", argv[0]);
+    if (pause && argc == 2 && argv[1][0] == '-')
+        fputs("For a note starting with a dash, use j pause -- \"-note\".\n", stderr);
     return 64;
 }

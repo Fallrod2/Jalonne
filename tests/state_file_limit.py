@@ -38,7 +38,11 @@ def run(cwd, *args, code=0, limited=False):
         signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
         resource.setrlimit(resource.RLIMIT_FSIZE, (1, hard_limit))
 
-    proc = sp.run(args, cwd=cwd, env=env, stdin=sp.DEVNULL,
+    # GCC's coverage runtime cannot update its profile files under this
+    # deliberate limit. Keep its diagnostics separate so stderr is still
+    # checked for unexpected output from Jalonne itself.
+    child_env = dict(env, GCOV_ERROR_FILE=os.devnull) if limited else env
+    proc = sp.run(args, cwd=cwd, env=child_env, stdin=sp.DEVNULL,
                   stdout=sp.PIPE, stderr=sp.PIPE, timeout=15,
                   preexec_fn=set_limit if limited else None,
                   restore_signals=not limited)
