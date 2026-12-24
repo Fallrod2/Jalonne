@@ -64,10 +64,15 @@ bool repository_possible(void);
  * parent that is the checkout of another repository, or if it passed over an
  * unusable .git. root is then empty. */
 int worktree_root(struct output *o, const char *path, char *root, size_t size);
-/* Whether the remote behind a branch's cached upstream is a path or file:// URL:
- * 1 if so, 0 for another address, -1 if unknown. A path can still be a network
- * share. Uses dirfd unless it is negative. */
-int upstream_is_local(struct output *o, int dirfd, const char *path, const char *branch);
+/* Whether a remote listed by git remote -v is a path or file:// URL: 1 if so, 2 if
+ * it is the inspected repository or one of its worktrees, 0 for another address,
+ * -1 if unknown. A path can still be a network share. root is the top level. o is
+ * scratch space and can be the list itself. Uses dirfd unless it is negative. */
+int remote_is_local(struct output *o, const struct output *list, int dirfd,
+                    const char *root, const char *remote);
+/* The same for the remote behind a branch's cached upstream. */
+int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
+                      const char *branch);
 int snapshot(struct session *s, struct output *o);
 /* After snapshot fails, tell a directory without a worktree from one that Git
  * cannot inspect. False for incomplete evidence. */

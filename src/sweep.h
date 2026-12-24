@@ -15,7 +15,7 @@ struct observation {
     struct operation operation;
     bool available, tracked, changed;
     unsigned ahead, behind;
-    int local; /* See upstream_is_local. Meaningful only when tracked. */
+    int local; /* 2 for this same repository. See upstream_is_local. Meaningful only when tracked. */
     int embedded; /* See embedded_repositories. */
     const struct cause *worktree, *changes, *upstream; /* NULL when known. */
 };

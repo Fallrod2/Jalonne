@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "departure.h"
 #include "alternates.h"
+#include "receipt.h"
 #include "report.h"
 #include "snapshot.h"
 #include <dirent.h>
@@ -229,40 +230,34 @@ static bool refs_complete(struct ref_names *b, const char *root, int common, boo
 }
 
 /* A remote that is this very repository, or one of its worktrees, holds nothing
- * that another machine could fetch. Unclear addresses count as this one. Git
- * resolves a relative address from the worktree root. */
+ * that another machine could fetch. An unreadable or encoded address counts as
+ * this one. */
 static bool same_repository(struct output *o, const char *path, const char *root, int dirfd,
-                            char *remote, const char *common, bool *local)
+                            char *remote, bool *local)
 {
     if (DEPARTURE_GIT(o, dirfd, path, "remote", "get-url", "--", remote) ||
         !o->len || o->data[o->len - 1] != '\n')
         return true;
     o->data[--o->len] = 0;
-    const char *url = o->data;
-    if (!strncmp(url, "file://", 7)) {
-        url += 7;
-        if (strchr(url, '%'))
+    if (!strncmp(o->data, "file://", 7)) {
+        if (strchr(o->data, '%'))
             return true;
-    } else if (url[strcspn(url, ":/")] == ':')
+    } else if (o->data[strcspn(o->data, ":/")] == ':')
         return false; /* Another scheme or an SSH address. */
     *local = true;
-    size_t n = strlen(url);
-    /* A worktree has a .git file, which cannot be entered. */
-    if (n > 5 && !strcmp(url + n - 5, "/.git"))
-        n -= 5;
-    char *dir = malloc(n + sizeof ".git");
-    if (!dir)
-        return true;
-    memcpy(dir, url, n);
-    bool same = false;
-    /* Git also accepts an address without its .git suffix. */
-    for (int suffix = 0; suffix < 2 && !same; suffix++) {
-        strcpy(dir + n, suffix ? ".git" : "");
-        same = !DEPARTURE_GIT(o, dirfd, root, "-C", dir, "rev-parse",
-                              "--path-format=absolute", "--git-common-dir") &&
-               !strcmp(o->data, common);
+    char *url = strdup(o->data), *common = NULL;
+    bool same = !url || inspected_remote(o, dirfd, root, url);
+    if (!same && !DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--path-format=absolute",
+                                "--git-common-dir")) {
+        /* A plain folder inside this repository is no other copy either. */
+        const char *dir = url + (strncmp(url, "file://", 7) ? 0 : 7);
+        common = strdup(o->data);
+        same = !common || (!DEPARTURE_GIT(o, dirfd, root, "-C", (char *)dir, "rev-parse",
+                                          "--path-format=absolute", "--git-common-dir") &&
+                           !strcmp(o->data, common));
     }
-    free(dir);
+    free(common);
+    free(url);
     return same;
 }
 
@@ -275,15 +270,9 @@ static size_t remote_globs(struct output *o, struct output *config, const char *
                            bool *nearby)
 {
     size_t count = 0;
-    if (DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--path-format=absolute",
-                      "--git-common-dir"))
+    if (DEPARTURE_GIT(config, dirfd, path, "config", "-z", "--get-regexp",
+                      "^remote\\..*\\.fetch$"))
         return 0;
-    char *common = strdup(o->data);
-    if (!common || DEPARTURE_GIT(config, dirfd, path, "config", "-z", "--get-regexp",
-                                 "^remote\\..*\\.fetch$")) {
-        free(common);
-        return 0;
-    }
     size_t next;
     for (size_t i = 0; i < config->len && count < max; i = next) {
         char *name = config->data + i + sizeof "remote." - 1;
@@ -294,7 +283,7 @@ static size_t remote_globs(struct output *o, struct output *config, const char *
             continue;
         spec[-(int)(sizeof ".fetch" - 1)] = 0;
         bool local = false;
-        if (same_repository(o, path, root, dirfd, name, common, &local))
+        if (same_repository(o, path, root, dirfd, name, &local))
             continue;
         size_t size = strlen(ref) + sizeof "--glob=[]";
         char *glob = malloc(size);
@@ -309,7 +298,6 @@ static size_t remote_globs(struct output *o, struct output *config, const char *
         globs[count++] = glob;
         *nearby |= local;
     }
-    free(common);
     return count;
 }
 
@@ -349,9 +337,51 @@ static struct output *unpublished_commits(const char *path, const char *root, in
     return NULL;
 }
 
-/* What to add about the remote behind the current branch: nothing, the address of
- * its upstream, or that a remote which can hold its commits is a path. */
-enum remote_note { NO_NOTE, UPSTREAM_ADDRESS, LOCAL_PATH };
+/* Remotes behind the branches seen so far. The names belong to the caller. */
+struct places {
+    struct output *list, *scratch; /* Every address, read once. */
+    struct place {
+        const char *remote;
+        int local; /* See remote_is_local. */
+    } *items;
+    size_t count;
+};
+
+/* Ask Git about each remote once, so the cost does not follow the branches. */
+static int locate(struct places *b, const char *path, const char *root, int dirfd,
+                  const char *remote)
+{
+    for (size_t i = 0; i < b->count; i++)
+        if (!strcmp(b->items[i].remote, remote))
+            return b->items[i].local;
+    if (!b->list) {
+        b->list = malloc(sizeof *b->list);
+        b->scratch = malloc(sizeof *b->scratch);
+        if (b->list && (DEPARTURE_GIT(b->list, dirfd, path, "remote", "-v") ||
+                        memchr(b->list->data, 0, b->list->len)))
+            *b->list->data = 0;
+    }
+    struct place *items = realloc(b->items, (b->count + 1) * sizeof *items);
+    if (items)
+        b->items = items;
+    if (!items || !b->list || !b->scratch)
+        return -1;
+    int local = remote_is_local(b->scratch, b->list, dirfd, root, remote);
+    items[b->count++] = (struct place){remote, local};
+    return local;
+}
+
+static void places_free(struct places *b)
+{
+    free(b->list);
+    free(b->scratch);
+    free(b->items);
+}
+
+/* What to add about the remote behind the current branch: nothing, that its
+ * upstream is a path or has no readable address, or that a remote which can hold
+ * its commits is a path. */
+enum remote_note { NO_NOTE, UPSTREAM_PATH, UPSTREAM_UNREADABLE, LOCAL_PATH };
 
 static enum remote_note branches(struct report *r, struct output *o, const struct session *s,
                      const char *path, int dirfd, bool damaged, bool complete,
@@ -360,7 +390,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     /* Tab and LF cannot occur in ref names. Never print refs or remote URLs. */
     if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref",
                       "--format=%(HEAD)%09%(upstream)%09%(upstream:trackshort)%09"
-                      "%(objectname)%09%(refname:lstrip=2)",
+                      "%(objectname)%09%(refname:lstrip=2)%09%(upstream:remotename)",
                       "refs/heads")) {
         check(r, "branches", UNKNOWN, "cannot inspect cached tracking refs");
         return NO_NOTE;
@@ -371,9 +401,10 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     struct ref_names names = {.items = malloc((lines + 1) * sizeof *names.items)};
     const char *current = NULL;
     enum state status = UNKNOWN;
-    int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0;
+    int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0, circular = 0;
+    struct places places = {0};
     struct output *unpublished = NULL;
-    bool queried = false, nearby = false;
+    bool queried = false, nearby = false, cut = !complete;
     enum remote_note note = NO_NOTE;
     char *save = NULL;
     for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
@@ -381,22 +412,30 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         char *track = sep ? strchr(sep + 1, '\t') : NULL;
         char *tip = track ? strchr(track + 1, '\t') : NULL;
         char *name = tip ? strchr(tip + 1, '\t') : NULL;
+        char *source = name ? strchr(name + 1, '\t') : NULL;
         if (name)
             *name++ = 0;
-        if (!name || sep != p + 1 || (*p != '*' && *p != ' ') || !valid_oid(tip + 1)) {
+        if (!source || sep != p + 1 || (*p != '*' && *p != ' ') || !valid_oid(tip + 1)) {
             check(r, "branches", UNKNOWN, "unexpected Git reply");
             free(names.items);
             free(unpublished);
+            places_free(&places);
             return NO_NOTE;
         }
         *track++ = 0;
         *tip++ = 0;
+        *source++ = 0;
         if (names.items)
             names.items[names.count++] = name;
         bool remote = !strncmp(sep + 1, "refs/remotes/", 13);
         bool equal = remote && !strcmp(track, "=");
         bool local = remote && (!strcmp(track, ">") || !strcmp(track, "<>"));
         bool older = remote && !strcmp(track, "<");
+        int place = equal || (remote && *p == '*') ?
+            locate(&places, path, s->root, dirfd, source) : 0;
+        /* A match with a cache of this same repository proves nothing. */
+        bool own = equal && place > 1;
+        equal = equal && !own;
         bool published = false;
         if (!equal && !older) {
             if (!queried) {
@@ -419,19 +458,24 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             }
             ahead += local;
             behind += older;
-            missing += !equal && !local && !older;
+            circular += own;
+            missing += !equal && !local && !older && !own;
             continue;
         }
         if (published || diverged)
             note = nearby ? LOCAL_PATH : NO_NOTE;
-        else if (equal || local || older)
-            note = UPSTREAM_ADDRESS;
+        else if (equal || local || older || own)
+            note = place < 0 ? UPSTREAM_UNREADABLE : place ? UPSTREAM_PATH : NO_NOTE;
         if (equal) {
             current = "matches cached upstream";
             status = PASS;
         } else if (published) {
             current = "commits on a cached remote branch";
             status = PASS;
+        } else if (own) {
+            current = "matches only this same repository, commits may exist nowhere else";
+            status = WARNING;
+            cut = false; /* The tips are equal. */
         } else if (local) {
             current = !strcmp(track, ">") ? "ahead of cached upstream" :
                                             "diverged from cached upstream";
@@ -445,8 +489,9 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         }
     }
     free(unpublished);
+    places_free(&places);
     /* A cut history can hide a merge base, so only unequal tips are certain. */
-    if (!complete && status == WARNING)
+    if (cut && status == WARNING)
         current = "differs from cached upstream, history may be incomplete";
     if (!current)
         current = damaged ? "commit unavailable" :
@@ -457,7 +502,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     check(r, "current_branch", status == PASS ? clear : status, current);
     bool all_listed = !o->warned && refs_complete(&names, "refs/heads", common, reftable);
     free(names.items);
-    char summary[192];
+    char summary[256];
     int n = !complete && (ahead || behind) ?
         snprintf(summary, sizeof summary,
                  "%d total, %d differ with relation unknown, %d without cached upstream",
@@ -468,25 +513,16 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     if (elsewhere && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n,
                       ", %d on a cached remote branch", elsewhere);
+    if (circular && n > 0 && (size_t)n < sizeof summary)
+        n += snprintf(summary + n, sizeof summary - (size_t)n,
+                      ", %d matching only this same repository", circular);
     if (!all_listed && n > 0 && (size_t)n < sizeof summary)
         snprintf(summary + n, sizeof summary - (size_t)n, ", list incomplete");
-    status = missing || !all_listed ? UNKNOWN : ahead || behind ? WARNING : clear;
+    status = missing || !all_listed ? UNKNOWN : ahead || behind || circular ? WARNING : clear;
     check(r, "other_branches", status, summary);
-    if (missing || ahead || behind || !all_listed)
+    if (missing || ahead || behind || circular || !all_listed)
         hint(r, status, "Review individual branches with git branch -vv");
     return note;
-}
-
-/* A path can be a network share, so this never changes the verdict by itself. */
-static void upstream_remote(struct report *r, struct output *o, const char *branch,
-                            const char *path, int dirfd)
-{
-    int local = upstream_is_local(o, dirfd, path, branch);
-    if (local < 0)
-        check(r, "upstream_remote", UNKNOWN, "cannot read the upstream remote address");
-    else if (local)
-        check(r, "upstream_remote", SKIPPED,
-              "local path, commits may exist only on this machine");
 }
 
 static void operation(struct report *r, struct output *o, int dirfd)
@@ -694,8 +730,12 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     bool reftable = false, complete = false;
     int common = open_common(o, path, dirfd, &reftable, &complete);
     enum remote_note note = branches(r, o, &s, path, dirfd, damaged, complete, common, reftable);
-    if (note == UPSTREAM_ADDRESS)
-        upstream_remote(r, o, s.branch, path, dirfd);
+    /* A path can be a network share, so it never changes the verdict by itself. */
+    if (note == UPSTREAM_UNREADABLE)
+        check(r, "upstream_remote", UNKNOWN, "cannot read the upstream remote address");
+    else if (note == UPSTREAM_PATH)
+        check(r, "upstream_remote", SKIPPED,
+              "local path, commits may exist only on this machine");
     else if (note == LOCAL_PATH)
         check(r, "upstream_remote", SKIPPED,
               "one remote is a local path, commits may exist only on this machine");

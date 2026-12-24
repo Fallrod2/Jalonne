@@ -72,6 +72,7 @@ TEST_SCRIPTS = \
 	tests/ignored_directory.py \
 	tests/shallow.py \
 	tests/local_upstream.py \
+	tests/same_remote.py \
 	tests/conflicts.py \
 	tests/alternates.py \
 	tests/rules.py \

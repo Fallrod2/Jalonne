@@ -374,7 +374,7 @@ static int common_directory(struct output *o, const char *path, struct stat *st)
 
 /* A remote that shares the inspected refs advertises local refs, so
  * it proves nothing about a submission. Try paths in the order Git uses. */
-static enum identity identify(struct output *o, const char *root, const char *url)
+static enum identity identify(struct output *o, int dirfd, const char *root, const char *url)
 {
     static const char *const suffixes[] = {"/.git", "", ".git/.git", ".git"};
     char path[LOCAL_PATH], candidate[LOCAL_PATH + 16];
@@ -400,7 +400,9 @@ static enum identity identify(struct output *o, const char *root, const char *ur
         if (found < 0)
             return UNVERIFIED;
         if (found) {
-            if (GIT(o, "rev-parse", "--path-format=absolute", "--git-common-dir") ||
+            char *const own_directory[] = {"rev-parse", "--path-format=absolute",
+                                           "--git-common-dir", NULL};
+            if ((dirfd < 0 ? git_run(o, own_directory) : git_run_at(o, dirfd, own_directory)) ||
                 !refs_identity(o, &own))
                 return UNVERIFIED;
             return st.st_dev == own.st_dev && st.st_ino == own.st_ino ? INSPECTED : DISTINCT;
@@ -409,6 +411,43 @@ static enum identity identify(struct output *o, const char *root, const char *ur
             break; /* Git reads a bundle here or fails. */
     }
     return DISTINCT;
+}
+
+/* Every worktree shares the cached refs, but Git resolves a relative address from
+ * the one where it fetched, so try them all. */
+bool inspected_remote(struct output *o, int dirfd, const char *root, const char *url)
+{
+    char path[LOCAL_PATH];
+    if (identify(o, dirfd, root, url) == INSPECTED)
+        return true;
+    if (*url == '/' || *url == '~' || local_path(root, url, path) != 1 ||
+        !strncmp(url, "file://", 7))
+        return false;
+    char *const list[] = {"worktree", "list", "--porcelain", "-z", NULL};
+    if (dirfd < 0 ? git_run(o, list) : git_run_at(o, dirfd, list))
+        return false;
+    size_t len = o->len;
+    char *fields = malloc(len + 1);
+    if (!fields)
+        return false;
+    memcpy(fields, o->data, len + 1);
+    struct stat st, last = {0};
+    bool same = false, seen = !stat(path, &last);
+    for (size_t i = 0; i < len && !same; i += strlen(fields + i) + 1) {
+        const char *base = fields + i + sizeof "worktree " - 1;
+        if (strncmp(fields + i, "worktree ", sizeof "worktree " - 1) ||
+            !strcmp(base, root) || local_path(base, url, path) != 1)
+            continue;
+        /* Neighbouring worktrees usually lead to the directory just tried. */
+        bool found = !stat(path, &st);
+        if (found && seen && st.st_dev == last.st_dev && st.st_ino == last.st_ino)
+            continue;
+        seen = found;
+        last = st;
+        same = identify(o, dirfd, base, url) == INSPECTED;
+    }
+    free(fields);
+    return same;
 }
 
 /* Resolve the effective fetch and push destinations locally. Never include
@@ -432,7 +471,7 @@ static bool destination_url(struct report *r, struct output *o, const char *root
             check(r, "remote", UNKNOWN, why("multiple or different fetch and push URLs"));
         return false;
     }
-    enum identity identity = identify(o, root, url);
+    enum identity identity = identify(o, -1, root, url);
     if (identity != DISTINCT) {
         if (r)
             check(r, "remote", UNKNOWN, identity == INSPECTED ?

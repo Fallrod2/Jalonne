@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 #include "snapshot.h"
 #include "modules.h"
+#include "receipt.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -1110,7 +1111,33 @@ static bool local_url(const char *url)
     return !strncmp(url, "file://", 7) || !colon || (slash && slash < colon);
 }
 
-int upstream_is_local(struct output *o, int dirfd, const char *path, const char *branch)
+int remote_is_local(struct output *o, const struct output *list, int dirfd,
+                    const char *root, const char *remote)
+{
+    char url[4096];
+    /* The remote named "." is the inspected repository itself. */
+    if (!strcmp(remote, "."))
+        return 2;
+    size_t length = strlen(remote);
+    const char *next;
+    for (const char *p = list->data; length && *p; p = next) {
+        size_t n = strcspn(p, "\n");
+        next = p + n + (p[n] == '\n');
+        const char *end = strstr(p, " (fetch)");
+        if (strncmp(p, remote, length) || p[length] != '\t' || !end || end >= p + n ||
+            end <= p + length + 1)
+            continue;
+        p += length + 1;
+        n = (size_t)(end - p);
+        bool whole = n < sizeof url;
+        snprintf(url, sizeof url, "%.*s", (int)(whole ? n : sizeof url - 1), p);
+        return !local_url(url) ? 0 : whole && inspected_remote(o, dirfd, root, url) ? 2 : 1;
+    }
+    return -1;
+}
+
+int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
+                      const char *branch)
 {
     char ref[sizeof ((struct session *)0)->branch + 11], remote[4096];
     int n = snprintf(ref, sizeof ref, "refs/heads/%s", branch);
@@ -1118,24 +1145,13 @@ int upstream_is_local(struct output *o, int dirfd, const char *path, const char 
         UPSTREAM_GIT(o, dirfd, path, "for-each-ref", "--format=%(upstream:remotename)", ref) ||
         read_line(o, remote, sizeof remote))
         return -1;
-    /* The remote named "." is the inspected repository itself. */
-    if (!strcmp(remote, "."))
-        return 1;
-    /* This resolves url.*.insteadOf. The addresses never leave the buffer. Unlike
+    /* This resolves url.*.insteadOf. The addresses are never printed. Unlike
      * remote get-url, it accepts remotes from any configuration file and does not
      * repeat the name of a remote without a URL. */
-    if (UPSTREAM_GIT(o, dirfd, path, "remote", "-v") || memchr(o->data, 0, o->len))
+    if (strcmp(remote, ".") &&
+        (UPSTREAM_GIT(o, dirfd, path, "remote", "-v") || memchr(o->data, 0, o->len)))
         return -1;
-    size_t length = strlen(remote);
-    char *save = NULL;
-    for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
-        char *end = strstr(p, " (fetch)");
-        if (strncmp(p, remote, length) || p[length] != '\t' || !end || end <= p + length + 1)
-            continue;
-        *end = 0;
-        return local_url(p + length + 1);
-    }
-    return -1;
+    return remote_is_local(o, o, dirfd, root, remote);
 }
 
 /* Paths of index links, plus the record being read. Other entries need no

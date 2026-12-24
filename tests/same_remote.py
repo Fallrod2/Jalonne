@@ -1,0 +1,204 @@
+"""A cached match with this same repository is never reported as another copy."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+
+binary = Path(sys.argv[1]).resolve()
+if not __debug__:
+    raise RuntimeError("Run with Python assertions enabled")
+
+
+def run(cwd, *args, code=0):
+    proc = sp.run(args, cwd=cwd, env=env, capture_output=True, timeout=30)
+    assert proc.returncode == code, (args, proc.returncode, proc.stdout, proc.stderr)
+    if args[0] == binary and "departure" in args:
+        assert b"private-marker" not in proc.stdout + proc.stderr
+    return proc.stdout
+
+
+def git(*args, cwd=None):
+    return run(cwd or repo, "git", "-c", "maintenance.auto=false", *args)
+
+
+def departure(code, *args, cwd=None):
+    report = json.loads(run(cwd or repo, binary, "departure", *args, "--json", code=code))
+    assert report["exit_code"] == code
+    return {c["id"]: (c["status"], c["detail"]) for c in report["checks"]}
+
+
+def current(expected, code, cwd=None):
+    """expected is own, folder, elsewhere or hosted."""
+    status, detail = {
+        "own": ("WARNING", "matches only this same repository"),
+        "folder": ("PASS", "matches cached upstream"),
+        "hosted": ("PASS", "matches cached upstream"),
+        "elsewhere": ("PASS", "commits on a cached remote branch"),
+    }[expected]
+    named = ("--project", "private-marker") if cwd is None else ()
+    for extra in ((), named):
+        rows = departure(code, *extra, cwd=root if extra else cwd)
+        assert rows["current_branch"][0] == status, rows
+        assert rows["current_branch"][1].startswith(detail), rows
+        assert ("upstream_remote" in rows) == (expected in ("own", "folder")), rows
+
+
+def sweep(code, local, same):
+    row, = json.loads(run(root, binary, "sweep", "--json", code=code))["projects"]
+    assert row["status"] == ("CLEAN", "REVIEW", "UNKNOWN")[code], row
+    assert row["cached_upstream"] == {"ahead": 0, "behind": 0}
+    assert row["upstream_local_path"] is local and row["upstream_same_repository"] is same, row
+    assert (row["reason"] is None) == (code < 2)
+    plain = run(root, binary, "sweep", code=code)
+    assert (b"upstream is this same repository" in plain) == same
+    assert (b"upstream is a local path" in plain) == (local and not same)
+
+
+with tempfile.TemporaryDirectory(prefix="jalonne-same-remote-") as directory:
+    root = Path(directory).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C",
+               GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="test@example.invalid",
+               GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
+
+    # Clone a folder, then give the copy the original's name.
+    repo = root / "private-marker"
+    run(root, "git", "init", "-b", "main", repo)
+    git("commit", "--allow-empty", "-m", "base")
+    run(root, "git", "clone", repo, "copy")
+    repo.rename(root / "old")
+    (root / "copy").rename(repo)
+    git("commit", "--allow-empty", "-m", "only here")
+    run(repo, binary, "pause")
+    assert departure(1)["current_branch"][1] == "ahead of cached upstream"
+    git("fetch")
+    current("own", 1)
+    sweep(1, True, True)
+    print("ok a renamed copy does not vouch for its own commits")
+
+    # Every spelling of this repository, then other folders, which keep their result.
+    (root / "alias").symlink_to(repo)
+    (root / "deep" / "er").mkdir(parents=True)
+    side = root / "deep" / "er" / "side"
+    git("worktree", "add", "--detach", side)
+    shutil.copytree(root / "old", root / "old copy")
+    encoded = (root / "private-marker").as_uri().replace("marker", "m%61rker")
+    addresses = [
+        (str(repo), "own"), (f"{repo}/", "own"), (f"{repo}/.git", "own"), (".", "own"),
+        ("../private-marker", "own"), ("../alias", "own"), (str(root / "alias"), "own"),
+        ("~/private-marker", "own"), (repo.as_uri(), "own"), (f"file://localhost{repo}", "own"),
+        (encoded, "own"), (str(side), "own"), (f"{side}/.git", "own"),
+        ("../deep/er/side", "own"), (side.as_uri(), "own"),
+        # Git resolves this one to the repository when it fetches in the worktree.
+        ("../../../private-marker", "own"),
+        ("../old", "folder"), (str(root / "old"), "folder"), ((root / "old").as_uri(), "folder"),
+        ((root / "old copy").as_uri(), "folder"), (str(root / "absent"), "folder"),
+        (str(root / "deep"), "folder"), ("ssh://example.invalid/private-marker", "hosted"),
+        ("https://example.invalid/private-marker", "hosted"),
+    ]
+    for address, expected in addresses:
+        git("config", "remote.origin.url", address)
+        # The linked worktree itself always needs a review.
+        current(expected, 1)
+        sweep(expected == "own", expected != "hosted", expected == "own")
+    git("config", "remote.origin.url", "https://example.invalid/private-marker")
+    git("config", f"url.{root}/.insteadOf", "https://example.invalid/")
+    current("own", 1)
+    git("config", "--unset", f"url.{root}/.insteadOf")
+    print("ok paths, links, file addresses, rewrites and linked worktrees are recognized")
+
+    # In the linked worktree a relative address starts at another directory.
+    git("config", "extensions.worktreeConfig", "true")
+    git("switch", "-c", "side", cwd=side)
+    git("branch", "--set-upstream-to=origin/main", "side")
+    for address, expected in (("../private-marker", "own"), ("../../../private-marker", "own"),
+                              ("../../../old", "folder"), (str(side), "own")):
+        git("config", "remote.origin.url", address)
+        current(expected, 1, cwd=side)
+        rows = departure(1)
+        assert rows["other_branches"][0] == ("WARNING" if expected == "own" else "PASS"), rows
+    git("worktree", "remove", side)
+    git("branch", "-D", "side")
+    print("ok relative addresses are tried from every worktree")
+
+    # An inherited Git directory must not make every folder look like this one.
+    env["GIT_DIR"] = str(repo / ".git")
+    for address, expected, code in (("../old", "folder", 0), (str(repo), "own", 1)):
+        git("config", "remote.origin.url", address)
+        current(expected, code, cwd=repo)
+    del env["GIT_DIR"]
+
+    # The remote named "." is this repository, even for a ref below refs/remotes/.
+    git("config", "branch.main.remote", ".")
+    git("config", "branch.main.merge", "refs/remotes/origin/main")
+    current("own", 1)
+    sweep(1, True, True)
+    git("config", "branch.main.remote", "origin")
+    git("config", "branch.main.merge", "refs/heads/main")
+
+    # Another remote that holds the commits settles it for departure. Sweep only
+    # reads the upstream.
+    git("remote", "add", "school", "https://example.invalid/school.git")
+    current("own", 1)
+    git("update-ref", "refs/remotes/school/main", "main")
+    current("elsewhere", 0)
+    sweep(1, True, True)
+    # A second name for this repository settles nothing.
+    git("config", "remote.school.url", f"file://localhost{repo}")
+    current("own", 1)
+    # Neither does a folder inside it, whose own refs Git could never have fetched.
+    (repo / "sub").mkdir()
+    git("branch", "--unset-upstream")
+    for address in ("sub", str(repo / "sub"), (repo / "sub").as_uri()):
+        git("config", "remote.school.url", address)
+        rows = departure(2)
+        assert rows["current_branch"] == ("UNKNOWN", "no usable cached remote upstream"), rows
+    git("branch", "--set-upstream-to=origin/main")
+    git("config", "remote.school.url", "https://example.invalid/school.git")
+    print("ok only a remote elsewhere counts as another copy")
+
+    # A branch that is not checked out has the same problem.
+    git("switch", "-c", "dev")
+    git("commit", "--allow-empty", "-m", "dev")
+    git("fetch")
+    git("branch", "--set-upstream-to=origin/dev", "dev")
+    git("switch", "main")
+    git("branch", "--set-upstream-to=school/main", "main")
+    rows = departure(1)
+    assert rows["current_branch"] == ("PASS", "matches cached upstream")
+    assert rows["other_branches"][0] == "WARNING", rows
+    assert rows["other_branches"][1].endswith(", 1 matching only this same repository"), rows
+    git("update-ref", "refs/remotes/school/dev", "dev")
+    rows = departure(0)
+    assert rows["other_branches"][1].endswith(", 1 on a cached remote branch"), rows
+    git("update-ref", "-d", "refs/remotes/school/dev")
+    print("ok other branches are checked as well")
+
+    # The number of Git processes follows the remotes, not the branches.
+    wrapper, log = root / "bin" / "git", root / "calls"
+    wrapper.parent.mkdir()
+    wrapper.write_text(f"#!/bin/sh\necho >> '{log}'\nexec '{shutil.which('git')}' \"$@\"\n")
+    wrapper.chmod(0o700)
+
+    def calls():
+        log.write_text("")
+        saved, env["PATH"] = env["PATH"], f"{wrapper.parent}{os.pathsep}{env['PATH']}"
+        rows = departure(1)
+        env["PATH"] = saved
+        return log.read_text().count("\n"), rows
+
+    before, _ = calls()
+    dev = git("rev-parse", "dev").decode().strip()
+    refs = "".join(f"create refs/heads/n{i} {dev}\n" for i in range(200))
+    sp.run(["git", "update-ref", "--stdin"], input=refs.encode(), cwd=repo, env=env,
+           check=True, timeout=30)
+    with (repo / ".git" / "config").open("a") as config:
+        for i in range(200):
+            config.write(f'[branch "n{i}"]\n\tremote = origin\n\tmerge = refs/heads/dev\n')
+    after, rows = calls()
+    assert rows["other_branches"][1].endswith(", 201 matching only this same repository"), rows
+    assert before == after > 0, (before, after)
+    print("ok 200 more branches need no more Git processes")

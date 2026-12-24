@@ -114,12 +114,6 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-upstream-") as directory:
     expect(False)
     env["GIT_CONFIG_GLOBAL"] = os.devnull
 
-    # The remote named "." is this repository, even for a ref below refs/remotes/.
-    git("config", "branch.main.remote", ".")
-    git("config", "branch.main.merge", "refs/remotes/origin/main")
-    expect(True)
-    git("config", "branch.main.remote", "origin")
-    git("config", "branch.main.merge", "refs/heads/main")
     git("remote", "add", "origin", remote)
 
     # Without a cached remote upstream there is no remote to describe.
