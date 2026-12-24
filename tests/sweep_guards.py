@@ -71,8 +71,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-guards-") as directory:
     git(seed, "commit", "--allow-empty", "-m", "next")
     git(root, "clone", "--bare", seed, remote)
 
-    # A configured filter leaves the worktree status unknown.
+    # A selected filter leaves the worktree status unknown.
     case, repo = clean("filter")
+    (repo / ".git/info/attributes").write_text("* filter=private-filter\n")
+    (repo / "selected").touch()
     git(repo, "config", "filter.private-filter.clean", "touch FILTER_RAN")
     row = sweep(case, 2)
     assert not row["changed"] and row["cached_upstream"] == {"ahead": 0, "behind": 0}, row

@@ -134,6 +134,13 @@
 - List the check IDs and statuses of `departure`, `receipt` and `doctor`, and the JSON errors of every command (#126, #127).
 - Cover `--project`, refused Git variables and exit codes in the README, quickstart and French guide (#123, #124, #125).
 - Write no Git object from doctor in a repository with a sparse index and Git 2.45 (#324). CI now runs the tests with musl, Git 2.45 and Python 3.9 (#145).
+- Inspect worktrees again when a clean or process filter is configured but no tracked or untracked path selects it, as with a global Git LFS setup (#139). No filter program runs. Receipt, departure and sweep can then exit 0 or 1 instead of 2.
+- Set `JALONNE_GIT_TIMEOUT` from 1 to 600 seconds when a slow filesystem needs more than the ten seconds allowed for each Git call (#208). Any other value returns 64. Departure names the variable after a timeout and no longer repeats a scan that failed.
+- Do not count time spent stopped or asleep toward the Git time limit (#146).
+- Say in resume and in the saved context view that the current commit is unreadable, instead of calling an intact worktree unavailable (#226).
+- Say in receipt that the current commit is unreadable, instead of "no local commit" (#226).
+- Say in sweep that local tags are not inspected, even for CLEAN projects, and that departure checks them (#227).
+- Look for Git and SSH in absolute PATH entries only. Relative and empty entries, such as `.` or one left by an unset variable, are skipped (#299).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

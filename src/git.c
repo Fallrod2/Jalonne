@@ -18,6 +18,7 @@
 static volatile sig_atomic_t interrupted;
 static int (*cancel_requested)(void);
 static const char *ssh_command;
+static int limit_ms = 10000;
 static enum git_failure failure;
 
 void git_set_ssh_command(const char *command)
@@ -33,6 +34,19 @@ enum git_failure git_last_failure(void)
 void git_set_cancel(int (*requested)(void))
 {
     cancel_requested = requested;
+}
+
+int git_set_limit(const char *seconds)
+{
+    if (!seconds || !*seconds)
+        return 0;
+    int value = 0;
+    for (; *seconds >= '0' && *seconds <= '9' && value <= 600; seconds++)
+        value = value * 10 + (*seconds - '0');
+    if (*seconds || value < 1 || value > 600)
+        return -1;
+    limit_ms = value * 1000;
+    return 0;
 }
 
 static int cancelled(void)
@@ -96,83 +110,60 @@ static int restrict_protocols(void)
     return setenv("GIT_ALLOW_PROTOCOL", result, 1);
 }
 
-static char *parent_cwd(void)
-{
-    size_t size = 256;
-    for (;;) {
-        char *cwd = malloc(size);
-        if (!cwd)
-            return NULL;
-        if (getcwd(cwd, size))
-            return cwd;
-        int saved = errno;
-        free(cwd);
-        if (saved != ERANGE || size > SIZE_MAX / 2) {
-            errno = saved;
-            return NULL;
-        }
-        size *= 2;
-    }
-}
-
-/* Resolve PATH before a pinned-directory child changes its cwd. Relative and
- * empty entries therefore retain execvp's parent-directory meaning. */
-static char *git_executable(void)
+/* Copy the absolute entries of PATH. A relative or empty entry would let the
+ * open folder choose which program runs. An unset PATH means the system one. */
+static char *absolute_path(void)
 {
     const char *path = getenv("PATH");
-    char *fallback = NULL;
-    if (!path) {
-        size_t size = confstr(_CS_PATH, NULL, 0);
-        if (!size || !(fallback = malloc(size)) || confstr(_CS_PATH, fallback, size) != size) {
-            free(fallback);
-            return NULL;
-        }
-        path = fallback;
+    size_t size = path ? strlen(path) + 1 : confstr(_CS_PATH, NULL, 0);
+    char *result = size ? malloc(size) : NULL;
+    if (!result)
+        return NULL;
+    if (path)
+        memcpy(result, path, size);
+    else if (confstr(_CS_PATH, result, size) != size) {
+        free(result);
+        return NULL;
     }
-    char *cwd = NULL, *result = NULL;
-    const char *entry = path;
-    for (;;) {
+    char *end = result;
+    for (const char *entry = result;;) {
         size_t length = strcspn(entry, ":");
-        bool absolute = length && entry[0] == '/';
-        if (!absolute && !cwd)
-            cwd = parent_cwd();
-        const char *base = absolute ? NULL : cwd;
-        size_t base_length = base ? strlen(base) : 0;
-        if ((absolute || base) && length <= SIZE_MAX - base_length - 6) {
-            size_t size = base_length + (base_length ? 1 : 0) + length +
-                          (length ? 1 : 0) + sizeof "git";
-            char *candidate = malloc(size);
-            if (!candidate)
-                break;
-            char *p = candidate;
-            if (base_length) {
-                memcpy(p, base, base_length);
-                p += base_length;
-                *p++ = '/';
-            }
-            if (length) {
-                memcpy(p, entry, length);
-                p += length;
-                *p++ = '/';
-            }
-            memcpy(p, "git", sizeof "git");
-            struct stat st;
-            /* Keep a final symlink: wrappers dispatch on the invoked name. */
-            if (!stat(candidate, &st) && S_ISREG(st.st_mode) && !access(candidate, X_OK)) {
-                result = candidate;
-                candidate = NULL;
-            }
-            free(candidate);
-            if (result)
-                break;
+        bool last = !entry[length];
+        if (*entry == '/') {
+            if (end != result)
+                *end++ = ':';
+            memmove(end, entry, length);
+            end += length;
         }
-        if (!entry[length])
+        if (last)
             break;
         entry += length + 1;
     }
-    free(cwd);
-    free(fallback);
+    *end = 0;
     return result;
+}
+
+/* Find Git as execvp would, in absolute entries only. */
+static char *git_executable(void)
+{
+    char *path = absolute_path();
+    char *candidate = path ? malloc(strlen(path) + sizeof "/git") : NULL;
+    bool found = false;
+    for (const char *entry = path; candidate && !found && *entry;) {
+        size_t length = strcspn(entry, ":");
+        memcpy(candidate, entry, length);
+        memcpy(candidate + length, "/git", sizeof "/git");
+        struct stat st;
+        /* Keep a final symlink: wrappers dispatch on the invoked name. */
+        found = !stat(candidate, &st) && S_ISREG(st.st_mode) && !access(candidate, X_OK);
+        entry += length + (entry[length] == ':');
+    }
+    free(path);
+    if (!found) {
+        free(candidate);
+        return NULL;
+    }
+    return candidate;
 }
 
 static void child(int fd[2], int err[2], int dirfd, const char *executable,
@@ -201,6 +192,10 @@ static void child(int fd[2], int err[2], int dirfd, const char *executable,
         close(err[1]);
     if (nullfd > 2)
         close(nullfd);
+    /* Git, ssh and helpers search the same entries. */
+    char *path = absolute_path();
+    if (!path || setenv("PATH", path, 1))
+        _exit(125);
     /* GIT_CONFIG redirects git config alone and can hide filters used by status.
      * Grafts invent ancestry like replacement refs. Name a file that cannot
      * exist, as Git prints a deprecation hint for any graft file it can open. */
@@ -215,10 +210,7 @@ static void child(int fd[2], int err[2], int dirfd, const char *executable,
         (remote ? restrict_protocols() : setenv("GIT_ALLOW_PROTOCOL", "", 1)) ||
         setenv("LC_ALL", "C", 1))
         _exit(125);
-    if (dirfd >= 0)
-        execv(executable, argv);
-    else
-        execvp("git", argv);
+    execvp(executable, argv); /* A path. Also runs a script without #!. */
     _exit(127);
 }
 
@@ -316,23 +308,30 @@ static void finish(int fd, struct diagnostic *d, struct output *out)
     out->warned = out->warned || !blocks || incomplete(d->line);
 }
 
+/* Most that one pass of the loop below adds to the time used. A pass waits at
+ * most 100 ms, so a longer gap means Jalonne was stopped or the machine slept.
+ * CLOCK_MONOTONIC counts a stop everywhere, and counts sleep on macOS. */
+enum { STEP_MS = 200 };
+
 /* Limit both the reply and the time spent waiting for a transport. A consumer
  * receives each read and may refuse it. Only the deadline then limits the
  * total, since out is reused for every read. */
 static int collect(pid_t pid, int fd, int errfd, struct output *out,
                    git_consumer consume, void *context)
 {
-    int64_t start = millis();
+    int64_t last = millis(), used = 0;
     struct diagnostic d = {.len = 0};
     struct pollfd p[] = {{fd, POLLIN, 0}, {errfd, POLLIN, 0}};
     out->len = 0;
     out->warned = false;
     int eof = 0;
-    while (start >= 0 && !cancelled()) {
+    while (last >= 0 && !cancelled()) {
         int64_t now = millis();
         if (now < 0)
             break;
-        if (now - start >= 10000) {
+        used += now - last < STEP_MS ? now - last : STEP_MS;
+        last = now;
+        if (used >= limit_ms) {
             failure = GIT_TIMEOUT;
             break;
         }
@@ -359,7 +358,7 @@ static int collect(pid_t pid, int fd, int errfd, struct output *out,
             continue;
         }
         /* Bound the race between testing interrupted and entering poll. */
-        int remaining = (int)(10000 - (now - start));
+        int remaining = (int)(limit_ms - used);
         int ready = poll(p, 2, remaining < 100 ? remaining : 100);
         if (ready == 0)
             continue;
@@ -449,15 +448,15 @@ static int git_run_from(struct output *out, int dirfd, char *const args[],
                         git_consumer consume, void *context)
 {
     failure = GIT_FAILED;
-    char *executable = dirfd >= 0 ? git_executable() : NULL;
-    if (dirfd >= 0 && !executable) {
+    char *executable = git_executable();
+    if (!executable) {
         out->len = 0;
         out->warned = false;
         out->data[0] = 0;
         failure = GIT_NOT_STARTED;
         return 127;
     }
-    char *argv[40] = {
+    char *argv[2100] = {
         "git", "--no-optional-locks", "--no-lazy-fetch", "--no-replace-objects",
         "--literal-pathspecs", "-c", "core.fsmonitor=false",
         "-c", "core.hooksPath=/dev/null", "-c", "credential.interactive=false",
