@@ -231,7 +231,7 @@ int rules_command(int argc, char **argv)
     } else if (argc == 3 && !strcmp(argv[2], "--help") &&
                !strcmp(argv[1], "validate")) {
         puts("j spec validate FILE\nCheck syntax without Git or network access.\n"
-             "Use ./--help to validate a file named --help.");
+             "Use ./-h or ./--help to validate a file named -h or --help.");
     } else if (argc == 2 && !strcmp(argv[1], "template")) {
         puts("jarvis-spec 1\nrequire Makefile\nexecutable tests/run.sh\nforbid *.o");
     } else if (!strcmp(argv[1], "check")) {

@@ -1,6 +1,6 @@
 # Command reference
 
-Run `j` for the offline dashboard, `j --help` for the command list or `j receipt --help` for receipt options.
+Run `j` for the offline dashboard or `j -h` for the command list. Every command accepts `-h` or `--help` as its only argument. For example, `j receipt -h` and `j receipt --help` print the same help and exit 0. Combining a help request with other options, as in `j receipt -h --json`, returns 64.
 
 All commands return 2 if their standard output cannot be written. This includes a pipe that closes early, allowing shells with `pipefail` enabled to detect truncated output.
 
@@ -42,7 +42,7 @@ Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure
     j resume [N | --project NAME | --project=NAME] --changes [--json]
     j forget N | --project NAME | --project=NAME | --all
 
-Save context explicitly, list projects in newest-first order and compare a saved branch and commit with the current worktree. No checkout or upload occurs.
+Save context explicitly, list projects in newest-first order and compare a saved branch and commit with the current worktree. No checkout or upload occurs. To save the literal note `-h`, run `j pause -- -h`.
 
 Use `j pause --stdin` with a pipe or redirected file, or `j pause --keep-note` to refresh counts and the revision while preserving the previous note for this worktree. Plain `j pause` still clears the note. Use `j resume --project api` to select a unique saved directory name, or `--project lab/api` to disambiguate. For a name beginning with a dash, use the unambiguous form `--project=-lab`. No match or multiple matches return 1. See [workspace input and matching](workspace.md#resume-by-project).
 
@@ -69,8 +69,8 @@ Use `--project NAME` for one [trusted paused checkout](departure.md) instead of 
     j spec check FILE [--commit OID] [--json]
     j receipt --spec FILE
 
-Each `spec` subcommand accepts `--help`, or use `j help spec SUBCOMMAND`.
-To validate a checklist literally named `--help`, use `j spec validate ./--help`.
+Each `spec` subcommand accepts `-h` or `--help`, or use `j help spec SUBCOMMAND`.
+To validate a checklist [named like a help flag](decisions/007-short-help.md), use `j spec validate ./-h` or `j spec validate ./--help`.
 
 The first two commands need neither a Git repository nor a network. Save a reviewed checklist outside the project. The last command checks the exact advertised revision.
 

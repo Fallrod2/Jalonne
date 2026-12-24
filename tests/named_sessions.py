@@ -122,8 +122,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
         for ending in (b"", b"\n", b"\r\n"):
             obj = report("pause", "--stdin", cwd=one, data=raw + ending)
             assert obj["session"]["note"] == raw.decode()
-    run("pause", "--", "--stdin", cwd=one)
-    assert report("resume")["session"]["note"] == "--stdin"
+    for literal in ("--stdin", "-h"):
+        run("pause", "--", literal, cwd=one)
+        assert report("resume")["session"]["note"] == literal
     assert report("pause", cwd=one)["session"]["note"] == ""
     # Plain output names a loss without repeating the note or the dropped path.
     cleared = b"Warning  Previous note cleared."
