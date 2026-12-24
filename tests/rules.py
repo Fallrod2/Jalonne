@@ -39,8 +39,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
         direct = run(binary, "spec", subcommand, "--help")
         assert usage in direct, direct
         assert run(binary, "help", "spec", subcommand) == direct
-    (tmp / "--help").write_bytes(template)
-    assert run(binary, "spec", "validate", "./--help").startswith(b"Valid spec v1")
+    for name in ("--help", "-h"):
+        (tmp / name).write_bytes(template)
+        assert run(binary, "spec", "validate", "./" + name).startswith(b"Valid spec v1")
     run(binary, "spec", "validate", tmp, code=64)
     link = tmp / "link"
     link.symlink_to(spec)
