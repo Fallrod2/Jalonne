@@ -6,6 +6,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/select.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -90,22 +91,42 @@ int terminal_open(void)
 
 enum { TIMEOUT = -2, RESIZE = -3 };
 
-static int next_byte(int escape)
+/* Wait for input: positive when readable, 0 on timeout, -1 with errno otherwise.
+ * On macOS poll answers POLLNVAL for /dev/tty, although select supports it. A
+ * descriptor that is really closed fails in select too. */
+static int wait_input(int milliseconds)
 {
     struct pollfd input = {STDIN_FILENO, POLLIN, 0};
+    int ready = poll(&input, 1, milliseconds);
+    if (ready > 0 && (input.revents & POLLNVAL)) {
+        fd_set set;
+        FD_ZERO(&set);
+        FD_SET(STDIN_FILENO, &set);
+        struct timeval limit = {0, milliseconds * 1000};
+        return select(STDIN_FILENO + 1, &set, NULL, NULL, &limit);
+    }
+    if (ready > 0 && !(input.revents & POLLIN)) {
+        errno = EIO;
+        return -1;
+    }
+    return ready;
+}
+
+static int next_byte(int escape)
+{
     while (!stopped) {
         if (resized && !escape) {
             resized = 0;
             return RESIZE;
         }
-        /* A bounded poll also handles signals delivered just before poll. */
-        int ready = poll(&input, 1, escape ? 60 : 200);
+        /* A bounded wait also handles signals delivered just before it. */
+        int ready = wait_input(escape ? 60 : 200);
         if (!ready || (ready < 0 && errno == EINTR)) {
             if (escape)
                 return stopped ? -1 : TIMEOUT;
             continue;
         }
-        if (ready < 0 || !(input.revents & POLLIN))
+        if (ready < 0)
             return -1;
         unsigned char c;
         ssize_t n = read(STDIN_FILENO, &c, 1);
@@ -150,8 +171,7 @@ int terminal_poll(void)
 {
     if (!active || stopped)
         return -1;
-    struct pollfd input = {STDIN_FILENO, POLLIN, 0};
-    int ready = poll(&input, 1, 0);
+    int ready = wait_input(0);
     if (ready < 0 && errno != EINTR)
         return -1;
     return ready > 0 ? terminal_key() : 0;

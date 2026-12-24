@@ -503,3 +503,68 @@ with tempfile.TemporaryDirectory(prefix="jarvis-cursor-") as tmp:
     os.close(master)
     os.close(slave)
     print("ok cursor on the selection after moving, paging and resizing the list and sweep")
+
+# In a pipeline or a key binding, j -i < /dev/tty reads the controlling terminal.
+# macOS poll rejects that device although it accepts the terminal behind it.
+with tempfile.TemporaryDirectory(prefix="jarvis-tty-") as tmp:
+    home = Path(tmp).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), TERM="xterm-256color",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", NO_COLOR="1",
+               GIT_ALLOW_PROTOCOL="file", GIT_CEILING_DIRECTORIES=str(home))
+    for name in ("parser", "allocator"):
+        repo = home / name
+        sp.run(["git", "init", "-q", "-b", "main", repo], env=env, check=True)
+        sp.run([binary, "pause"], cwd=repo, env=env, capture_output=True, check=True)
+
+    def drain(proc, seconds):
+        """Read until the process ends. An unread screen would block it on macOS."""
+        data = b""
+        deadline = time.monotonic() + seconds
+        while proc.poll() is None and time.monotonic() < deadline:
+            if select.select([master], [], [], 0.05)[0]:
+                try:
+                    data += os.read(master, 8192)
+                except OSError:
+                    break
+        return data
+
+    for closed in (False, True):
+        master, slave = pty.openpty()
+        size = 24, 80
+        resize(*size)
+        checks = Path(__file__).resolve().with_name("pty_checks.py")
+        with tempfile.TemporaryFile() as errors, \
+                sp.Popen([sys.executable, "-B", checks, binary, "-i"], stdin=slave, stdout=slave,
+                         stderr=errors, cwd=home, env=env, start_new_session=True) as proc:
+            try:
+                assert any("  >  1   allocator" in line for line in frame(size))
+                # Several waits must pass without a key, a redraw or an exit.
+                assert drain(proc, 0.7) == b"" and proc.poll() is None
+                if closed:
+                    os.close(master)
+                    os.close(slave)
+                    proc.wait(timeout=5)
+                    continue
+                assert any("  >  2   parser" in line for line in frame(size, b"\x1b[B"))
+                assert "RESUME   parser" in frame(size, b"\r")
+                assert any("  >  2   parser" in line for line in frame(size, b"\x1b"))
+                # The kernel signals the foreground job itself.
+                size = 14, 38
+                resize(*size)
+                assert any("  >  2   parser" in line for line in frame(size))
+                # Escape is already waiting when the sweep first looks for a key.
+                assert "NOW       No active Git worktree" in "\n".join(frame(size, b"s\x1b"))
+                assert "SWEEP" in frame(size, b"s")[0]
+                os.write(master, b"q")
+                assert b"\x1b[?1049l" in drain(proc, 5)
+                assert proc.wait(timeout=5) == 0
+            except AssertionError:
+                errors.seek(0)
+                sys.stderr.write(errors.read().decode(errors="replace"))
+                raise
+            finally:
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
+        os.close(master)
+        os.close(slave)
+    print("ok /dev/tty as standard input: waiting, keys, resize, cancellation and closed terminal")

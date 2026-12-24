@@ -1,7 +1,10 @@
 """Check the complete terminal state after the child has restored it."""
 import fcntl
+import os
 import re
+import signal
 import struct
+import subprocess as sp
 import sys
 import termios
 import unicodedata
@@ -19,6 +22,22 @@ def assert_restored(slave, original):
     current = termios.tcgetattr(slave)
     assert current == original, [(i, old, new) for i, (old, new) in
                                  enumerate(zip(original, current)) if old != new]
+
+
+def foreground(command):
+    """Run a command in its own session, reading the terminal through /dev/tty.
+
+    This process leads the session and outlives the command, because macOS revokes
+    the terminal when the leader exits. The settings must be checked before that."""
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    # The command must notice a closed terminal by itself.
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    original = termios.tcgetattr(0)
+    with open("/dev/tty", "rb", buffering=0) as controlling:
+        assert os.fstat(controlling.fileno()).st_rdev != os.fstat(0).st_rdev
+        code = sp.run(command, stdin=controlling).returncode
+    assert code == 0, code
+    assert_restored(0, original)
 
 
 def screen(data, rows, columns):
@@ -61,3 +80,7 @@ def screen(data, rows, columns):
 
 def visible(data, rows, columns):
     return screen(data, rows, columns)[0]
+
+
+if __name__ == "__main__":
+    foreground(sys.argv[1:])
