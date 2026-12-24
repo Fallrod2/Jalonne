@@ -1107,8 +1107,9 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     if (worktree_root(o, ".", root, sizeof root)) {
         /* Plain output only, so that JSON members stay as they are. */
         const char *detail = why("Git worktree unavailable");
-        if (!r->json && repository_refused(o, -1))
-            r->hint = REFUSED_HINT;
+        if (!r->json)
+            r->hint = folder_gone() ? GONE_HINT :
+                      repository_refused(o, -1) ? REFUSED_HINT : NULL;
         check(r, "repository", UNKNOWN, detail);
         return;
     }

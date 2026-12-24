@@ -108,6 +108,12 @@ const char *git_probe_failure(int rc);
 bool repository_refused(struct output *o, int dirfd);
 #define REFUSED_HINT "Git cannot open this repository, run j doctor"
 #define REFUSED_SENTENCE "Git cannot open this repository. Run j doctor."
+/* After Git fails in the current directory. True only if getcwd proves that the
+ * directory no longer exists, as after a removal and a new clone at its path. */
+bool folder_gone(void);
+#define GONE_HINT "current folder deleted or replaced, enter the project folder again"
+#define GONE_SENTENCE \
+    "The current folder was deleted or replaced. Enter the project folder again."
 int snapshot_at(struct session *s, struct output *o, const char *path);
 /* True if Git, run from the pinned saved root, reports that root and uses its own
  * .git. A repository above a damaged one can name root as its core.worktree. */

@@ -909,7 +909,10 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "repository", UNKNOWN, damaged ? "current branch or commit unreadable" :
               unsupported ? GIT_REQUIRED : "Git worktree unavailable");
         if (!damaged) {
-            if (!unsupported && repository_refused(o, dirfd))
+            /* A saved project is inspected from its own root. */
+            if (dirfd < 0 && folder_gone())
+                hint(r, UNKNOWN, GONE_HINT);
+            else if (!unsupported && repository_refused(o, dirfd))
                 hint(r, UNKNOWN, REFUSED_HINT);
             return;
         }

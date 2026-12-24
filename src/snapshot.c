@@ -1168,6 +1168,12 @@ bool repository_possible(void)
     return getenv("GIT_DIR") || search_upwards(".", NULL);
 }
 
+bool folder_gone(void)
+{
+    char path[4096];
+    return !getcwd(path, sizeof path) && errno == ENOENT;
+}
+
 bool worktree_absent(struct output *o)
 {
     /* Bare repositories and Git directories are readable without a worktree. In
