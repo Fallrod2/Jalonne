@@ -549,7 +549,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
 
     # The configured worktree contains this checkout and holds another repository.
     # The conflict must come from the same index as the other checks.
-    outer = root / "outer"
+    outer = root / "around"
     git("init", "-b", "main", outer)
     shutil.copytree(repo, outer / "inner")
     git("-C", outer / "inner", "config", "core.worktree", outer)

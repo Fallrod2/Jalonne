@@ -70,8 +70,9 @@ int scan_changes(struct session *s, struct output *o, const char *path, const ch
 #define KEEP_SPARSE_INDEX "-c", "core.sparseCheckout=true", \
                           "-c", "sparse.expectFilesOutsideOfPatterns=true"
 /* Look for index entries that link to another repository without a path and url
- * in the index's .gitmodules. Inspect root through dirfd unless it is negative.
+ * in the index's .gitmodules. Inspect the whole worktree at dirfd, or the one that
+ * contains path if it is negative. From its root, Git could discover another one.
  * 0 if none, 1 if found, -1 if unavailable. Git never enters the linked repository. */
-int embedded_repositories(struct output *o, int dirfd, const char *root);
+int embedded_repositories(struct output *o, int dirfd, const char *path);
 
 #endif

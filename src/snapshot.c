@@ -715,13 +715,14 @@ static int scan_links(void *context, const char *data, size_t len)
 /* Find every link without letting Git expand a sparse index, which can write
  * tree objects. The listing shows a collapsed directory as one entry. Only a
  * comparison with the empty tree names the links inside it. */
-static int read_links(struct link_scan *scan, struct output *o, int dirfd, const char *root)
+static int read_links(struct link_scan *scan, struct output *o, int dirfd, const char *path)
 {
-    char *dir = dirfd >= 0 ? "." : (char *)root;
+    char *dir = dirfd >= 0 ? "." : (char *)path;
     memset(scan, 0, offsetof(struct link_scan, record));
     if (git_stream(o, dirfd, (char *const[]){
-            "-C", dir, KEEP_SPARSE_INDEX, "ls-files", "-z", "--sparse",
-            "--format=%(objectmode) %(objectname) %(stage) %(path)", NULL},
+            "-C", dir, "--no-literal-pathspecs", KEEP_SPARSE_INDEX, "ls-files", "-z",
+            "--sparse", "--full-name",
+            "--format=%(objectmode) %(objectname) %(stage) %(path)", "--", ":/", NULL},
             scan_links, scan) || o->warned || scan->length)
         return -1;
     if (!scan->collapsed)
@@ -832,7 +833,7 @@ static struct declaration *declarations(struct output *o, size_t *count)
 
 /* 1 if a link has no usable declaration, 0 if all do, -1 if unavailable. */
 static int undeclared(const struct link_scan *scan, struct output *o, int dirfd,
-                      const char *root)
+                      const char *directory)
 {
     char blob[80];
     if (scan->unmerged)
@@ -842,7 +843,7 @@ static int undeclared(const struct link_scan *scan, struct output *o, int dirfd,
     /* Read the recorded file, as an ignored or edited copy does not travel. Name
      * its object, because ":.gitmodules" would expand a sparse index. */
     snprintf(blob, sizeof blob, "--blob=%s", scan->modules);
-    if (SCAN_GIT(o, dirfd, root, "config", blob, "--no-includes", "-z", "--list") ||
+    if (SCAN_GIT(o, dirfd, directory, "config", blob, "--no-includes", "-z", "--list") ||
         o->warned)
         return -1;
     size_t count;
@@ -866,12 +867,12 @@ static int undeclared(const struct link_scan *scan, struct output *o, int dirfd,
     return result;
 }
 
-int embedded_repositories(struct output *o, int dirfd, const char *root)
+int embedded_repositories(struct output *o, int dirfd, const char *path)
 {
     struct link_scan *scan = malloc(sizeof *scan);
-    int result = scan ? read_links(scan, o, dirfd, root) : -1;
+    int result = scan ? read_links(scan, o, dirfd, path) : -1;
     if (!result && scan->used)
-        result = undeclared(scan, o, dirfd, root);
+        result = undeclared(scan, o, dirfd, path);
     free(scan);
     return result;
 }

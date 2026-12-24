@@ -453,7 +453,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     else
         check(r, "conflicts", o->len ? FAIL : PASS, o->len ? "unmerged entries" : "none");
 
-    int embedded = embedded_repositories(o, dirfd, s.root);
+    int embedded = embedded_repositories(o, dirfd, path);
     if (embedded < 0)
         check(r, "embedded_repos", UNKNOWN, "index or .gitmodules unavailable");
     else if (embedded) {
