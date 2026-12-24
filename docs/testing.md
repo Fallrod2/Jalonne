@@ -20,6 +20,8 @@ Run `python3 -B tests/departure_unknown.py ./j` to fail each departure query in 
 
 The process suite exercises closed descriptors, inherited signal policies, interrupted subprocess groups and keyboard cancellation of stalled dashboard actions. Receipt tests also verify 64 required paths in order, including duplicates, absent paths and symlinks.
 
+The signal suite uses a Git stand-in that starts a helper in its own process group. It interrupts j while the stand-in stalls and also sends an oversized reply, then checks that neither process survives. A stand-in that kills itself after a complete status, ls-remote or rev-list reply must lead to incomplete evidence. In a pseudo-terminal, SIGINT, SIGHUP, SIGQUIT, SIGTSTP, Ctrl-Z and Ctrl-backslash must end the dashboard and restore the terminal settings.
+
 Run `python3 -B tests/ssh_command.py ./j` to check which SSH command a live receipt runs. A local stand-in records its arguments and serves a disposable bare repository, without network access.
 
 Run `python3 -B tests/https_certificate.py ./j` to check when a receipt reports that certificate checks are off. A local stand-in answers the queries, and Git's own URL matching confirms each decided case with synthetic addresses. Then a server on the loopback interface confirms how Git behaves, with a key generated in the temporary fixture. This last part is skipped, with a message, without `openssl` or Git's HTTPS helper.

@@ -63,6 +63,7 @@ test: j j-state-faults j-link-owners unit demo-receipt
 	python3 -B tests/missing.py ./j
 	python3 -B tests/safety.py ./j
 	python3 -B tests/process.py ./j
+	python3 -B tests/signals.py ./j
 	python3 -B tests/ssh_command.py ./j
 	python3 -B tests/https_certificate.py ./j
 	python3 -B tests/broken_pipe.py ./j
