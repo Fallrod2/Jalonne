@@ -26,7 +26,12 @@ int rules_load(struct rules *rules, const char *path);
 /* True when a complete listing holds a gitlink, whose contents stay unread. */
 bool rules_check(const struct rules *rules, struct report *r, struct output *o,
                  char *commit, bool show_lines);
+/* Validate the NUL-terminated ls-tree record at pos for an object ID width.
+ * Return its length and path, or 0 when it is malformed or incomplete. */
+size_t tree_record(const struct output *o, size_t pos, size_t width, const char **path);
 int local_check(int argc, char **argv);
 int rules_command(int argc, char **argv);
+/* Report every rule as SKIPPED when it is certain that no revision exists. */
+void rules_skip(const struct rules *rules, struct report *r);
 
 #endif

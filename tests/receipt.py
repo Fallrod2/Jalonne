@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -79,6 +80,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     receipt(1, remote="FAIL")
     git(repo, "remote", "add", "origin", remote)
     receipt(1, remote_commit="FAIL")
+    receipt(1, "--require", "Makefile", remote_commit="FAIL", required_file="SKIPPED")
     # Only the test fixture writes to its own disposable local bare repository.
     git(repo, "push", "-u", "origin", "main")
     receipt(0, revision="synchronized", unpushed="PASS")
@@ -101,15 +103,83 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(repo, "branch", "--set-upstream-to=origin/main", "main")
     for key in ("remote.pushDefault", "branch.main.pushRemote"):
         git(repo, "config", key, "school")
-        receipt(2, target="UNKNOWN")
+        receipt(2, target="push remote differs; choose with --remote")
         receipt(0, "--remote", "origin", revision="synchronized")
         git(repo, "config", "--unset", key)
+    # Every unchosen target names its cause without echoing configured values.
+    ambiguous = "ambiguous or unreadable Git configuration"
+    # Only upstream merge refs stay ambiguous when repeated. An empty last
+    # value of a single-valued key cannot be used.
+    for key, added in (("branch.main.remote", ""), ("branch.main.merge", MARKER),
+                       ("branch.main.pushRemote", ""), ("remote.pushDefault", "")):
+        saved = run(repo, "git", "config", "--get-all", key).stdout.decode().split()
+        git(repo, "config", "--add", key, added)
+        receipt(2, target=ambiguous)
+        git(repo, "config", "--unset-all", key)
+        for value in saved:
+            git(repo, "config", "--add", key, value)
+    for value in (".", "team/" + MARKER):
+        git(repo, "config", "branch.main.remote", value)
+        receipt(2, target="unsupported configured remote name")
+    git(repo, "config", "branch.main.remote", "origin")
+    git(repo, "config", "branch.main.merge", "refs/tags/" + MARKER)
+    receipt(2, target="upstream is not a branch; use --branch or --tag")
+    git(repo, "config", "branch.main.merge", "refs/heads/main")
+    for option in ("--branch", "--tag"):
+        receipt(2, option, "bad name", target="invalid branch or tag name")
+    receipt(2, "--branch", "x" * 4096, target="invalid branch or tag name")
+    git(repo, "symbolic-ref", "HEAD", "refs/remotes/origin/main")
+    receipt(2, target="HEAD unavailable or not a local branch")
+    git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
+
+    # A local value overrides a global one, as in Git. Both files are fixtures.
+    shared = tmp / "global.gitconfig"
+    env["GIT_CONFIG_GLOBAL"] = str(shared)
+    for key in ("remote.pushDefault", "branch.main.pushRemote"):
+        for global_value, local_value in (("school", "origin"), ("origin", "origin")):
+            git(repo, "config", "--global", key, global_value)
+            git(repo, "config", key, local_value)
+            receipt(0, revision="synchronized")
+        git(repo, "config", "--global", key, "origin")
+        git(repo, "config", key, "school")
+        receipt(2, target="UNKNOWN")
+        git(repo, "config", "--global", "--unset", key)
+        git(repo, "config", "--unset", key)
+    for global_value in ("school", "origin"):
+        git(repo, "config", "--global", "branch.main.remote", global_value)
+        receipt(0, remote="origin", revision="synchronized")
+    git(repo, "config", "branch.main.remote", "elsewhere")
+    receipt(1, remote="FAIL")
+    git(repo, "config", "branch.main.remote", "origin")
+    git(repo, "config", "--global", "--unset", "branch.main.remote")
+    git(repo, "config", "--global", "branch.main.merge", "refs/heads/main")
+    receipt(2, target="UNKNOWN")
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    shared.unlink()
     git(repo, "tag", "simple")
     git(repo, "push", "origin", "refs/tags/simple")
     receipt(0, "--tag", "simple", target="refs/tags/simple", revision="synchronized")
     receipt(1, "--require", "*.c", required_file="FAIL")
     receipt(2, "--offline", remote_commit="UNKNOWN")
+    receipt(2, "--offline", "--require", "Makefile", required_file="UNKNOWN")
     receipt(1, "--tag", "submission", remote_commit="FAIL")
+    # A forgotten push is a definite failure, not incomplete evidence.
+    checks = receipt(1, "--tag", "submission", "--require", "missing", remote_commit="FAIL",
+                     required_file="SKIPPED", unpushed="SKIPPED")
+    assert checks["required_file"]["detail"] == "missing"
+    # Incomplete evidence elsewhere still takes precedence over the missing ref.
+    git(repo, "config", "filter.fixture.clean", "cat")
+    receipt(2, "--tag", "submission", "--require", "missing", worktree="UNKNOWN",
+            remote_commit="FAIL", required_file="SKIPPED")
+    git(repo, "config", "--unset", "filter.fixture.clean")
+    # A server that exits 2 is unavailable. Only Git's own exit 2 means an absent ref.
+    broken = tmp / "broken-upload-pack"
+    broken.write_text("#!/bin/sh\nexit 2\n")
+    broken.chmod(0o755)
+    git(repo, "config", "remote.origin.uploadpack", broken)
+    receipt(2, "--tag", "submission", "--require", "missing", remote_commit="UNKNOWN",
+            required_file="UNKNOWN")
+    git(repo, "config", "--unset", "remote.origin.uploadpack")
     git(repo, "tag", "-a", "submission", "-m", "fixture")
     git(repo, "push", "origin", "refs/tags/submission")
     receipt(0, "--tag", "submission", revision="synchronized")
@@ -120,9 +190,19 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
             unpushed="UNKNOWN")
     pinned = git(repo, "rev-parse", "HEAD")
     receipt(0, "--tag", "submission", "--expect", pinned, expected_commit="PASS")
+    tag_object = git(repo, "rev-parse", "submission")
+    assert tag_object != pinned
+    receipt(1, "--tag", "submission", "--expect", tag_object, expected_commit="FAIL")
+    hint = "ID is the advertised tag object; use remote_commit ID"
+    checks = receipt(1, "--tag", "submission", "--expect", tag_object, remote_commit=pinned)
+    assert checks["expected_commit"]["detail"] == hint
+    # Only the advertised tag object gets the hint.
+    checks = receipt(1, "--expect", tag_object, expected_commit="FAIL")
+    assert checks["expected_commit"]["detail"] == "different advertised revision"
     receipt(1, "--expect", "b"*64, revision="synchronized", expected_commit="FAIL")
     git(repo, "remote", "add", "offline", tmp/MARKER)
     receipt(2, "--remote", "offline", remote_commit="UNKNOWN")
+    receipt(2, "--remote", "offline", "--require", "Makefile", required_file="UNKNOWN")
     plain = run(repo, BIN, "receipt", "--remote", "offline")
     assert plain.returncode == 2 and MARKER.encode() not in plain.stdout + plain.stderr
     for protocols in ("https", "", "filex:ssh"):
@@ -133,7 +213,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     receipt(2, remote="UNKNOWN")
     git(repo, "config", "--unset", "remote.origin.pushurl")
     git(repo, "switch", "--detach")
-    receipt(2, target="UNKNOWN")
+    receipt(2, target="detached HEAD; use --branch or --tag")
     receipt(0, "--branch", "main", revision="synchronized")
     git(repo, "switch", "main")
     git(repo, "config", "filter.fixture.clean", "touch MUST_NOT_RUN")
@@ -168,6 +248,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(peer, "commit", "-m", "remote")
     git(peer, "push", "origin", "main")
     receipt(2, object="UNKNOWN")
+    receipt(2, "--require", "Makefile", object="UNKNOWN", required_file="UNKNOWN")
     receipt(2, "--expect", pinned, object="UNKNOWN", expected_commit="FAIL")
     receipt(2, "--expect", git(peer, "rev-parse", "HEAD"), expected_commit="SKIPPED")
     receipt(1, "--expect", pinned, cwd=peer, revision="synchronized", expected_commit="FAIL")
@@ -187,6 +268,79 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     assert len(full) == 64
     receipt(0, "--expect", full, cwd=sha256, expected_commit="PASS")
 
+    # The tag in a clone can differ from the advertised one in either direction.
+    server, author = tmp / "tags.git", tmp / "author"
+    moved = "local tag is not the advertised revision"
+    git(tmp, "init", "--bare", "-b", "main", server)
+    git(tmp, "init", "--ref-format=files", "-b", "main", author)
+    git(author, "remote", "add", "origin", server)
+    git(author, "commit", "--allow-empty", "-m", "first")
+    first = git(author, "rev-parse", "HEAD")
+    kinds = {"light": (), "annotated": ("-a", "-m", "fixture")}
+    for name, options in kinds.items():
+        git(author, "tag", *options, name)
+    git(author, "push", "-u", "origin", "main", "--tags")
+    for name in kinds:
+        git(tmp, "clone", server, tmp / f"mate-{name}")
+    git(author, "switch", "-c", "fix")
+    git(author, "commit", "--allow-empty", "-m", "second")
+    git(author, "push", "origin", "fix")
+    second = git(author, "rev-parse", "HEAD")
+    git(author, "switch", "main")
+    for name, options in kinds.items():
+        checks = receipt(0, "--tag", name, cwd=author, revision="synchronized")
+        assert "local_tag" not in checks
+        # Another tag object or kind for the same commit is still the same revision.
+        for same in kinds.values():
+            git(author, "tag", "-f", *same, name, first)
+            assert "local_tag" not in receipt(0, "--tag", name, cwd=author)
+
+        # The new local tag is rejected, so the server keeps the old revision.
+        git(author, "tag", "-f", *options, name, second)
+        assert run(author, "git", "push", "origin", f"refs/tags/{name}").returncode == 1
+        checks = receipt(1, "--tag", name, "--expect", first, cwd=author, local_tag="WARNING",
+                         remote_commit=first, revision="synchronized", expected_commit="PASS")
+        assert checks["local_tag"]["detail"] == moved
+        assert "local_tag" not in receipt(0, cwd=author, revision="synchronized")
+        checks = receipt(2, "--tag", name, "--offline", cwd=author, remote_commit="UNKNOWN")
+        assert "local_tag" not in checks
+
+        # A teammate moves the tag. The stale clone does not hold the new commit.
+        mate = tmp / f"mate-{name}"
+        git(author, "push", "-f", "origin", f"refs/tags/{name}")
+        receipt(2, "--tag", name, cwd=mate, remote_commit=second, object="UNKNOWN",
+                local_tag="WARNING")
+        git(mate, "fetch", "--no-tags", "origin", "fix")
+        receipt(1, "--tag", name, cwd=mate, revision="behind", local_tag="WARNING")
+        git(mate, "switch", "--detach", second)
+        receipt(1, "--tag", name, cwd=mate, revision="synchronized", local_tag="WARNING")
+
+        # An absent local tag adds nothing, even if a branch has its full name.
+        git(mate, "tag", "-d", name)
+        git(mate, "branch", f"refs/tags/{name}", first)
+        assert "local_tag" not in receipt(0, "--tag", name, cwd=mate, revision="synchronized")
+        git(mate, "fetch", "origin", f"refs/tags/{name}:refs/tags/{name}")
+        assert "local_tag" not in receipt(0, "--tag", name, cwd=mate, revision="synchronized")
+
+    # Local tag a prevents a/b from existing here, whatever the server holds.
+    git(author, "push", "origin", f"{first}:refs/tags/group/one/two")
+    git(author, "tag", "group")
+    assert "local_tag" not in receipt(0, "--tag", "group/one/two", cwd=author)
+    # The reverse: local tag deep/er makes deep a directory, not an unreadable tag.
+    git(author, "push", "origin", f"{first}:refs/tags/deep")
+    git(author, "tag", "deep/er", second)
+    assert "local_tag" not in receipt(0, "--tag", "deep", cwd=author)
+    # Present but unreadable is not absent.
+    git(author, "push", "origin", f"{first}:refs/tags/dangling", f"{first}:refs/tags/damaged")
+    git(author, "symbolic-ref", "refs/tags/dangling", "refs/tags/nowhere")
+    (author / ".git/refs/tags/damaged").write_text(MARKER)
+    for name in ("dangling", "damaged"):
+        receipt(2, "--tag", name, cwd=author, revision="synchronized", local_tag="UNKNOWN")
+    # A tag that is not on the server has nothing to be compared with.
+    git(author, "tag", "forgotten", second)
+    checks = receipt(1, "--tag", "forgotten", cwd=author, remote_commit="ref not advertised")
+    assert "local_tag" not in checks
+
     literal = tmp / "literal"
     git(tmp, "init", "-b", "main", literal)
     (literal / "*.c").write_text("/* fixture */\n")
@@ -196,3 +350,233 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(literal, "remote", "add", "origin", tmp / "literal.git")
     checks = receipt(0, "--require", "*.c", cwd=literal, required_file="PASS")
     assert checks["required_file"]["detail"] == "*.c"
+
+    # A remote that shares the inspected refs says nothing about a submission.
+    bare, own, linked = tmp / "r.git", tmp / "own", tmp / "linked"
+    git(tmp, "init", "--bare", "-b", "main", bare)
+    git(tmp, "init", "-b", "main", own)
+    (own / "sub").mkdir()
+    (own / "sub/file").write_text("fixture\n")
+    git(own, "add", ".")
+    git(own, "commit", "-m", "baseline")
+    git(own, "remote", "add", "origin", "../r.git")
+    git(own, "push", "-u", "origin", "main")
+    git(own, "worktree", "add", "-b", "side", linked)
+    git(linked, "push", "origin", "side")
+    git(own, "bundle", "create", tmp / "own.bundle", "main")
+    (tmp / "alias").symlink_to("own")
+    (tmp / "bare-alias").symlink_to("r.git")
+    (tmp / "gitfile").write_text(f"gitdir: {own}/.git\n")
+    (tmp / "relative-gitfile").write_text("gitdir: own/.git\n")
+    # Git prefers the exact bare path over the .git suffix of the inspected clone.
+    git(tmp, "clone", "--bare", own, tmp / "pair")
+    (tmp / "pair.git").symlink_to("own")
+
+    def origin(url):
+        git(own, "config", "remote.origin.url", url)
+
+    for url in ("../r.git", "../r", "../r.git/", bare, f"file://{bare}", f"file://{tmp}/%72.git",
+                "../bare-alias", "~/r.git", "../pair"):
+        origin(url)
+        receipt(0, cwd=own, remote="PASS", revision="synchronized")
+    origin("../own.bundle")
+    receipt(2, cwd=own, remote="bundle cannot receive pushes", revision="SKIPPED")
+    origin("../r.git")
+    receipt(0, cwd=own / "sub", remote="PASS", revision="synchronized")
+    receipt(0, cwd=tmp / "alias", remote="PASS", revision="synchronized")
+    receipt(0, cwd=linked, remote="PASS", revision="synchronized")
+
+    git(own, "commit", "--allow-empty", "-m", "unpushed")
+    receipt(1, cwd=own, revision="ahead", unpushed="FAIL")
+    same = "remote is the inspected repository"
+    for url in (".", "./", ".git", own, f"{own}/", "../own", "../alias", "~/own", linked,
+                f"{linked}/.git", own / ".git/worktrees/linked", "../gitfile",
+                "../relative-gitfile", f"file://{own}", f"file://{own}/.git",
+                f"file://localhost{own}", f"file://{tmp}/%6fwn", f"file://{tmp}/alias"):
+        origin(url)
+        # Relative URLs start at the top level. Both worktrees are siblings.
+        for cwd in (own, own / "sub", linked) if url in (".", "../own", own) else (own,):
+            checks = receipt(2, cwd=cwd, remote="UNKNOWN", revision="SKIPPED")
+            assert checks["remote"]["detail"] == same
+            assert "remote_commit" not in checks and checks["unpushed"]["status"] == "SKIPPED"
+            plain = run(cwd, BIN, "receipt")
+            assert plain.returncode == 2 and str(tmp).encode() not in plain.stdout + plain.stderr
+    receipt(2, "--offline", cwd=own, remote=same)
+
+    # insteadOf can hide either kind of destination behind a hosted URL.
+    origin(f"https://example.invalid/{MARKER}")
+    for target, code in ((own, 2), (bare, 1)):
+        key = f"url.{target}.insteadOf"
+        git(own, "config", key, f"https://example.invalid/{MARKER}")
+        receipt(code, cwd=own, remote="UNKNOWN" if code == 2 else "PASS")
+        git(own, "config", "--unset", key)
+
+    # Git resolves a relative URL from the caller's directory outside the worktree.
+    (tmp / "elsewhere/deep").mkdir(parents=True)
+    env.update(GIT_DIR=str(own / ".git"), GIT_WORK_TREE=str(own))
+    for url, code in (("../../own", 2), ("../../r.git", 1)):
+        origin(url)
+        receipt(code, cwd=tmp / "elsewhere/deep", remote="UNKNOWN" if code == 2 else "PASS")
+    del env["GIT_DIR"], env["GIT_WORK_TREE"]
+
+    # upload-pack ignores a missing work tree, so identity must ignore it too.
+    origin(own)
+    git(own, "config", "core.worktree", "../../absent")
+    receipt(2, cwd=linked, remote=same)
+    git(linked, "config", "--unset", "core.worktree")
+    git(tmp, "clone", own, tmp / "moved")
+    git(tmp / "moved", "config", "core.worktree", "../../absent")
+    origin("../moved")
+    receipt(0, cwd=own, remote="PASS", revision="synchronized")
+
+    # A relative inherited work tree does not resolve from the remote directory.
+    origin(bare)
+    env.update(GIT_DIR="../../elsewhere/../own/.git", GIT_WORK_TREE="../../elsewhere/../own")
+    receipt(1, cwd=tmp / "elsewhere/deep", remote="PASS", revision="ahead")
+    del env["GIT_DIR"], env["GIT_WORK_TREE"]
+
+    # upload-pack also drops an inherited common directory.
+    env["GIT_COMMON_DIR"] = str(own / ".git")
+    receipt(1, cwd=own, remote="PASS", revision="ahead")
+    origin(own)
+    receipt(2, cwd=own, remote=same)
+    del env["GIT_COMMON_DIR"]
+
+    # A new-workdir checkout has its own .git but shares refs and objects.
+    workdir = tmp / "workdir"
+    (workdir / ".git").mkdir(parents=True)
+    for name in ("config", "objects", "refs", "packed-refs"):
+        (workdir / ".git" / name).symlink_to(own / ".git" / name)
+    shutil.copy(own / ".git/HEAD", workdir / ".git/HEAD")
+    git(workdir, "reset", "--hard")
+    for url, cwd in ((workdir, own), (own, workdir)):
+        origin(url)
+        receipt(2, cwd=cwd, remote=same)
+
+    # A gitfile without a target cannot be identified.
+    (tmp / "dangling").write_text(f"gitdir: {tmp}/absent\n")
+    origin(tmp / "dangling")
+    receipt(2, cwd=own, remote="local remote unverified")
+
+    # Damaged tree replies never decide whether a path exists.
+    spec = tmp / "tree.rules"
+    spec.write_text("jarvis-spec 1\nrequire Makefile\nrequire missing\n")
+    wrapper = tmp / "wrapper"
+    wrapper.mkdir()
+    (wrapper / "git").write_text(
+        "#!/bin/sh\n"
+        "for arg do\n"
+        "    if [ \"$arg\" = ls-tree ]; then exec cat \"$TREE_REPLY\"; fi\n"
+        "done\n"
+        f"exec '{shutil.which('git')}' \"$@\"\n")
+    (wrapper / "git").chmod(0o700)
+    reply = tmp / "reply"
+    env["TREE_REPLY"] = str(reply)
+    path = env["PATH"]
+    (sha256 / "Makefile").write_text("all:\n")
+    git(sha256, "add", ".")
+    git(sha256, "commit", "-m", "tree")
+    git(sha256, "push", "origin", "main")
+    for cwd, width in ((peer, 40), (sha256, 64)):
+        oid = "a" * width
+        good = f"100644 blob {oid}\tMakefile\0"
+        damaged = [f"100644 blob {bad}\tMakefile\0" for bad in
+                   ("bad", "", "a" * (width - 1), "a" * (width + 1), "a" * (104 - width),
+                    "A" * width, "g" * width)]
+        damaged += [f"{kind} {oid}\tMakefile\0" for kind in
+                    ("100600 blob", "100644 tree", "040000 blob", "100644  blob")]
+        damaged += ["garbage-garbage\tMakefile\0", good[:-1], good + "\0",
+                    f"100644 blob {oid}\t\0", f"100644 blob {oid}\0",
+                    good + f"100644 blob {oid}\tmiss"]
+        # The first two rows come from --require and the last two from --spec.
+        for data in (None, good, *damaged):
+            env["PATH"] = path if data is None else f"{wrapper}{os.pathsep}{path}"
+            reply.write_text(data or "")
+            proc = run(cwd, BIN, "receipt", "--json", "--require", "Makefile",
+                       "--require", "missing", "--spec", spec)
+            rows = [c["status"] for c in json.loads(proc.stdout)["checks"]
+                    if c["id"] == "required_file"]
+            expected = (2, ["UNKNOWN"] * 4) if data in damaged else (1, ["PASS", "FAIL"] * 2)
+            assert (proc.returncode, rows) == expected, (data, proc.returncode, rows)
+    env["PATH"] = path
+    print("ok malformed tree records")
+
+    # A bundle is readable like a repository but can never receive a push.
+    bundled, bundle = tmp / "bundled", tmp / (MARKER + ".bundle")
+    git(literal, "bundle", "create", bundle, "HEAD", "main")
+    git(tmp, "clone", bundle, bundled)
+    (bundled / "sub").mkdir()
+    refused = "bundle cannot receive pushes"
+    for url in (str(bundle), "../" + bundle.name):
+        git(bundled, "remote", "set-url", "origin", url)
+        for cwd in (bundled, bundled / "sub"):
+            checks = receipt(2, cwd=cwd, remote=refused, revision="SKIPPED")
+            assert checks["remote"]["status"] == "UNKNOWN" and "remote_commit" not in checks
+        receipt(2, "--offline", cwd=bundled, remote=refused)
+    plain = run(bundled, BIN, "receipt")
+    assert plain.returncode == 2 and MARKER.encode() not in plain.stdout + plain.stderr
+    # Outside the worktree, Git resolves a relative bundle from the caller.
+    env.update(GIT_DIR=str(bundled / ".git"), GIT_WORK_TREE=str(bundled))
+    git(bundled, "remote", "set-url", "origin", "../../" + bundle.name)
+    receipt(2, cwd=tmp / "elsewhere/deep", remote=refused, revision="SKIPPED")
+    del env["GIT_DIR"], env["GIT_WORK_TREE"]
+    # Git itself cannot read a bundle through file://.
+    git(bundled, "remote", "set-url", "origin", bundle.as_uri())
+    receipt(2, cwd=bundled, remote_commit="remote unavailable")
+    # A gitfile is a regular file that still accepts pushes to its repository.
+    pointer = tmp / "pointer"
+    pointer.write_text(f"gitdir: {tmp / 'literal.git'}\n")
+    git(bundled, "remote", "set-url", "origin", pointer)
+    git(bundled, "push", "origin", "main")
+    receipt(0, cwd=bundled, remote="origin", revision="synchronized")
+
+    # Gitlinks in the advertised tree are reported, never entered or fetched.
+    links = tmp / "links"
+    git(tmp, "init", "-b", "main", links)
+    (links / "file").write_text("fixture\n")
+    git(links, "add", ".")
+    git(links, "commit", "-m", "plain")
+    git(tmp, "init", "--bare", "-b", "main", tmp / "links.git")
+    git(links, "remote", "add", "origin", tmp / "links.git")
+    git(links, "push", "-u", "origin", "main")
+    plain_commit = git(links, "rev-parse", "HEAD")
+    checks = receipt(0, cwd=links, submodule_links="SKIPPED")
+    assert checks["submodule_links"]["detail"] == "none in target commit"
+    # A nested gitlink with no .gitmodules and no remote of its own.
+    git(links, "update-index", "--add", "--cacheinfo", f"160000,{plain_commit},dir/module")
+    git(links, "commit", "-m", "gitlink")
+    # The unpushed local gitlink does not describe the advertised commit.
+    checks = receipt(1, cwd=links, revision="ahead")
+    assert checks["submodule_links"]["detail"] == "none in target commit"
+    git(links, "push", "origin", "main")
+    (links / "dir/module").mkdir(parents=True)
+    present = "present in target commit; contents not verified"
+    checks = receipt(0, cwd=links, submodule_links="SKIPPED")
+    assert checks["submodule_links"]["detail"] == present
+    assert checks["submodules"]["detail"] == "not inspected"
+    assert present.encode() in run(links, BIN, "receipt").stdout
+    for code, args in ((2, ("--offline",)), (1, ("--branch", "absent"))):
+        checks = receipt(code, *args, cwd=links, submodule_links="SKIPPED")
+        assert checks["submodule_links"]["detail"] == "target tree not listed"
+    # A missing subtree leaves the answer unknown without changing other checks.
+    subtree = git(links, "rev-parse", "HEAD:dir")
+    (links / ".git/objects" / subtree[:2] / subtree[2:]).unlink()
+    checks = json.loads(run(links, BIN, "receipt", "--json").stdout)["checks"]
+    detail = [c["detail"] for c in checks if c["id"] == "submodule_links"]
+    assert detail == ["target tree not listed"]
+
+    # An ignore rule hides a needed file from untracked. Say so without naming it.
+    ignored = tmp / "ignored"
+    git(tmp, "clone", tmp / "literal.git", ignored)
+    (ignored / ".gitignore").write_text("core\n")
+    git(ignored, "add", ".gitignore")
+    git(ignored, "commit", "-m", "ignore")
+    git(ignored, "push", "origin", "main")
+    (ignored / "src/core").mkdir(parents=True)
+    (ignored / "src/core/hidden_source.c").write_text("x\n")
+    checks = receipt(0, cwd=ignored, untracked="PASS", ignored_files="SKIPPED")
+    assert checks["ignored_files"]["detail"] == "not inspected"
+    for args in ((), ("--json",)):
+        out = run(ignored, BIN, "receipt", *args)
+        assert out.returncode == 0 and b"ignored_files" in out.stdout
+        assert b"hidden_source" not in out.stdout + out.stderr

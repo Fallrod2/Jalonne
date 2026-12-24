@@ -16,6 +16,9 @@ struct output {
 /* Optional cooperative cancellation while a synchronous inspection runs.
  * The callback must not re-enter Git. Clear it before leaving the view. */
 void git_set_cancel(int (*requested)(void));
+/* Replace the built-in SSH command for ls-remote only. The caller keeps the
+ * string alive and clears it with NULL. It must already be non-interactive. */
+void git_set_ssh_command(const char *command);
 int git_run(struct output *out, char *const args[]);
 /* Run Git with the child process rooted at an already opened directory.
  * The parent process never changes its working directory. */

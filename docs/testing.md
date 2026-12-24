@@ -18,9 +18,11 @@ Departure tests cover conflicts, isolated stashes, linked worktrees, multiple br
 
 The process suite exercises closed descriptors, inherited signal policies, interrupted subprocess groups and keyboard cancellation of stalled dashboard actions. Receipt tests also verify 64 required paths in order, including duplicates, absent paths and symlinks.
 
-`make test` also builds `j-state-faults`, the production sources with [wrappers](../tests/state_faults.h) around four file calls. Its driver, `python3 -B tests/state_faults.py ./j-state-faults`, commits a replacement or removal between a reader's open and its checks, records the order of sync calls and makes directory sync fail. It simulates no power loss.
+Run `python3 -B tests/ssh_command.py ./j` to check which SSH command a live receipt runs. A local stand-in records its arguments and serves a disposable bare repository, without network access.
 
 Project tests include duplicate names, unusual Unicode paths, control bytes, gitfiles, stale markers, permission errors, symlinks and scan depth limits. Sweep tests inspect only paused temporary worktrees, including a disconnected remote. Doctor runs in isolated environments and rejects truncated or malformed Git records without copying their private bytes into diagnostics. Bash is required to exercise the shell wrapper. Zsh and Fish are tested when installed. Set `JALONNE_REQUIRE_SHELLS=1` to fail instead of skipping a missing shell.
+
+`make test` also builds `j-state-faults`, the production sources with [wrappers](../tests/state_faults.h) around four file calls. Its driver, `python3 -B tests/state_faults.py ./j-state-faults`, commits a replacement or removal between a reader's open and its checks, records the order of sync calls and makes directory sync fail. It simulates no power loss.
 
 For an optional Linux Memcheck pass, run `make -B CFLAGS="-O2 -g" j` then `python3 -B tests/memcheck.py ./j` with Valgrind and matching system debug symbols. Additional arguments after the binary are passed to Valgrind. The fixture uses a bare local remote and checks the exit code of every command, including an incomplete offline receipt.
 
@@ -28,7 +30,7 @@ Run `python3 -B tests/changes.py ./j` to compare paused and current commits offl
 
 Run `python3 -B tests/local_check.py ./j` to check offline rules in SHA-1 and SHA-256 repositories. It covers staged changes, detached HEAD, subdirectories, missing objects, exact commit selection and index preservation. The mock Git adapter rejects unexpected Git commands and simulates movement of HEAD and malformed tree metadata.
 
-The receipt suite checks a prior commit against a later synchronized checkout, an annotated tag, a non-commit tag, an inaccessible object and a SHA-256 repository. Also run `python3 -B tests/distribution.py` from a committed checkout for archive and installer checks. The distribution fixture verifies that staged and local files, replacement refs and inherited Git repository selectors cannot redirect the packaged snapshot away from the repository containing the packager. See [performance](audit/performance.md) for the separate paired benchmark.
+The receipt suite checks a prior commit against a later synchronized checkout, an annotated tag, a non-commit tag, an inaccessible object and a SHA-256 repository. It moves lightweight and annotated tags on either side of a local remote to compare them with the clone. Also run `python3 -B tests/distribution.py` from a committed checkout for archive and installer checks. The distribution fixture verifies that staged and local files, replacement refs and inherited Git repository selectors cannot redirect the packaged snapshot away from the repository containing the packager. See [performance](audit/performance.md) for the separate paired benchmark.
 
 Run `python3 -B tests/overview.py ./j` to exercise the sweep in a pseudo-terminal. The test covers all three statuses, filtered row identity, changing branches without changing commits, a missing project, hidden notes, refresh and paging through all 32 sessions at 38×14. The process fixture cancels a stalled sweep, verifies the Git child exited and starts a second sweep in the same terminal. Use `make demo` to explore a disposable session by hand.
 

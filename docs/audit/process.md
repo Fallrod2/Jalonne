@@ -8,6 +8,8 @@ Only `ls-remote` receives a nonempty transport allowlist, limited to file, SSH a
 
 The executable path, environment, Git metadata, credential helpers and SSH configuration must be trusted. The allowlist only constrains Git transport selection. It cannot isolate arbitrary helpers, prevent unrelated network access by external programs or seal inherited application descriptors. Git stdin and stderr are redirected to /dev/null, and stdout goes to a private pipe. Jalonne does not log raw transport diagnostics. The operator's own tracing settings can still capture private details.
 
+Every Git child gets a built-in noninteractive `GIT_SSH_COMMAND`. Only the `ls-remote` of a live receipt replaces it with the [user's SSH command](../configuration.md#ssh-command). Git passes that string to a shell, so Jalonne parses it without one, quotes every word and places its own options first. Only known options pass. Relative paths and options that name a program are refused, since `ssh` starts in the inspected worktree. Repository and system scopes are read only to report that they were ignored, and `ssh.variant` cannot change the option syntax. The first `ssh` in PATH is trusted, so a relative or empty PATH entry can still select a file of the repository, as in a shell opened there.
+
 ## Interrupts and cleanup
 
 The adapter previously could leave a Git child alive when the CLI received a termination signal. Closed standard streams could also cause descriptor reuse during redirection. The adapter now moves a conflicting pipe writer before redirecting the child's standard streams, and keeps Git in a separate process group.

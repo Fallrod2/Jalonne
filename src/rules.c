@@ -7,6 +7,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+static const char *const ids[] = {"required_file", "executable_file", "forbidden_path"};
+
 static bool valid_operand(const struct rule *rule)
 {
     const char *s = rule->path;
@@ -344,6 +346,17 @@ static bool tree_header(const char *entry, const char *tab, size_t width)
     return false;
 }
 
+size_t tree_record(const struct output *o, size_t pos, size_t width, const char **path)
+{
+    const char *record = o->data + pos;
+    size_t n = strlen(record);
+    const char *tab = strchr(record, '\t');
+    if (pos + n >= o->len || !tab || !tab[1] || !tree_header(record, tab, width))
+        return 0;
+    *path = tab + 1;
+    return n;
+}
+
 /* Include trees so forbidden directory names cannot pass as missing. */
 static bool inspect_tree(const struct rules *rules, struct output *o, char *commit,
                          enum state *results, bool *gitlink)
@@ -355,11 +368,10 @@ static bool inspect_tree(const struct rules *rules, struct output *o, char *comm
     size_t width = strlen(commit);
     for (size_t pos = 0; pos < o->len;) {
         const char *record = o->data + pos;
-        size_t n = strlen(record);
-        const char *tab = strchr(record, '\t');
-        if (pos + n >= o->len || !tab || !tab[1] || !tree_header(record, tab, width))
+        const char *name;
+        size_t n = tree_record(o, pos, width, &name);
+        if (!n)
             return false;
-        const char *name = tab + 1;
         size_t len = n - (size_t)(name - record);
         bool executable = !strncmp(record, "100755 blob ", 12);
         bool regular = executable || !strncmp(record, "100644 blob ", 12);
@@ -443,7 +455,6 @@ static void show_evidence(const void *data, bool json)
 bool rules_check(const struct rules *rules, struct report *r, struct output *o,
                  char *commit, bool show_lines)
 {
-    static const char *const ids[] = {"required_file", "executable_file", "forbidden_path"};
     enum state results[RULE_LIMIT];
     for (size_t i = 0; i < RULE_LIMIT; i++)
         results[i] = UNKNOWN;
@@ -466,6 +477,12 @@ bool rules_check(const struct rules *rules, struct report *r, struct output *o,
               o->over_limit ? "Git tree listing incomplete: over the 1 MiB limit"
                             : "Git tree listing incomplete");
     return complete && gitlink;
+}
+
+void rules_skip(const struct rules *rules, struct report *r)
+{
+    for (size_t i = 0; i < rules->count; i++)
+        check(r, ids[rules->entries[i].kind], SKIPPED, rules->entries[i].path);
 }
 
 int rules_command(int argc, char **argv)

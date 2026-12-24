@@ -26,13 +26,21 @@ If Git cannot inspect the current repository, the text view shows `Git worktree 
     j receipt [--json] [--offline] [--remote NAME]
               [--branch NAME | --tag NAME] [--require PATH]... [--spec FILE] [--expect OID]
 
-- --remote chooses a configured remote with a simple name. Different fetch and push URLs or multiple URLs leave the target unresolved. A live receipt rechecks both URLs locally after the query. A detected change makes the snapshot UNKNOWN (exit 2).
-- --branch and --tag select an exact ref. Use one on a detached HEAD. Without either, the current branch supplies the target, subject to upstream rules in [configuration](configuration.md).
+- --remote chooses a configured remote with a simple name. Different fetch and push URLs or multiple URLs leave the target unresolved. A remote that is the inspected repository itself, or a local remote whose identity cannot be verified, leaves remote UNKNOWN (exit 2). A remote that is a local file, such as a `.bundle`, cannot receive a push, so remote is UNKNOWN with `bundle cannot receive pushes` (exit 2). Set the remote to the repository that accepts your submission. A live receipt rechecks both URLs locally after the query. A detected change makes the snapshot UNKNOWN (exit 2).
+- --branch and --tag select an exact ref. Use one on a detached HEAD. Without either, the current branch supplies the target, subject to upstream rules in [configuration](configuration.md). If no target can be chosen, the target detail names the cause, such as a detached HEAD, a different push remote, ambiguous configuration, an unsupported remote name or an invalid ref name.
 - --require checks a literal repository-relative regular file in the advertised revision. Repeat up to 64 times. Symlinks and directories fail. Absolute paths, empty components and dot segments are invalid.
 - --spec reads one explicitly selected [assignment checklist](rules.md). Its checks follow any --require paths.
-- --expect compares the advertised revision to a full lowercase commit ID (40 or 64 hex digits). Use the commit from a previous verified receipt to detect a changed tag or branch even after updating your local copy. Always recheck the remote and target independently.
+- --expect compares the advertised revision to a full lowercase commit ID (40 or 64 hex digits). Use the commit from a previous verified receipt to detect a changed tag or branch even after updating your local copy. For an annotated tag, `git rev-parse NAME` and `git ls-remote` print the ID of the tag object first. Supply the commit ID shown in remote_commit, or `git rev-parse 'NAME^{commit}'`. The tag object ID fails with a detail that says so. Always recheck the remote and target independently.
+- Files matched by an ignore rule are not inspected, as the ignored_files line says. A broad pattern such as `core` can leave a source directory out of a submission while untracked reports none. Assert each needed file with --require.
 - --offline skips the live query. It reports incomplete evidence.
+- The submodule_links line says whether the advertised commit contains submodules. Their contents and remotes are never checked, so verify them separately. It does not affect the exit code.
 - --json selects a single schema 1 object. Plain text never uses terminal color or interactive prompts.
+
+With `--tag NAME`, a tag of the same name in your clone is compared with the advertised one. If they lead to different commits, `local_tag` is a WARNING (exit 1). This happens after a rejected tag push, or when someone moved the tag on the server and your copy is stale. Decide which commit you intend to submit before moving either tag. All other checks still describe the advertised tag.
+
+If the remote answers but does not advertise the ref, for example after a forgotten tag push, `remote_commit` is FAIL, the path and checklist checks are SKIPPED and the exit code is 1. These checks stay UNKNOWN (exit 2) with `--offline`, an unreachable remote or an advertised commit missing from your clone.
+
+SKIPPED never means passed. Exit 1 covers this case as well as plain warnings, so a script must not continue on exit 1 as if the rules had been checked. Require exit 0, or PASS for each rule in the JSON.
 
 Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure or warning. Exit 2 takes precedence for incomplete evidence or output failure. Usage errors return 64 and print to stderr. Option values starting with two hyphens are rejected to prevent a missing argument from consuming --offline. Inspect all checks even when the exit code is 2.
 
