@@ -84,7 +84,8 @@ def detail(repo, name):
                     timeout=16, check=False)
     assert result.returncode == 2, (result.returncode, result.stdout[:200])
     found = {c["id"]: c for c in json.loads(result.stdout)["checks"]}[name]
-    assert found["status"] == "UNKNOWN", found
+    # An unread tag can only hide this row, which never changes the exit code.
+    assert found["status"] == ("SKIPPED" if name == "head_tag" else "UNKNOWN"), found
     return found["detail"]
 
 
