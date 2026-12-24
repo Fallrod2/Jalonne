@@ -341,6 +341,52 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     checks = receipt(1, "--tag", "forgotten", cwd=author, remote_commit="ref not advertised")
     assert "local_tag" not in checks
 
+    # A plain push leaves tags behind, so say that one on HEAD was not checked.
+    server, tagged = tmp / "tagged.git", tmp / "tagged"
+    git(tmp, "init", "--bare", "-b", "main", server)
+    git(tmp, "clone", server, tagged)
+    git(tagged, "commit", "--allow-empty", "-m", "first")
+    git(tagged, "tag", "older")
+    git(tagged, "tag", "-a", "older-note", "-m", "note")
+    git(tagged, "commit", "--allow-empty", "-m", "second")
+    git(tagged, "push", "-u", "origin", "main")
+    (tagged / ".git/blob").write_text("text")
+    git(tagged, "tag", "text", git(tagged, "hash-object", "-w", ".git/blob"))
+    head = git(tagged, "rev-parse", "HEAD")
+
+    def on_head(status, *args, code=0, **expected):
+        checks = receipt(code, *args, cwd=tagged, **expected)
+        assert checks.get("head_tag", {}).get("status") == status, checks
+        plain = run(tagged, BIN, "receipt", *args).stdout
+        assert plain.count(b"head_tag") == (status is not None) and b"handin" not in plain
+        return checks.get("head_tag", {}).get("detail")
+
+    on_head(None)
+    unchecked = "local tag on HEAD not checked; run j receipt --tag NAME"
+    for kind in ((), ("-a", "-m", "note")):
+        git(tagged, "tag", *kind, "handin")
+        assert on_head("SKIPPED", revision="synchronized") == unchecked
+        if kind:  # A tag of a tag leads to HEAD as well.
+            git(tagged, "tag", *kind, "handin-again", "handin")
+        git(tagged, "tag", "-d", "handin")
+    on_head("SKIPPED")
+    many = "".join(f"create refs/tags/handin-{i:03} {head}\n" for i in range(300))
+    sp.run(["git", "update-ref", "--stdin"], cwd=tagged, env=env, input=many.encode(), check=True)
+    git(tagged, "pack-refs", "--all")
+    on_head("SKIPPED", "--branch", "main")
+    on_head("SKIPPED", "--offline", code=2)
+    git(tagged, "switch", "--detach")
+    on_head("SKIPPED", code=2, target="detached HEAD; use --branch or --tag")
+    git(tagged, "switch", "main")
+    # The row makes no claim about the server, and --tag replaces it with a check.
+    git(tagged, "push", "origin", "handin-000")
+    on_head("SKIPPED")
+    for name, code in (("handin-000", 0), ("handin-001", 1)):
+        assert "head_tag" not in receipt(code, "--tag", name, cwd=tagged)
+    # A failed listing is not an absence of tags.
+    (tagged / ".git/refs/tags/damaged").write_text("1" * len(head) + "\n")
+    assert on_head("UNKNOWN", code=2, revision="synchronized") == "local tags unreadable"
+
     # While HEAD is elsewhere, the local target branch can still hold unpushed work.
     server, away, mate = tmp / "branches.git", tmp / "away", tmp / "away-mate"
     git(tmp, "init", "--bare", "-b", "main", server)

@@ -594,6 +594,19 @@ static void local_branch(struct report *r, struct output *o, const char *ref, ch
         check(r, "local_branch", WARNING, "local branch has commits absent from the target");
 }
 
+/* A plain git push sends no tag, so a tagged hand-in can be missing while its
+ * branch is fine. Ask whether any local tag leads to HEAD, never for its name. */
+static void head_tag(struct report *r, struct output *o, const char *local)
+{
+    char at[80];
+    snprintf(at, sizeof at, "--points-at=%s", local);
+    if (GIT(o, "for-each-ref", "--count=1", at, "--format=tag", "refs/tags/"))
+        check(r, "head_tag", UNKNOWN, "local tags unreadable");
+    else if (o->len)
+        check(r, "head_tag", SKIPPED,
+              "local tag on HEAD not checked; run j receipt --tag NAME");
+}
+
 static void compare(struct report *r, struct output *o, char *local, char *live)
 {
     if (!strcmp(local, live)) {
@@ -739,6 +752,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         local_tag(r, o, ref, live);
     else if (known && strcmp(initial.branch, ref))
         local_branch(r, o, ref, live);
+    if (has_head && !opt->tag)
+        head_tag(r, o, local);
     if (opt->expect) {
         if (!known)
             check(r, "expected_commit", SKIPPED, "no advertised revision");
