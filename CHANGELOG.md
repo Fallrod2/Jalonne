@@ -192,7 +192,6 @@
 - Keep text pasted into `j -i` away from the keys and the shell, on terminals with bracketed paste (#359).
 - Draw alerts and the selected row in the terminal's own text colors, so they stay readable on light backgrounds (#360).
 - Return to the starting directory with `cd -` and `prevd` in Fish after `j go` (#341).
-- Follow trusted links above `bin` in the archive installer, so the default prefix works when `HOME` is below a system link (#333).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

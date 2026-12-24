@@ -9,7 +9,6 @@
 | ubuntu-24.04 | x86-64 | GCC and Clang | Strict builds, integration and packaging |
 | ubuntu-24.04-arm | ARM64 | GCC | Native Linux ARM tests and packaging |
 | macos-15 | Apple Silicon | Apple Clang | Native macOS tests and packaging |
-| macos-15-intel | Intel | Apple Clang | Native macOS tests and packaging |
 | Alpine 3.20 container on ubuntu-24.04 | x86-64 | GCC | Tests with musl and the oldest supported Git and Python |
 
 The x86-64 GCC job and the Apple Silicon job install Zsh and Fish and set `JALONNE_REQUIRE_SHELLS=1`, so a missing shell fails them. Other jobs and local runs skip a shell that is not installed. The installed shell versions follow the runner's package manager.
@@ -57,18 +56,17 @@ When an approved revision is on main, a maintainer can select **Actions → Veri
 | jalonne-VERSION-linux-x86_64.tar.gz | ubuntu-24.04 |
 | jalonne-VERSION-linux-arm64.tar.gz | ubuntu-24.04-arm |
 | jalonne-VERSION-macos-arm64.tar.gz | macos-15 |
-| jalonne-VERSION-macos-x86_64.tar.gz | macos-15-intel |
 | jalonne-cli_VERSION_amd64.deb | ubuntu-24.04 |
 | jalonne-cli_VERSION_arm64.deb | ubuntu-24.04-arm |
-| jalonne-VERSION-source.tar.gz | All four. The copies must be identical. |
-| jalonne.rb | All four. The copies must be identical. |
+| jalonne-VERSION-source.tar.gz | All three. The copies must be identical. |
+| jalonne.rb | All three. The copies must be identical. |
 
 The formula pins the digest of the source archive built beside it. Each runner's SHA256SUMS covers only its own files. The staging job does not install the candidate formula with Homebrew.
 
-After all four runners succeed, one more job downloads their artifacts. It fails if the source archives or formulas differ, the formula does not pin that source archive, a checksum does not match, or a runner's file set is incomplete, unexpected or for another version. Otherwise it stores the source archive, the formula, the four native archives, both Debian packages and one `SHA256SUMS` covering them as `release-candidate-COMMIT` for seven days.
+After all three runners succeed, one more job downloads their artifacts. It fails if the source archives or formulas differ, the formula does not pin that source archive, a checksum does not match, or a runner's file set is incomplete, unexpected or for another version. Otherwise it stores the source archive, the formula, the three native archives, both Debian packages and one `SHA256SUMS` covering them as `release-candidate-COMMIT` for seven days.
 
 Confirm the source revision and review the combined candidate contents. Independently validate the installation and state the minimum platform versions in the release notes. Publish only after a separate release decision, following the [release sequence](distribution.md#release-sequence). Artifacts are accessible to eligible repository readers. The workflow has no tag, release, signing or external upload step beyond GitHub's short-lived workflow artifact storage. See [distribution](distribution.md).
 
 ## Homebrew release checks
 
-The [tap workflow](../.github/workflows/homebrew.yml) tests the stable formula on disposable Intel and Apple Silicon macOS runners. Pull requests use the checked-out tap. Pushes to main and manual runs compare the public tap with the checkout. The job checks the formula against the release manifest, builds from the public source archive, runs the formula test and audit, checks the linked command and verifies removal. The tested version follows the stable release independently of ongoing work on main. After the install, the job takes the archive Homebrew downloaded, checks it against the formula's SHA-256 and extracts it. `tests/changes.py` and `examples/jalonne.rules` both come from that archive, not from the checkout, and the checklist runs against a temporary commit of the extracted files. A test changed on main therefore cannot fail an older release. `tests/distribution.py` runs that step on Linux and macOS with stand-ins for `brew` and `j`. The workflow file and the formula still come from the checkout. The job uses read-only repository access. Homebrew runs formula code, so review changes before approving a fork run.
+The [tap workflow](../.github/workflows/homebrew.yml) tests the stable formula on a disposable Apple Silicon macOS runner. Pull requests use the checked-out tap. Pushes to main and manual runs compare the public tap with the checkout. The job checks the formula against the release manifest, builds from the public source archive, runs the formula test and audit, checks the linked command and verifies removal. The tested version follows the stable release independently of ongoing work on main. After the install, the job takes the archive Homebrew downloaded, checks it against the formula's SHA-256 and extracts it. `tests/changes.py` and `examples/jalonne.rules` both come from that archive, not from the checkout, and the checklist runs against a temporary commit of the extracted files. A test changed on main therefore cannot fail an older release. `tests/distribution.py` runs that step on Linux and macOS with stand-ins for `brew` and `j`. The workflow file and the formula still come from the checkout. The job uses read-only repository access. Homebrew runs formula code, so review changes before approving a fork run.

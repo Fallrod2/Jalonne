@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import platform
 import re
-import shlex
 import shutil
 import stat
 import sys
@@ -15,7 +14,6 @@ import tarfile
 import tempfile
 
 LIMIT = 16 * 1024 * 1024
-LINK_LIMIT = 8
 
 
 def payload(archive, expected):
@@ -72,55 +70,14 @@ def advise(target):
           'See "Put j on your PATH" in docs/distribution.md.')
 
 
-def make_folders(folder):
-    """Create folder and return its physical path. A link above it is followed
-    under the same rule as above saved state (docs/decisions/002)."""
-    current, rest = Path(folder.anchor), list(folder.parts[1:])
-    links, configured, link = 0, len(folder.parts), None
-    while rest:
-        name = rest.pop(0)
-        # True while name comes from a link target, not from the prefix.
-        target = len(rest) >= configured
-        path = current / name
-        if name == "..":  # only a target can still contain it
-            raise ValueError(f"the symbolic link {link} has a target containing '..'")
-        try:
-            info = os.lstat(path)
-        except FileNotFoundError:
-            if target:
-                raise ValueError(f"the symbolic link {link} leads to a missing directory") from None
-            path.mkdir(mode=0o755, exist_ok=True)
-            info = os.lstat(path)
-        if not stat.S_ISLNK(info.st_mode):
-            if not stat.S_ISDIR(info.st_mode):
-                raise ValueError(f"{path} is not a directory")
-            current = path
-            continue
-        holder = os.lstat(current)
-        if (not rest or links == LINK_LIMIT or info.st_uid not in (0, os.geteuid()) or
-                holder.st_uid != 0 or holder.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
-            message = f"refusing the symbolic link {path}"
-            physical = os.path.realpath(folder.parent)
-            if rest and physical != str(folder.parent) and os.path.isdir(path):
-                message += f". If you trust where it leads, pass --prefix {shlex.quote(physical)}"
-            raise ValueError(message)
-        links, link = links + 1, path
-        if not target:
-            configured = len(rest)
-        destination = Path(os.readlink(path))
-        if destination.is_absolute():
-            current = Path(destination.anchor)
-            destination = destination.relative_to(current)
-        rest[:0] = destination.parts
-    return current
-
-
 def install(binary, prefix, replace):
     folder = prefix.expanduser().absolute() / "bin"
     if ".." in folder.parts:
         raise ValueError("use a prefix without parent traversal")
-    # Write at the physical path. Report the path the user asked for.
-    shown, folder = folder / "j", make_folders(folder)
+    for path in [*reversed(folder.parents), folder]:
+        if path.is_symlink():
+            raise ValueError("use a trusted prefix without symlinks")
+        path.mkdir(mode=0o755, exist_ok=True)
     target = folder / "j"
     if target.is_symlink():
         raise ValueError("refusing to replace a symlink")
@@ -141,8 +98,8 @@ def install(binary, prefix, replace):
             os.replace(tmp, target)
         else:
             os.link(tmp, target)
-    print(f"Installed {shown}. Run it with --version to check the installation.")
-    advise(shown)
+    print(f"Installed {target}. Run it with --version to check the installation.")
+    advise(target)
 
 
 def main():
