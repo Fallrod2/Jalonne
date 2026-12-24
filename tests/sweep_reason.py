@@ -176,9 +176,26 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-reason-") as directory:
         (repo / "late").unlink()
     check("deleted", "query_failed", "0 ahead, 0 behind   operation unknown",
           **wrapped, FAIL_IN="deleted", FAIL_ON="--show-ref-format")
-    check("deleted", "query_failed", "embedded repositories unknown   submodule folders unknown"
-          "   0 ahead, 0 behind",
-          **wrapped, FAIL_IN="deleted", FAIL_ON="%(path)")
+    # The declarations of a recorded repository are read separately from its entry.
+    git(repo, "update-index", "--add", "--cacheinfo", f"160000,{head},inner")
+    (repo / "inner").mkdir()
+    (repo / ".gitmodules").write_text('[submodule "inner"]\n\tpath = inner\n\turl = https://example.invalid/inner\n')
+    git(repo, "add", ".gitmodules")
+    git(repo, "commit", "-q", "-m", "inner")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    run(repo, binary, "pause", "PRIVATE_NOTE")
+    assert set(sweep(0)[0].values()) == {("CLEAN", None)}
+    check("deleted", "changes_unknown", "changes unknown (Git scan failed)"
+          "   embedded repositories unknown   submodule folders unknown   0 ahead, 0 behind",
+          **wrapped, FAIL_IN="deleted", FAIL_ON="ls-files")
+    check("deleted", "query_failed", "embedded repositories unknown   0 ahead, 0 behind",
+          **wrapped, FAIL_IN="deleted", FAIL_ON="--no-includes")
+    (repo / "inner/.git").mkdir()
+    (repo / "inner/.git/HEAD").touch()
+    check("deleted", "query_failed", "submodule folders unknown   0 ahead, 0 behind",
+          **wrapped, FAIL_IN="deleted", FAIL_ON="--resolve-git-dir")
+    (repo / "inner/.git/HEAD").unlink()
+    (repo / "inner/.git").rmdir()
     git(repo, "reset", "-q", "--hard", head)
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     run(repo, binary, "pause", "PRIVATE_NOTE")

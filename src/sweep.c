@@ -101,8 +101,9 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         return 2;
     }
     int result = 2;
+    struct inspection first = {0}, last = {0};
     const struct cause *mixed = NULL; /* Why the observation may combine two repositories. */
-    obs->available = !snapshot_at_fd(&obs->now, o, worktree.fd, saved->root);
+    obs->available = !inspect_at_fd(&obs->now, o, worktree.fd, saved->root, &first);
     if (!obs->available) {
         obs->worktree = git_unsupported(o) ? &no_git : &unreadable;
         goto done;
@@ -111,16 +112,18 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     obs->changes = changes_cause(s);
     obs->changed = strcmp(s->branch, saved->branch) || strcmp(s->head, saved->head);
     /* Without every store, equal tips do not show that the history is readable. */
-    bool stores = alternates_available(o, worktree.fd);
+    bool stores = first.known ?
+        alternates_available_at(o, worktree.fd, first.cdup, first.objects) :
+        alternates_available(o, worktree.fd);
     obs->tracked = stores && *s->head && *s->branch &&
-        !cached_counts_at_fd(o, worktree.fd, &obs->ahead, &obs->behind);
+        !inspected_counts(&first, o, worktree.fd, &obs->ahead, &obs->behind);
     if (obs->tracked)
         obs->local = upstream_is_local(o, worktree.fd, NULL, s->branch);
     else
         obs->upstream = stores ? upstream_cause(s, o, worktree.fd) : &no_store;
-    obs->embedded = embedded_repositories(o, worktree.fd, saved->root, &obs->local_modules);
-    obs->submodules = unusable_submodules(o, worktree.fd, saved->root);
-    if (pending_operation(&obs->operation, o, worktree.fd) || s->staged < 0 ||
+    obs->embedded = inspected_embedded(&first, o, worktree.fd, saved->root, &obs->local_modules);
+    obs->submodules = inspected_submodules(&first, o, worktree.fd, saved->root);
+    if (inspected_operation(&first, &obs->operation, o, worktree.fd) || s->staged < 0 ||
         !obs->tracked || obs->local < 0 || obs->embedded < 0 ||
         obs->local_modules < 0)
         goto done;
@@ -135,8 +138,9 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     /* Count again so an edit saved after the first scan cannot look clean. The
      * checks below follow it to cover this scan as well. */
     struct session again;
-    int failed = snapshot_at_fd(&again, o, worktree.fd, saved->root);
-    if (failed || again.staged || again.modified || again.untracked) {
+    int failed = inspect_at_fd(&again, o, worktree.fd, saved->root, &last);
+    if (failed || again.staged || again.modified || again.untracked ||
+        !inspection_same_links(&first, &last)) {
         obs->now.staged = obs->now.modified = obs->now.untracked = -1;
         obs->now.conflicts = failed ? -1 : again.conflicts;
         obs->now.scan = failed ? -1 : again.scan;
@@ -145,13 +149,26 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
             mixed = &moved;
         goto done;
     }
-    obs->submodules = unusable_submodules(o, worktree.fd, saved->root);
-    /* Never report a clean result across a branch or commit transition. */
-    if (!obs->submodules)
-        obs->upstream = revision_cause(s, o, worktree.fd);
-    /* Last, to cover every answer above. If .git was damaged meanwhile, Git gave
-     * them from a repository above it. */
-    if (!saved_root_selected(o, worktree.fd, saved->root))
+    /* A folder can lose its .git at any time, so look again after this scan. */
+    obs->submodules = inspected_submodules(&last, o, worktree.fd, saved->root);
+    /* Never report a clean result across a branch or commit transition. The check of
+     * the repository comes last, to cover every answer above: if .git was damaged
+     * meanwhile, Git gave them from a repository above it. One reply names the
+     * repository, branch, commit and upstream. Without it, ask separately. */
+    int final = first.known ? inspect_revision(&again, o, worktree.fd, saved->root, &last) : 0;
+    bool selected;
+    if (final) {
+        selected = final > 0 && inspection_same(&first, &last);
+        if (selected && (strcmp(again.branch, s->branch) || strcmp(again.head, s->head)))
+            obs->upstream = &head_moved;
+        else if (selected) /* Otherwise the counts describe another upstream. */
+            selected = inspection_same_upstream(&first, &last);
+    } else {
+        if (!obs->submodules)
+            obs->upstream = revision_cause(s, o, worktree.fd);
+        selected = saved_root_selected(o, worktree.fd, saved->root);
+    }
+    if (!selected)
         mixed = &moved;
     else if (obs->submodules) /* Damaged since the first look. */
         goto done;
@@ -159,7 +176,9 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         obs->tracked = false;
     else
         result = 0;
-done:;
+done:
+    inspection_close(&first);
+    inspection_close(&last);
     enum saved_worktree_state after = saved_worktree_unchanged(&worktree, saved->root);
     if (after != SAVED_WORKTREE_AVAILABLE)
         mixed = after == SAVED_WORKTREE_UNAVAILABLE ? &replaced : &unchecked;

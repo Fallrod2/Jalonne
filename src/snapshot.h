@@ -100,6 +100,42 @@ enum submodule_folders {
 enum submodule_folders unusable_submodules(struct output *o, int dirfd, const char *root);
 /* The SUBMODULE_HERE case alone. No Git call when started at the top. */
 bool inside_unusable_submodule(struct output *o, const char *root);
+
+/* Facts about one saved worktree that a single rev-parse returned, plus the index
+ * links listed by its scan. Each inspected_ function below uses them, or runs the
+ * separate query when they are missing. The pointers lead into text. */
+struct inspection {
+    bool known, files, shallow;
+    bool listed; /* links is complete. */
+    const char *cdup, *objects, *directory;
+    const char *upstream; /* Full name of a remote-tracking ref, or NULL. */
+    size_t stable; /* Length of the part of text before the commit and names. */
+    struct link_scan *links;
+    char text[5 * 4096];
+};
+
+/* Set the root, branch and commit of s, with unknown counts. 1 on success, 0 if the
+ * reply proves nothing and separate queries must decide, -1 if Git did not finish. */
+int inspect_revision(struct session *s, struct output *o, int dirfd, const char *root,
+                     struct inspection *in);
+/* As snapshot_at_fd. Call inspection_close afterwards, even on failure. */
+int inspect_at_fd(struct session *s, struct output *o, int dirfd, const char *root,
+                  struct inspection *in);
+void inspection_close(struct inspection *in);
+/* Whether both saw the same repository. Compare its commit and names separately. */
+bool inspection_same(const struct inspection *a, const struct inspection *b);
+bool inspection_same_upstream(const struct inspection *a, const struct inspection *b);
+/* Whether both scans listed the same links. True if the first has no list. */
+bool inspection_same_links(const struct inspection *a, const struct inspection *b);
+int inspected_counts(const struct inspection *in, struct output *o, int dirfd,
+                     unsigned *ahead, unsigned *behind);
+int inspected_operation(const struct inspection *in, struct operation *op,
+                        struct output *o, int dirfd);
+int inspected_embedded(const struct inspection *in, struct output *o, int dirfd,
+                       const char *root, int *local);
+/* The folders are examined now, for the links that the scan of in listed. */
+enum submodule_folders inspected_submodules(const struct inspection *in, struct output *o,
+                                            int dirfd, const char *root);
 /* Inspect the worktree at dirfd, or the current directory when it is negative.
  * 0 on success, -1 if any part of the state is unreadable. */
 int pending_operation(struct operation *op, struct output *o, int dirfd);

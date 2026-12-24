@@ -161,6 +161,20 @@ static bool inspect(struct output *o, int dirfd, int top, int objects)
     return complete;
 }
 
+bool alternates_available_at(struct output *o, int dirfd, const char *cdup,
+                             const char *path)
+{
+    int from = dirfd >= 0 ? dirfd : AT_FDCWD;
+    int top = openat(from, *cdup ? cdup : ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int objects = openat(from, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    bool complete = objects >= 0 && inspect(o, dirfd, top, objects);
+    if (top >= 0)
+        close(top);
+    if (objects >= 0)
+        close(objects);
+    return complete;
+}
+
 bool alternates_available(struct output *o, int dirfd)
 {
     /* The first line leads to the top of the worktree, where Git resolves
@@ -173,13 +187,5 @@ bool alternates_available(struct output *o, int dirfd)
         return false;
     *path++ = 0;
     o->data[o->len - 1] = 0;
-    int from = dirfd >= 0 ? dirfd : AT_FDCWD;
-    int top = openat(from, *o->data ? o->data : ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    int objects = openat(from, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    bool complete = objects >= 0 && inspect(o, dirfd, top, objects);
-    if (top >= 0)
-        close(top);
-    if (objects >= 0)
-        close(objects);
-    return complete;
+    return alternates_available_at(o, dirfd, o->data, path);
 }

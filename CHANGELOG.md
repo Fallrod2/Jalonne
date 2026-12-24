@@ -171,6 +171,7 @@
 - Name the next safe step in receipt after an unadvertised ref, an ahead, behind, divergent or different revision, and for remotes with different fetch and push addresses (#327).
 - Say in receipt when the server advertises no `HEAD` (`server_head`), so a plain clone would check out no files (#326).
 - Say in receipt when a required file is only a Git LFS pointer (`lfs_content`) (#325).
+- Inspect each paused project in `j sweep` with about half as many Git processes, 12 for a clean one. A row is now also UNKNOWN when the upstream name, the shallow state or the submodules in the index change during the inspection (#268).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

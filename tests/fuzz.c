@@ -176,6 +176,8 @@ static const struct input *filter_reply, *attribute_reply;
 static const struct input *links_reply, *raw_links_reply;
 /* Without a reply under test, every link leads to Makefile beside it. */
 static const struct input *batch_reply;
+/* The combined rev-parse reply and the staged index listing of a sweep. */
+static const struct input *revision_reply, *entry_reply;
 
 void git_set_cancel(int (*requested)(void))
 {
@@ -249,8 +251,12 @@ int git_run(struct output *o, char *const args[])
     else if (!strcmp(command, "ls-files") && filter_reply)
         raw = !strcmp(args[1], "-v") ? &flagged :
               !strcmp(args[1], "--unmerged") ? &nothing : &path;
+    else if (!strcmp(command, "ls-files") && entry_reply)
+        raw = entry_reply;
     else if (!strcmp(command, "check-attr"))
         raw = attribute_reply;
+    else if (!strcmp(command, "rev-parse") && !strcmp(args[1], "--show-toplevel"))
+        raw = args[3] && revision_reply ? revision_reply : &nothing;
     else if (!strcmp(command, "rev-parse"))
         text = !strcmp(args[1], "--is-inside-work-tree") ?
                    access(".git", F_OK) ? "true\n/example/demo\n.\n" :
@@ -808,6 +814,52 @@ static bool fuzz_links(struct input *in, bool mutated)
     return result != SUBMODULES_UNKNOWN;
 }
 
+/* One saved worktree at base, as a sweep first reads it. */
+static bool fuzz_inspection(struct input *in, bool mutated)
+{
+    static const struct seed entries = SEED(
+        "H 100644 " A " 0\ta\tb\0S 100755 " A " 0\tc\0M 160000 " B " 2\tlib\0");
+    static struct input fixed;
+    static struct output out;
+    static struct inspection found;
+    struct session session;
+    bool listing = pick(2);
+    struct input *revision = listing ? &fixed : in;
+    int n = snprintf((char *)revision->data, INPUT_CAP,
+                     "%s\n%s/.git\n\n.git/objects\nfiles\n.git\nfalse\n" A
+                     "\nrefs/heads/main\nrefs/remotes/origin/main\n", base, base);
+    REQUIRE_THAT(n > 0 && n < INPUT_CAP);
+    revision->len = (size_t)n;
+    load_seed(listing ? in : &fixed, &entries);
+    if (mutated)
+        mutate(in);
+    revision_reply = revision;
+    entry_reply = listing ? in : &fixed;
+    int fd = open(base, O_RDONLY | O_DIRECTORY);
+    REQUIRE_THAT(fd >= 0);
+    int rc = inspect_at_fd(&session, &out, fd, base, &found);
+    bool known = found.known, listed = found.listed;
+    inspection_close(&found);
+    close(fd);
+    revision_reply = entry_reply = NULL;
+    REQUIRE_THAT(!rc == known);
+    if (listing) {
+        REQUIRE_THAT(known);
+        /* Links are used only from a complete listing. */
+        REQUIRE_THAT(!listed || !in->len || !in->data[in->len - 1]);
+        return listed;
+    }
+    if (!known)
+        return false;
+    size_t lines = 0;
+    for (size_t i = 0; i < in->len; i++)
+        lines += in->data[i] == '\n';
+    REQUIRE_THAT(lines == 10 && in->data[in->len - 1] == '\n' &&
+                 !memchr(in->data, 0, in->len) && !memcmp(in->data, base, strlen(base)));
+    REQUIRE_THAT(valid_oid(session.head) && !strcmp(session.root, base));
+    return true;
+}
+
 static const struct target {
     const char *name;
     bool (*run)(struct input *in, bool mutated);
@@ -819,6 +871,7 @@ static const struct target {
     {"modules", fuzz_modules}, {"status", fuzz_status},
     {"filters", fuzz_filters},
     {"index-links", fuzz_links}, {"link-targets", fuzz_batch},
+    {"inspection", fuzz_inspection},
 };
 
 static bool number(const char *text, unsigned long long *value)
@@ -847,7 +900,9 @@ static void setup(void)
     snprintf(work, sizeof work, "%s/work", base);
     snprintf(state, sizeof state, "%s/jarvis", base);
     snprintf(spec_path, sizeof spec_path, "%s/spec", base);
-    REQUIRE_THAT(!mkdir(work, 0700) && !setenv("XDG_STATE_HOME", base, 1));
+    char marker[4160];
+    snprintf(marker, sizeof marker, "%s/.git", base);
+    REQUIRE_THAT(!mkdir(marker, 0700) && !mkdir(work, 0700) && !setenv("XDG_STATE_HOME", base, 1));
     char path[4352];
     static const struct input file = {0};
     for (size_t i = 0; i < COUNT(link_folders); i++) {
@@ -884,6 +939,8 @@ static void teardown(void)
     unlink(spec_path);
     rmdir(state);
     rmdir(work);
+    snprintf(path, sizeof path, "%s/.git", base);
+    rmdir(path);
     rmdir(base);
 }
 
