@@ -226,12 +226,17 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
         assert board["current"] is None and board["repository_unreadable"] is True
         shown = run(damaged, BIN, "dashboard", "--plain", code=2)
         assert b"Git worktree unavailable" in shown and b"unborn" not in shown
-        # The commit exists, so receipt must not deny it, on a branch or detached.
+        # The commit is unreadable on a branch and with a detached HEAD.
         ref = damaged / ".git" / "HEAD"
         attached = ref.read_bytes()
-        assert receipt_head() == [("UNKNOWN", "current commit unreadable")]
-        ref.write_bytes(head.encode() + b"\n")
-        assert receipt_head() == [("UNKNOWN", "current commit unreadable")]
+        for target in (attached, head.encode() + b"\n"):
+            ref.write_bytes(target)
+            assert receipt_head() == [("UNKNOWN", "current commit unreadable")]
+            project = report("sweep", code=2)["projects"][0]
+            assert project["status"] == "UNKNOWN" and project["current"] is None
+            assert project["reason"] == "commit_unreadable", project
+            shown = run(home, BIN, "sweep", code=2)
+            assert b"current commit unreadable" in shown and b"worktree unavailable" not in shown
         ref.write_bytes(attached)
         for args, cwd in departures:
             found = report(*args, cwd=cwd, code=2)["checks"]
@@ -246,8 +251,6 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
                 assert checks["other_branches"] == "WARNING", checks
             else:
                 assert checks.get("branches", checks.get("current_branch")) == "UNKNOWN", checks
-        project = report("sweep", code=2)["projects"][0]
-        assert project["status"] == "UNKNOWN" and project["current"] is None
     parked.replace(commit)
     assert report("resume")["changed"] is False
     assert b"0 changed paths" in run(home, BIN, "resume", "--changes")

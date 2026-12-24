@@ -12,6 +12,8 @@ Sweep does not inspect local tags, in any output or in the interactive review. A
 | REVIEW | Edits, a changed branch or revision, an unfinished operation, a pending autostash or a difference from the cached upstream needs attention. |
 | UNKNOWN | A saved directory, Git evidence or a safe worktree scan is unavailable, Git could not read part of the worktree, or an [index flag](departure.md) could hide an edit. This takes precedence over review. |
 
+When the worktree is present and HEAD names an object that Git cannot read as a commit, the row says `current commit unreadable`. Run `git fsck` in that checkout. The JSON reason is `commit_unreadable`, and the current snapshot stays null.
+
 When a row says `revision changed`, the plain report adds two next steps. `j resume N --changes` lists the committed paths since the pause. `j pause --keep-note`, run from that checkout, records the new branch and commit and keeps the note. JSON output and exit codes are the same with or without these lines.
 
 A row is also REVIEW when the project contains an [embedded Git repository](departure.md#embedded-git-repositories) recorded without its files and without a usable `.gitmodules` entry. If the index or the recorded `.gitmodules` cannot be read, the row is UNKNOWN. In JSON, each row has embedded_repos set to true, false or null when unavailable. No path is reported.

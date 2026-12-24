@@ -30,6 +30,7 @@ Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNO
 | `sparse_files` | Staged changes and files outside the sparse checkout prevent a passive scan. | Run `git status` there. |
 | `changes_unknown` | The scan for local changes failed. | Run `git status` there. |
 | `no_commit` | The current branch has no commit yet, or had none at pause. | Commit, then pause again. |
+| `commit_unreadable` | During `sweep`, HEAD resolves to an object ID but Git cannot read it as a commit. | Run `git fsck` in that checkout. |
 | `detached_head` | HEAD names no branch, so there is no upstream to compare. | Switch to a branch. |
 | `shallow_history` | The clone is shallow, so ahead and behind counts would be unreliable. | Run `git fetch --unshallow`. |
 | `no_cached_upstream` | The branch has no remote upstream, or the remote-tracking ref of its upstream is not in this clone. | Run `git fetch`, or set an upstream with `git branch --set-upstream-to`. |
