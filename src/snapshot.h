@@ -163,6 +163,9 @@ enum submodule_folders inspected_submodules(const struct inspection *in, struct 
 int pending_operation(struct operation *op, struct output *o, int dirfd);
 /* Known unfinished work. False for incomplete evidence, so test kind first. */
 bool operation_pending(const struct operation *op);
+/* Describe op, including "none" and missing evidence, in shorter words if the
+ * full text needs more than room columns. The shortest can still exceed it. */
+void operation_text(const struct operation *op, int room, char text[80]);
 /* While disabled, snapshots leave staged, modified and untracked unknown. */
 void snapshot_set_scan(bool enabled);
 /* 0 on success, 1 for configured filters unless no path selects them, 2 for

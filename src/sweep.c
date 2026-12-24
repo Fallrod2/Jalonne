@@ -246,11 +246,7 @@ static void row(const struct session *s, const struct observation *obs,
                obs->local ? "true" : "false");
         printf(",\"upstream_same_repository\":%s", !obs->tracked || obs->local < 0 ? "null" :
                obs->local > 1 ? "true" : "false");
-        if (obs->operation.kind)
-            printf(",\"operation\":{\"kind\":\"%s\",\"autostash\":%s}",
-                   obs->operation.kind, obs->operation.autostash ? "true" : "false");
-        else
-            fputs(",\"operation\":null", stdout);
+        operation_json(&obs->operation);
         printf(",\"embedded_repos\":%s", !obs->available || obs->embedded < 0 ? "null" :
                obs->embedded ? "true" : "false");
         printf(",\"local_submodules\":%s", !obs->available || obs->local_modules < 0 ? "null" :

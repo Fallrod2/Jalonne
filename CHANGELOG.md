@@ -2,6 +2,7 @@
 
 ## 0.6.0 — Unreleased
 
+- Name an unfinished merge, rebase or similar operation and edits held in autostash in pause, resume and the dashboard. Their JSON gains `operation`. Exit codes and saved sessions are unchanged (#349).
 - Report UNKNOWN in `j doctor` and `j spec check` inside a submodule folder that holds files but no `.git`, instead of describing the outer project (#319).
 - Report UNKNOWN in departure, receipt and sweep when a submodule repository has no readable commit, as after `git init` in its folder. Departure and receipt gain the check `submodule_commit`, sweep JSON gains `submodule_no_commit` and a reason of the same name (#320).
 - Stop treating a match with the cached upstream as another copy when that remote's fetch or push address is this same repository or one of its worktrees. Departure reports WARNING and sweep REVIEW, exit 1. Sweep JSON rows gain `upstream_same_repository` (#347).
