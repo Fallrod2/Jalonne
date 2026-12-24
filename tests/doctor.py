@@ -32,7 +32,7 @@ def check(code=0, order=None, **expected):
     assert set(report) == {"schema", "checks", "exit_code"}
     assert report["schema"] == 1 and report["exit_code"] == code
     if order is not None:
-        assert [row["id"] for row in report["checks"]] == order
+        assert [row["id"] for row in report["checks"]] == order, report
     checks = {c["id"]: c["status"] for c in report["checks"]}
     for key, value in expected.items():
         assert checks[key] == value, checks
@@ -118,6 +118,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "if args[-1:] == ['version']:\n"
         "    command = 'version'\n"
         "    reply = b'git version 2.45.1\\n'\n"
+        "elif args[-2:] == ['--is-inside-work-tree', '--show-cdup']:\n"
+        "    command = 'above'\n"
+        "    reply = b'true\\n\\n'\n"
         "elif '--is-inside-work-tree' in args:\n"
         "    command = 'worktree'\n"
         "    reply = b'true\\n'\n"
@@ -206,6 +209,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     env["DOCTOR_TARGET"] = "selected"
     env["DOCTOR_VARIANT"] = "elsewhere"
     check(2, order=worktree_short, worktree="UNKNOWN")
+    # Below the top, this could be a submodule folder without its .git.
+    env["DOCTOR_TARGET"] = "above"
+    for variant in ("no_lf", "multiline", "nul", "empty", "absent"):
+        env["DOCTOR_VARIANT"] = variant
+        check(2, order=full, worktree="UNKNOWN")
     env["DOCTOR_TARGET"] = "objects"
     for variant in ("no_lf", "multiline", "nul", "empty"):
         env["DOCTOR_VARIANT"] = variant

@@ -92,8 +92,13 @@ enum submodule_folders {
 /* root is the top of the worktree that Git selects from dirfd or, when it is
  * negative, from the current directory. Git starts nothing in the folders. */
 enum submodule_folders unusable_submodules(struct output *o, int dirfd, const char *root);
-/* The SUBMODULE_HERE case alone. No Git call when started at the top. */
-bool inside_unusable_submodule(struct output *o, const char *root);
+/* The SUBMODULE_HERE case alone. 1 if so, 0 if not, -1 if the links could not be
+ * listed. No Git call when started at the top. */
+int inside_unusable_submodule(struct output *o, const char *root);
+/* The same when the caller has no root. Also 0 outside any worktree. */
+int started_in_unusable_submodule(struct output *o);
+#define OUTER_PROJECT_ONLY \
+    "submodule folder without a usable .git, Git only sees the outer project"
 /* Inspect the worktree at dirfd, or the current directory when it is negative.
  * 0 on success, -1 if any part of the state is unreadable. */
 int pending_operation(struct operation *op, struct output *o, int dirfd);

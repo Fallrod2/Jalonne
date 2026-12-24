@@ -658,8 +658,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     enum submodule_folders folders = *s.root ? unusable_submodules(o, dirfd, s.root) :
                                                SUBMODULES_USABLE;
     if (folders == SUBMODULE_HERE) {
-        check(r, "repository", UNKNOWN,
-              "submodule folder without a usable .git, Git only sees the outer project");
+        check(r, "repository", UNKNOWN, OUTER_PROJECT_ONLY);
         hint(r, UNKNOWN, "Copy this folder before any repair or git submodule update");
         return;
     }

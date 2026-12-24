@@ -456,7 +456,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
     }
     int rc = snapshot(&s, o);
     bool ignored = !rc && !json && directory_ignored(o, s.root) == 1;
-    bool outer = !rc && inside_unusable_submodule(o, s.root);
+    bool outer = !rc && inside_unusable_submodule(o, s.root) > 0;
     free(o);
     if (outer)
         return error_result(json, 2, "This submodule folder has no usable .git. "

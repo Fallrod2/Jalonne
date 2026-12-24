@@ -22,7 +22,7 @@ def git(cwd, *args):
 def run(cwd, *args, code=0, **extra):
     proc = sp.run([binary, *args], cwd=cwd, env={**env, **extra}, stdin=sp.DEVNULL,
                   capture_output=True, timeout=30)
-    assert proc.returncode == code, (args, cwd, proc.returncode, proc.stdout, proc.stderr)
+    assert proc.returncode in (code if type(code) is tuple else (code,)), (args, cwd, proc.returncode, proc.stdout, proc.stderr)
     assert b"libs" not in proc.stdout or args[0] not in ("departure", "receipt"), proc.stdout
     return proc.stdout
 
@@ -62,6 +62,20 @@ def refused(cwd):
     assert history.read_bytes() == before
     board = json.loads(run(cwd, "--json", code=2))
     assert board["current"] is None and board["repository_unreadable"] is True, board
+    # Doctor and spec check already have another answer above a damaged .git.
+    markers = [path / ".git" for path in (cwd, *cwd.parents) if top in path.parents]
+    damaged = any(path.is_symlink() or path.is_file() or (path.is_dir() and any(path.iterdir()))
+                  for path in markers)
+    found = checks(cwd, "doctor", code=(1, 2) if damaged else 2)
+    assert (found["worktree"][0] in ("FAIL", "UNKNOWN") if damaged else
+            found["worktree"] == ("UNKNOWN", outside)), found
+    assert not found.keys() & {"metadata", "filters", "remotes", "upstream"}, found
+    for args in ((), ("--commit", git(top, "rev-parse", "HEAD").strip())):
+        found = checks(cwd, "spec", "check", rules, *args, code=2)
+        commit = found.pop("commit")
+        assert commit[0] == "UNKNOWN" and (damaged or commit[1] == outside), commit
+        assert found == {"required_file": ("UNKNOWN", "absent"),
+                         "forbidden_path": ("UNKNOWN", "*.o")}, found
 
 
 def described(cwd, name, code=0):
@@ -69,13 +83,21 @@ def described(cwd, name, code=0):
     assert "repository" not in checks(cwd, "departure", code=code)
     assert checks(cwd, "receipt", code=code)["repository"] == ("PASS", name)
     assert Path(json.loads(run(cwd, "--json"))["current"]["root"]).name == name
+    report = json.loads(run(cwd, "doctor", "--json", code=(0, 1)))
+    assert [item["status"] for item in report["checks"] if item["id"] == "worktree"] == ["PASS"]
+    found = checks(cwd, "spec", "check", rules, code=1)
+    assert found["commit"] == ("PASS", git(cwd, "rev-parse", "HEAD").strip()), found
+    assert found["required_file"][0] == "FAIL" and found["forbidden_path"][0] == "PASS", found
 
 
 loose = "files in a submodule folder without a usable .git"
 unread = "submodule folders unavailable"
+outside = "submodule folder without a usable .git, Git only sees the outer project"
 with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     root = Path(home).resolve()
     history = root / ".local/state/jarvis/sessions.v1"
+    rules = root / "handin.rules"
+    rules.write_text("jarvis-spec 1\nrequire absent\nforbid *.o\n")
     env = dict(PATH=os.environ["PATH"], HOME=str(root), GIT_CONFIG_GLOBAL=os.devnull,
                GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C",
                GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
@@ -124,6 +146,23 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     before = history.read_bytes()
     run(folder, "pause", "note", code=2, **chosen)
     assert history.read_bytes() == before
+    found = checks(folder, "doctor", code=(0, 1), **chosen)
+    assert found["worktree"][0] == "PASS", found
+    assert checks(folder, "spec", "check", rules, code=1, **chosen)["commit"][0] == "PASS"
+    # Neither a bare repository nor a .git directory has submodule folders.
+    for cwd in (root / "remote.git", top / ".git"):
+        assert checks(cwd, "spec", "check", rules, code=1)["commit"][0] == "PASS"
+    # A damaged index lists no link, so nothing excludes that this is one.
+    index = (top / ".git/index").read_bytes()
+    (top / ".git/index").write_bytes(b"junk")
+    for cwd in (folder, top / "plain"):
+        found = checks(cwd, "doctor", code=2)
+        assert found["worktree"][0] == "UNKNOWN" and found["metadata"][0] == "FAIL", found
+        found = checks(cwd, "spec", "check", rules, code=2)
+        assert found["commit"] == ("UNKNOWN", unread) and found["required_file"][0] == "UNKNOWN"
+    assert checks(top, "doctor", code=1)["worktree"][0] == "PASS"
+    assert checks(top, "spec", "check", rules, code=1)["commit"][0] == "PASS"
+    (top / ".git/index").write_bytes(index)
     # A nested submodule still has its own repository.
     described(deep, "deep", code=2)  # detached HEAD
     print("ok absent .git in a submodule folder")

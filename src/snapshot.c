@@ -1229,9 +1229,10 @@ static bool started_inside(const struct stat *top, const struct stat *folder)
     return true;
 }
 
-/* nested: the current directory lies below the top, so a folder can contain it. */
+/* nested: the current directory lies below the top, so a folder can contain it.
+ * here_only: skip every other folder. */
 static enum submodule_folders examine_folders(struct folder_scan *f, struct output *o,
-                                              bool nested)
+                                              bool nested, bool here_only)
 {
     int result = FOLDER_CLEAR;
     for (size_t i = 0; i < f->links.used && (!result || nested);) {
@@ -1241,6 +1242,8 @@ static enum submodule_folders examine_folders(struct folder_scan *f, struct outp
         int state = examine_folder(f, path, &folder);
         /* This includes a folder that cannot be read. */
         bool inside = nested && state && started_inside(&f->top, &folder);
+        if (here_only && !inside)
+            continue;
         if (state == FOLDER_MARKED && inside)
             state = check_markers(f, o, f->pending, 1);
         else if (state == FOLDER_MARKED) {
@@ -1261,7 +1264,8 @@ static enum submodule_folders examine_folders(struct folder_scan *f, struct outp
            result ? SUBMODULES_UNKNOWN : SUBMODULES_USABLE;
 }
 
-enum submodule_folders unusable_submodules(struct output *o, int dirfd, const char *root)
+static enum submodule_folders find_unusable(struct output *o, int dirfd, const char *root,
+                                            bool here_only)
 {
     struct folder_scan *f = malloc(sizeof *f);
     enum submodule_folders result = SUBMODULES_UNKNOWN;
@@ -1280,16 +1284,44 @@ enum submodule_folders unusable_submodules(struct output *o, int dirfd, const ch
     /* GIT_DIR names the outer repository explicitly, wherever the command starts. */
     if (f->root >= 0 && !fstat(f->root, &f->top))
         result = examine_folders(f, o, dirfd < 0 && !getenv("GIT_DIR") &&
-                                       (stat(".", &here) || !same_file(&here, &f->top)));
+                                       (stat(".", &here) || !same_file(&here, &f->top)),
+                                 here_only);
     if (dirfd < 0 && f->root >= 0)
         close(f->root);
     free(f);
     return result;
 }
 
-bool inside_unusable_submodule(struct output *o, const char *root)
+enum submodule_folders unusable_submodules(struct output *o, int dirfd, const char *root)
+{
+    return find_unusable(o, dirfd, root, false);
+}
+
+int inside_unusable_submodule(struct output *o, const char *root)
 {
     struct stat top, here;
     bool started_at_top = !stat(root, &top) && !stat(".", &here) && same_file(&here, &top);
-    return !started_at_top && unusable_submodules(o, -1, root) == SUBMODULE_HERE;
+    if (started_at_top || getenv("GIT_DIR"))
+        return 0;
+    enum submodule_folders found = find_unusable(o, -1, root, true);
+    return found == SUBMODULE_HERE ? 1 : found ? -1 : 0;
+}
+
+int started_in_unusable_submodule(struct output *o)
+{
+    char up[4096];
+    /* The second line holds "../" for each level below the top. Unlike the path of
+     * the top, it cannot contain a newline. */
+    if (GIT(o, "rev-parse", "--is-inside-work-tree", "--show-cdup"))
+        return -1;
+    if (o->len >= 6 && !memcmp(o->data, "false\n", 6))
+        return 0;
+    if (o->len < 6 || memcmp(o->data, "true\n", 5))
+        return -1;
+    o->len -= 5;
+    memmove(o->data, o->data + 5, o->len + 1);
+    if (o->len == 1 && *o->data == '\n')
+        return 0;
+    return read_line(o, up, sizeof up) || strncmp(up, "../", 3) ? -1 :
+           inside_unusable_submodule(o, up);
 }

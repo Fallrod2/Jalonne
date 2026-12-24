@@ -37,7 +37,11 @@ static int inspect_local(struct report *r, const struct rules *rules, const char
     /* Look for a damaged .git after the commit, so that one damaged meanwhile is
      * noticed. With HEAD, the second lookup below notices one repaired since. */
     bool known = out && resolve_commit(out, id, commit) && !unusable_marker(out, ".");
-    const char *detail = known ? commit : out ? unresolved(out) : "local commit unavailable";
+    int outer = known ? started_in_unusable_submodule(out) : 0;
+    known = known && !outer;
+    const char *detail = known ? commit : outer > 0 ? OUTER_PROJECT_ONLY :
+                         outer ? "submodule folders unavailable" :
+                         out ? unresolved(out) : "local commit unavailable";
     check(r, "commit", known ? PASS : UNKNOWN, detail);
     /* An unresolved commit leaves every rule unknown, including exclusions. */
     bool gitlink = rules_check(rules, r, out, known ? commit : NULL, true);
