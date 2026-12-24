@@ -434,9 +434,10 @@ static void evidence_free(struct evidence *e)
 /* Commits of local branches that no cached remote branch contains, or NULL
  * when that cannot be established. A tip absent from the list is published, so
  * stay in path: from the root, Git could discover and list another repository.
- * hosted leaves out the remotes that are a path. */
+ * hosted leaves out the remotes that are a path. warned tells that Git skipped
+ * something, such as a branch it cannot read, which would then look published. */
 static struct output *unpublished_commits(const struct evidence *e, const char *path,
-                                          int dirfd, bool hosted)
+                                          int dirfd, bool hosted, bool *warned)
 {
     struct output *list = e->known ? malloc(sizeof *list) : NULL;
     char *args[GLOBS * (EXCLUDES + 1) + 7];
@@ -461,7 +462,9 @@ static struct output *unpublished_commits(const struct evidence *e, const char *
     }
     args[n++] = "--";
     args[n] = NULL;
-    if (!(dirfd < 0 ? git_run(list, args) : git_run_at(list, dirfd, args)))
+    bool answered = !(dirfd < 0 ? git_run(list, args) : git_run_at(list, dirfd, args));
+    *warned = answered && list->warned;
+    if (answered && !*warned)
         return list;
     free(list);
     return NULL;
@@ -532,7 +535,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0, circular = 0;
     int folders = 0, unreadable = 0;
     struct output *unpublished = NULL, *unhosted = NULL;
-    bool failed = false, compared = false, unjudged = false, cut = !complete;
+    bool failed = false, warned = false, compared = false, unjudged = false, cut = !complete;
     enum remote_note note = NO_NOTE;
     char *save = NULL;
     for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
@@ -572,7 +575,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             read_evidence(evidence, path, s->root, dirfd);
         if (!equal && !older) {
             if (!unpublished && complete && evidence->read && !failed)
-                failed = !(unpublished = unpublished_commits(evidence, path, dirfd, false));
+                failed = !(unpublished = unpublished_commits(evidence, path, dirfd, false,
+                                                             &warned));
             published = unpublished && !strstr(unpublished->data, tip);
         }
         /* A diverged branch still lacks commits from its upstream. */
@@ -585,7 +589,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             other++;
             review |= published && evidence->nearby;
             if (review && complete && !compared) {
-                unhosted = unpublished_commits(evidence, path, dirfd, true);
+                unhosted = unpublished_commits(evidence, path, dirfd, true, &warned);
+                unjudged |= warned;
                 compared = true;
             }
             if (review && (!unhosted || strstr(unhosted->data, tip))) {
