@@ -154,6 +154,7 @@ static char *git_executable(void)
         memcpy(candidate, entry, length);
         memcpy(candidate + length, "/git", sizeof "/git");
         struct stat st;
+        /* Keep a final symlink: wrappers dispatch on the invoked name. */
         found = !stat(candidate, &st) && S_ISREG(st.st_mode) && !access(candidate, X_OK);
         entry += length + (entry[length] == ':');
     }

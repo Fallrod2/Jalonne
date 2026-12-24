@@ -98,6 +98,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-path-") as directory:
             assert run(path, *args).returncode == 0
             assert set(seen.read_text().splitlines()) == {f"{none}:{tools}:{system}"}, path
 
+    # A wrapper reached through a symlink still sees the name git.
+    wrapper = tmp / "wrapper"
+    wrapper.mkdir()
+    script(wrapper / "dispatch", '#!/bin/sh\n[ "${0##*/}" = git ] || exit 1\nexec "$REAL_GIT" "$@"\n')
+    (wrapper / "git").symlink_to("dispatch")
+    for args in (("departure", "--json"), ("departure", "--project", "work", "--json")):
+        assert run(f".:{wrapper}:{system}", *args).returncode == 0, args
+
     # SSH follows the same rule, whether or not another one is installed.
     setup("-C", project, "remote", "set-url", "origin", "ssh://fixture.invalid/origin.git")
     result = run(f"{tools}:.:bin:", "receipt", "--json")
