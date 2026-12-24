@@ -3,6 +3,7 @@
  * always produces the same inputs. Git is scripted below and never runs. */
 #define _XOPEN_SOURCE 700
 #include "../src/git.h"
+#include "../src/modules.h"
 #include "../src/projects.h"
 #include "../src/receipt.h"
 #include "../src/rules.h"
@@ -513,6 +514,49 @@ static bool fuzz_branches(struct input *in, bool mutated)
     return rc != 2;
 }
 
+/* git config -z --list of a .gitmodules file. The same bytes stand in for a
+ * git remote -v reply, which has no use for most of them. */
+static const struct seed module_seeds[] = {
+    SEED("submodule.a.path\na\0submodule.a.url\n../a.git\0"
+         "submodule.b.url\n/srv/b\0submodule.b.path\nb\0"),
+    SEED("submodule.a.path\na\0submodule.a.url\n./a\0submodule.c.path\na\0core.bare\0"),
+    SEED("origin\t/srv/a (fetch)\norigin\t/srv/a (push)\nweb\thost:a (fetch)\nnone\t\n"),
+};
+
+static bool fuzz_modules(struct input *in, bool mutated)
+{
+    unsigned which = pick(COUNT(module_seeds));
+    load_seed(in, &module_seeds[which]);
+    if (mutated)
+        mutate(in);
+    struct output *out = malloc(sizeof *out);
+    REQUIRE_THAT(out);
+    out->len = in->len;
+    memcpy(out->data, in->data, in->len);
+    out->data[out->len] = 0;
+    ASAN_POISON_MEMORY_REGION(out->data + out->len + 1, sizeof out->data - out->len - 1);
+    int listed = local_sources_listed(SOURCE_INSIDE, out);
+    REQUIRE_THAT(listed >= -1 && listed <= 1);
+    REQUIRE_THAT(mutated || listed == (which == 2 ? -1 : 1));
+    memcpy(out->data, in->data, in->len);
+    size_t count;
+    unsigned sources = 0;
+    struct declaration *found = submodule_declarations(out, &count);
+    REQUIRE_THAT(found);
+    for (size_t i = 0; i < count; i++) {
+        REQUIRE_THAT(!i || strcmp(found[i - 1].path, found[i].path) <= 0);
+        REQUIRE_THAT(!found[i].url || *found[i].url);
+        sources |= found[i].url ? submodule_source(found[i].url) : 0;
+    }
+    REQUIRE_THAT(mutated || count == (which < 2 ? 2 : 0));
+    REQUIRE_THAT(mutated || sources == (which == 0 ? SOURCE_BESIDE | SOURCE_LOCAL :
+                                        which == 1 ? SOURCE_INSIDE : 0));
+    free(found);
+    ASAN_UNPOISON_MEMORY_REGION(out->data, sizeof out->data);
+    free(out);
+    return count || listed < 0;
+}
+
 /* Porcelain status records. */
 static const struct seed status_seeds[] = {
     SEED("?? new\0MM both\0 M work\0A  added\0"),
@@ -554,7 +598,7 @@ static const struct target {
     {"sessions", fuzz_history},   {"checklist", fuzz_spec},
     {"project-index", fuzz_index}, {"ls-tree", fuzz_tree},
     {"ls-remote", fuzz_advertisement}, {"branches", fuzz_branches},
-    {"status", fuzz_status},
+    {"modules", fuzz_modules}, {"status", fuzz_status},
 };
 
 static bool number(const char *text, unsigned long long *value)

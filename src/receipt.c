@@ -444,13 +444,6 @@ static bool destination_url(struct report *r, struct output *o, const char *root
     return true;
 }
 
-/* Git reads a URL as a path unless a scheme or host precedes the first slash. */
-static bool local_url(const char *url)
-{
-    const char *colon = strchr(url, ':'), *slash = strchr(url, '/');
-    return !strncmp(url, "file://", 7) || !colon || (slash && slash < colon);
-}
-
 /* Git reads a bundle named by a local path like a repository, but nothing can
  * be pushed to it. Git does not expand a leading tilde here. A gitfile is
  * also a regular file, but it leads to a repository. */
@@ -850,8 +843,9 @@ static void required(struct report *r, struct output *o, char *live, struct opti
 }
 
 /* Report gitlinks in the advertised tree without entering them. Listing only the
- * modes keeps large trees within the reply limit: six octal digits and a NUL. */
-static void submodule_links(struct report *r, struct output *o, char *live)
+ * modes keeps large trees within the reply limit: six octal digits and a NUL.
+ * remote is the address that advertised the commit. */
+static void submodule_links(struct report *r, struct output *o, char *live, const char *remote)
 {
     enum { RECORD = 7 };
     static const char unknown[] = "target tree not listed";
@@ -875,13 +869,17 @@ static void submodule_links(struct report *r, struct output *o, char *live)
     check(r, "submodule_links", SKIPPED, detail);
     if (!live) /* Another check already says why. */
         return;
-    int embedded = detail == unknown ? -1 : links ? undeclared_links(o, live, links) : 0;
+    unsigned sources = 0;
+    int embedded = detail == unknown ? -1 : links ? undeclared_links(o, live, links, &sources) : 0;
     if (embedded < 0)
         check(r, "embedded_repos", UNKNOWN, why(detail == unknown ? unknown :
               ".gitmodules of the target commit unreadable"));
     else if (embedded)
         check(r, "embedded_repos", WARNING,
               "embedded Git repository; files not in the submission");
+    if (embedded >= 0 && local_sources(sources, remote))
+        check(r, "local_submodules", WARNING,
+              "submodule url leads to a path on this machine");
 }
 
 static void inspect(struct report *r, struct output *o, struct options *opt, bool offline)
@@ -972,7 +970,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
               known && has_head && strcmp(local, live) ? "different" : "no comparison");
         check(r, "unpushed", known && has_head ? UNKNOWN : SKIPPED, "no comparison");
     }
-    submodule_links(r, o, commit ? live : NULL);
+    submodule_links(r, o, commit ? live : NULL, fetch);
     if (absent) {
         /* That failure is definitive and leaves no revision to inspect. */
         for (size_t i = 0; i < opt->count; i++)

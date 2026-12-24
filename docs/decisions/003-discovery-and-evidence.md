@@ -34,6 +34,8 @@ A local branch under another name can hold work for the same target. Warn when i
 
 A gitlink without a usable declaration in the advertised commit means files that no clone can retrieve, so receipt warns instead of only noting that links exist. The commit alone proves it. Read its `.gitmodules` from that commit, because a local copy does not travel with it. Keep declared submodules informational: whether their url works needs another remote, which receipt does not contact.
 
+One case needs no contact: a declared url that is a local path. Warn in receipt, departure and sweep. Resolve `./` and `../` from the remote as Git does. A hosted remote makes them hosted addresses, even below the remote's own address, where some servers do keep repositories. With a local remote, warn about `./`, which no push can fill, but not about `../`, which is as reachable as the submission. Ignore `insteadOf` for the recorded url: Git applies the user's rewriting when it clones a submodule, but only on this machine, and the question is what others can fetch.
+
 A remote name can stay the same while its URL changes, including through Git URL rewriting. Recheck the effective URLs locally after the single advertisement to catch persistent changes without another network request or storing endpoints. These samples cannot prove the identity of the server or provide an atomic snapshot.
 
 A remote that is a path can be a copy on the same disk or a share that a school really uses. Receipt cannot tell them apart, so it only mentions the path, without printing it, and leaves the exit code alone.

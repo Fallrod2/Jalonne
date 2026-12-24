@@ -32,7 +32,13 @@ If you create or clone a repository inside another one, `git add` records only a
 
 To put the files in the outer repository, run `git rm --cached DIR`, move the inner `.git` directory outside the project, then add the directory again. To keep two repositories, publish the inner one and declare it with `git submodule add`.
 
-This check reads the index and never runs Git in the inner repository. A submodule declared in `.gitmodules` adds no line, and its contents and unpushed commits stay outside scope. An unreadable, unmerged or malformed recorded `.gitmodules` gives embedded_repos UNKNOWN. The size of the index does not matter as long as each Git command finishes within ten seconds. With a sparse index, links inside collapsed directories are found too, without expanding the index.
+This check reads the index and never runs Git in the inner repository. A submodule declared in `.gitmodules` with an address on another machine adds no line, and its contents and unpushed commits stay outside scope. An unreadable, unmerged or malformed recorded `.gitmodules` gives embedded_repos UNKNOWN. The size of the index does not matter as long as each Git command finishes within ten seconds. With a sparse index, links inside collapsed directories are found too, without expanding the index.
+
+## Submodules on this machine
+
+A declared submodule can still have a url that only works here. When the index links to a submodule whose recorded url is a path, such as `/home/me/lib`, `lib` or `file:///home/me/lib`, the report adds local_submodules WARNING without showing the url. Publish that repository and run `git submodule set-url PATH URL` with its address.
+
+Git reads a url that starts with `./` or `../` from the address of the remote. With an SSH or HTTPS remote, neither adds a line, although a `./` url rarely works on a server. With a remote that is a local path, `./` is a WARNING and `../` adds no line, because that place is as reachable as the remote itself. Without any remote, both lead to this machine and are a WARNING. If several remotes give different answers, the check is UNKNOWN. The check reads the configured remotes and contacts none.
 
 ## Automation
 
@@ -41,7 +47,7 @@ This check reads the index and never runs Git in the inner repository. A submodu
 | Exit | Meaning |
 | --- | --- |
 | 0 | No local alerts in the inspected scope |
-| 1 | Review local changes, conflicts, embedded repositories, branches, stashes, tags, unfinished operations or other checkouts, or check the project name |
+| 1 | Review local changes, conflicts, embedded repositories, local submodules, branches, stashes, tags, unfinished operations or other checkouts, or check the project name |
 | 2 | Evidence incomplete, possibly alongside other alerts |
 | 64 | Invalid arguments |
 

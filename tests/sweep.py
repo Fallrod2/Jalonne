@@ -315,6 +315,33 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         run(outer, binary, "pause")
         row = sweep(code)[0]
         assert row["status"] == status and row["embedded_repos"] is embedded
+        assert row["local_submodules"] is (None if embedded is None else False)
+
+    def lead(url):
+        (outer / ".gitmodules").write_text(
+            f'[submodule "lib"]\n\tpath = inner-marker\n\turl = {url}\n')
+        run(outer, "git", "add", ".gitmodules")
+        run(outer, "git", "commit", "-m", "declaration")
+        run(outer, "git", "push")
+        run(outer, binary, "pause")
+
+    lead("/srv/url-marker")
+    row = sweep(1)[0]
+    assert row["status"] == "REVIEW" and not row["embedded_repos"], row
+    assert row["local_submodules"] is True
+    plain = run(tmp, binary, "sweep", code=1)
+    assert b"   submodule on a local path   " in plain and b"url-marker" not in plain
+    lead("./url-marker")
+    assert sweep(1)[0]["local_submodules"] is True
+    run(outer, "git", "config", "remote.origin.url", "https://example.invalid/outer")
+    row = sweep(0)[0]
+    assert row["status"] == "CLEAN" and row["local_submodules"] is False
+    run(outer, "git", "remote", "add", "disk", published)
+    row = sweep(2)[0]
+    assert row["status"] == "UNKNOWN" and row["local_submodules"] is None
+    assert b"submodule address unknown" in run(tmp, binary, "sweep", code=2)
+    run(outer, "git", "remote", "remove", "disk")
+    run(outer, "git", "config", "remote.origin.url", published)
 
     # A sparse index hides the link in a collapsed directory. Finding it must not
     # expand the index, because Git would then write tree objects.

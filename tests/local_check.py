@@ -63,7 +63,7 @@ def submodule_rules(fmt):
     (repo / "vendored").touch()
     git("add", ".")
     remote = dict(env, GIT_ALLOW_PROTOCOL="file")
-    sp.run(["git", "submodule", "--quiet", "add", str(module), "libs/vendor"],
+    sp.run(["git", "submodule", "--quiet", "add", f"../{module.name}", "libs/vendor"],
            cwd=repo, env=remote, check=True, capture_output=True, timeout=15)
     commit()
     git("init", "-q", "--bare", "--object-format=" + fmt, str(tmp / (fmt + "-origin.git")))

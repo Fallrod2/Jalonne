@@ -75,7 +75,9 @@ int scan_changes(struct session *s, struct output *o, const char *path);
                           "-c", "sparse.expectFilesOutsideOfPatterns=true"
 /* Look for index entries that link to another repository without a path and url
  * in the index's .gitmodules. Inspect root through dirfd unless it is negative.
- * 0 if none, 1 if found, -1 if unavailable. Git never enters the linked repository. */
-int embedded_repositories(struct output *o, int dirfd, const char *root);
+ * 0 if none, 1 if found, -1 if unavailable. Git never enters the linked repository.
+ * local receives the same values for declared links whose url can only be fetched
+ * from this machine. */
+int embedded_repositories(struct output *o, int dirfd, const char *root, int *local);
 
 #endif

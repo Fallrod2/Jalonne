@@ -9,7 +9,7 @@ struct observation {
     struct operation operation;
     bool available, tracked, changed;
     unsigned ahead, behind;
-    int embedded; /* See embedded_repositories. */
+    int embedded, local; /* See embedded_repositories. */
     const char *why; /* Fixed text for !tracked, NULL when no cause is known. */
 };
 

@@ -16,7 +16,7 @@ The dashboard uses a single current snapshot plus stored entries. The terminal l
 | --- | --- | --- |
 | Dispatch | main.c, shell.c | Route commands, generate static shell helpers, check final output errors |
 | Inspection | git.c, snapshot.c | Bounded synchronous process groups, NUL-delimited status parsing, cached upstream counts |
-| Commit evidence | local_check.c, missing.c, receipt.c, modules.c, rules.c, report.c | Evaluate independent checks, compare recorded links with `.gitmodules`, batch literal path queries, preserve order and incomplete evidence |
+| Commit evidence | local_check.c, missing.c, receipt.c, modules.c, rules.c, report.c | Evaluate independent checks, compare recorded links with `.gitmodules`, find submodule urls that lead to this machine, batch literal path queries, preserve order and incomplete evidence |
 | Storage | store.c, projects.c, names.c | Private session records and a separate marker index. Only explicit commands write state. Names compare by bytes, then by accent spelling |
 | Workspace | workspace.c, changes.c, sweep.c, departure.c, doctor.c | Reopen trusted paths on request, distinguish changes from unavailable observations |
 | Presentation | dashboard.c, overview.c, screen.c, terminal.c | Draw compact or interactive views, bound text and restore terminal state |

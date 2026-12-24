@@ -863,6 +863,53 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
             (entry("root") + '[submodule "a"]\n\tpath = root\n', ["root"], "WARNING")):
         declare(text, *paths)
         embedded(1 if status else 0, status)
+    # A declared url can lead only to this machine. Git resolves a relative one from
+    # the remote. A ../ url beside a local remote is as reachable as the remote.
+    def leads(code, status, *args):
+        checks = receipt(code, *args, cwd=links, submodule_links=present)
+        row = checks.get("local_submodules", {})
+        assert row.get("status") == status and "embedded_repos" not in checks, checks
+        assert row.get("detail") in (None, "submodule url leads to a path on this machine")
+
+    relative = (f"././{MARKER}",)
+    beside_remote = (f"../{MARKER}.git", f"./../{MARKER}.git")
+    on_machine = (f"/srv/{MARKER}", f"file:///srv/{MARKER}", MARKER, f"dir/{MARKER}:lib")
+    hosted = (f"https://example.invalid/{MARKER}", f"git@example.invalid:{MARKER}/lib.git")
+    server_url = tmp / "links.git"
+    stand_in = tmp / "network-git"
+    stand_in.mkdir()
+    (stand_in / "git").write_text(
+        "#!/bin/sh\nfor arg in \"$@\"; do\n"
+        f"[ \"$arg\" != ls-remote ] || exec '{shutil.which('git')}' ls-remote '{server_url}' refs/heads/main\n"
+        f"done\nexec '{shutil.which('git')}' \"$@\"\n")
+    (stand_in / "git").chmod(0o700)
+    plain_path = env["PATH"]
+    networks = f"https://example.invalid/me/{MARKER}.git", f"git@example.invalid:{MARKER}.git"
+    for urls, on_disk_status, network_status in (
+            (relative, "WARNING", None), (beside_remote, None, None),
+            (on_machine, "WARNING", "WARNING"), (hosted, None, None)):
+        for url in urls:
+            declare(entry("root", url), "root")
+            leads(1 if on_disk_status else 0, on_disk_status)
+            env["PATH"] = f"{stand_in}{os.pathsep}{plain_path}"
+            for network in networks if url in relative else networks[:1]:
+                git(links, "config", "remote.origin.url", network)
+                leads(1 if network_status else 0, network_status)
+            env["PATH"] = plain_path
+            git(links, "config", "remote.origin.url", server_url)
+    # Rewriting on this machine does not travel with the submission.
+    key = f"url.{tmp}/.insteadOf"
+    declare(entry("root", "https://example.invalid/lib"), "root")
+    git(links, "config", key, "https://example.invalid/")
+    leads(0, None)
+    git(links, "config", "--unset", key)
+    # Only recorded links count, and one local url among many is enough.
+    declare(module + entry("absent", "/srv/lib"), "dir/module")
+    leads(0, None)
+    declare("".join(map(entry, many[:-1])) + entry(many[-1], "/srv/lib"), *many)
+    leads(1, "WARNING")
+    declare(entry("root", "/srv/lib"), "root", "undeclared")
+    receipt(1, cwd=links, embedded_repos="WARNING", local_submodules="WARNING")
     # Local edits to .gitmodules cannot declare what the commit does not.
     (links / ".gitmodules").write_text(entry("root"))
     assert receipt(1, cwd=links, embedded_repos="WARNING")["unstaged"]["status"] == "WARNING"
@@ -1015,7 +1062,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     parent, module, ran = tmp / "parent", tmp / "parent/module", tmp / "SUBMODULE_RAN"
     git(tmp, "init", "-b", "main", parent)
     (parent / ".gitmodules").write_text(
-        '[submodule "module"]\n\tpath = module\n\turl = ./module\n\tignore = all\n')
+        '[submodule "module"]\n\tpath = module\n\turl = ../module\n\tignore = all\n')
     git(parent, "add", ".gitmodules")
     git(parent, "commit", "-m", "base")
     git(tmp, "clone", "--bare", parent, tmp / "parent.git")

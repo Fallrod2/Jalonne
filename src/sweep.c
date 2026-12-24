@@ -45,12 +45,12 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         !cached_counts_at_fd(o, worktree.fd, &obs->ahead, &obs->behind);
     if (!obs->tracked)
         obs->why = upstream_reason(s, o, worktree.fd);
-    obs->embedded = embedded_repositories(o, worktree.fd, saved->root);
+    obs->embedded = embedded_repositories(o, worktree.fd, saved->root, &obs->local);
     if (pending_operation(&obs->operation, o, worktree.fd) || s->staged < 0 ||
-        !obs->tracked || obs->embedded < 0)
+        !obs->tracked || obs->embedded < 0 || obs->local < 0)
         goto done;
     if (obs->changed || obs->ahead || obs->behind || s->staged || s->modified ||
-        s->untracked || obs->embedded || operation_pending(&obs->operation)) {
+        s->untracked || obs->embedded || obs->local || operation_pending(&obs->operation)) {
         result = 1;
         goto done;
     }
@@ -110,8 +110,10 @@ static void row(const struct session *s, const struct observation *obs,
                    obs->operation.kind, obs->operation.autostash ? "true" : "false");
         else
             fputs(",\"operation\":null", stdout);
-        printf(",\"embedded_repos\":%s}", !obs->available || obs->embedded < 0 ? "null" :
+        printf(",\"embedded_repos\":%s", !obs->available || obs->embedded < 0 ? "null" :
                obs->embedded ? "true" : "false");
+        printf(",\"local_submodules\":%s}", !obs->available || obs->local < 0 ? "null" :
+               obs->local ? "true" : "false");
         return;
     }
     printf("%-8s  j resume %-2zu   ", status, number);
@@ -134,6 +136,9 @@ static void row(const struct session *s, const struct observation *obs,
     if (obs->embedded)
         fputs(obs->embedded < 0 ? "   embedded repositories unknown" :
                                   "   embedded repository without its files", stdout);
+    if (obs->local && obs->embedded >= 0)
+        fputs(obs->local < 0 ? "   submodule address unknown" :
+                               "   submodule on a local path", stdout);
     if (obs->tracked)
         printf("   %u ahead, %u behind", obs->ahead, obs->behind);
     else if (obs->why)

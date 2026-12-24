@@ -460,12 +460,18 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     else
         check(r, "conflicts", o->len ? FAIL : PASS, o->len ? "unmerged entries" : "none");
 
-    int embedded = embedded_repositories(o, dirfd, s.root);
+    int local, embedded = embedded_repositories(o, dirfd, s.root, &local);
     if (embedded < 0)
         check(r, "embedded_repos", UNKNOWN, "index or .gitmodules unavailable");
     else if (embedded) {
         check(r, "embedded_repos", WARNING, "embedded Git repository recorded without its files");
         hint(r, WARNING, "Find mode 160000 with git ls-files --stage :/");
+    }
+    if (embedded >= 0 && local) {
+        check(r, "local_submodules", local < 0 ? UNKNOWN : WARNING,
+              local < 0 ? "remotes leave the submodule url unclear" :
+                          "submodule url leads to a path on this machine");
+        hint(r, local < 0 ? UNKNOWN : WARNING, "Review the urls in .gitmodules");
     }
 
     bool reftable = false;
