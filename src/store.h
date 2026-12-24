@@ -12,6 +12,9 @@
 #define HISTORY_BUSY 2
 #define HISTORY_LEFTOVERS 3
 
+/* Where the state files are, in the words of the guide. Never the resolved path. */
+#define STATE_PLACE "$XDG_STATE_HOME/jarvis, or ~/.local/state/jarvis by default"
+
 struct session {
     char root[4096], branch[4096], head[65], note[NOTE_LIMIT + 1];
     long long saved;

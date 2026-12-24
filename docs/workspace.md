@@ -95,7 +95,7 @@ A pause or forget that was interrupted may have left temporary files in the stat
 
 ## Recover damaged history
 
-If the session file is truncated, modified or in an unknown format, pause, recent, resume and `forget` by number or name return 2 and leave it unchanged. `j doctor` reports a `history` failure.
+If the session file is truncated, modified or in an unknown format, pause, recent, resume and `forget` by number or name return 2 and leave it unchanged. `j doctor` reports a `history` failure and tells damage from a wrong owner, mode or file type.
 
 1. To keep the data, copy `$XDG_STATE_HOME/jarvis/sessions.v1`, or `$HOME/.local/state/jarvis/sessions.v1` when `XDG_STATE_HOME` is unset, to a private place outside any repository. A newer Jalonne may be able to read a file this version cannot.
 2. Run `j forget --all`. This erases all saved sessions and notes and cannot be undone.
@@ -121,7 +121,7 @@ Both commits must be available locally. Run the command from a normal shell. To 
 
 ## When storage fails
 
-Pause, recent, resume and forget exit 2 and name the cause when Jalonne can identify it. `j scan` names the cause on stderr when it refuses the state directory. See [scan messages](projects.md#when-a-scan-or-lookup-fails). Messages contain no paths or notes.
+Pause, recent, resume and forget exit 2 and name the cause when Jalonne can identify it. `j scan` names the cause on stderr when it refuses the state directory. See [scan messages](projects.md#when-a-scan-or-lookup-fails). Messages never contain notes or the real path. When you have to back up, fix or remove a state file, they name it and its documented place: `$XDG_STATE_HOME/jarvis, or ~/.local/state/jarvis by default`. That text is always the same, whatever your settings are. The directory is still called `jarvis`.
 
 | Cause | What to do |
 | --- | --- |
@@ -129,7 +129,7 @@ Pause, recent, resume and forget exit 2 and name the cause when Jalonne can iden
 | Filesystem without file locks | Some network homes offer no working locks. Pause and forget then change nothing, because a write without a lock could lose another update. Set `XDG_STATE_HOME` to an absolute directory on a local disk, and keep the same value for later commands. Entries saved earlier stay in the old directory. |
 | State directory inside the worktree or scan root | Common when your home directory is itself a Git repository. `j doctor` reports it from that worktree. Set `XDG_STATE_HOME` to an absolute directory outside it, and keep the same value for later commands. |
 | Symbolic link in the state path | Jalonne follows only [trusted links above the state directory](decisions/002-session-storage.md#symlinks-above-the-state-directory). The `jarvis` directory itself and its files cannot be links. If a link is refused, point `XDG_STATE_HOME`, or `HOME` if you use the default location, to the physical path. |
-| Unsafe or unwritable state | Check ownership, directory mode 0700, file mode 0600, file types, hard links and that the filesystem is writable. |
+| Unsafe or unwritable state | In the state directory, check ownership, directory mode 0700, file mode 0600, file types, hard links and that the filesystem is writable. |
 | Unset, empty, or relative `XDG_STATE_HOME` | Jalonne silently uses `$HOME/.local/state`. A quoted tilde such as `XDG_STATE_HOME='~/private'` stays literal, so it also uses the fallback. |
 | No usable state location | Set `XDG_STATE_HOME` to an absolute path without `..`, or set `HOME` to such a path to use the default below it. |
 | Damaged or incompatible history | Back up `sessions.v1`, then follow [recover damaged history](#recover-damaged-history). |

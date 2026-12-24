@@ -688,7 +688,7 @@ int workspace(int argc, char **argv)
             printf("Also erased %zu leftover session %s from interrupted saves.\n",
                    removed.leftovers, removed.leftovers == 1 ? "file" : "files");
         if (rc == HISTORY_LEFTOVERS)
-            puts("Warning  Left unsafe entries with temporary names in the state directory. "
+            puts("Warning  Left unsafe entries named .sessions.* in " STATE_PLACE ". "
                  "They may hold saved notes. Inspect and remove them yourself.");
         return removed.count || removed.unreadable || removed.leftovers ? changed_history() : 0;
     }

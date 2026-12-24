@@ -111,7 +111,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-temp-") as directory:
         assert proc.returncode == code, (code, proc.returncode, proc.stderr)
         output = proc.stdout + proc.stderr
         assert b"private-" not in output and os.fsencode(home) not in output
-        assert b".sessions" not in output
+        # Only the fixed pattern, never the name of a real file.
+        assert b".sessions" not in output.replace(b" .sessions.* in ", b""), output
         return proc.stdout
 
     def forget_all(code=0):
@@ -180,6 +181,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-temp-") as directory:
     leftover(".sessions.25")
     out = forget("--project", "saved-worktree")
     assert out.startswith(b"Saved context removed for ") and erased % (1, b"file") in out
+    assert b" in $XDG_STATE_HOME/jarvis, or ~/.local/state/jarvis by default. " in out, out
     assert b"\nWarning  " in out and out.count(b"\n") == 3, out
     assert entries() == {*unrelated, *others, *hostile}, entries()
     run(repo, binary, "pause", "private-note")

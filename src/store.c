@@ -154,8 +154,8 @@ const char *state_failure(void)
         return "No usable state location. Set HOME or XDG_STATE_HOME to a shorter "
                "absolute path without '..'.";
     if (failure == DAMAGED)
-        return "Saved history is damaged or incompatible. Back up the session file, "
-               "then use j forget --all to start over.";
+        return "Saved history is damaged or incompatible. Back up " FILE_NAME " in "
+               STATE_PLACE ". Then use j forget --all to start over.";
     if (failure == UNCONFIRMED)
         return "The change is visible but may not survive a power loss. Check j recent "
                "before retrying.";
@@ -176,7 +176,7 @@ const char *state_failure(void)
     case ENOTDIR:
     case EISDIR:
         return "Unsafe or unwritable state. Check ownership, file types, directory "
-               "mode 0700 and file mode 0600.";
+               "mode 0700 and file mode 0600 of " FILE_NAME " and .lock in " STATE_PLACE ".";
     default:
         return NULL;
     }

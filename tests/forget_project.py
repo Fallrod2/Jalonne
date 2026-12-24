@@ -237,7 +237,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
     for data in damaged:
         db.write_bytes(data)
         for args in (("1",), ("--project", str(dashed))):
-            refused(*args, cause=b"damaged or incompatible. Back up the session file")
+            refused(*args, cause=b"damaged or incompatible. Back up sessions.v1 in $XDG_STATE_HOME/jarvis, or ~/.local/state/jarvis by default. "
+                    b"Then use j forget --all")
             assert db.read_bytes() == data
         run("pause", "private-note-new", cwd=dashed, code=2)
         assert db.read_bytes() == data
@@ -252,7 +253,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
     db.write_bytes(b"junk")
     for mode in (0o644, 0o400, 0o660):
         db.chmod(mode)
-        refused("--all", cause=b"file mode 0600")
+        refused("--all", cause=b"file mode 0600 of sessions.v1 and .lock in $XDG_STATE_HOME/jarvis, or ~/.local/state/jarvis by default.")
         assert db.stat().st_mode & 0o777 == mode
     db.chmod(0o600)
     other = home / "other-link"

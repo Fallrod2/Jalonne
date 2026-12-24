@@ -47,7 +47,7 @@ The message on standard error names the check that stopped the command. It does 
 | Invalid projects.v1 | Run `j scan --clear`, then scan again. |
 | Cannot read, remove or write projects.v1 | Check the disk, free space, file size limits and the state directory, then retry. |
 
-The state directory is `$XDG_STATE_HOME/jarvis` when `XDG_STATE_HOME` is absolute, otherwise `~/.local/state/jarvis`.
+The message about unsafe permissions gives this location in a fixed form, never your real path. The state directory is `$XDG_STATE_HOME/jarvis` when `XDG_STATE_HOME` is absolute, otherwise `~/.local/state/jarvis`.
 
 ## Local data and scripting
 
