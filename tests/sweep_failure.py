@@ -36,11 +36,25 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-failure-") as directory:
             (state / "sessions.v1").write_bytes(b"corrupt")
             (state / "sessions.v1").chmod(0o600)
         else:
-            assert b"private history" in proc.stderr
+            assert b"damaged or incompatible" in proc.stderr
 
     del env["GIT_DIR"]
-    proc = sp.run((binary, "sweep"), cwd=root, env=env,
-                  stdin=sp.DEVNULL, capture_output=True, timeout=15)
-    assert proc.returncode == 2 and not proc.stdout
-    assert proc.stderr == b"Cannot inspect sessions. Check private history.\n"
+
+    def cause(command, prefix, **extra):
+        proc = sp.run((binary, command), cwd=root, env={**env, **extra},
+                      stdin=sp.DEVNULL, capture_output=True, timeout=15)
+        assert proc.returncode == 2 and not proc.stdout, proc
+        assert proc.stderr.startswith(prefix) and private.encode() not in proc.stderr, proc
+        return proc.stderr[len(prefix):]
+
+    # Sweep gives the same fixed cause as recent.
+    def same(expected, **extra):
+        found = cause("sweep", b"Cannot inspect sessions. ", **extra)
+        assert found == cause("recent", b"j: Cannot read private history. ", **extra)
+        assert expected in found, found
+
+    same(b"j forget --all to start over.")
+    (state / "sessions.v1").chmod(0o644)
+    same(b"file mode 0600.")
+    same(b"No usable state location. Set HOME or XDG_STATE_HOME", HOME="", XDG_STATE_HOME="")
     print("ok sweep keeps its JSON contract on global failure")

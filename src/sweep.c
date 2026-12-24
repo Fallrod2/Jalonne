@@ -262,6 +262,7 @@ int sweep(int argc, char **argv)
     const char *error = !h || !o ? CODE_OTHER :
                         history_load(h) ? state_failure_code() :
                         saved_git_allowed() ? NULL : CODE_GIT_OVERRIDE;
+    const char *cause = error ? state_failure() : NULL;
     if (error) {
         if (json)
             printf("{\"schema\":1,\"offline\":true,\"projects\":null,\"exit_code\":2,"
@@ -269,7 +270,8 @@ int sweep(int argc, char **argv)
         if (!h || !o)
             fputs("Cannot inspect sessions. Out of memory.\n", stderr);
         else if (strcmp(error, CODE_GIT_OVERRIDE))
-            fputs("Cannot inspect sessions. Check private history.\n", stderr);
+            fprintf(stderr, "Cannot inspect sessions. %s\n",
+                    cause ? cause : "Check state permissions and format.");
         else
             fprintf(stderr, "Cannot inspect sessions. Unset %s to run j sweep "
                             "without Git overrides.\n", saved_git_override());

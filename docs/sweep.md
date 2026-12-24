@@ -26,7 +26,7 @@ Before reporting CLEAN, Jalonne scans the worktree a second time and then rechec
 
 Each row also has an operation object. Its kind is `none`, `merge`, `cherry-pick`, `revert`, `cherry-pick or revert` (a queued sequence with no current commit), `am` or `rebase`. Its autostash is true while Git holds uncommitted edits [outside the stash list](departure.md). A null operation means insufficient evidence and makes the row UNKNOWN. The plain report adds the same information only when there is something to review.
 
-When sweep cannot start, `--json` prints this object, writes a message to stderr and exits 2. This happens when history cannot be read or when [Git variables](privacy.md#saved-sessions) are refused.
+When sweep cannot start, `--json` prints this object, writes a message to stderr and exits 2. This happens when history cannot be read or when [Git variables](privacy.md#saved-sessions) are refused. For unreadable history, the message names the [same causes](workspace.md#when-storage-fails) as `j recent`, for example damage.
 
 ```json
 {"schema":1,"offline":true,"projects":null,"exit_code":2,"error_code":"history_damaged"}
