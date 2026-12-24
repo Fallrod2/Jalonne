@@ -169,7 +169,7 @@ The first two commands need neither a Git repository nor a network. Save a revie
 
 Use `spec check` for an offline preview of HEAD. Supply a full lowercase commit ID (40 or 64 hex digits) to inspect that exact local commit. Each rule shows its line number. Add `--show-paths` to see [what made a rule fail](rules.md#see-why-a-rule-failed). Staged, modified and untracked files cannot change the result. They can only supply a hint for a missing file. A passing `forbid` rule can have a hint about a name in different letter case. In a [submodule folder without a usable `.git`](departure.md#submodule-folders-without-a-usable-git), the commit and every rule are UNKNOWN (exit 2). See the [local JSON contract](specifications/local-check.md).
 
-Exit 0 means every rule passed on the selected commit. Exit 1 means a rule failed. Exit 2 means incomplete evidence or an output error. If HEAD moves during the default check, rerun it. Use `receipt` to check a remote target.
+Exit 0 means every rule passed on the selected commit. Exit 1 means a rule failed. Exit 2 means incomplete evidence or an output error. A pass covers the listed rules only, see [what a pass does not tell](rules.md#what-a-pass-does-not-tell). If HEAD moves during the default check, rerun it. Use `receipt` to check a remote target.
 
 On invalid checklist input, validation, local checks and receipt exit 64 with a diagnostic on stderr and empty stdout, even with `--json`. A malformed rule reports its one-based line number. Fix it and rerun `j spec validate FILE` before requesting a live receipt.
 

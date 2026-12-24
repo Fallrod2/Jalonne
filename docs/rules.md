@@ -100,6 +100,18 @@ Submodule contents are not inspected. When the commit contains a submodule, the 
 
 If the commit cannot be resolved, its row says whether Git 2.45 or newer is required, no Git repository was found, or the commit is unavailable (for example before the first commit). See [local schema 1](specifications/local-check.md).
 
+### What a pass does not tell
+
+`spec check` evaluates the listed rules only. Exit 0 does not mean that the whole commit is ready to push. It does not make three checks that `j receipt` makes:
+
+| Receipt check | What it reports | How to check before a push |
+| --- | --- | --- |
+| `embedded_repos` | A repository inside yours, recorded without its files | [`j departure`](departure.md#embedded-git-repositories) |
+| `outside_links` | A symbolic link that leads outside the repository | [`j departure`](departure.md#links-that-leave-the-repository), after committing |
+| `lfs_content` | A required file that is only a Git LFS pointer | By hand: `git show HEAD:PATH` run through `head -n 3`, with the path from the repository root. A pointer starts with `version https://git-lfs.github.com/spec/v1`. |
+
+After the push, `j receipt --spec "$HOME/handin.rules"` reports all three. It looks for LFS pointers only among the paths of `require` and `--require`, and it never verifies the content stored by Git LFS. Check that content yourself, for example in a fresh clone.
+
 ## See why a rule failed
 
 A report normally names only what the checklist names. Add `--show-paths` to `j spec check` to see what made each failed rule fail.
