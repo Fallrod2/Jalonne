@@ -99,14 +99,14 @@ with tempfile.TemporaryDirectory(prefix="jarvis-nested-") as home:
         accepted(path / "sub", name, code=2)
         marker = path / ".git"
         (marker / "HEAD").rename(away)
-        # The outer repository is clean and synchronized, so its report looks safe.
-        accepted(outer, "outer")
+        # The outer repository is clean and synchronized. Only a link shows the damage.
+        accepted(outer, "outer", code=2 if name == "recorded" else 0)
         for cwd in (path, path / "sub", marker / "refs"):
             refused(cwd)
         # Git reached the outer repository, so neither variable hides the damage.
         refused(path, GIT_CEILING_DIRECTORIES=str(root), GIT_DISCOVERY_ACROSS_FILESYSTEM="1")
         # An explicit choice is not a search. The outer project ignores one of them.
-        accepted(path, "outer", code=int(name == "ignored"),
+        accepted(path, "outer", code={"recorded": 2, "ignored": 1}.get(name, 0),
                  GIT_DIR=str(outer / ".git"), GIT_WORK_TREE=str(outer))
         away.rename(marker / "HEAD")
     shutil.rmtree(path)

@@ -36,6 +36,18 @@ Detached or unborn HEAD, branches without usable remote-tracking refs whose comm
 
 In a shallow clone, equal tips still count as a match. For different tips the missing history can hide how they relate, so the detail only says that they differ and never claims ahead, behind or diverged. The history check stays UNKNOWN and the exit code 2 in both cases. `git fetch --unshallow` contacts the remote and retrieves the full history.
 
+## Submodule folders without a usable .git
+
+A submodule folder normally holds a `.git` that leads to its own repository. If it is missing, empty or damaged, for example after a partial copy of the project or after deleting `.git/modules`, the files there belong to no repository. Git then answers for the outer project and never mentions them, even if you edited them or added new ones.
+
+Started in the outer project, departure adds submodule_files UNKNOWN and exits 2 when such a folder holds a file. The status is UNKNOWN because nothing tells an untouched copy from your only copy of the work. No path is printed. In `git submodule status`, a leading `-` marks a folder without a repository, and a damaged `.git` stops the command with an error that names the folder. Started inside the folder, departure and [receipt](commands.md#receipt) report only repository UNKNOWN, `j pause` saves nothing and the dashboard shows no current project. All four exit 2.
+
+Copy the folder elsewhere before any repair. `git submodule update` can connect it to its repository again, but then replaces your edits to committed files without asking. Compare the result with your copy.
+
+An absent folder, an empty one and one with only empty directories keep their usual result, because a clone without `--recurse-submodules` and `git submodule deinit` leave them that way. Any file counts, even an ignored one. The rule also applies to a link that `.gitmodules` does not declare. Each repository answers for its own submodules only, so run departure in a submodule to check the ones nested in it. If `GIT_DIR` is set, a command started inside the folder describes the repository you named, with the submodule_files line.
+
+Jalonne stops reading a folder at its first file and lets Git say whether a `.git` leads to a repository. An unreadable folder, more than 4096 submodules with a `.git`, or more than 100000 entries without a file give submodule_files UNKNOWN with `submodule folders unavailable`. The folders are examined again at the end. If one became unusable meanwhile, departure and receipt add snapshot UNKNOWN and a sweep row is UNKNOWN.
+
 ## Embedded Git repositories
 
 If you create or clone a repository inside another one, `git add` records only a link to its current commit, without its files. The outer repository then looks clean and can be pushed while that work stays on this machine. When the index holds such a link and the recorded `.gitmodules` declares no usable submodule at that path, the report adds embedded_repos WARNING. A clone needs both a path and a nonempty url, read the way Git reads them. It prints no path. Use `git ls-files --stage :/` and look for mode 160000.
@@ -89,6 +101,7 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `untracked` | PASS, WARNING, UNKNOWN | Number of untracked paths, or why they could not be counted. |
 | `conflicts` | PASS, FAIL, UNKNOWN | Whether the index has unresolved conflicts. |
 | `embedded_repos` | WARNING, UNKNOWN | The index links to an [embedded repository](#embedded-git-repositories) without its files, or this could not be checked. Absent otherwise. |
+| `submodule_files` | UNKNOWN | A [submodule folder](#submodule-folders-without-a-usable-git) holds files but no usable `.git`, or the folders could not be read. Absent otherwise. |
 | `branches` | UNKNOWN | Branches could not be listed. Replaces the next two checks. |
 | `current_branch` | PASS, WARNING, UNKNOWN | Current branch compared with its cached upstream, or with the cached branches of every configured remote. |
 | `other_branches` | PASS, WARNING, UNKNOWN | Counts of the other local branches: total, ahead or divergent, behind, without cached upstream, on a cached remote branch. |

@@ -150,6 +150,8 @@
 - Refuse in departure, receipt, pause, resume, sweep, the dashboard and `j spec check` to describe an outer repository when a nearer `.git` is damaged (#231, #297).
 - Confirm in receipt and sweep, after the last scan, that Git still uses the same repository (#231).
 - Detect in doctor and the dashboard a damaged clone below a bare repository, and follow Git's `GIT_CEILING_DIRECTORIES` rules in the dashboard.
+- Report UNKNOWN in departure, receipt and sweep when a submodule folder holds files but no usable `.git`, because Git never compares them. Sweep JSON gains `submodule_files` (#306).
+- Refuse to describe or save the outer project from inside such a folder: departure, receipt, `j pause` and the dashboard exit 2 (#306).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

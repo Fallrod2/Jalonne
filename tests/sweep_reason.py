@@ -176,7 +176,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-reason-") as directory:
         (repo / "late").unlink()
     check("deleted", "query_failed", "0 ahead, 0 behind   operation unknown",
           **wrapped, FAIL_IN="deleted", FAIL_ON="--show-ref-format")
-    check("deleted", "query_failed", "embedded repositories unknown   0 ahead, 0 behind",
+    check("deleted", "query_failed", "embedded repositories unknown   submodule folders unknown"
+          "   0 ahead, 0 behind",
           **wrapped, FAIL_IN="deleted", FAIL_ON="%(path)")
     git(repo, "reset", "-q", "--hard", head)
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")

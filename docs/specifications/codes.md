@@ -8,7 +8,7 @@ A failed `--json` command names its cause with a short code. Match the code in s
 {"schema":1,"error":"Cannot save private history. No space left, or a disk quota or file size limit was reached.","error_code":"no_space"}
 ```
 
-Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNOWN, and otherwise a code from the same list. When several causes apply, it names the first of these: the worktree itself, an unavailable object store, unknown changes, unknown upstream counts, an unknown operation, upstream address or embedded repository (`query_failed`). The plain report names the same causes in words.
+Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNOWN, and otherwise a code from the same list. When several causes apply, it names the first of these: the worktree itself, an unavailable object store, unknown changes, a submodule folder without a usable `.git`, unknown upstream counts, an unknown operation, upstream address, embedded repository or submodule folder (`query_failed`). The plain report names the same causes in words.
 
 **Scripts must accept codes that are not in this list.** A later version can add one, even for a case that is `other` today. Treat an unknown code like `other`. A listed code is never renamed, removed or given another meaning. Check the exit status first: a code never changes it.
 
@@ -29,6 +29,7 @@ Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNO
 | `index_flags` | An index flag may hide an edit, so the changes were not counted. | Review `git ls-files -v` there. |
 | `sparse_files` | Staged changes and files outside the sparse checkout prevent a passive scan. | Run `git status` there. |
 | `changes_unknown` | The scan for local changes failed. | Run `git status` there. |
+| `submodule_unusable` | A [submodule folder](../departure.md#submodule-folders-without-a-usable-git) holds files but no usable `.git`, so Git never compares them. For `pause`, the command started inside it. | Copy the folder before any repair. |
 | `no_commit` | The current branch has no commit yet, or had none at pause. | Commit, then pause again. |
 | `detached_head` | HEAD names no branch, so there is no upstream to compare. | Switch to a branch. |
 | `shallow_history` | The clone is shallow, so ahead and behind counts would be unreliable. | Run `git fetch --unshallow`. |

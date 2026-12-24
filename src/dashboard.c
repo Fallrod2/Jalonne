@@ -28,6 +28,11 @@ static int refresh(struct board *b)
     b->taken = (long long)time(NULL);
     b->history_error = history_load(&b->history) ? state_failure_code() : NULL;
     b->repo = !snapshot(&b->here, o);
+    /* Never present the project around a damaged submodule as the current one. */
+    if (b->repo && inside_unusable_submodule(o, b->here.root)) {
+        b->repo = false;
+        *b->here.root = 0;
+    }
     /* HEAD still resolves to an ID when its commit is missing. Exit 1 alone means unborn. */
     if (b->repo && !*b->here.head)
         b->repo = GIT(o, "rev-parse", "--verify", "--quiet", "HEAD") == 1;

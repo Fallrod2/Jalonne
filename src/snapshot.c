@@ -1289,3 +1289,177 @@ int embedded_repositories(struct output *o, int dirfd, const char *path)
     free(scan);
     return result;
 }
+
+/* Folders of index links. Git needs no repository there: it compares the commit
+ * of one it can open and ignores the files of any other. */
+enum { MARKER_BATCH = 8, MARKER_LIMIT = 4096 };
+enum { MAX_FOLDER_DEPTH = 64, MAX_FOLDER_ENTRIES = 100000 };
+enum { FOLDER_UNKNOWN = -1, FOLDER_CLEAR, FOLDER_LOOSE, FOLDER_MARKED };
+
+struct folder_scan {
+    struct link_scan links;
+    int root, visited; /* visited counts entries of every folder. */
+    struct stat top;
+    size_t pending, asked; /* Markers for the next Git call, and given to any. */
+    char markers[MARKER_BATCH][sizeof ((struct link_scan *)0)->record + sizeof "/.git"];
+};
+
+/* Whether a folder holds a file at any depth, apart from its own .git. Empty
+ * directories hold no work. 1, 0 or -1 if part of it cannot be read. */
+static int holds_files(int parent, const char *path, int depth, int *visited)
+{
+    int fd = depth > MAX_FOLDER_DEPTH ? -1 :
+             openat(parent, path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    DIR *dir = fd < 0 ? NULL : fdopendir(fd);
+    if (!dir) {
+        if (fd >= 0)
+            close(fd);
+        return -1;
+    }
+    int found = 0;
+    while (!found) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        const char *name = entry ? entry->d_name : NULL;
+        struct stat st;
+        if (!entry) {
+            found = errno ? -1 : 0;
+            break;
+        }
+        if (!strcmp(name, ".") || !strcmp(name, "..") || (!depth && !strcmp(name, ".git")))
+            continue;
+        if (++*visited > MAX_FOLDER_ENTRIES || fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW))
+            found = -1;
+        else
+            found = S_ISDIR(st.st_mode) ? holds_files(fd, name, depth + 1, visited) : 1;
+    }
+    closedir(dir);
+    return found;
+}
+
+/* A submodule that was never fetched is an empty or absent directory. Git passes
+ * over an empty .git. Any other .git becomes the pending marker. */
+static int examine_folder(struct folder_scan *f, char *path, struct stat *folder)
+{
+    /* Git reports the link itself as deleted or changed when a part of its path
+     * is missing, a symbolic link or a file. */
+    for (char *end = path; end;) {
+        end = strchr(end, '/');
+        if (end)
+            *end = 0;
+        int error = fstatat(f->root, path, folder, AT_SYMLINK_NOFOLLOW) ? errno : 0;
+        if (end)
+            *end++ = '/';
+        if (error) {
+            memset(folder, 0, sizeof *folder);
+            return error == ENOENT || error == ENOTDIR ? FOLDER_CLEAR : FOLDER_UNKNOWN;
+        }
+        if (!S_ISDIR(folder->st_mode))
+            return FOLDER_CLEAR;
+    }
+    struct stat st;
+    char *marker = f->markers[f->pending];
+    snprintf(marker, sizeof *f->markers, "%s/.git", path);
+    if (!fstatat(f->root, marker, &st, AT_SYMLINK_NOFOLLOW)) {
+        if (!S_ISDIR(st.st_mode) || holds_files(f->root, marker, 1, &f->visited))
+            return FOLDER_MARKED;
+    } else if (errno != ENOENT)
+        return FOLDER_UNKNOWN;
+    return holds_files(f->root, path, 0, &f->visited);
+}
+
+/* Ask Git whether each .git leads to a repository. It checks them from the outer
+ * worktree, reads no configuration there and stops at the first unusable one. */
+static int check_markers(struct folder_scan *f, struct output *o, size_t first, size_t count)
+{
+    char *args[2 * MARKER_BATCH + 2] = {"rev-parse"};
+    for (size_t i = 0; i < count; i++) {
+        args[2 * i + 1] = "--resolve-git-dir";
+        args[2 * i + 2] = f->markers[first + i];
+    }
+    f->asked += count;
+    int rc = f->asked > MARKER_LIMIT ? -1 : git_run_at(o, f->root, args);
+    return !rc ? FOLDER_CLEAR : rc == 128 ? FOLDER_LOOSE : FOLDER_UNKNOWN;
+}
+
+/* Whether the current directory is folder or lies below it. Stop at the top of
+ * the worktree. True if this cannot be determined. */
+static bool started_inside(const struct stat *top, const struct stat *folder)
+{
+    char path[4096] = ".";
+    struct stat st, last = {0};
+    for (size_t n = 1; n + sizeof "/.." <= sizeof path && !stat(path, &st); n += 3) {
+        if (same_file(&st, folder))
+            return true;
+        if (same_file(&st, top) || same_file(&st, &last))
+            return false;
+        last = st;
+        memcpy(path + n, "/..", sizeof "/..");
+    }
+    return true;
+}
+
+/* nested: the current directory lies below the top, so a folder can contain it. */
+static enum submodule_folders examine_folders(struct folder_scan *f, struct output *o,
+                                              bool nested)
+{
+    int result = FOLDER_CLEAR;
+    for (size_t i = 0; i < f->links.used && (!result || nested);) {
+        char *path = f->links.links + i;
+        i += strlen(path) + 1;
+        struct stat folder;
+        int state = examine_folder(f, path, &folder);
+        /* This includes a folder that cannot be read. */
+        bool inside = nested && state && started_inside(&f->top, &folder);
+        if (state == FOLDER_MARKED && inside)
+            state = check_markers(f, o, f->pending, 1);
+        else if (state == FOLDER_MARKED) {
+            state = FOLDER_CLEAR;
+            if (!result && ++f->pending == MARKER_BATCH) {
+                state = check_markers(f, o, 0, f->pending);
+                f->pending = 0;
+            }
+        }
+        if (inside && state)
+            return SUBMODULE_HERE;
+        if (!result)
+            result = state;
+    }
+    if (!result && f->pending)
+        result = check_markers(f, o, 0, f->pending);
+    return result == FOLDER_LOOSE ? SUBMODULE_UNUSABLE :
+           result ? SUBMODULES_UNKNOWN : SUBMODULES_USABLE;
+}
+
+enum submodule_folders unusable_submodules(struct output *o, int dirfd, const char *root)
+{
+    struct folder_scan *f = malloc(sizeof *f);
+    enum submodule_folders result = SUBMODULES_UNKNOWN;
+    if (!f || read_links(&f->links, o, dirfd, ".")) {
+        free(f);
+        return result;
+    }
+    if (!f->links.used) {
+        free(f);
+        return SUBMODULES_USABLE;
+    }
+    struct stat here;
+    f->pending = f->asked = 0;
+    f->visited = 0;
+    f->root = dirfd >= 0 ? dirfd : open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    /* GIT_DIR names the outer repository explicitly, wherever the command starts. */
+    if (f->root >= 0 && !fstat(f->root, &f->top))
+        result = examine_folders(f, o, dirfd < 0 && !getenv("GIT_DIR") &&
+                                       (stat(".", &here) || !same_file(&here, &f->top)));
+    if (dirfd < 0 && f->root >= 0)
+        close(f->root);
+    free(f);
+    return result;
+}
+
+bool inside_unusable_submodule(struct output *o, const char *root)
+{
+    struct stat top, here;
+    bool started_at_top = !stat(root, &top) && !stat(".", &here) && same_file(&here, &top);
+    return !started_at_top && unusable_submodules(o, -1, root) == SUBMODULE_HERE;
+}

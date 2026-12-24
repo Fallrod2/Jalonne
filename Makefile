@@ -59,6 +59,7 @@ TEST_SCRIPTS = \
 	tests/resume_drift.py \
 	tests/resume_inspection.py \
 	tests/linked_git.py \
+	tests/submodule_folder.py \
 	tests/dashboard.py \
 	tests/dashboard_changes.py \
 	tests/terminal.py \

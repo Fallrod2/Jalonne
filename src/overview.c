@@ -138,6 +138,8 @@ static const char *reason(const struct observation *o)
         return "Operation unknown";
     if (operation_pending(&o->operation))
         return "Operation pending";
+    if (o->submodules)
+        return "Submodule unusable";
     if (o->embedded)
         return o->embedded < 0 ? "Index unavailable" : "Embedded Git repo";
     if (o->now.staged || o->now.modified || o->now.untracked)
@@ -250,10 +252,12 @@ static void details(const struct history *h, const struct review *r, const struc
         snprintf(text, sizeof text, "%sStatus unavailable", conflicts);
     else if (v->width < 56)
         snprintf(text, sizeof text, "%sS%d  M%d  ?%d%s", conflicts,
-                 s->staged, s->modified, s->untracked, o->embedded > 0 ? "  embedded" : "");
+                 s->staged, s->modified, s->untracked,
+                 o->submodules ? "  submodule" : o->embedded > 0 ? "  embedded" : "");
     else
         snprintf(text, sizeof text, "%s%d staged   %d modified   %d new%s", conflicts,
-                 s->staged, s->modified, s->untracked, o->embedded > 0 ? "   embedded" : "");
+                 s->staged, s->modified, s->untracked,
+                 o->submodules ? "   submodule" : o->embedded > 0 ? "   embedded" : "");
     line(v, "WORKTREE", text);
     if (o->tracked)
         snprintf(text, sizeof text, "%u ahead   %u behind%s", o->ahead, o->behind,
@@ -273,7 +277,7 @@ static void details(const struct history *h, const struct review *r, const struc
     line(v, "IN REPO", s->conflicts > 0 ? "git status" : s->staged < 0 ? "j doctor" :
          !o->operation.kind || operation_pending(&o->operation) ? "j departure" :
          s->staged || s->modified || s->untracked ? "git status --short" :
-         !o->tracked ? "j doctor" : o->embedded ? "j departure" :
+         !o->tracked ? "j doctor" : o->embedded || o->submodules ? "j departure" :
          o->ahead || o->behind ? "j receipt (live)" :
          o->changed ? "Review branch and HEAD" : "j departure");
 }

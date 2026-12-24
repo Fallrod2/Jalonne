@@ -80,6 +80,20 @@ bool saved_root_selected(struct output *o, int dirfd, const char *root);
  * The first stops at the branch and commit: it leaves every count at -1. */
 int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
 int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
+/* Look for index links whose folder holds files although Git cannot open a
+ * repository there. Git reports nothing about those files, and a command started
+ * in such a folder can describe the outer repository instead. */
+enum submodule_folders {
+    SUBMODULES_UNKNOWN = -1, /* A listing or a folder could not be read. */
+    SUBMODULES_USABLE,       /* None. An empty or absent folder is not reported. */
+    SUBMODULE_UNUSABLE,
+    SUBMODULE_HERE           /* The current directory is in one. Never with dirfd. */
+};
+/* root is the top of the worktree that Git selects from dirfd or, when it is
+ * negative, from the current directory. Git starts nothing in the folders. */
+enum submodule_folders unusable_submodules(struct output *o, int dirfd, const char *root);
+/* The SUBMODULE_HERE case alone. No Git call when started at the top. */
+bool inside_unusable_submodule(struct output *o, const char *root);
 /* Inspect the worktree at dirfd, or the current directory when it is negative.
  * 0 on success, -1 if any part of the state is unreadable. */
 int pending_operation(struct operation *op, struct output *o, int dirfd);

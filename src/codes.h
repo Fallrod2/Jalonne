@@ -19,6 +19,7 @@
 #define CODE_INDEX_FLAGS "index_flags"
 #define CODE_SPARSE_FILES "sparse_files"
 #define CODE_CHANGES_UNKNOWN "changes_unknown"
+#define CODE_SUBMODULE "submodule_unusable"
 #define CODE_NO_COMMIT "no_commit"
 #define CODE_DETACHED "detached_head"
 #define CODE_SHALLOW "shallow_history"
