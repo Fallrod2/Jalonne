@@ -6,6 +6,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import shutil
 import struct
 import subprocess as sp
 import sys
@@ -211,6 +212,31 @@ with tempfile.TemporaryDirectory(prefix="jarvis-conflicts-") as directory:
                     report("dashboard")["current"], report("resume")["current"]):
         assert current["staged"] == -1 and current["conflicts"] == 3, current
     git("update-index", "--no-assume-unchanged", "nested/keep")
+
+    # A failed or incomplete status reply does not hide the conflicts either.
+    shim = root / "shim"
+    shim.mkdir()
+    (shim / "git").write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        "if 'status' in sys.argv:\n"
+        "    if os.environ['STATUS'] == 'failed':\n"
+        "        raise SystemExit(128)\n"
+        "    os.write(1, b'?? generated')\n"
+        "    raise SystemExit(0)\n"
+        "os.execv(os.environ['REAL_GIT'], ['git', *sys.argv[1:]])\n")
+    (shim / "git").chmod(0o700)
+    path = env["PATH"]
+    env.update(REAL_GIT=shutil.which("git", path=path), PATH=f"{shim}{os.pathsep}{path}")
+    for env["STATUS"] in ("failed", "incomplete"):
+        receipt = checks("receipt", 2)
+        assert receipt["conflicts"] == ("FAIL", "unmerged entries"), receipt
+        assert receipt["worktree"] == ("UNKNOWN", "status unavailable"), receipt
+        for current in (report("sweep", code=2)["projects"][0]["current"],
+                        report("dashboard")["current"], report("resume")["current"]):
+            assert current["staged"] == -1 and current["conflicts"] == 3, current
+    env["PATH"] = path
+    del env["REAL_GIT"], env["STATUS"]
 
     git("merge", "--abort")
     assert report("resume")["current"]["conflicts"] == 0
