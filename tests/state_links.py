@@ -115,6 +115,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-state-links-") as directory:
     env["XDG_STATE_HOME"] = str(alias / "me" / ".local" / "state")
     run("pause", "trusted")
 
+    # A followed system link gives no trust to a link in the user's own home.
+    if ME:
+        link(home / "mine", real)
+        env["XDG_STATE_HOME"] = str(alias / "me" / "mine" / "new" / "state")
+        refused()
+        assert doctor_state(1) == "FAIL"
+        env["XDG_STATE_HOME"] = str(alias / "me" / ".local" / "state")
+
     # Untrusted link owner, holder owner or holder mode.
     owners[alias] = THIRD
     refused()
