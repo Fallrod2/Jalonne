@@ -115,7 +115,7 @@ j recent
 j resume 1
 ```
 
-Une nouvelle pause remplace la note du même projet. Les 32 projets les plus récents sont conservés. `j resume` compare la branche et le commit avec ceux de la pause. Ta branche et tes fichiers ne changent pas. La session et sa note restent sur cette machine et ne sont envoyées nulle part. Pour continuer sur un autre ordinateur, suis les étapes de [Changer de machine](#changer-de-machine).
+Une nouvelle pause remplace la note du même projet. `j pause` sans texte efface aussi la note précédente. Utilise `j pause --keep-note` pour la garder. La note est liée au chemin du dossier : si tu déplaces ou renommes un projet, relis l’ancienne note avec `j recent` puis `j resume NUMÉRO`, et [enregistre-la à nouveau depuis le nouveau dossier](../workspace.md#move-a-note-after-renaming-a-project) avant d’effacer l’ancienne entrée. Les 32 projets les plus récents sont conservés. `j resume` compare la branche et le commit avec ceux de la pause. Ta branche et tes fichiers ne changent pas. La session et sa note restent sur cette machine et ne sont envoyées nulle part. Pour continuer sur un autre ordinateur, suis les étapes de [Changer de machine](#changer-de-machine).
 
 `j resume --changes` affiche les chemins qui diffèrent entre le commit de la pause et le commit local actuel. Pour choisir une session depuis un autre dossier, utilise `j resume --project api --changes`. Les fichiers ajoutés, supprimés, modifiés ou ayant changé de type apparaissent sans le contenu ni la note. Les changements en attente restent hors du calcul. Chaque nouvelle pause remplace le point de comparaison.
 
@@ -124,14 +124,14 @@ Depuis la version 0.3.0, `j pause --keep-note` actualise les compteurs sans effa
 | Question | Commande | Ce que tu obtiens |
 | --- | --- | --- |
 | Quels projets ai-je laissés en cours ? | `j sweep` | Un contrôle hors ligne des projets mis en pause, sans afficher tes notes. |
-| Qu’est-ce que je laisse dans ce dépôt ? | `j departure` | Les changements locaux, conflits, branches, modifications mises de côté avec `git stash` et autres copies de travail à examiner. |
+| Qu’est-ce que je laisse dans ce dépôt ? | `j departure` | Les changements locaux, conflits, branches, tags, opérations Git inachevées (merge, rebase, etc.), modifications mises de côté avec `git stash`, autres copies de travail et un dossier courant ignoré par Git. |
 | Quel commit le serveur annonce-t-il ? | `j receipt --remote origin --branch main` | Une comparaison en direct avec la branche indiquée. |
 
 Le tableau de bord, `j sweep` et `j departure` s’appuient sur les informations locales. Le cache Git peut être obsolète. `j sweep` ne parcourt pas tous les projets de l’index. Pour automatiser ces contrôles, utilise `j sweep --json` ou `j departure --json`. Consulte les guides des [sessions](../workspace.md) et du [départ](../departure.md).
 
 Sous WSL, si `j departure` signale que tous les fichiers texte sont modifiés après un clonage avec Git pour Windows, vérifie les fins de ligne avec `git ls-files --eol`. La mention `i/lf` avec `w/crlf` indique que l’index utilise LF et la copie de travail CRLF. Sauvegarde d’abord tes vraies modifications. Ne fais pas de commit juste pour effacer l’alerte. Utilise une seule installation de Git par copie de travail. Pour travailler sous WSL, crée un clone séparé dans ton dossier personnel Linux avec Git sous WSL.
 
-`j departure` et `j sweep` laissent de côté les fichiers ignorés par Git et le contenu des sous-modules. `j sweep` ignore aussi les autres branches et les mises de côté (`git stash`). Pour les examiner, lance `j departure` dans la copie de travail concernée.
+`j departure`, `j sweep` et `j receipt` laissent de côté les fichiers ignorés par Git et le contenu des sous-modules. Pour lister les fichiers ignorés, lance `git status --ignored`. `j sweep` ignore aussi les autres branches et les mises de côté (`git stash`). Pour les examiner, lance `j departure` dans la copie de travail concernée.
 
 | Résultat de `j sweep` | Signification |
 | --- | --- |
@@ -176,6 +176,8 @@ git pull --ff-only
 j pause "Vérifier le cas du fichier vide"
 ```
 
+Ce travail reste sur `brouillon`. Avant le rendu, [intègre `brouillon` dans la branche demandée](#intégrer-brouillon-avant-le-rendu).
+
 ## Vérifier un rendu
 
 Confirme le dépôt et la branche ou le tag attendus dans les consignes. Depuis le dépôt concerné, choisis la commande qui correspond au mode de rendu.
@@ -186,6 +188,8 @@ j receipt --remote origin --tag rendu-final --require Makefile --json
 ```
 
 Jalonne vérifie les fichiers demandés dans la révision annoncée par le serveur. Sans `--require` ni `--spec`, aucun fichier n’est vérifié. Un code de sortie 0 concerne alors les contrôles de la révision et de l’état local. Un fichier présent uniquement sur ta machine ne suffit pas. Si la révision manque localement, certains contrôles peuvent rester indéterminés. `j receipt --offline` évite la connexion au serveur et laisse la comparaison distante incomplète.
+
+`j receipt` ne demande jamais de mot de passe, de phrase secrète ni de confirmation pour une nouvelle clé SSH. Si la ligne `remote_commit` indique `remote unavailable` alors que `git push` fonctionne, lance `git ls-remote origin` et réponds aux questions. Avant d’accepter une nouvelle clé de serveur, compare son empreinte avec celle publiée par ton école. Relance `git ls-remote origin` : quand la commande répond sans rien demander, relance le reçu. Fais cet essai avant le jour du rendu. Si elle demande encore un mot de passe ou une phrase secrète, la [préparation des identifiants](../privacy.md#credentials-for-a-live-receipt) (en anglais) explique l’assistant d’identification de Git (credential helper) et `ssh-add`. Un serveur injoignable donne le même message : si la commande échoue sans rien demander, vérifie le réseau, l’adresse et tes droits d’accès.
 
 Pour retrouver un changement de cible, conserve en privé la destination vérifiée et l’identifiant complet affiché sur la ligne `remote_commit` du premier contrôle. Passe cet identifiant en minuscules à `j receipt --remote origin --tag rendu-final --expect "$COMMIT_ATTENDU"`. Une différence est signalée même si ta copie locale a suivi le changement. Le contrôle porte sur le commit visé, sans vérifier le texte d’un tag annoté.
 
@@ -209,9 +213,32 @@ Dans `--require` et dans la liste de règles, les chemins partent de la racine d
 
 La validation contrôle la syntaxe. Le reçu vérifie les [règles](../rules.md) sans lancer la compilation ni les tests du projet. **Seule la plateforme d’évaluation peut confirmer l’acceptation du rendu.**
 
-Pour `j receipt`, le code de sortie **0** indique qu’aucun problème n’a été relevé parmi les contrôles effectués. **1** signale un échec ou un avertissement. **2** indique un résultat incomplet et peut aussi accompagner un échec. **64** signale des arguments invalides. Lis chaque ligne, en particulier `UNKNOWN` (information manquante) et `SKIPPED` (contrôle ignoré).
+Pour `j receipt`, le code de sortie **0** indique qu’aucun contrôle effectué n’a signalé d’échec, d’avertissement ni d’information manquante. Lis quand même les lignes `SKIPPED` : elles peuvent signaler un point à vérifier toi-même. **1** signale un échec ou un avertissement. **2** indique un résultat incomplet et peut aussi accompagner un échec. **64** signale des arguments invalides. Lis chaque ligne, en particulier `UNKNOWN` (information manquante) et `SKIPPED` (contrôle ignoré ou simple signalement). Voir les [lignes à lire](#les-lignes-qui-demandent-une-action).
 
 Dans la version de développement 0.6.0, `j forget --project api` efface la session et la note du projet sélectionné. Les fichiers restent en place. Si le nom est absent ou désigne plusieurs sessions, aucune entrée n’est supprimée.
+
+### Les lignes qui demandent une action
+
+Ces lignes n’apparaissent que s’il y a quelque chose à signaler, sauf `ignored_files`, toujours présente dans un reçu. La plupart viennent de la version de développement 0.6.0. Les lignes `SKIPPED` ne changent pas le code de sortie : il peut rester **0**. `WARNING` donne le code 1 et `UNKNOWN` le code 2.
+
+| Ligne | Commande et résultat | Signification et prochaine étape |
+| --- | --- | --- |
+| `ignored_files` | `receipt` : `SKIPPED` | Les fichiers ignorés par Git ne sont pas examinés. Lance `git status --ignored` et ajoute `--require` pour chaque fichier attendu. |
+| `head_tag` | `receipt` sans `--tag` : `SKIPPED` | Un tag local désigne ton commit, mais il n’a pas été vérifié, ou les tags sont illisibles (`git fsck` montre les dégâts). Si le rendu se fait par tag, lance `j receipt --tag NOM`. |
+| `local_remote` | `receipt` : `SKIPPED` | L’adresse du remote est un dossier : ton travail est peut-être resté sur cette machine. Vérifie l’adresse avec `git remote -v` et compare-la avec les consignes. |
+| `server_head` | `receipt` sur une branche : `SKIPPED` | Ton push est arrivé, mais un clone ordinaire donnera un dossier vide. Vérifie le nom de la branche dans les consignes et demande au responsable du serveur laquelle il relève. |
+| `lfs_content` | `receipt` : `SKIPPED` | Un fichier demandé n’est qu’un pointeur Git LFS, ou ce point n’a pas pu être vérifié. [Vérifie le contenu dans un nouveau clone](../commands.md#git-lfs-and-other-filters). |
+| `local_branch` | `receipt` sur une branche : `WARNING` ou `UNKNOWN` | Une autre branche locale liée à la cible a des commits absents du serveur, ou la comparaison est impossible, même si `revision` affiche `synchronized`. Cherche-la avec `git branch -vv`, puis intègre ou envoie son travail s’il fait partie du rendu. |
+| `local_tag` | `receipt --tag` : `WARNING` ou `UNKNOWN` | Le tag local diffère de celui du serveur ou est illisible. Décide quel commit tu veux rendre avant de toucher à un tag. Ne déplace pas un tag publié. |
+| `https_identity` | `receipt` : `WARNING` ou `UNKNOWN` | La vérification du certificat HTTPS est désactivée ou son réglage est ambigu. [Fais confiance au certificat de ton école](../configuration.md#https-certificates) au lieu de désactiver la vérification. |
+| `outside_links` | `receipt`, `departure` : `WARNING` ou `UNKNOWN` | Un lien symbolique enregistré sort du dépôt, ou les liens n’ont pas tous pu être vérifiés. [Remplace le lien par les fichiers](../departure.md#links-that-leave-the-repository), puis fais un commit et un push. |
+| `embedded_repos` | `receipt`, `departure` : `WARNING` ou `UNKNOWN` | Un dépôt Git imbriqué est enregistré sans ses fichiers, ou ce point n’a pas pu être vérifié. Suis le [guide des dépôts imbriqués](../departure.md#embedded-git-repositories). |
+| `local_submodules` | `receipt`, `departure` : `WARNING` (`UNKNOWN` possible avec `departure`) | L’adresse d’un sous-module ne fonctionne que sur ta machine ou dans ton dépôt. Publie ce dépôt, lance `git submodule set-url CHEMIN ADRESSE`, puis fais un commit et un push. Voir [les sous-modules locaux](../departure.md#submodules-on-this-machine). |
+| `submodule_files` | `receipt`, `departure` : `UNKNOWN` | Un dossier de sous-module contient des fichiers sans `.git` utilisable, ou les dossiers sont illisibles. Copie d’abord ce dossier ailleurs, car `git submodule update` peut [remplacer tes modifications](../departure.md#submodule-folders-without-a-usable-git). |
+| `submodule_commit` | `receipt`, `departure` : `UNKNOWN` | Git ne peut lire aucun commit dans un dépôt de sous-module. Copie le dossier avant toute réparation, puis lance `git log -1` dans chaque sous-module pour [le trouver](../departure.md#submodule-repositories-without-a-commit). |
+| `history` | `departure` : `UNKNOWN` | L’historique est incomplet ou n’a pas pu être vérifié. C’est le cas de tout clone superficiel (shallow) : `git fetch --unshallow` récupère l’historique complet depuis le serveur. |
+
+La [référence du reçu](../specifications/receipt.md#check-reference) et la [référence du départ](../departure.md#check-reference) décrivent chaque ligne en anglais.
 
 ### Quand la révision diffère
 
@@ -227,16 +254,42 @@ La ligne `revision` compare ton HEAD local au commit du serveur. Une ligne `hint
 
 Lance `git fetch origin` avant de lire `origin/main`. Si un push est refusé, le serveur a des commits que tu n’as pas : récupère-les et relis-les. Ne force pas le push, car tu pourrais effacer le travail d’un camarade. Ne déplace pas non plus un tag déjà publié. S’il lui manque une correction, applique les règles de nouveau rendu des consignes.
 
-Si la ligne `remote` indique `multiple or different fetch and push URLs`, tes push partent vers une autre adresse que celle de `git fetch`. Ajoute cette adresse comme second remote, puis vérifie-le :
+Si la ligne `remote` indique `multiple or different fetch and push URLs`, tes push partent vers une autre adresse que celle de `git fetch`, ou vers plusieurs adresses. La première commande les affiche toutes.
 
 ```sh
+git remote get-url --push --all origin
 git remote add rendu "$(git remote get-url --push origin)"
 j receipt --remote rendu --branch main
 ```
 
+La deuxième commande n’ajoute que la première adresse affichée. S’il y en a plusieurs, ajoute un remote pour chacune et vérifie-les toutes, en particulier celle du rendu. Pour la deuxième adresse, utilise `git remote add rendu2 ADRESSE`, puis `j receipt --remote rendu2 --branch main`. Si la branche manque à une adresse, envoie-la avec `git push rendu2 main`, puis relance le reçu. Un remote ajouté ne change que la configuration de ton clone : `git remote remove rendu` annule l’ajout.
+
+### Intégrer `brouillon` avant le rendu
+
+Si tu as travaillé sur `brouillon`, ce travail n’est pas encore dans `main`. Vérifie d’abord que `brouillon` est bien envoyée, puis intègre-la avant de créer le tag. Sur la machine où tu as fait tes dernières modifications, place-toi sur `brouillon` :
+
+```sh
+git switch brouillon
+j receipt --remote origin --branch brouillon
+```
+
+La ligne `revision` doit afficher `synchronized`, et les lignes `staged`, `unstaged` et `untracked` doivent afficher `none`. Ensuite, sur la machine où tu prépares le rendu, lance ces commandes une par une. Remplace `main` par la branche demandée dans les consignes.
+
+```sh
+git fetch origin
+git switch main
+git pull --ff-only
+git merge origin/brouillon
+git log --oneline main..origin/brouillon
+```
+
+Si Git ouvre un éditeur pendant le `git merge`, enregistre le message proposé et ferme-le. La dernière commande ne doit rien afficher. En cas de conflit, arrête-toi et règle-le avant de continuer. Jalonne ne peut pas savoir qu’une autre branche contient la bonne version : une fois le tag créé, relis son contenu avec `git show rendu-final:main.c`. Pour un rendu par branche, envoie `main` avec `git push origin main` après la fusion.
+
 ### Rendre avec un tag, étape par étape
 
-Un tag désigne un commit précis. Crée-le en dernier, quand ta dernière correction est dans un commit. Suis les consignes pour la branche, le nom du tag et les règles en cas de nouveau rendu. Remplace aussi les noms de fichiers par les tiens. Place-toi d’abord sur la branche du rendu, ici `main`. Le tag s’appelle `rendu-final` et `~/rendu.rules` est le fichier créé plus haut. Lance les commandes une par une et arrête-toi si l’une d’elles signale un problème.
+Un tag désigne un commit précis. Crée-le en dernier, quand ta dernière correction est dans un commit. Suis les consignes pour la branche, le nom du tag et les règles en cas de nouveau rendu. Remplace aussi les noms de fichiers par les tiens. Place-toi d’abord sur la branche du rendu, ici `main`. Le tag s’appelle `rendu-final` et `~/rendu.rules` est le fichier créé plus haut. Lance les commandes une par une et arrête-toi si l’une d’elles signale un problème. Si tu as travaillé sur `brouillon`, [intègre-la d’abord](#intégrer-brouillon-avant-le-rendu).
+
+Si `git commit` répond `nothing to commit`, c’est normal seulement si ta dernière correction est déjà dans un commit de cette branche, par exemple après la fusion de `brouillon`. Dans ce cas, continue. Sinon, arrête-toi et cherche où se trouve ta correction.
 
 Avant de lancer les commandes, adapte `~/rendu.rules` aux consignes de ton rendu. Dans l’exemple ci-dessus, la règle `executable tests/run.sh` suppose que le script fait partie du projet. Si ton rendu ne demande que `Makefile` et `main.c`, remplace cette règle par `require main.c`. Si le contrôle affiche `FAIL`, lis le numéro de la ligne et son chemin, puis corrige la règle ou le fichier suivi selon les consignes avant de pousser.
 
@@ -303,4 +356,4 @@ Pour toutes ces commandes, **64** signale des arguments invalides. Si le résult
 
 Utilise uniquement tes propres copies de confiance. La configuration de Git et ses outils d’authentification peuvent exécuter des programmes. Ne mets aucun secret dans une note. Elle peut aussi rester dans l’historique de ton shell. Relis les rapports avant de les partager, car ils peuvent révéler des chemins, des références et des identifiants de commit.
 
-Les sessions et l’index sont enregistrés en clair dans `$XDG_STATE_HOME/jarvis` ou, par défaut, `~/.local/state/jarvis`. Garde ce dossier privé et hors de tes projets. Pour effacer une session, vérifie son numéro avec `j recent`, puis utilise par exemple `j forget 2`. Pour supprimer toutes les sessions, utilise `j forget --all`. Pour effacer uniquement l’index de recherche, utilise `j scan --clear`. Ces opérations ne suppriment aucun dépôt.
+Les sessions et l’index sont enregistrés en clair dans `$XDG_STATE_HOME/jarvis` ou, par défaut, `~/.local/state/jarvis`. Garde ce dossier privé et hors de tes projets. Pour effacer une session, vérifie son numéro avec `j recent`, puis utilise par exemple `j forget 2`. Les numéros changent après chaque suppression ou nouvelle pause. Relance `j recent` avant chaque `j forget NUMÉRO`, ou, dans la version de développement 0.6.0, désigne le projet avec `j forget --project api`. Une note effacée ne peut pas être récupérée. Pour supprimer toutes les sessions, utilise `j forget --all`. Pour effacer uniquement l’index de recherche, utilise `j scan --clear`. Ces opérations ne suppriment aucun dépôt.
