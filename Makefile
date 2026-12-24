@@ -7,7 +7,7 @@ DEFINES = -DJARVIS_VERSION='"$(VERSION)"'
 ifeq ($(shell uname -s),Darwin)
 DEFINES += -D_DARWIN_C_SOURCE
 endif
-COMMON = src/main.c src/dashboard.c src/departure.c src/doctor.c src/names.c src/projects.c \
+COMMON = src/main.c src/dashboard.c src/departure.c src/doctor.c src/https.c src/names.c src/projects.c \
          src/overview.c src/receipt.c src/report.c src/rules.c src/screen.c \
          src/shell.c src/ssh.c src/snapshot.c src/local_check.c src/changes.c src/missing.c \
          src/modules.c src/store.c src/sweep.c src/terminal.c src/workspace.c
@@ -43,12 +43,14 @@ unit: j-mock
 TEST_SCRIPTS = \
 	tests/receipt.py \
 	tests/advertisement_validation.py \
+	tests/reply_faults.py \
 	tests/target_drift.py \
 	tests/receipt_worktree_drift.py \
 	tests/workspace.py \
 	tests/json_unicode.py \
 	tests/named_sessions.py \
 	tests/forget_project.py \
+	tests/git_settings.py \
 	tests/changes.py \
 	tests/resume_drift.py \
 	tests/resume_inspection.py \
@@ -58,14 +60,18 @@ TEST_SCRIPTS = \
 	tests/terminal.py \
 	tests/overview.py \
 	tests/departure.py \
+	tests/departure_unknown.py \
 	tests/named_departure.py \
 	tests/departure_transition.py \
+	tests/departure_drift.py \
 	tests/rules.py \
 	tests/local_check.py \
 	tests/missing.py \
 	tests/safety.py \
 	tests/process.py \
+	tests/signals.py \
 	tests/ssh_command.py \
+	tests/https_certificate.py \
 	tests/broken_pipe.py \
 	tests/projects.py \
 	tests/stored_formats.py \
@@ -78,6 +84,7 @@ TEST_SCRIPTS = \
 	tests/shell.py \
 	tests/sweep.py \
 	tests/sweep_drift.py \
+	tests/sweep_guards.py \
 	tests/sweep_failure.py \
 	tests/push_destination.py \
 	tests/saved_env.py \
@@ -94,7 +101,7 @@ $(TEST_TARGETS): test-%: tests/%.py j j-state-faults j-link-owners
 	python3 -B $< $(TEST_BINARIES)
 
 clean:
-	rm -f j j-mock j-state-faults j-link-owners
+	rm -f j j-mock j-state-faults j-link-owners j-fuzz
 
 PREFIX ?= $(HOME)/.local
 DESTDIR ?=
@@ -112,3 +119,18 @@ dist:
 
 check-format:
 	python3 -B scripts/check-format.py
+
+# Seeded mutation of the parsers. The same build and values repeat the same inputs.
+FUZZ_SEED ?= 1
+FUZZ_COUNT ?= 3000
+FUZZ_SANITIZE ?= -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+
+j-fuzz: tests/fuzz.c $(filter-out src/main.c,$(COMMON)) $(HEADERS) VERSION
+	$(CC) $(CPPFLAGS) $(DEFINES) $(CFLAGS) $(FUZZ_SANITIZE) $(WARN) tests/fuzz.c $(filter-out src/main.c,$(COMMON)) $(LDFLAGS) -o $@
+
+.PHONY: fuzz fuzz-long
+fuzz: j-fuzz
+	./j-fuzz $(FUZZ_SEED) $(FUZZ_COUNT)
+
+fuzz-long: FUZZ_COUNT = 200000
+fuzz-long: fuzz

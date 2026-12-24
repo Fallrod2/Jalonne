@@ -102,6 +102,8 @@ jobs:
           python3 -B tests/sanitizer.py
           make -j3 CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" test
           python3 -B tests/safety.py ./j --slow
+      - name: Mutate parser inputs with a fixed seed
+        run: make fuzz CFLAGS="-O1 -g -Werror"
 
   stage:
     name: Stage for review / ${{ matrix.os }}

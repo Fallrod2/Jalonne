@@ -3,6 +3,7 @@
 /j-mock
 /j-state-faults
 /j-link-owners
+/j-fuzz
 /dist/
 *.gcda
 *.gcno

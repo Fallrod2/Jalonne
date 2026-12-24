@@ -15,7 +15,7 @@ The x86-64 GCC job and the Apple Silicon job install Zsh and Fish and set `JALON
 
 The matrix is a test plan. Verify the actual results for the proposed commit before advertising compatibility. [Runner availability and resource limits](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) can change. Mac and Arm capacity may affect queue times. Check Actions quotas before enabling private runs.
 
-The quality job runs on Ubuntu x86-64. It checks text formatting, parses Clang static analyzer reports for production sources and runs the test suite with address, leak and undefined-behavior checks. Any sanitizer finding is fatal. `-fno-sanitize-recover=all` stops at the first undefined operation, and [tests/sanitizer_options.c](../tests/sanitizer_options.c) compiles exit status 86 into the build because most suites start j with a fresh environment. [tests/sanitizer.py](../tests/sanitizer.py) checks both with deliberately faulty programs before the suite. The extra slow test deliberately stalls a fake Git process. Analyzer diagnostics require investigation and an explicit fix or documented resolution.
+The quality job runs on Ubuntu x86-64. It checks text formatting, parses Clang static analyzer reports for production sources and runs the test suite with address, leak and undefined-behavior checks. Any sanitizer finding is fatal. `-fno-sanitize-recover=all` stops at the first undefined operation, and [tests/sanitizer_options.c](../tests/sanitizer_options.c) compiles exit status 86 into the build because most suites start j with a fresh environment. [tests/sanitizer.py](../tests/sanitizer.py) checks both with deliberately faulty programs before the suite. The extra slow test deliberately stalls a fake Git process. A last step runs `make fuzz`, a fixed-seed mutation pass over the parsers described in [testing](testing.md). Analyzer diagnostics require investigation and an explicit fix or documented resolution.
 
 For a local approximation, run these commands in a disposable, trusted checkout with the build and test dependencies installed.
 
@@ -29,6 +29,7 @@ For a local approximation, run these commands in a disposable, trusted checkout 
     make -B CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" test
     python3 -B tests/safety.py ./j --slow
     unset CC CFLAGS LDFLAGS
+    make fuzz
 
 Run the analyzer step from the workflow in Bash for the exact diagnostic gate. With actionlint installed, run `actionlint .github/workflows/ci.yml` to validate workflow edits. The Python formatting check never rewrites sources. It requires UTF-8, Unix line endings, a final newline, no trailing whitespace, no tabs in C, Python or YAML, valid Python syntax and no leading space before Makefile recipe tabs. It also checks inline relative Markdown links and images against the available files, without visiting external URLs. It checks tracked and non-ignored new source files, with a directory-based fallback in source archives.
 

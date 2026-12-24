@@ -10,6 +10,8 @@ The executable path, environment, Git metadata, credential helpers and SSH confi
 
 Every Git child gets a built-in noninteractive `GIT_SSH_COMMAND`. Only the `ls-remote` of a live receipt replaces it with the [user's SSH command](../configuration.md#ssh-command). Git passes that string to a shell, so Jalonne parses it without one, quotes every word and places its own options first. Only known options pass. Relative paths and options that name a program are refused, since `ssh` starts in the inspected worktree. Repository and system scopes are read only to report that they were ignored, and `ssh.variant` cannot change the option syntax. The first `ssh` in PATH is trusted, so a relative or empty PATH entry can still select a file of the repository, as in a shell opened there.
 
+Git's HTTPS transport starts its own helper with the URL as an argument. That process belongs to Git, and Jalonne cannot hide it. Jalonne adds no other process with a URL: it [matches certificate settings](../configuration.md#https-certificates) in memory.
+
 ## Interrupts and cleanup
 
 The adapter previously could leave a Git child alive when the CLI received a termination signal. Closed standard streams could also cause descriptor reuse during redirection. The adapter now moves a conflicting pipe writer before redirecting the child's standard streams, and keeps Git in a separate process group.
@@ -20,6 +22,6 @@ After cleanup the adapter restores the previous dispositions and re-raises a pen
 
 ## Verification
 
-Run `python3 -B tests/process.py ./j` to exercise descriptor reuse, inherited signal dispositions, protocol restrictions, noninteractive Git and signal delivery both before and after the output pipe closes. The pseudo-terminal test sends SIGTERM while an interactive refresh is blocked in Git and checks restoration of terminal attributes. Run `python3 -B tests/safety.py ./j --slow` for overflow, partial clone and deliberate timeout checks. The fixtures use disposable local repositories.
+Run `python3 -B tests/process.py ./j` to exercise descriptor reuse, inherited signal dispositions, protocol restrictions, noninteractive Git and signal delivery both before and after the output pipe closes. The pseudo-terminal test sends SIGTERM while an interactive refresh is blocked in Git and checks restoration of terminal attributes. Run `python3 -B tests/safety.py ./j --slow` for overflow, partial clone, deliberate timeout checks and configured fsmonitor, hook and filter programs that must not start. Run `python3 -B tests/ssh_command.py ./j` for the SSH command and its options. The fixtures use disposable local repositories.
 
 GCC 14.2 `-fanalyzer` reported three possible descriptor leaks at the child-side dup2 calls. Those descriptors are 0, 1 and 2, intentionally retained through exec. Every failed setup path exits the child. The parent closes its own pipe ends after fork and collection. Recheck these findings after any future redirection changes.

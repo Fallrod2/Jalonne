@@ -12,6 +12,8 @@ Apply the same directory pinning to every row of standalone and interactive swee
 
 Resume, path lookup and committed-path comparison also use one opened saved-worktree directory. Revalidate the saved path and `.git` marker before publishing current state, a navigation path or committed filenames. Persistent drift makes ordinary resume unavailable and makes the comparison fail without a partial list. This prevents a later Git command from following a replacement checkout, but cannot detect a temporary marker replacement restored before the final sample.
 
+With certificate checks off, an HTTPS answer can come from any server. Receipt keeps the advertised commit but warns, so that exit 0 never rests on an unidentified server. SSH already requires a known host key. Git can match a setting to a URL with `git config --get-urlmatch`, but only when the URL is an argument, visible to other users. Receipt therefore lists the settings, lets Git resolve scopes, includes and booleans, and applies Git's matching rules in memory. It does not decode escapes. If that could change the answer, the result is UNKNOWN.
+
 A local checkout and a remote tag can move together. For a live receipt, let a caller provide an earlier full commit ID using `--expect`. Compare it independently of HEAD and apply the existing incomplete-evidence policy. Avoid automatic retention of target names, identifiers and timestamps. Users control the earlier observation and must confirm they selected the same destination.
 
 A tag in the clone can also disagree with the server, after a rejected push or a move by a teammate. When a receipt names a tag, compare the two and warn without deciding which one is right. The local tag never stands in for the advertisement.

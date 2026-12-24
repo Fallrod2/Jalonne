@@ -1,0 +1,87 @@
+"""Every failed departure query stays UNKNOWN and never reads as safe to leave."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+
+binary = Path(sys.argv[1]).resolve()
+if not __debug__:
+    raise RuntimeError("Run with assertions enabled")
+
+
+def git(cwd, *args):
+    proc = sp.run([real_git, "-c", "maintenance.auto=false", *args], cwd=cwd, env=env,
+                  stdin=sp.DEVNULL, check=True, capture_output=True, timeout=15)
+    return proc.stdout.decode().strip()
+
+
+def departure(cwd, code, unknown, **overrides):
+    """Require one exit code and the exact set of UNKNOWN checks."""
+    proc = sp.run([binary, "departure", "--json"], cwd=cwd, env={**env, **overrides},
+                  stdin=sp.DEVNULL, capture_output=True, timeout=15)
+    for marker in (b"private-", os.fsencode(root)):
+        assert marker not in proc.stdout + proc.stderr
+    assert not proc.stderr
+    report = json.loads(proc.stdout)
+    assert proc.returncode == report["exit_code"] == code, report
+    checks = {item["id"]: item["status"] for item in report["checks"]}
+    assert {key for key, state in checks.items() if state == "UNKNOWN"} == unknown, report
+
+
+with tempfile.TemporaryDirectory(prefix="jalonne-departure-unknown-") as directory:
+    root = Path(directory).resolve()
+    real_git = shutil.which("git")
+    assert real_git
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C",
+               GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="test@example.invalid",
+               GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
+    seed = root / "seed"
+    remote = root / "private-remote.git"
+    repo = root / "private-worktree"
+    git(root, "init", "-b", "main", seed)
+    git(seed, "commit", "--allow-empty", "-m", "private-base")
+    git(seed, "commit", "--allow-empty", "-m", "private-next")
+    git(root, "clone", "--bare", seed, remote)
+    git(root, "clone", remote, repo)
+
+    # The shim fails one query, with private bytes on both streams.
+    wrapper_dir = root / "wrapper"
+    wrapper_dir.mkdir()
+    failed = root / "query-failed"
+    wrapper = wrapper_dir / "git"
+    wrapper.write_text(
+        f"#!{sys.executable}\n"
+        "import os\n"
+        "from pathlib import Path\n"
+        "import sys\n"
+        "query = os.environ.get('FAIL_QUERY', '').split()\n"
+        "if query and all(word in sys.argv for word in query):\n"
+        f"    Path({str(failed)!r}).touch()\n"
+        "    os.write(1, b'private-reply\\n')\n"
+        "    os.write(2, b'private-error\\n')\n"
+        "    raise SystemExit(128)\n"
+        f"os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])\n"
+    )
+    wrapper.chmod(0o700)
+    env["PATH"] = str(wrapper_dir) + os.pathsep + env["PATH"]
+
+    departure(repo, 0, set())
+    for query, check in (("for-each-ref refs/heads", "branches"),
+                         ("ls-files --unmerged", "conflicts"),
+                         ("rev-parse --is-shallow-repository", "history"),
+                         ("show-ref refs/stash", "stash"),
+                         ("worktree list", "worktrees")):
+        departure(repo, 2, {check}, FAIL_QUERY=query)
+        assert failed.exists(), query
+        failed.unlink()
+        print("ok departure reports", check, "UNKNOWN when Git fails")
+
+    shallow = root / "private-shallow"
+    git(root, "clone", "--depth", "1", remote.as_uri(), shallow)
+    assert git(shallow, "rev-parse", "--is-shallow-repository") == "true"
+    departure(shallow, 2, {"history"})
+    print("ok departure reports history UNKNOWN in a shallow clone")

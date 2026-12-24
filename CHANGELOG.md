@@ -104,6 +104,9 @@
 - Keep `j -i < /dev/tty` open on macOS (#266).
 - Add byte-exact `*_hex` members to session, scan and find JSON for paths, branches and notes that are not valid UTF-8 (#134).
 - Show the lines of a multi-line note in resume and the detail view, and a break marker in the sweep preview (#141).
+- Warn in receipt when Git does not check the certificate of an HTTPS remote (#300), and document how to trust a school certificate.
+- Test departure, sweep and damaged Git replies that must stay UNKNOWN, stopped Git helpers, terminal signals, saved state refusals and repository programs that must not start.
+- Add `make fuzz`, which mutates parser inputs under AddressSanitizer and UndefinedBehaviorSanitizer, and run it in CI (#222).
 - Keep background Git maintenance out of test fixtures (#293), and run the test scripts in parallel with `make -j test` (#294), also in CI.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21

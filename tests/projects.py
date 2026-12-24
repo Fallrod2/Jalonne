@@ -228,6 +228,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
     assert report("find") == listed
     assert stat.S_IMODE(db.stat().st_mode) == 0o600
     assert stat.S_IMODE(db.parent.stat().st_mode) == 0o700
+    # An index reachable under a second name is neither read nor replaced.
+    index, second = db.read_bytes(), home / "second-name"
+    os.link(db, second)
+    for args in (("find",), ("go", "team/api"), ("scan", root)):
+        run(*args, code=2)
+        assert db.read_bytes() == index and db.samefile(second)
+    second.unlink()
     assert run("go", "api", code=1) == b""
     assert run("go", "/api", code=1) == b""
     run("scan", str(root / "alias") + "/", code=2)

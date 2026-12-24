@@ -190,7 +190,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-process-") as directory:
     project, remote, marker = tmp / "local", tmp / "origin.git", tmp / "ready"
     git = shutil.which("git")
     env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_GLOBAL=os.devnull,
-               GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C", REAL_GIT=git)
+               GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C", REAL_GIT=git,
+               GIT_ASKPASS="inherited-askpass")
     for args in (["init", "-b", "main", project],
                  ["-C", project, "-c", "user.name=Fixture", "-c", "user.email=a@example.invalid",
                   "commit", "--allow-empty", "-m", "fixture"],
@@ -199,8 +200,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-process-") as directory:
         sp.run([git, *args], env=env, cwd=tmp, capture_output=True, check=True, timeout=10)
     helper = tmp / "git"
     helper.write_text("""#!/bin/sh
+interactive=
 for arg in "$@"; do
     if [ -e "$HOME/stall-$arg" ]; then WAIT=open; fi
+    if [ "$arg" = credential.interactive=false ]; then interactive=false; fi
     if [ "$arg" = diff-tree ]; then
         case "$DIFF" in
             stall) WAIT=open ;;
@@ -228,6 +231,8 @@ for arg in "$@"; do
 done
 [ "$GIT_ALLOW_PROTOCOL" = "$expected" ] || exit 125
 [ "$GIT_TERMINAL_PROMPT" = 0 ] || exit 125
+[ "$GIT_ASKPASS" = /bin/false ] || exit 125
+[ "$interactive" = false ] || exit 125
 if read -r line; then exit 125; fi
 echo diagnostic-marker >&2
 exec "$REAL_GIT" "$@"
@@ -270,4 +275,4 @@ exec "$REAL_GIT" "$@"
             cancel_view(key, "status", cancel)
     # Stop at the last check, when nearly every departure row already exists.
     cancel_view(b"d", "worktree", b"\x1b", resize=True)
-    print("ok local protocol limits, closed descriptors, signals and child reaping")
+    print("ok disabled prompts, local protocol limits, closed descriptors, signals and child reaping")

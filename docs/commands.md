@@ -54,6 +54,8 @@ Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure
 
 A live receipt never prompts for a password, passphrase or new SSH host key. If `remote_commit` says `remote unavailable` while Git works after a question, [make your credentials available first](privacy.md#credentials-for-a-live-receipt).
 
+If Git's certificate checks are off for an HTTPS remote, `https_identity` is a WARNING (exit 1), even when `revision` says synchronized: the answer may come from another server. It is UNKNOWN (exit 2) when the settings that apply are unclear. [Trust your school's certificate](configuration.md#https-certificates) instead of turning the check off. With the check on, and for SSH, local and offline receipts, no line is added.
+
 ## [Workspace](workspace.md)
 
     j pause [NOTE | --stdin | --keep-note] [--json]

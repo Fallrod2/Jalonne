@@ -5,6 +5,7 @@
 #include "receipt.h"
 #include "report.h"
 #include "rules.h"
+#include "https.h"
 #include "ssh.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -788,6 +789,11 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
                 const char *note = ssh_select(o, fetch, ssh, sizeof ssh);
                 if (note)
                     check(r, "ssh_command", SKIPPED, note);
+                int unverified = https_unverified(o, fetch);
+                if (unverified)
+                    check(r, "https_identity", unverified < 0 ? UNKNOWN : WARNING,
+                          unverified < 0 ? "certificate check settings unclear" :
+                          "certificate checks off; server identity not verified");
                 git_set_ssh_command(*ssh ? ssh : NULL);
                 known = advertised(r, o, remote, ref, live, tag_object, &absent);
                 git_set_ssh_command(NULL);
