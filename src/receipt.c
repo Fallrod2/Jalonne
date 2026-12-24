@@ -867,7 +867,11 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     if (!opt->rules && !opt->count)
         check(r, "required_file", SKIPPED, "no paths supplied");
     const char *snapshot_error = NULL;
-    if (has_head && (!resolve_commit(o, NULL, after) || strcmp(local, after)))
+    char final_root[WIDTH];
+    /* If .git was damaged meanwhile, Git answered from a repository above it. */
+    if (worktree_root(o, ".", final_root, sizeof final_root) || strcmp(root, final_root))
+        snapshot_error = "repository changed or unavailable during inspection";
+    else if (has_head && (!resolve_commit(o, NULL, after) || strcmp(local, after)))
         snapshot_error = "HEAD changed during inspection";
     else if (resolved && (!target(o, opt, &final) ||
                           strcmp(initial.branch, final.branch) ||

@@ -70,7 +70,8 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         goto done;
     }
     /* Never report a clean result across a branch or commit transition. */
-    if (GIT_AT(o, worktree.fd, "symbolic-ref", "--quiet", "HEAD") ||
+    if (!saved_root_selected(o, worktree.fd, saved->root) || /* .git damaged meanwhile */
+        GIT_AT(o, worktree.fd, "symbolic-ref", "--quiet", "HEAD") ||
         o->len != strlen(s->branch) + 12 || strncmp(o->data, "refs/heads/", 11) ||
         strncmp(o->data + 11, s->branch, strlen(s->branch)) ||
         GIT_AT(o, worktree.fd, "rev-parse", "--verify", "HEAD^{commit}") ||

@@ -193,6 +193,30 @@ with tempfile.TemporaryDirectory(prefix="jarvis-nested-") as home:
     run(root, "sweep")
     run(root, "departure", "--project", "saved")
 
+    # The damage can also happen during an inspection. The outer repository is at the
+    # same commit and ignores the edited project, so its evidence would look clean.
+    (outer / ".git/info/exclude").write_text("/saved/\n")
+    (saved / "new.c").touch()
+    late = root / "late/git"
+    late.parent.mkdir()
+    late.write_text(f"#!{sys.executable}\n"
+                    "import os, subprocess, sys\n"
+                    f"code = subprocess.call([{shutil.which('git')!r}, *sys.argv[1:]])\n"
+                    "if os.environ['AFTER'] in sys.argv and os.path.exists('.git/HEAD'):\n"
+                    f"    os.rename('.git/HEAD', {str(away)!r})\n"
+                    "sys.exit(code)\n")
+    late.chmod(0o700)
+    path = f"{late.parent}{os.pathsep}{env['PATH']}"
+    for after, code in (("never", 1), ("--absolute-git-dir", 2)):
+        found = checks(saved, "receipt", code, PATH=path, AFTER=after)
+        assert found.get("snapshot") == ("UNKNOWN" if code == 2 else None), found
+        assert away.exists() == (code == 2)
+        if code == 2:
+            away.rename(saved / ".git/HEAD")
+        row, = json.loads(run(root, "sweep", "--json", code=code, PATH=path, AFTER=after))["projects"]
+        assert row["status"] == ("UNKNOWN" if code == 2 else "REVIEW"), row
+        assert away.exists() == (code == 2)
+
     # Without evidence of what Git selected, nothing is reported.
     plain, shim = root / "plain", root / "shim/git"
     plain.mkdir()
