@@ -903,10 +903,43 @@ static void head_tag(struct report *r, struct output *o, const char *local)
               "local tag on HEAD not checked; run j receipt --tag NAME");
 }
 
-/* Name the next safe action for each relation of HEAD to a branch or tag. Never
- * suggest a forced push or moving a published tag. */
-static const char *next_step(enum relation relation, bool tag)
+/* Whether a push refspec, or push.default=upstream, sends the current branch to a
+ * target of another name. Unreadable settings count as no. */
+static bool pushes_to(struct output *o, struct destination *dst)
 {
+    char key[WIDTH + 32], mode[WIDTH] = "", remote[WIDTH] = "", merge[WIDTH] = "";
+    snprintf(key, sizeof key, "remote.%s.push", dst->remote);
+    int rc = GIT(o, "config", "--null", "--get-all", key);
+    for (size_t pos = 0; !rc && pos < o->len; pos += strlen(o->data + pos) + 1)
+        /* A refspec for another source redirects from neither name. */
+        if (redirects(o->data + pos, dst->branch, dst->branch) &&
+            !redirects(o->data + pos, dst->branch, dst->ref))
+            return true;
+    return rc == 1 && setting(o, NULL, "push.default", mode) &&
+           (!strcmp(mode, "upstream") || !strcmp(mode, "tracking")) &&
+           setting(o, dst->branch + 11, "remote", remote) && !strcmp(remote, dst->remote) &&
+           setting(o, dst->branch + 11, "merge", merge) && !strcmp(merge, dst->ref);
+}
+
+/* Name the next safe action for each relation of HEAD to a branch or tag. Never
+ * suggest a forced push, moving a published tag, or a push to the target while
+ * HEAD is elsewhere: it would send the wrong commits or none. */
+static const char *next_step(struct output *o, struct destination *dst,
+                             enum relation relation)
+{
+    static const char merge_first[] = "another branch is checked out; merge its commits "
+                                      "into the target first, or check it with --branch";
+    static const char switch_first[] = "another branch is checked out; switch to the branch "
+                                       "you submit, then run receipt again";
+    static const char keep_first[] = "HEAD is on no branch; finish any rebase, or put its "
+                                     "commits on a branch before you leave them";
+    static const char *const elsewhere[][2] = {
+        [BEHIND] = {switch_first, "HEAD is on no branch; finish any rebase, then switch to "
+                                  "the branch you submit"},
+        [AHEAD] = {merge_first, keep_first},
+        [DIVERGENT] = {merge_first, keep_first},
+        [UNCLEAR] = {switch_first, keep_first},
+    };
     static const char *const steps[][2] = {
         [BEHIND] = {"review the server's commits, then update your branch",
                     "the tag has later commits than HEAD; review them first"},
@@ -917,10 +950,15 @@ static const char *next_step(enum relation relation, bool tag)
         [UNCLEAR] = {"fetch missing history and review the server's commits before you push",
                      "fetch missing history and review the tagged commit first"},
     };
+    bool tag = !strncmp(dst->ref, "refs/tags/", sizeof "refs/tags/" - 1);
+    bool detached = !*dst->branch;
+    if (!tag && strcmp(dst->branch, dst->ref) && (detached || !pushes_to(o, dst)))
+        return elsewhere[relation][detached];
     return steps[relation][tag];
 }
 
-static void compare(struct report *r, struct output *o, char *local, char *live, bool tag)
+static void compare(struct report *r, struct output *o, char *local, char *live,
+                    struct destination *dst)
 {
     if (!strcmp(local, live)) {
         check(r, "revision", PASS, "synchronized");
@@ -928,7 +966,7 @@ static void compare(struct report *r, struct output *o, char *local, char *live,
         return;
     }
     enum relation relation = relate(o, local, live);
-    r->hint = next_step(relation, tag);
+    r->hint = next_step(o, dst, relation);
     if (relation == BEHIND) {
         check(r, "revision", FAIL, "behind");
         check(r, "unpushed", PASS, "none");
@@ -1197,11 +1235,11 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
             check(r, "expected_commit", PASS, "matches advertised commit");
     }
     if (has_head && commit)
-        compare(r, o, local, live, opt->tag);
+        compare(r, o, local, live, &initial);
     else {
         bool different = known && has_head && strcmp(local, live);
         if (different && !typed) /* Another type of object already failed. */
-            r->hint = next_step(UNCLEAR, opt->tag);
+            r->hint = next_step(o, &initial, UNCLEAR);
         else if (different)
             r->hint = "check the ref name; it does not lead to a commit";
         check(r, "revision", different ? FAIL : SKIPPED,

@@ -93,10 +93,57 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     git(shallow, "fetch", "--depth", "1", "origin", "main")
     assert hint("revision", "FAIL", "different", code=2, cwd=shallow) == text
 
+    # The target is not the branch in HEAD, so pushing would send other work or nothing.
+    def elsewhere(row, *args, detached=False, **more):
+        text = hint("revision", "FAIL", row, *args, **more)
+        assert text.startswith("HEAD is on no branch" if detached else
+                               "another branch is checked out"), text
+        assert "push" not in text and "pull" not in text and "feature" not in text, text
+        return text
+
+    main = ("--branch", "main")
+    git(repo, "fetch", "origin")
+    git(repo, "branch", "saved")
+    for detached in (False, True):
+        git(repo, "switch", *(["--detach"] if detached else ["-c", "feature"]), "origin/main",
+            *([] if detached else ["--no-track"]))
+        git(repo, "commit", "--allow-empty", "-m", "unfinished")
+        text = elsewhere("ahead", *main, detached=detached)
+        assert ("before you leave them" if detached else "--branch") in text, text
+        git(repo, "reset", "--hard", "saved")
+        assert elsewhere("divergent", *main, detached=detached) == text
+        git(repo, "reset", "--hard", first)
+        assert "switch to the branch you submit" in elsewhere("behind", *main, detached=detached)
+        assert "resubmission" not in hint("revision", "FAIL", "behind", "--tag", "later")
+        git(repo, "reset", "--hard", "origin/main")
+        assert hint("revision", "PASS", "synchronized", *main) is None
+        git(shallow, "switch", *(["--detach"] if detached else ["-c", "feature"]))
+        elsewhere("different", *main, detached=detached, code=2, cwd=shallow)
+
+    # A branch that tracks the target is pushed there only if a setting says so.
+    git(repo, "switch", "feature")
+    git(repo, "commit", "--allow-empty", "-m", "unfinished")
+    git(repo, "branch", "--set-upstream-to=origin/main")
+    elsewhere("ahead")
+    elsewhere("ahead", *main)
+    usual = "push your latest commits"
+    for key, value in (("push.default", "upstream"),
+                       ("remote.origin.push", "refs/heads/feature:refs/heads/main")):
+        git(repo, "config", key, value)
+        for args in ((), main):
+            assert usual in hint("revision", "FAIL", "ahead", *args), (key, args)
+        git(repo, "config", "--unset", key)
+    git(repo, "config", "remote.origin.push", "refs/heads/saved:refs/heads/main")
+    elsewhere("ahead")
+    git(repo, "config", "--unset", "remote.origin.push")
+    git(repo, "push", "origin", "feature~1:refs/heads/feature")
+    assert usual in hint("revision", "FAIL", "ahead", "--branch", "feature")
+    git(repo, "branch", "--unset-upstream")
+
     # A tag can lead to something other than a commit.
     git(repo, "tag", "tree", "HEAD^{tree}")
     git(repo, "push", "origin", "refs/tags/tree")
     text = hint("revision", "FAIL", "different", "--tag", "tree", code=2)
     assert "does not lead to a commit" in text, text
     assert hint("revision", "SKIPPED", "no comparison", "--offline", code=2) is None
-    print("ok receipt names the next step for branches and tags")
+    print("ok receipt names the next step for branches, tags and another checkout")
