@@ -513,7 +513,7 @@ static int browse(struct board *b, struct screen *v)
             key = terminal_key();
         } while (key >= 0 && view != LIST && key != 'q' && key != 27 &&
                  key != '\n' && key != 'w' && key != 'r' && key != 'j' && key != 'k');
-        if (key == 'q' || key < 0 || (key == 27 && view == LIST))
+        if (key == 'q' || key < 0)
             break;
         bool changes = key == 'c' && b->history.count;
         if ((key == 's' || changes) && !small && !b->history_error && view == LIST) {
@@ -542,9 +542,11 @@ static int browse(struct board *b, struct screen *v)
                 break;
             view = LIST;
         } else if (key == 27 || key == '\n') {
+            /* Escape does nothing here. On a slow link it can be the start of an
+             * arrow key whose other bytes come after the wait in terminal_key. */
             if (view != LIST)
                 view = LIST;
-            else if (b->history.count && !small)
+            else if (key == '\n' && b->history.count && !small)
                 view = DETAIL;
         } else if (view != LIST) {
             if (!small && key != 'w')
@@ -597,9 +599,14 @@ int dashboard(int argc, char **argv)
     }
     const char *term = getenv("TERM");
     bool tty = isatty(STDOUT_FILENO) && term && strcmp(term, "dumb");
-    if ((argc && !json && !plain && !interactive) ||
-        (interactive && (!tty || !isatty(STDIN_FILENO)))) {
-        fputs("Use j dashboard --help. Interactive mode needs a terminal.\n", stderr);
+    if (argc && !json && !plain && !interactive) {
+        fputs(argc == 1 ? "Invalid arguments: unknown option. See j dashboard --help.\n"
+                        : "Invalid arguments: use only one option. See j dashboard --help.\n",
+              stderr);
+        return 64;
+    }
+    if (interactive && (!tty || !isatty(STDIN_FILENO))) {
+        fputs("Interactive mode needs a terminal. See j dashboard --help.\n", stderr);
         return 64;
     }
     struct screen v = {.interactive = interactive, .color = tty && !plain && !getenv("NO_COLOR"),

@@ -2,12 +2,14 @@
 
 ## 0.6.0 — Unreleased
 
+- Say that a dashboard option is unknown, or that only one can be used, instead of asking for a terminal. Exit code 64 is unchanged (#345).
 - Report an unreadable current commit separately from a missing worktree in `j sweep`. The new JSON reason is `commit_unreadable`. The row stays UNKNOWN and the command still exits 2 (#322).
 - Keep file names visible when long committed paths are clipped in the dashboard (#175).
 - Keep the documented coverage test running through the deliberate state file-size limit while checking Jalonne's own stderr (#220).
 
 - Use `-h` wherever `--help` is accepted (#250). Use `j spec validate ./-h` for a checklist named `-h` and `j pause -- -h` for a literal note. Reload the `j init` function to use `j go -h` in an existing shell.
 - Show help for all `spec` subcommands with `--help` or `j help spec SUBCOMMAND`; use `./--help` to validate a checklist with that name.
+- Say to use a space when `receipt` or `spec check` gets an option as `--branch=main` or `--commit=ID`. The value is not repeated and the exit code stays 64 (#346).
 
 - Try `make demo-receipt` from source to see how a successful push to main can leave a submission tag without a required file.
 - Press **c** in the dashboard to page through committed path changes for the highlighted pause. Try it in the [30-second demo](docs/demo/README.md).
@@ -112,6 +114,7 @@
 - Accept a `--require` path with decomposed accents when Git finds the file (#264).
 - Add a hint to a missing required file when the reason is certain: different letter case, ignored, or not in the inspected revision (#243).
 - Name the refused option and its expected form in `receipt` and `spec check` usage errors, without repeating the value (#249).
+- Keep `j -i` open when an arrow key arrives in pieces over a slow connection. Escape no longer quits the main list, use **q**. It still cancels a check or closes a view (#176).
 - Place the text cursor on the selected project in the interactive list and sweep, for Braille displays, speech tools and magnifiers (#260).
 - Name the **f**, **Enter** and **r** keys in the interactive sweep below 66 columns, and show ALERTS in the title when the filter is on below 54 columns (#262).
 - Keep `j -i < /dev/tty` open on macOS (#266).
