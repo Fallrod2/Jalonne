@@ -33,6 +33,9 @@ enum git_failure {
     GIT_REFUSED, GIT_FAILED
 };
 enum git_failure git_last_failure(void);
+/* Run git version without the options of every other call, which an older Git
+ * rejects. Only to name the Git that failed. */
+int git_version(struct output *out);
 /* Run Git with the child process rooted at an already opened directory.
  * The parent process never changes its working directory. */
 int git_run_at(struct output *out, int dirfd, char *const args[]);

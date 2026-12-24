@@ -587,10 +587,33 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     state.chmod(0o755)
     check(1, state="FAIL", history="SKIPPED")
     state.chmod(0o700)
+    # Say which of the three situations this is, with digits from the reply only.
+    def git_detail(expected):
+        assert check(1, git="FAIL")["git"] == expected
+        plain = run(binary, "doctor", code=1).stdout.decode()
+        assert f"FAIL     git              {expected}\n" in plain, plain
+        assert "private-marker" not in plain
+
+    none = "no Git found on PATH, install Git 2.45 or newer"
+    general = "install Git 2.45 or newer on PATH"
+    old = "found Git {}, Git 2.45 or newer must come first on PATH"
     env["PATH"] = str(root)
-    check(1, git="FAIL")
+    git_detail(none)
     helper = root / "git"
-    helper.write_text("#!/bin/sh\necho 'git version 2.44.1'\n")
-    helper.chmod(0o700)
-    check(1, git="FAIL")
+
+    def stand_in(body):
+        helper.write_text("#!/bin/sh\n" + body + "\n")
+        helper.chmod(0o700)
+
+    stand_in("echo 'git version 2.44.1'")
+    git_detail(old.format("2.44.1"))
+    # An older Git rejects the options of every other call, but not a plain version.
+    rejects = '[ "$*" = version ] || exit 129\n'
+    stand_in(rejects + "echo 'git version 2.39.5 (private-marker)'")
+    git_detail(old.format("2.39.5"))
+    # A supported number does not explain the refusal, nor does an unreadable one.
+    for reply in ("echo 'git version 2.45.1'", "echo private-marker", "exit 1",
+                  "printf 'git version 2.39.5'"):
+        stand_in(rejects + reply)
+        git_detail(general)
     print("ok doctor offline diagnostics, privacy and unsafe state")

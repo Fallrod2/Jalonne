@@ -4,7 +4,7 @@ Run `j doctor` from any directory to check the Git executable and Jalonne sessio
 
 | Check | What to do if it needs attention |
 | --- | --- |
-| git | Ensure Git 2.45 or newer is available in an absolute PATH entry. [Relative and empty entries are skipped](privacy.md). The check runs the same Git flags used by passive inspections. |
+| git | Ensure Git 2.45 or newer is available in an absolute PATH entry. [Relative and empty entries are skipped](privacy.md). The check runs the same Git flags used by passive inspections. FAIL names the version of an older Git, which hides any newer one later on PATH: put the [newer Git first](distribution.md#git-older-than-245-on-macos). It says when no Git was found. An unreadable version gets a general message. |
 | worktree | Outside a clone this is optional and skipped. UNKNOWN means a repository seems to be present but Git cannot open it. Check its ownership and that you trust its metadata, then run `git status` there to see why. FAIL means the nearest `.git` is unusable, as explained below. |
 | metadata | Git cannot read the index or the HEAD tree, so departure, sweep and receipt cannot inspect this clone. Run `git status` there to see the Git error. Keep a copy of the clone, including uncommitted files, before repairing anything. UNKNOWN means the inspection did not finish, or that a partial clone has not fetched the HEAD trees yet. Doctor never fetches them. |
 | filters | External clean or process filters, including global Git LFS configuration, prevent a passive status scan in clones where a path [selects one](commands.md#git-lfs-and-other-filters). Doctor only reads the configuration, so it also warns about unused filters. Inspect your own Git configuration before changing anything. |

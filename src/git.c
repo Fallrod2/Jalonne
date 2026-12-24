@@ -448,7 +448,7 @@ static int run(struct output *out, int dirfd, const char *executable,
 }
 
 static int git_run_from(struct output *out, int dirfd, char *const args[],
-                        git_consumer consume, void *context)
+                        git_consumer consume, void *context, bool plain)
 {
     failure = GIT_FAILED;
     char *executable = git_executable();
@@ -465,8 +465,8 @@ static int git_run_from(struct output *out, int dirfd, char *const args[],
         "-c", "core.hooksPath=/dev/null", "-c", "credential.interactive=false",
         "-c", "submodule.recurse=false", "-c", "gc.auto=0", NULL
     };
-    size_t i = 0;
-    while (argv[i])
+    size_t i = plain; /* Keep only the program name. */
+    while (!plain && argv[i])
         i++;
     for (size_t k = 0; args[k]; k++) {
         if (i + 1 >= sizeof argv / sizeof *argv) {
@@ -502,16 +502,21 @@ static int git_run_from(struct output *out, int dirfd, char *const args[],
 
 int git_run(struct output *out, char *const args[])
 {
-    return git_run_from(out, -1, args, NULL, NULL);
+    return git_run_from(out, -1, args, NULL, NULL, false);
 }
 
 int git_run_at(struct output *out, int dirfd, char *const args[])
 {
-    return dirfd < 0 ? -1 : git_run_from(out, dirfd, args, NULL, NULL);
+    return dirfd < 0 ? -1 : git_run_from(out, dirfd, args, NULL, NULL, false);
 }
 
 int git_stream(struct output *out, int dirfd, char *const args[],
                git_consumer consume, void *context)
 {
-    return git_run_from(out, dirfd, args, consume, context);
+    return git_run_from(out, dirfd, args, consume, context, false);
+}
+
+int git_version(struct output *out)
+{
+    return git_run_from(out, -1, (char *const[]){"version", NULL}, NULL, NULL, true);
 }
