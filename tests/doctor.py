@@ -432,6 +432,34 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     (root / "lost").rename(lost)
     run("git", "reset", "--hard", "HEAD~1")
 
+    # Git skips a damaged cache file with an error and exit 0. Other checks are
+    # then UNKNOWN, so doctor must not call the clone healthy.
+    objects = project / ".git" / "objects"
+    run("git", "repack", "-a", "-d")
+    run("git", "commit-graph", "write", "--reachable")
+    run("git", "multi-pack-index", "write")
+    check(metadata="PASS")
+    for cache in (objects / "info" / "commit-graph", objects / "pack" / "multi-pack-index"):
+        original = cache.read_bytes()
+        cache.chmod(0o600)
+        for size in (0, 20, len(original) // 2, len(original) - 1):
+            cache.write_bytes(original[:size])
+            assert b"error: " in run("git", "status", "--porcelain").stderr
+            details = check(2, order=full, metadata="UNKNOWN", upstream="PASS")
+            assert details["metadata"] == ("Git printed an error but could continue, "
+                                           "see git status")
+            run(binary, "departure", code=2)
+        plain = run(binary, "doctor", code=2)
+        assert b"UNKNOWN  metadata" in plain.stdout and not plain.stderr
+        assert b"private-marker" not in plain.stdout and cache.name.encode() not in plain.stdout
+        cache.write_bytes(original)
+        check(metadata="PASS")
+    # A warning that leaves the reply complete is not such an error.
+    run("git", "config", "core.fsyncObjectFiles", "true")
+    assert b"warning: " in run("git", "status", "--porcelain").stderr
+    check(metadata="PASS")
+    run("git", "config", "--unset", "core.fsyncObjectFiles")
+
     # Trees that a partial clone has not fetched are unknown, not damaged.
     source = root / "disconnected"
     run("git", "-C", source, "config", "uploadpack.allowFilter", "true")
