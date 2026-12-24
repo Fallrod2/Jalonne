@@ -168,6 +168,8 @@ j receipt --remote origin --branch main --spec "$HOME/rendu.rules"
 
 Essaie `j spec check "$HOME/rendu.rules"` avant de pousser. Chaque résultat indique la ligne de la règle. Seul le dernier commit local est examiné. Si tu viens de faire `git add Makefile`, le fichier peut donc encore manquer. Pour vérifier un ancien commit hors ligne, utilise `j spec check "$HOME/rendu.rules" --commit "$COMMIT_ATTENDU" --json` avec son identifiant complet. Cette commande ne confirme aucun envoi au serveur.
 
+Dans `--require` et dans la liste de règles, les chemins partent de la racine du dépôt, même depuis un sous-dossier. Depuis `ex1/`, indique donc `ex1/Makefile` pour vérifier le Makefile de l’exercice. Écris des chemins littéraux, sans guillemets dans le fichier de règles. Le seul motif accepté est `*.suffixe` après `forbid` (par exemple `forbid *.o`), à n’importe quelle profondeur. Les motifs comme `forbid *~`, les chemins terminés par une barre comme `forbid build/` et les jokers dans `require src/*.c` sont invalides.
+
 La validation contrôle la syntaxe. Le reçu vérifie les [règles](../rules.md) sans lancer la compilation ni les tests du projet. **Seule la plateforme d’évaluation peut confirmer l’acceptation du rendu.**
 
 Pour `j receipt`, le code de sortie **0** indique qu’aucun problème n’a été relevé parmi les contrôles effectués. **1** signale un échec ou un avertissement. **2** indique un résultat incomplet et peut aussi accompagner un échec. **64** signale des arguments invalides. Lis chaque ligne, en particulier `UNKNOWN` (information manquante) et `SKIPPED` (contrôle ignoré).
