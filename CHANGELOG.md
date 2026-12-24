@@ -41,6 +41,14 @@
 - Warn in departure about local tags whose commit is missing from every cached remote branch, and about tags on a file or a tree. Tags are counted, not named.
 - Say in departure when the only other worktree entries look stale, and suggest reviewing `git worktree list` before pruning.
 - Write no Git objects when inspecting a repository with a sparse index. Counts are UNKNOWN when only a write could establish them.
+- Report new files whose names differ from tracked files only by case when `core.ignoreCase` contradicts the filesystem.
+- Refuse a checkout whose `core.worktree` or `GIT_WORK_TREE` names a directory elsewhere, or a parent that is another repository's checkout. Departure and receipt report UNKNOWN; `j pause` saves nothing and returns 2.
+- Warn and return at least 1 in departure and receipt when the surrounding repository ignores the current directory. `j pause` prints a warning. Run receipt from the project root if you start it in an ignored build directory.
+- Stop alerting in departure for branch commits that a cached branch of any configured remote already contains, and for the bare repository behind linked worktrees.
+- Agree on shallow clones across commands. Equal commits match in departure, sweep and the dashboard; departure no longer claims ahead, behind or diverged from cut history. Doctor names a shallow clone and returns 1.
+- Say in departure and sweep when the cached upstream is a local path or `file://` remote, without printing it or changing the exit code. Sweep JSON gains `upstream_local_path`.
+- Show unmerged paths as conflicts in receipt, sweep, pause, resume and the dashboard, even when the worktree scan is unavailable. JSON gains a receipt `conflicts` check and a `conflicts` field on current snapshots; existing counts are unchanged.
+- Report UNKNOWN in departure, doctor and sweep when an object store the clone borrows from, as with `git clone --reference` or `--shared`, is unavailable.
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
