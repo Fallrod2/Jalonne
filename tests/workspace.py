@@ -408,6 +408,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
     report("pause", cwd=roots[0])
     refusal("pause", dotfiles, "inside the worktree", "state_location", "PRIVATE_NOTE")
 
+    # The worktree can also be the state directory itself.
+    private = dotfiles / ".local/state/jarvis"
+    git(private, "init", "-b", "main")
+    before = files(private)
+    refusal("pause", private, "inside the worktree", "state_location", "PRIVATE_NOTE")
+    assert files(private) == before
+
     env["HOME"] = str(home)
     fallback_state = home / ".local/state/jarvis"
     fallback_db = fallback_state / "sessions.v1"
