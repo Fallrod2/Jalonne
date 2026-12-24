@@ -30,6 +30,8 @@ git diff --check
 git status --short
 ```
 
+`make -j3 test` runs the test scripts [in parallel](docs/testing.md). A new script gets one line in `TEST_SCRIPTS` in the Makefile.
+
 See the [test guide](docs/testing.md) for diagnostic builds. Note any checks you could not run. Review your staged diff for generated files and sensitive data.
 
 ## Ask for review
