@@ -85,7 +85,7 @@ test: j j-state-faults j-link-owners unit demo-receipt
 	python3 -B tests/saved_env.py ./j
 
 clean:
-	rm -f j j-mock j-state-faults j-link-owners
+	rm -f j j-mock j-state-faults j-link-owners j-fuzz
 
 PREFIX ?= $(HOME)/.local
 DESTDIR ?=
@@ -103,3 +103,18 @@ dist:
 
 check-format:
 	python3 -B scripts/check-format.py
+
+# Seeded mutation of the parsers. The same build and values repeat the same inputs.
+FUZZ_SEED ?= 1
+FUZZ_COUNT ?= 3000
+FUZZ_SANITIZE ?= -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+
+j-fuzz: tests/fuzz.c $(filter-out src/main.c,$(COMMON)) $(HEADERS) VERSION
+	$(CC) $(CPPFLAGS) $(DEFINES) $(CFLAGS) $(FUZZ_SANITIZE) $(WARN) tests/fuzz.c $(filter-out src/main.c,$(COMMON)) $(LDFLAGS) -o $@
+
+.PHONY: fuzz fuzz-long
+fuzz: j-fuzz
+	./j-fuzz $(FUZZ_SEED) $(FUZZ_COUNT)
+
+fuzz-long: FUZZ_COUNT = 200000
+fuzz-long: fuzz

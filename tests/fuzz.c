@@ -1,0 +1,597 @@
+/* Seeded mutation harness for the parsers of stored and Git-supplied bytes.
+ * Usage: j-fuzz [SEED] [INPUTS_PER_TARGET]. A given build and pair of values
+ * always produces the same inputs. Git is scripted below and never runs. */
+#define _XOPEN_SOURCE 700
+#include "../src/git.h"
+#include "../src/projects.h"
+#include "../src/receipt.h"
+#include "../src/rules.h"
+#include "../src/snapshot.h"
+#include "../src/store.h"
+
+#include <fcntl.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+/* The poisoning macros do nothing in a build without AddressSanitizer. */
+#include <sanitizer/asan_interface.h>
+
+/* Abort on any report so that the failing input can be named. */
+const char *__asan_default_options(void);
+const char *__asan_default_options(void)
+{
+    return "abort_on_error=1";
+}
+const char *__ubsan_default_options(void);
+const char *__ubsan_default_options(void)
+{
+    return "halt_on_error=1:abort_on_error=1:print_stacktrace=1";
+}
+
+#define A "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+#define B "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+#define A64 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+enum { INPUT_CAP = 16384 };
+
+struct input {
+    size_t len;
+    unsigned char data[INPUT_CAP];
+};
+
+struct seed {
+    const char *data;
+    size_t len;
+};
+/* The literal's own terminator is not part of the input. */
+#define SEED(text) {text, sizeof text - 1}
+#define COUNT(array) (sizeof array / sizeof *array)
+
+static char base[4096], work[4160], state[4224], spec_path[4160];
+static uint64_t rng;
+static char where[160];
+
+static void stop(int sig)
+{
+    static const char hint[] = "fuzz: failed, rerun with the same seed and count at ";
+    if (write(STDERR_FILENO, hint, sizeof hint - 1) < 0 ||
+        write(STDERR_FILENO, where, strlen(where)) < 0)
+        _exit(1);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+#define REQUIRE_THAT(condition) \
+    do { \
+        if (!(condition)) { \
+            dprintf(STDERR_FILENO, "fuzz: line %d: %s\n", __LINE__, #condition); \
+            abort(); \
+        } \
+    } while (0)
+
+static unsigned pick(size_t limit)
+{
+    rng ^= rng << 13;
+    rng ^= rng >> 7;
+    rng ^= rng << 17;
+    return (unsigned)(rng % limit);
+}
+
+static void mutate(struct input *in)
+{
+    static const unsigned char bytes[] = {0, 0, '\n', '\n', '\r', '\t', ' ', '/', '.',
+                                          '*', '#', '?', '\\', '0', 'a', 'g', 127, 255};
+    static const char *const tokens[] = {
+        "..", "/", "//", "^{}", "refs/tags/", "refs/heads/", "100644 blob ",
+        "160000 commit ", "require ", "forbid *.", "executable ", "jarvis-spec 1\n",
+        "?? ", "MM ", A, A64, "\xff\xff\xff\xff", "\nrequire z\n"
+    };
+    for (unsigned edits = 1 + pick(4); edits; edits--) {
+        size_t at = in->len ? pick(in->len + 1) : 0;
+        if (pick(2)) /* Move to the next line or NUL record boundary. */
+            while (at && at < in->len && in->data[at - 1] != '\n' && in->data[at - 1])
+                at++;
+        size_t tail = in->len - at;
+        switch (pick(8)) {
+        case 0:
+            if (tail)
+                in->data[at] ^= (unsigned char)(1u << pick(8));
+            break;
+        case 1:
+            if (tail)
+                in->data[at] = bytes[pick(sizeof bytes)];
+            break;
+        case 2: /* Cut anywhere, or drop only the terminator. */
+            in->len = pick(2) || !in->len ? at : in->len - 1;
+            break;
+        case 3:
+            if (tail) {
+                size_t n = 1 + pick(tail < 64 ? tail : 64);
+                memmove(in->data + at, in->data + at + n, tail - n);
+                in->len -= n;
+            }
+            break;
+        case 4: /* Repeat a range: duplicate records, keys and paths. */
+            if (tail) {
+                size_t n = 1 + pick(tail);
+                if (in->len + n <= INPUT_CAP) {
+                    memmove(in->data + at + n, in->data + at, tail);
+                    in->len += n;
+                }
+            }
+            break;
+        case 5: { /* Runs near the head, note and path limits. */
+            static const size_t near[] = {60, 1020, 4090};
+            size_t n = pick(4) ? 1 + pick(8) : near[pick(COUNT(near))] + pick(40);
+            if (in->len + n <= INPUT_CAP) {
+                memmove(in->data + at + n, in->data + at, tail);
+                memset(in->data + at, bytes[pick(sizeof bytes)], n);
+                in->len += n;
+            }
+            break;
+        }
+        case 6: {
+            const char *token = tokens[pick(COUNT(tokens))];
+            size_t n = strlen(token);
+            if (in->len + n <= INPUT_CAP) {
+                memmove(in->data + at + n, in->data + at, tail);
+                memcpy(in->data + at, token, n);
+                in->len += n;
+            }
+            break;
+        }
+        default:
+            if (tail)
+                in->data[at] = (unsigned char)pick(256);
+        }
+    }
+}
+
+static void load_seed(struct input *in, const struct seed *seed)
+{
+    REQUIRE_THAT(seed->len <= INPUT_CAP);
+    memcpy(in->data, seed->data, seed->len);
+    in->len = seed->len;
+}
+
+static void write_file(const char *path, const struct input *in)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    REQUIRE_THAT(fd >= 0 && write(fd, in->data, in->len) == (ssize_t)in->len && !close(fd));
+}
+
+/* Scripted Git. Only the replies under test vary. */
+static const struct input *tree_reply, *advertisement_reply, *status_reply;
+
+void git_set_cancel(int (*requested)(void))
+{
+    (void)requested;
+}
+
+void git_set_ssh_command(const char *command)
+{
+    (void)command;
+}
+
+int git_run(struct output *o, char *const args[])
+{
+    while (args[0] && !strcmp(args[0], "-C"))
+        args += 2;
+    /* Receipt also lists only the modes, to look for submodules. */
+    static const struct input modes = {7, "100644"};
+    const char *command = args[0], *text = "";
+    const struct input *raw = NULL;
+    int rc = 0;
+    if (!strcmp(command, "ls-tree"))
+        raw = !strcmp(args[4], "--format=%(objectmode)") ? &modes : tree_reply;
+    else if (!strcmp(command, "ls-remote"))
+        raw = advertisement_reply;
+    else if (!strcmp(command, "status"))
+        raw = status_reply;
+    else if (!strcmp(command, "config"))
+        rc = 1;
+    else if (!strcmp(command, "rev-parse"))
+        text = !strcmp(args[1], "--show-toplevel") ? "/example/demo\n" :
+               !strcmp(args[1], "--is-shallow-repository") ? "false\n" : A "\n";
+    else if (!strcmp(command, "symbolic-ref"))
+        text = "refs/heads/main\n";
+    else if (!strcmp(command, "remote"))
+        text = "/synthetic.git\n";
+    else if (!strcmp(command, "cat-file"))
+        text = "commit\n";
+    o->over_limit = false;
+    ASAN_UNPOISON_MEMORY_REGION(o->data, sizeof o->data);
+    o->len = raw ? raw->len : strlen(text);
+    memcpy(o->data, raw ? (const void *)raw->data : (const void *)text, o->len);
+    o->data[o->len] = 0;
+    /* Make a read past the reply and its sentinel a sanitizer error. */
+    ASAN_POISON_MEMORY_REGION(o->data + o->len + 1, sizeof o->data - o->len - 1);
+    return rc;
+}
+
+int git_run_at(struct output *o, int dirfd, char *const args[])
+{
+    (void)dirfd;
+    return git_run(o, args);
+}
+
+static bool contains(const struct input *in, const char *needle, size_t n)
+{
+    for (size_t i = 0; i + n <= in->len; i++)
+        if (!memcmp(in->data + i, needle, n))
+            return true;
+    return false;
+}
+#define CONTAINS(in, text) contains(in, text, sizeof text - 1)
+
+/* Session history. The checksum is usually repaired to reach the decoder. */
+enum { HISTORY_HEADER = 9, COUNT_AT = 8 }; /* Magic, then a one-byte count. */
+/* Two records, a full history and one record past the limit. */
+static struct input history_seeds[3];
+static struct history *history;
+
+static void repair_checksum(struct input *in)
+{
+    if (in->len < 4)
+        return;
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < in->len - 4; i++)
+        hash = (hash ^ in->data[i]) * 16777619u;
+    for (unsigned i = 0; i < 4; i++)
+        in->data[in->len - 1 - i] = (unsigned char)(hash >> (8 * i));
+}
+
+/* Save through the store so that the seeds follow its format. */
+static void save_history(struct input *seed, size_t first, size_t count)
+{
+    char path[4352], root[4224];
+    snprintf(path, sizeof path, "%s/sessions.v1", state);
+    for (size_t i = first; i < first + count; i++) {
+        struct session session = {.saved = 1700000000, .staged = -1, .modified = 2};
+        struct save_effect effect;
+        snprintf(root, sizeof root, "%s/%zu", work, i);
+        REQUIRE_THAT(!mkdir(root, 0700) || access(root, F_OK) == 0);
+        strcpy(session.root, root);
+        strcpy(session.branch, i ? "topic" : "main");
+        strcpy(session.head, i ? A64 : A);
+        strcpy(session.note, "synthetic note\nsecond line");
+        REQUIRE_THAT(!history_save(&session, false, &effect));
+    }
+    FILE *file = fopen(path, "rb");
+    REQUIRE_THAT(file);
+    seed->len = fread(seed->data, 1, INPUT_CAP, file);
+    REQUIRE_THAT(seed->len < INPUT_CAP && !fclose(file) && !unlink(path));
+}
+
+static void build_history_seeds(void)
+{
+    save_history(&history_seeds[0], 0, 2);
+    save_history(&history_seeds[1], 0, SESSION_LIMIT);
+    static struct input extra;
+    save_history(&extra, SESSION_LIMIT, 1);
+    struct input *over = &history_seeds[2];
+    *over = history_seeds[1];
+    size_t record = extra.len - HISTORY_HEADER - 4;
+    REQUIRE_THAT(over->len + record <= INPUT_CAP);
+    memcpy(over->data + over->len - 4, extra.data + HISTORY_HEADER, record);
+    over->len += record;
+    over->data[COUNT_AT] = SESSION_LIMIT + 1;
+    repair_checksum(over);
+}
+
+static bool fuzz_history(struct input *in, bool mutated)
+{
+    char path[4352];
+    snprintf(path, sizeof path, "%s/sessions.v1", state);
+    unsigned draw = pick(8), which = draw > 1 ? 0 : draw + 1;
+    *in = history_seeds[which];
+    if (mutated)
+        mutate(in);
+    if (!mutated || pick(8))
+        repair_checksum(in);
+    write_file(path, in);
+    memset(history, 0x5a, sizeof *history);
+    bool loaded = !history_load(history);
+    /* Decoding never writes past the records that the count declares. A field
+     * overflow inside the array is invisible to the address sanitizer. */
+    size_t declared = in->len > COUNT_AT ? in->data[COUNT_AT] : 0;
+    if (declared < SESSION_LIMIT)
+        for (size_t i = 0; i < 64; i++)
+            REQUIRE_THAT(history->items[declared].root[i] == 0x5a);
+    if (!mutated && which == 2) {
+        REQUIRE_THAT(!loaded);
+        return true;
+    }
+    if (!loaded)
+        return false;
+    REQUIRE_THAT(history->count <= SESSION_LIMIT);
+    for (size_t i = 0; i < history->count; i++) {
+        const struct session *s = &history->items[i];
+        REQUIRE_THAT(s->root[0] == '/' && memchr(s->root, 0, sizeof s->root));
+        REQUIRE_THAT(memchr(s->branch, 0, sizeof s->branch));
+        REQUIRE_THAT(memchr(s->head, 0, sizeof s->head));
+        REQUIRE_THAT(memchr(s->note, 0, sizeof s->note));
+        REQUIRE_THAT(s->saved >= 0 && s->staged >= -1 && s->modified >= -1 &&
+                     s->untracked >= -1);
+        for (size_t j = 0; j < i; j++)
+            REQUIRE_THAT(strcmp(s->root, history->items[j].root));
+    }
+    return true;
+}
+
+#define EIGHT(p) \
+    "require " p "0\nrequire " p "1\nrequire " p "2\nrequire " p "3\n" \
+    "require " p "4\nrequire " p "5\nrequire " p "6\nrequire " p "7\n"
+
+static const struct seed spec_seeds[] = {
+    SEED("jarvis-spec 1\nrequire Makefile\nexecutable tests/run.sh\nforbid *.o\n"),
+    SEED("# comment\r\n\r\njarvis-spec 1\r\nrequire src/a b\r\nforbid build\r\n"
+         "forbid *.class\r\nrequire last"),
+    /* Exactly the rule limit: one more line must be refused. */
+    SEED("jarvis-spec 1\n" EIGHT("a") EIGHT("b") EIGHT("c") EIGHT("d")
+         EIGHT("e") EIGHT("f") EIGHT("g") EIGHT("h")),
+};
+
+static bool fuzz_spec(struct input *in, bool mutated)
+{
+    load_seed(in, &spec_seeds[pick(COUNT(spec_seeds))]);
+    if (mutated)
+        mutate(in);
+    write_file(spec_path, in);
+    struct rules *rules = malloc(sizeof *rules);
+    REQUIRE_THAT(rules);
+    bool accepted = !rules_load(rules, spec_path);
+    if (accepted) {
+        REQUIRE_THAT(rules->count && rules->count <= RULE_LIMIT);
+        for (size_t i = 0; i < rules->count; i++) {
+            const struct rule *r = &rules->entries[i];
+            REQUIRE_THAT(r->path > rules->text && r->path < rules->text + RULE_BYTES);
+            REQUIRE_THAT(r->len && r->len <= 4095 && strlen(r->path) == r->len);
+            REQUIRE_THAT(*r->path != '/' && r->line && r->kind <= FORBID);
+        }
+    }
+    free(rules);
+    return accepted;
+}
+
+/* Project index, read through j find. */
+static const struct seed index_seeds[] = {
+    SEED("JARVIS-PROJECTS-1\0/synthetic/root\0/synthetic/root/alpha\0"
+         "/synthetic/root/group/beta\0\0"),
+    SEED("JARVIS-PROJECTS-1\0/synthetic/root\0/synthetic/root\0\0"),
+};
+
+static bool fuzz_index(struct input *in, bool mutated)
+{
+    char path[4352];
+    snprintf(path, sizeof path, "%s/projects.v1", state);
+    load_seed(in, &index_seeds[pick(COUNT(index_seeds))]);
+    if (mutated)
+        mutate(in);
+    write_file(path, in);
+    char find[] = "find", json[] = "--json", query[] = "a";
+    char *all[] = {find, json, NULL}, *some[] = {find, query, NULL};
+    int rc = projects(2, pick(2) ? all : some);
+    REQUIRE_THAT(rc >= 0 && rc <= 2);
+    /* A truncated index is never read as a shorter one. */
+    REQUIRE_THAT(rc == 2 || (in->len >= 2 && !in->data[in->len - 1] &&
+                             !in->data[in->len - 2]));
+    return rc != 2;
+}
+
+/* ls-tree records, read by the checklist and by receipt --require. */
+static const struct seed tree_seeds[] = {
+    SEED("040000 tree " B "\ttests\0"
+         "100755 blob " B "\ttests/run.sh\0"
+         "100644 blob " B "\tMakefile\0"
+         "120000 blob " B "\tlink\0"
+         "160000 commit " B "\tvendor/lib\0"),
+    SEED("100644 blob " B "\tMakefile\0"),
+};
+static struct rules *checklist;
+
+static bool fuzz_tree(struct input *in, bool mutated)
+{
+    load_seed(in, &tree_seeds[pick(COUNT(tree_seeds))]);
+    if (mutated)
+        mutate(in);
+    bool unterminated = in->len && in->data[in->len - 1];
+    tree_reply = in;
+    struct output *out = malloc(sizeof *out);
+    REQUIRE_THAT(out);
+    struct report report = {.json = true};
+    char commit[] = A;
+    rules_check(checklist, &report, out, commit, true);
+    free(out);
+    REQUIRE_THAT(!unterminated || report.code == 2);
+
+    char name[] = "receipt", json[] = "--json", require[] = "--require", path[] = "Makefile";
+    char *args[] = {name, json, require, path, NULL};
+    static struct input ref;
+    static const struct seed advertised = SEED(A "\trefs/heads/main\n");
+    load_seed(&ref, &advertised);
+    advertisement_reply = &ref;
+    int rc = receipt(4, args);
+    REQUIRE_THAT(mutated || rc == 0);
+    REQUIRE_THAT(!unterminated || rc == 2);
+    REQUIRE_THAT(rc != 0 || CONTAINS(in, "\tMakefile\0"));
+    return report.code != 2;
+}
+
+/* ls-remote records, read by receipt. */
+static const struct seed advertisement_seeds[] = {
+    SEED(A "\trefs/heads/main\n"),
+    SEED(B "\trefs/tags/v1\n" A "\trefs/tags/v1^{}\n"),
+};
+
+static bool fuzz_advertisement(struct input *in, bool mutated)
+{
+    unsigned tag = pick(COUNT(advertisement_seeds));
+    load_seed(in, &advertisement_seeds[tag]);
+    if (mutated)
+        mutate(in);
+    advertisement_reply = in;
+    static struct input empty;
+    tree_reply = &empty;
+    char name[] = "receipt", json[] = "--json", option[] = "--tag", value[] = "v1";
+    char *branch_args[] = {name, json, NULL}, *tag_args[] = {name, json, option, value, NULL};
+    int rc = receipt(tag ? 4 : 2, tag ? tag_args : branch_args);
+    REQUIRE_THAT(rc >= 0 && rc <= 2);
+    if (rc == 0) {
+        REQUIRE_THAT(in->len && in->data[in->len - 1] == '\n');
+        REQUIRE_THAT(tag ? CONTAINS(in, "\trefs/tags/v1") :
+                           CONTAINS(in, A "\trefs/heads/main\n"));
+    }
+    return rc != 2;
+}
+
+/* Porcelain status records. */
+static const struct seed status_seeds[] = {
+    SEED("?? new\0MM both\0 M work\0A  added\0"),
+    SEED("?? a\nb\0"),
+};
+
+static bool fuzz_status(struct input *in, bool mutated)
+{
+    load_seed(in, &status_seeds[pick(COUNT(status_seeds))]);
+    if (mutated)
+        mutate(in);
+    status_reply = in;
+    struct output *out = malloc(sizeof *out);
+    REQUIRE_THAT(out);
+    struct session session;
+    int rc = scan_changes(&session, out, ".");
+    free(out);
+    status_reply = NULL;
+    if (rc) {
+        REQUIRE_THAT(session.staged == -1 && session.modified == -1 &&
+                     session.untracked == -1);
+        return false;
+    }
+    REQUIRE_THAT(!in->len || !in->data[in->len - 1]);
+    for (size_t i = 0; i < in->len;) {
+        const char *record = (const char *)in->data + i;
+        size_t n = strlen(record);
+        REQUIRE_THAT(n >= 4 && record[2] == ' ');
+        i += n + 1;
+    }
+    REQUIRE_THAT(session.staged >= 0 && session.modified >= 0 && session.untracked >= 0);
+    return true;
+}
+
+static const struct target {
+    const char *name;
+    bool (*run)(struct input *in, bool mutated);
+} targets[] = {
+    {"sessions", fuzz_history},   {"checklist", fuzz_spec},
+    {"project-index", fuzz_index}, {"ls-tree", fuzz_tree},
+    {"ls-remote", fuzz_advertisement}, {"status", fuzz_status},
+};
+
+static bool number(const char *text, unsigned long long *value)
+{
+    char *end;
+    *value = strtoull(text, &end, 10);
+    return *text >= '0' && *text <= '9' && !*end;
+}
+
+static void setup(void)
+{
+    const char *tmp = getenv("TMPDIR");
+    char pattern[4096];
+    int n = snprintf(pattern, sizeof pattern, "%s/j-fuzz.XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    REQUIRE_THAT(n > 0 && (size_t)n < sizeof pattern && mkdtemp(pattern));
+    /* The state walk refuses symbolic links, such as macOS /var. */
+    char *real = realpath(pattern, NULL);
+    REQUIRE_THAT(real && strlen(real) < sizeof base);
+    strcpy(base, real);
+    free(real);
+    snprintf(work, sizeof work, "%s/work", base);
+    snprintf(state, sizeof state, "%s/jarvis", base);
+    snprintf(spec_path, sizeof spec_path, "%s/spec", base);
+    REQUIRE_THAT(!mkdir(work, 0700) && !setenv("XDG_STATE_HOME", base, 1));
+}
+
+/* Remove only the names this program creates. */
+static void teardown(void)
+{
+    static const char *const files[] = {"sessions.v1", "projects.v1", ".lock"};
+    char path[4352];
+    for (size_t i = 0; i < COUNT(files); i++) {
+        snprintf(path, sizeof path, "%s/%s", state, files[i]);
+        unlink(path);
+    }
+    for (size_t i = 0; i <= SESSION_LIMIT; i++) {
+        snprintf(path, sizeof path, "%s/%zu", work, i);
+        rmdir(path);
+    }
+    unlink(spec_path);
+    rmdir(state);
+    rmdir(work);
+    rmdir(base);
+}
+
+int main(int argc, char **argv)
+{
+    unsigned long long seed = 1, count = 3000;
+    if (argc > 3 || (argc > 1 && !number(argv[1], &seed)) ||
+        (argc > 2 && !number(argv[2], &count))) {
+        fputs("Usage: j-fuzz [SEED] [INPUTS_PER_TARGET]\n", stderr);
+        return 64;
+    }
+    /* Parsers print reports and errors. Discard both streams and report on
+     * descriptor 2, which sanitizers also use. */
+    stdout = fopen("/dev/null", "w");
+    stderr = fopen("/dev/null", "w");
+    if (!stdout || !stderr)
+        return 1;
+    static const int signals[] = {SIGABRT, SIGALRM};
+    for (size_t i = 0; i < COUNT(signals); i++)
+        signal(signals[i], stop);
+    umask(077);
+    setup();
+    history = malloc(sizeof *history);
+    checklist = malloc(sizeof *checklist);
+    REQUIRE_THAT(history && checklist);
+    build_history_seeds();
+    static const char rules[] =
+        "jarvis-spec 1\nrequire Makefile\nexecutable tests/run.sh\n"
+        "forbid *.o\nforbid build\n";
+    static struct input in;
+    in.len = sizeof rules - 1;
+    memcpy(in.data, rules, in.len);
+    write_file(spec_path, &in);
+    REQUIRE_THAT(!rules_load(checklist, spec_path));
+
+    for (size_t t = 0; t < COUNT(targets); t++) {
+        /* Seeds must be accepted, or the mutations test nothing. Enough
+         * draws to select each of them. */
+        for (unsigned i = 0; i < 64; i++) {
+            rng = (i + 1) * 0x9e3779b97f4a7c15u;
+            snprintf(where, sizeof where, "%s unmodified seed\n", targets[t].name);
+            REQUIRE_THAT(targets[t].run(&in, false));
+        }
+        unsigned long long accepted = 0;
+        for (unsigned long long i = 0; i < count; i++) {
+            rng = (seed + 1) * 0x9e3779b97f4a7c15u ^ (i + 1) * 0xbf58476d1ce4e5b9u ^
+                  (t + 1) * 0x94d049bb133111ebu;
+            rng |= 1;
+            snprintf(where, sizeof where, "%s seed %llu input %llu\n",
+                     targets[t].name, seed, i);
+            alarm(20);
+            accepted += targets[t].run(&in, true);
+        }
+        alarm(0);
+        dprintf(STDERR_FILENO, "ok %s: %llu inputs, %llu accepted\n",
+                targets[t].name, count, accepted);
+    }
+    free(history);
+    free(checklist);
+    teardown();
+    return 0;
+}
