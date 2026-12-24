@@ -156,6 +156,17 @@
 - Refuse to describe or save the outer project from inside such a folder: departure, receipt, `j pause` and the dashboard exit 2 (#306).
 - Warn in receipt when any local branch that tracks the target has commits the server lacks (#304).
 - Warn in receipt, departure and sweep when a declared submodule url leads to a local path or inside the repository (#305). Sweep JSON gains `local_submodules`.
+- Say in pause, departure, sweep and resume when Git is missing or older than 2.45 instead of blaming the repository (#245).
+- Distinguish in departure a clone without a remote from a branch without a cached remote copy (#247).
+- Explain in departure and receipt a HEAD whose branch name differs from the stored branch only by letter case (#267).
+- Say in pause, forget and doctor when the state filesystem does not support file locks, with the code `no_locks` in JSON (#350).
+- Name the cause of unreadable history in the dashboard and sweep, and point to the way back (#351).
+- Warn when `j pause --keep-note` finds no earlier entry for this path (#352).
+- Erase note copies left by interrupted saves when forgetting one project (#353).
+- Say in receipt and `j spec check` when a required path is a directory, a symbolic link, a submodule or not executable (#330).
+- Hint when a passing `forbid` rule has a match in different letter case (#336).
+- Give the exact reason when a checklist line is refused, with the earlier line number for duplicates (#337).
+- Explain up to 64 missing files with a fixed number of Git processes (#356).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 
