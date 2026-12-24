@@ -1,12 +1,14 @@
 # From checkout to first receipt
 
-Use a trusted checkout. On Linux or macOS, check for a C17 compiler, Make, Python 3.9+ for tests and Git 2.45+. This walkthrough uses a POSIX shell and a throwaway Git project. It needs no network.
+Use a trusted checkout. On Linux or macOS, check for a C17 compiler, [GNU Make](distribution.md#install-from-source), Python 3.9+ for tests and Git 2.45+. This walkthrough uses a POSIX shell and a throwaway Git project. It needs no network.
 
     git --version
     make
     make test
     ./j doctor
     ./j spec validate examples/c.rules
+
+See [Git on Ubuntu LTS and Debian stable](distribution.md#git-on-ubuntu-lts-and-debian-stable) if your Git is older than 2.45.
 
 Doctor may flag missing tracking or an existing Git filter. Read [its checks](doctor.md) before changing any settings. For a permanent install, check `command -v j`, then follow [installation](distribution.md).
 

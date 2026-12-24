@@ -2,6 +2,9 @@
 
 ## 0.6.0 — Unreleased
 
+- Keep the documented coverage test running through the deliberate state file-size limit while checking Jalonne's own stderr (#220).
+
+- Use `-h` wherever `--help` is accepted (#250). Use `j spec validate ./-h` for a checklist named `-h` and `j pause -- -h` for a literal note. Reload the `j init` function to use `j go -h` in an existing shell.
 - Show help for all `spec` subcommands with `--help` or `j help spec SUBCOMMAND`; use `./--help` to validate a checklist with that name.
 
 - Try `make demo-receipt` from source to see how a successful push to main can leave a submission tag without a required file.
