@@ -4,13 +4,19 @@
 #include "snapshot.h"
 #include <stdbool.h>
 
+/* Why evidence is missing: a value from codes.h for JSON and the same cause in
+ * words for the plain report, NULL when there is nothing to add. */
+struct cause {
+    const char *code, *text;
+};
+
 struct observation {
     struct session now;
     struct operation operation;
     bool available, tracked, changed;
     unsigned ahead, behind;
     int embedded; /* See embedded_repositories. */
-    const char *why; /* Fixed text for !tracked, NULL when no cause is known. */
+    const struct cause *worktree, *changes, *upstream; /* NULL when known. */
 };
 
 const char *sweep_status(int code);

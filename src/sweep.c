@@ -12,40 +12,101 @@ const char *sweep_status(int code)
     return code == 2 ? "UNKNOWN" : code ? "REVIEW" : "CLEAN";
 }
 
-/* Call only after cached counts failed. Claim a cause only on positive evidence. */
-static const char *upstream_reason(const struct session *s, struct output *o, int dirfd)
+/* A worktree cause is the whole message, the others qualify unknown evidence. */
+static const struct cause
+    unavailable = {CODE_WORKTREE_UNAVAILABLE, "worktree unavailable"},
+    unreadable = {CODE_QUERY_FAILED, "worktree unavailable (Git query failed)"},
+    replaced = {CODE_CHANGED, "worktree changed during inspection"},
+    unchecked = {CODE_QUERY_FAILED, "cannot recheck worktree"},
+    head_moved = {CODE_CHANGED, "HEAD changed during inspection"},
+    filtered = {CODE_GIT_FILTERS, "Git filters, run j doctor"},
+    flagged = {CODE_INDEX_FLAGS, "index flags may hide edits"},
+    sparse = {CODE_SPARSE_FILES, "files outside the sparse checkout"},
+    edited = {CODE_CHANGED, "files changed during inspection"},
+    scan_failed = {CODE_CHANGES_UNKNOWN, "Git scan failed"},
+    no_commit = {CODE_NO_COMMIT, "no local commit"},
+    detached = {CODE_DETACHED, "detached HEAD"},
+    shallow = {CODE_SHALLOW, "shallow history"},
+    no_upstream = {CODE_NO_UPSTREAM, "no cached remote upstream"},
+    query_failed = {CODE_QUERY_FAILED, "Git query failed"},
+    not_established = {CODE_OTHER, NULL};
+
+/* NULL when the changes were counted. See scan_changes for the values. */
+static const struct cause *changes_cause(const struct session *s)
 {
-    if (!*s->head)
-        return "no local commit";
+    if (s->staged >= 0)
+        return NULL;
+    return s->scan == 1 ? &filtered : s->scan == 2 ? &flagged : s->scan == 3 ? &sparse :
+           s->scan ? &scan_failed : &edited;
+}
+
+/* Only this exit status proves absence. Any other failure proves nothing. */
+static bool missing_ref(struct output *o, int dirfd, char *ref)
+{
+    return GIT_AT(o, dirfd, "show-ref", "--exists", ref) == 2;
+}
+
+/* Call only after the cached counts failed. Claim a cause on positive evidence. */
+static const struct cause *upstream_cause(const struct session *s, struct output *o, int dirfd)
+{
     if (!*s->branch)
-        return "detached HEAD";
-    if (!GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository") &&
-        !strcmp(o->data, "true\n"))
-        return "shallow history";
+        return &detached;
     char ref[sizeof s->branch + 11];
     snprintf(ref, sizeof ref, "refs/heads/%s", s->branch);
-    if (!GIT_AT(o, dirfd, "for-each-ref", "--format=%(upstream)", ref) &&
-        o->len && strncmp(o->data, "refs/remotes/", 13))
-        return "no cached remote upstream";
-    return NULL;
+    if (!*s->head) /* Unborn, or a branch whose commit Git cannot read. */
+        return missing_ref(o, dirfd, ref) ? &no_commit : &query_failed;
+    if (GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository"))
+        return &query_failed;
+    if (!strcmp(o->data, "true\n"))
+        return &shallow;
+    if (GIT_AT(o, dirfd, "for-each-ref", "--format=%(upstream)", ref))
+        return &query_failed;
+    if (!o->len || o->len > sizeof ref) /* The branch itself disappeared. */
+        return &not_established;
+    if (strncmp(o->data, "refs/remotes/", 13))
+        return &no_upstream;
+    memcpy(ref, o->data, o->len);
+    ref[o->len - 1] = 0;
+    /* The ref is there, so a query failed instead of finding nothing. */
+    return missing_ref(o, dirfd, ref) ? &no_upstream : &query_failed;
+}
+
+/* NULL while HEAD still names the observed branch and commit. */
+static const struct cause *revision_cause(const struct session *s, struct output *o, int dirfd)
+{
+    int rc = GIT_AT(o, dirfd, "symbolic-ref", "--quiet", "HEAD");
+    if (rc)
+        return rc == 1 ? &head_moved : &query_failed;
+    if (o->len != strlen(s->branch) + 12 || strncmp(o->data, "refs/heads/", 11) ||
+        strncmp(o->data + 11, s->branch, strlen(s->branch)))
+        return &head_moved;
+    if (GIT_AT(o, dirfd, "rev-parse", "--verify", "HEAD^{commit}"))
+        return &query_failed;
+    return o->len != strlen(s->head) + 1 || strncmp(o->data, s->head, strlen(s->head)) ?
+        &head_moved : NULL;
 }
 
 int sweep_inspect(const struct session *saved, struct observation *obs, struct output *o)
 {
     memset(obs, 0, sizeof *obs);
     struct saved_worktree worktree;
-    if (saved_worktree_open(&worktree, saved->root) != SAVED_WORKTREE_AVAILABLE)
+    if (saved_worktree_open(&worktree, saved->root) != SAVED_WORKTREE_AVAILABLE) {
+        obs->worktree = &unavailable;
         return 2;
+    }
     int result = 2;
     obs->available = !snapshot_at_fd(&obs->now, o, worktree.fd, saved->root);
-    if (!obs->available)
+    if (!obs->available) {
+        obs->worktree = &unreadable;
         goto done;
+    }
     const struct session *s = &obs->now;
+    obs->changes = changes_cause(s);
     obs->changed = strcmp(s->branch, saved->branch) || strcmp(s->head, saved->head);
     obs->tracked = *s->head && *s->branch &&
         !cached_counts_at_fd(o, worktree.fd, &obs->ahead, &obs->behind);
     if (!obs->tracked)
-        obs->why = upstream_reason(s, o, worktree.fd);
+        obs->upstream = upstream_cause(s, o, worktree.fd);
     obs->embedded = embedded_repositories(o, worktree.fd, saved->root);
     if (pending_operation(&obs->operation, o, worktree.fd) || s->staged < 0 ||
         !obs->tracked || obs->embedded < 0)
@@ -62,29 +123,41 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     if (failed || again.staged || again.modified || again.untracked) {
         obs->now.staged = obs->now.modified = obs->now.untracked = -1;
         obs->now.scan = failed ? -1 : again.scan;
+        obs->changes = changes_cause(s);
         goto done;
     }
     /* Never report a clean result across a branch or commit transition. */
-    if (GIT_AT(o, worktree.fd, "symbolic-ref", "--quiet", "HEAD") ||
-        o->len != strlen(s->branch) + 12 || strncmp(o->data, "refs/heads/", 11) ||
-        strncmp(o->data + 11, s->branch, strlen(s->branch)) ||
-        GIT_AT(o, worktree.fd, "rev-parse", "--verify", "HEAD^{commit}") ||
-        o->len != strlen(s->head) + 1 || strncmp(o->data, s->head, strlen(s->head))) {
+    obs->upstream = revision_cause(s, o, worktree.fd);
+    if (obs->upstream)
         obs->tracked = false;
-        obs->why = "HEAD changed or unreadable during inspection";
-    } else
+    else
         result = 0;
 done:;
-    /* The observation may combine two repositories. Keep only the reason. */
+    /* The observation may combine two repositories. Keep only the cause. */
     enum saved_worktree_state after = saved_worktree_unchanged(&worktree, saved->root);
     if (after != SAVED_WORKTREE_AVAILABLE) {
         memset(obs, 0, sizeof *obs);
-        obs->why = after == SAVED_WORKTREE_UNAVAILABLE ?
-            "worktree changed during inspection" : "cannot recheck worktree";
+        obs->worktree = after == SAVED_WORKTREE_UNAVAILABLE ? &replaced : &unchecked;
         result = 2;
     }
     saved_worktree_close(&worktree);
     return result;
+}
+
+static const char *reason(const struct observation *obs)
+{
+    const struct cause *first = obs->worktree ? obs->worktree :
+                                obs->changes ? obs->changes : obs->upstream;
+    if (!first && (!obs->operation.kind || obs->embedded < 0))
+        first = &query_failed;
+    return first ? first->code : CODE_OTHER;
+}
+
+static void unknown(const char *evidence, const struct cause *cause)
+{
+    printf("   %s", evidence);
+    if (cause && cause->text)
+        printf(" (%s)", cause->text);
 }
 
 static void row(const struct session *s, const struct observation *obs,
@@ -111,24 +184,24 @@ static void row(const struct session *s, const struct observation *obs,
                    obs->operation.kind, obs->operation.autostash ? "true" : "false");
         else
             fputs(",\"operation\":null", stdout);
-        printf(",\"embedded_repos\":%s}", !obs->available || obs->embedded < 0 ? "null" :
+        printf(",\"embedded_repos\":%s", !obs->available || obs->embedded < 0 ? "null" :
                obs->embedded ? "true" : "false");
+        if (code == 2)
+            printf(",\"reason\":\"%s\"}", reason(obs));
+        else
+            fputs(",\"reason\":null}", stdout);
         return;
     }
     printf("%-8s  j resume %-2zu   ", status, number);
     write_string(project_name(s), false);
     if (!obs->available) {
-        printf("   %s\n", obs->why ? obs->why : "worktree unavailable");
+        printf("   %s\n", obs->worktree->text);
         return;
     }
     if (obs->changed)
         fputs("   revision changed", stdout);
     if (obs->now.staged < 0)
-        printf("   changes unknown (%s)",
-               obs->now.scan == 1 ? "Git filters, run j doctor" :
-               obs->now.scan == 2 ? "index flags may hide edits" :
-               obs->now.scan == 3 ? "files outside the sparse checkout" :
-               obs->now.scan ? "Git scan failed" : "files changed during inspection");
+        unknown("changes unknown", obs->changes);
     else if (obs->now.staged || obs->now.modified || obs->now.untracked)
         printf("   %d staged, %d modified, %d new", obs->now.staged,
                obs->now.modified, obs->now.untracked);
@@ -137,10 +210,8 @@ static void row(const struct session *s, const struct observation *obs,
                                   "   embedded repository without its files", stdout);
     if (obs->tracked)
         printf("   %u ahead, %u behind", obs->ahead, obs->behind);
-    else if (obs->why)
-        printf("   upstream unknown (%s)", obs->why);
     else
-        fputs("   upstream unknown", stdout);
+        unknown("upstream unknown", obs->upstream);
     if (!obs->operation.kind)
         fputs("   operation unknown", stdout);
     else if (strcmp(obs->operation.kind, "none"))
