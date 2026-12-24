@@ -467,7 +467,9 @@ static int git_run_from(struct output *out, int dirfd, char *const args[],
         "git", "--no-optional-locks", "--no-lazy-fetch", "--no-replace-objects",
         "--literal-pathspecs", "-c", "core.fsmonitor=false",
         "-c", "core.hooksPath=/dev/null", "-c", "credential.interactive=false",
-        "-c", "submodule.recurse=false", "-c", "gc.auto=0", NULL
+        "-c", "submodule.recurse=false", "-c", "gc.auto=0",
+        /* Last, so it wins over files and environment, also in Git's children. */
+        "-c", "safe.bareRepository=explicit", NULL
     };
     size_t i = plain; /* Keep only the program name. */
     while (!plain && argv[i])

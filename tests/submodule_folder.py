@@ -168,8 +168,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     assert found["worktree"][0] == "PASS", found
     assert checks(folder, "spec", "check", rules, code=1, **chosen)["commit"][0] == "PASS"
     # Neither a bare repository nor a .git directory has submodule folders.
-    for cwd in (root / "remote.git", top / ".git"):
-        assert checks(cwd, "spec", "check", rules, code=1)["commit"][0] == "PASS"
+    for cwd, named in ((root / "remote.git", {"GIT_DIR": "."}), (top / ".git", {})):
+        assert checks(cwd, "spec", "check", rules, code=1, **named)["commit"][0] == "PASS"
     # A damaged index lists no link, so nothing excludes that this is one.
     index = (top / ".git/index").read_bytes()
     (top / ".git/index").write_bytes(b"junk")

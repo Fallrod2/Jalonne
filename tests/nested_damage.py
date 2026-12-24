@@ -39,9 +39,11 @@ def refused(cwd, doctor=True, **extra):
         assert not run(cwd, *args, code=2, **extra)
     assert (history.read_bytes() if history.exists() else None) == before
     if doctor:
-        # Newer Git versions refuse some damage themselves instead of going up.
-        blocked = sp.run(["git", "rev-parse", "--git-dir"], cwd=cwd, env={**env, **extra},
-                         capture_output=True, timeout=15).returncode == 128
+        # Newer Git versions refuse some damage themselves instead of going up. All
+        # refuse a bare repository above, which has to be named.
+        blocked = sp.run(["git", "-c", "safe.bareRepository=explicit", "rev-parse", "--git-dir"],
+                         cwd=cwd, env={**env, **extra}, capture_output=True,
+                         timeout=15).returncode == 128
         found = checks(cwd, "doctor", 2 if blocked else 1, **extra)
         assert found["worktree"] == ("UNKNOWN" if blocked else "FAIL"), found
         assert "remotes" not in found, found
@@ -169,13 +171,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-nested-") as home:
     parent.symlink_to("absent")
     refused(dotfiles, doctor=False)  # Its own .git is fine.
     parent.unlink()
-    # Its Git directory can have any name. The search ends there, not at the one above.
+    # Its Git directory can have any name, but then it has to be named. The search
+    # does not go on to the one above.
     git(root, "init", "-b", "main", root / "above")
     store = root / "above/files/store"
     git(root, "init", "--bare", "-b", "main", store)
     git(store, "config", "core.bare", "false")
     git(store, "config", "core.worktree", "..")
-    accepted(store / "refs", "files", code=2)
+    refused(store / "refs", doctor=False)
+    accepted(store / "refs", "files", code=2, GIT_DIR="..")
 
     # The repository above can also be bare, and then has no worktree to report.
     hub = root / "hub.git"
