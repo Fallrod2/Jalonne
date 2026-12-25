@@ -130,6 +130,20 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
     # Local evidence follows the push, also to another branch.
     git(mod, "push", "origin", "HEAD:refs/heads/branch-marker")
     every(0)
+    # A clone limited to one branch never caches the other, whatever is fetched.
+    single = root / "single"
+    git(root, "clone", "-q", root / "team.git", single)
+    git(single, "config", "submodule.libs/mod-marker.url", (root / "seed.git").as_uri())
+    git(single, "submodule", "update", "--init", "--single-branch")
+    git(single / "libs/mod-marker", "fetch", "-q")
+    for command in ("departure", "receipt"):
+        assert row(checks(single, command, code=1)) == UNCACHED
+    # The remedy that the guides give.
+    git(single / "libs/mod-marker", "remote", "set-branches", "origin", "*")
+    git(single / "libs/mod-marker", "fetch", "-q")
+    for command in ("departure", "receipt"):
+        assert row(checks(single, command, code=0)) is None
+    shutil.rmtree(single)
     git(mod, "update-ref", "-d", "refs/remotes/origin/branch-marker")
     every(1, UNCACHED)
     # A local branch or tag, or a folder moved to another commit, changes nothing.
