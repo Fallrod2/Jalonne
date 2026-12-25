@@ -126,13 +126,13 @@ static const char *folder_line(const struct board *b, const struct screen *v)
            submodule_warning(&b->here, v->width - (stacked(v) ? 3 : 13));
 }
 
-static void current(const struct board *b, const struct screen *v)
+static void current(const struct board *b, const struct screen *v, bool gone)
 {
     const struct session *s = &b->here;
     label(v, "NOW");
     if (b->failed) {
         puts("Git worktree unavailable");
-        if (folder_gone())
+        if (gone)
             puts(v->width < 64 ? "            Folder deleted/replaced.\n"
                                  "            Enter the project again." :
                                  "            The current folder was deleted or replaced.\n"
@@ -309,7 +309,8 @@ static void draw(const struct board *b, const struct screen *v)
         return;
     }
     rule(v);
-    current(b, v);
+    bool gone = b->failed && folder_gone();
+    current(b, v, gone);
     /* The first warning takes the place of this blank line, so that the smallest
      * terminal still fits and the selected row does not move. */
     bool pending = b->repo && unsettled(&b->operation), folders = folder_line(b, v);
@@ -360,9 +361,9 @@ static void draw(const struct board *b, const struct screen *v)
         else
             puts("  j/k move  Enter  c paths  s sweep\n"
                  "  d depart  r reload  q quit");
-        /* Five lines precede the section, and a readable worktree adds one. */
+        /* A readable worktree or a deleted folder adds one line above the list. */
         if (marker)
-            place_cursor(5 + b->repo + (pending && folders) + marker, 3);
+            place_cursor(5 + b->repo + gone + (pending && folders) + marker, 3);
         else
             place_cursor(1, 1);
     }

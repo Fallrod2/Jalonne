@@ -557,6 +557,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-cursor-") as tmp:
         os.write(master, key)
         lines, (row, column) = screen(until(FRAME), *size)
         assert lines[row][:column + 1] == "  >" and name in lines[row], (size, row, column, lines)
+        return lines
 
     def corner(text, size, key=b""):
         os.write(master, key)
@@ -655,6 +656,26 @@ with tempfile.TemporaryDirectory(prefix="jarvis-cursor-") as tmp:
     # A readable worktree adds a line above the list. An unreadable one does not.
     follow(repo, moves)
     follow(repo, moves, GIT_TEST_ASSUME_DIFFERENT_OWNER="1")
+
+    for replace in (False, True):
+        gone = home / ("replaced" if replace else "deleted")
+        sp.run(["git", "init", "-q", "-b", "main", gone], env=env, check=True)
+
+        def missing_cwd(size, change):
+            on("p12", size)
+            (gone / ".git").rename(home / (gone.name + "-git"))
+            gone.rmdir()
+            if replace:
+                gone.mkdir()
+            for frame_size in (size, (14, 38)):
+                if frame_size != size:
+                    on("p12", change(*frame_size))
+                lines = on("p12", frame_size, b"r")
+                assert any("deleted" in line and "replaced" in line for line in lines), lines
+                on("p11", frame_size, b"j")
+                on("p12", frame_size, b"k")
+
+        follow(gone, missing_cwd)
     os.close(master)
     os.close(slave)
     print("ok cursor on the selection after moving, paging and resizing the list and sweep, "
