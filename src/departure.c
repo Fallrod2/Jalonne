@@ -814,8 +814,9 @@ static bool maybe_frozen(struct evidence *e, const char *path, int dirfd, const 
     return !absent;
 }
 
-/* Collect the tips from the branch list, before it is split. text receives their
- * storage. Without memory there are none, and then no branch is compared. */
+/* Collect the commits from the branch list, before it is split. text receives their
+ * storage. rev-list never prints the ID of another object, which would look published.
+ * Without memory there are none, and then no branch is compared. */
 static void branch_tips(struct tag_scan *tips, char **text, const char *list, size_t lines)
 {
     *text = strdup(list);
@@ -828,13 +829,28 @@ static void branch_tips(struct tag_scan *tips, char **text, const char *list, si
         for (int field = 0; p && field < 3; field++)
             p = (p = strchr(p, '\t')) ? p + 1 : NULL;
         char *end = p ? strchr(p, '\t') : NULL;
-        if (!end)
+        if (!end || strcmp(strrchr(end, '\t'), "\tcommit"))
             continue;
         *end = 0;
         if (valid_oid(p))
             tips->items[tips->count++] = (struct tag){.id = p};
     }
     qsort(tips->items, tips->count, sizeof *tips->items, compare_tags);
+}
+
+/* List the local branches, each with the type of its object. Git gives no type of a
+ * missing or damaged object and refuses the whole list. Then every line says commit,
+ * and the later comparison fails for such a branch alone. */
+static int list_branches(struct output *o, const char *path, int dirfd, int common,
+                         bool reftable, bool *complete)
+{
+#define BRANCH_FIELDS "--format=%(HEAD)%09%(upstream)%09%(upstream:trackshort)%09" \
+                      "%(objectname)%09%(refname:lstrip=2)%09%(upstream:remotename)%09"
+    int rc = list_refs(o, path, dirfd, BRANCH_FIELDS "%(objecttype)", "refs/heads", "\t\t\t\t",
+                       common, reftable, complete);
+    return rc && git_last_failure() == GIT_COMPLETED ?
+           list_refs(o, path, dirfd, BRANCH_FIELDS "commit", "refs/heads", "\t\t\t\t", common,
+                     reftable, complete) : rc;
 }
 
 #define NEVER_CACHED "remote configured, but no cached remote branch for the current branch"
@@ -1071,10 +1087,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
 {
     /* Tab and LF cannot occur in ref names. Never print refs or remote URLs. */
     bool all_listed;
-    if (list_refs(o, path, dirfd,
-                  "--format=%(HEAD)%09%(upstream)%09%(upstream:trackshort)%09"
-                  "%(objectname)%09%(refname:lstrip=2)%09%(upstream:remotename)",
-                  "refs/heads", "\t\t\t\t", common, reftable, &all_listed)) {
+    if (list_branches(o, path, dirfd, common, reftable, &all_listed)) {
         check(r, "branches", UNKNOWN, git_problem("cannot inspect cached tracking refs"));
         return NO_NOTE;
     }
@@ -1089,7 +1102,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     struct cached_refs cached = {0};
     enum state status = UNKNOWN;
     int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0, circular = 0;
-    int folders = 0, unreadable = 0, gone = 0, unfetched = 0, requests = 0;
+    int folders = 0, unreadable = 0, gone = 0, unfetched = 0, requests = 0, odd = 0;
     enum fetch_gap gap = GAP_NONE;
     bool other_gaps[GAP_COUNT] = {false};
     struct output *unpublished = NULL, *unhosted = NULL, *reply = NULL;
@@ -1108,9 +1121,10 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         char *tip = track ? strchr(track + 1, '\t') : NULL;
         char *name = tip ? strchr(tip + 1, '\t') : NULL;
         char *source = name ? strchr(name + 1, '\t') : NULL;
+        char *type = source ? strchr(source + 1, '\t') : NULL;
         if (name)
             *name++ = 0;
-        if (!source || sep != p + 1 || (*p != '*' && *p != ' ') || !valid_oid(tip + 1)) {
+        if (!type || sep != p + 1 || (*p != '*' && *p != ' ') || !valid_oid(tip + 1)) {
             check(r, "branches", UNKNOWN, "unexpected Git reply");
             free(names.items);
             goto done;
@@ -1118,8 +1132,18 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         *track++ = 0;
         *tip++ = 0;
         *source++ = 0;
+        *type++ = 0;
         if (names.items)
             names.items[names.count++] = name;
+        if (strcmp(type, "commit")) {
+            if (*p == '*')
+                current = "branch does not name a commit";
+            else
+                other++, odd++;
+            continue;
+        }
+        if (!strcmp(name, "HEAD")) /* Git gives the upstream of the current branch. */
+            sep[1] = *track = *source = 0;
         bool remote = !strncmp(sep + 1, "refs/remotes/", 13);
         /* A cached ref that no fetch updates proves nothing, whatever it holds. Git
          * versions differ on whether they report such an upstream. */
@@ -1315,6 +1339,9 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     if (unfetched && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n,
                       ", %d left out by the fetch settings of this clone", unfetched);
+    if (odd && n > 0 && (size_t)n < sizeof summary)
+        n += snprintf(summary + n, sizeof summary - (size_t)n,
+                      ", %d not naming a commit", odd);
     if (elsewhere && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n,
                       ", %d on a cached remote branch", elsewhere);
@@ -1329,7 +1356,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         n += snprintf(summary + n, sizeof summary - (size_t)n, ", %s", doubt);
     if (!all_listed && n > 0 && (size_t)n < sizeof summary)
         snprintf(summary + n, sizeof summary - (size_t)n, ", list incomplete");
-    status = missing || gone || unfetched || requests || !all_listed || unjudged ||
+    status = missing || gone || unfetched || requests || odd || !all_listed || unjudged ||
              (doubt && evidence->malformed) ? UNKNOWN :
              ahead || behind || circular ? WARNING : clear;
     check(r, "other_branches", status, summary);
@@ -1341,6 +1368,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     if (missing || gone || unfetched || requests || ahead || behind || circular || !all_listed ||
         unjudged)
         hint(r, status, "Review individual branches with git branch -vv");
+    if (odd)
+        hint(r, status, "Find the type of each branch object with git for-each-ref refs/heads");
     /* A path can be a network share, so this never changes the verdict. */
     if (folders || unreadable) {
         n = !folders ? 0 : snprintf(summary, sizeof summary,
