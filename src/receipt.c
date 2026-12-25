@@ -98,9 +98,9 @@ static const char *head_problem(struct output *o)
     return unborn ? "no local commit" : why("current commit unreadable");
 }
 
-/* in holds the index links listed before the scan. */
+/* in holds the index links listed before the scan. has_head tells that HEAD has a commit. */
 static bool worktree(struct report *r, struct output *o, struct session *s, const char *root,
-                     const struct inspection *in)
+                     const struct inspection *in, bool has_head)
 {
     int rc = scan_changes(s, o, ".", root);
     /* Name the cause before the next Git call replaces it. */
@@ -111,6 +111,11 @@ static bool worktree(struct report *r, struct output *o, struct session *s, cons
     if (s->conflicts >= 0)
         check(r, "conflicts", s->conflicts ? FAIL : PASS,
               s->conflicts ? "unmerged entries" : "none");
+    /* A Git process failure is its own cause and gets no other advice. */
+    if (has_head && (rc ? rc > 0 : s->staged) && index_missing(root))
+        r->hint = "do not commit, it would delete every file: Git has no index here, as after "
+                  "a failed checkout; save any file of your own elsewhere, then run "
+                  RESTORE_ALL;
     if (rc) {
         check(r, "worktree", UNKNOWN, cause);
         return false;
@@ -451,6 +456,21 @@ static int follow_gitfile(char *path)
         return -1;
     strcpy(path, linked);
     return 1;
+}
+
+bool index_missing(const char *root)
+{
+    char path[LOCAL_PATH + sizeof "/index"];
+    struct stat st;
+    if (getenv("GIT_DIR") || getenv("GIT_WORK_TREE") || getenv("GIT_INDEX_FILE"))
+        return false;
+    int n = snprintf(path, LOCAL_PATH, "%s/.git", root);
+    if (n < 0 || n >= LOCAL_PATH || stat(path, &st) ||
+        (S_ISREG(st.st_mode) && follow_gitfile(path) != 1) ||
+        stat(path, &st) || !S_ISDIR(st.st_mode))
+        return false;
+    strcat(path, "/index");
+    return lstat(path, &st) && errno == ENOENT;
 }
 
 /* A new-workdir checkout shares refs through a symlink but not its common
@@ -1943,7 +1963,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     bool has_head = resolve_commit(o, NULL, local);
     check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : head_problem(o));
     struct session initial_worktree;
-    bool worktree_known = worktree(r, o, &initial_worktree, root, &in);
+    bool worktree_known = worktree(r, o, &initial_worktree, root, &in, has_head);
     unfinished(r, o);
     check(r, "submodules", SKIPPED, "not inspected");
     if (folders) {

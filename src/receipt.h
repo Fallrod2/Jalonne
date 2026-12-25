@@ -20,6 +20,11 @@ int receipt_chooses(struct output *o, const char *only, bool *others);
  * network is used. 1 if so, 0 if not or if Git could not open the address either,
  * -1 when a Git query failed. */
 int inspected_remote(struct output *o, int dirfd, const char *root, const char *url);
+/* Whether the worktree at root has no index, as after a clone whose checkout failed. Git
+ * then counts every file of HEAD as a staged deletion. False in doubt, and when a variable
+ * selects the repository, the worktree or the index. Runs no Git. Ask only with a commit in HEAD. */
+bool index_missing(const char *root);
+#define RESTORE_ALL "git restore --source=HEAD --staged --worktree :/"
 /* Whether a path is relative, without empty or dot components. */
 bool valid_path(const char *p);
 

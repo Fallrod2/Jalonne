@@ -108,6 +108,7 @@ TEST_SCRIPTS = \
 	tests/rules.py \
 	tests/local_check.py \
 	tests/missing.py \
+	tests/missing_index.py \
 	tests/safety.py \
 	tests/ignore_case.py \
 	tests/branch_case.py \
