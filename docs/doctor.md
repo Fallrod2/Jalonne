@@ -24,6 +24,10 @@ Jalonne [does not open a bare repository from its files](privacy.md): name it wi
 
 The layout proves nothing about the folder. It can be damaged, or be ordinary files that someone committed to a project. Set `GIT_DIR` only for a repository you trust, because Git then follows its configuration, which can run commands. A folder that lacks one of these entries keeps the usual message.
 
+## Git does not finish
+
+When Git times out, is killed or cannot start during a check, the detail names that cause instead of advice about the clone. After `Git check timed out, see JALONNE_GIT_TIMEOUT`, raise the [Git time limit](commands.md#git-time-limit) and run doctor again. The metadata check reads the whole index and HEAD tree, so it can be the slowest one.
+
 ## Deleted current folder
 
 A terminal can stay in a folder that was removed, for example after you delete a project and clone it again at the same path from another window. Entering the path again with `cd` reaches the new folder. When the system confirms that the current folder no longer exists, doctor says so in the worktree row, and departure, receipt, `spec check`, pause and the dashboard replace their usual advice about Git with the same message. Statuses, exit codes and JSON fields do not change, and no path is printed. In departure, receipt and `spec check` the advice appears in plain output only.

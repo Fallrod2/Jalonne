@@ -20,7 +20,22 @@ struct board {
     bool repo, failed, bare, tracking;
     const char *history_error; /* Code from codes.h, NULL when readable. */
     unsigned ahead, behind;
+    const char *cause;      /* Why Git did not finish the failed inspection, or NULL. */
+    const char *brief;      /* The same, or why it did not count commits. At most 19 columns. */
+    const char *uncounted;  /* Set when Git failed instead of finding no upstream. */
 };
+
+/* Call right after a failed Git query. Keep the first cause. */
+static void failed_query(struct board *b, struct output *o)
+{
+    enum git_failure failure = git_last_failure();
+    const char *cause = b->cause ? NULL : git_unfinished(o);
+    if (!cause)
+        return;
+    b->cause = cause;
+    b->brief = failure == GIT_TIMEOUT ? "Git timed out" :
+               failure == GIT_KILLED ? "Git was killed" : "Git could not start";
+}
 
 static int refresh(struct board *b)
 {
@@ -30,21 +45,34 @@ static int refresh(struct board *b)
     b->taken = (long long)time(NULL);
     b->history_error = history_load(&b->history) ? state_failure_code() : NULL;
     b->repo = !snapshot_folders(&b->here, o, -1, NULL);
+    if (!b->repo)
+        failed_query(b, o);
     /* Never present the project around a damaged submodule as the current one. */
     if (b->repo && inside_unusable_submodule(o, b->here.root) > 0) {
         b->repo = false;
         *b->here.root = 0;
     }
     /* HEAD still resolves to an ID when its commit is missing. Exit 1 alone means unborn. */
-    if (b->repo && !*b->here.head)
+    if (b->repo && !*b->here.head) {
         b->repo = GIT(o, "rev-parse", "--verify", "--quiet", "HEAD") == 1;
+        if (!b->repo)
+            failed_query(b, o);
+    }
     b->failed = !b->repo && (*b->here.root || !worktree_absent(o));
+    if (b->failed)
+        failed_query(b, o);
     /* Git refused, and the files show why. A timeout proves neither. */
     b->bare = b->failed && !*b->here.root && repository_refused(o, -1) && bare_layout_here();
     if (b->repo)
         pending_operation(&b->operation, o, -1);
-    b->tracking = b->repo && *b->here.head && *b->here.branch &&
-        !cached_counts(o, ".", &b->ahead, &b->behind);
+    if (b->repo && *b->here.head && *b->here.branch) {
+        int rc = cached_counts(o, ".", &b->ahead, &b->behind);
+        b->tracking = !rc;
+        if (rc)
+            failed_query(b, o);
+        b->uncounted = rc == UPSTREAM_NOT_COMPARED ? "Upstream not compared" :
+                       rc && b->cause ? "Upstream unknown" : NULL;
+    }
     free(o);
     return 0;
 }
@@ -144,6 +172,8 @@ static void current(const struct board *b, const struct screen *v)
                                  "            GIT_DIR, only if trusted." :
                                  "            Bare repository layout, not opened.\n"
                                  "            If you trust it, name it with GIT_DIR.");
+        else if (b->cause)
+            printf("            %s.\n", v->width < 64 ? b->brief : b->cause);
         else
             puts(v->width < 64 ? "            Git inspection failed." :
              *s->root ? "            Inspection failed. Cannot read branch or commit." :
@@ -210,6 +240,12 @@ static void current(const struct board *b, const struct screen *v)
         char counts[64];
         snprintf(counts, sizeof counts, "%u ahead   %u behind", b->ahead, b->behind);
         items(v, counts, 12);
+        putchar('\n');
+    } else if (b->uncounted) {
+        char text[64];
+        snprintf(text, sizeof text, "%s   %s", b->uncounted,
+                 b->brief && v->width >= 56 ? b->brief : "");
+        items(v, text, 12);
         putchar('\n');
     } else
         puts("No upstream evidence");
@@ -288,6 +324,15 @@ static int projects(const struct board *b, const struct screen *v)
     return 2 + (int)(v->selected - from);
 }
 
+/* After Git did not finish, no advice about damage applies. */
+static void unfinished_next(const struct board *b, const struct screen *v,
+                            const char *otherwise)
+{
+    bool slow = b->cause && strstr(b->cause, "JALONNE_GIT_TIMEOUT");
+    puts(!b->cause ? otherwise : slow && v->width > 53 ?
+         "j doctor   /   see JALONNE_GIT_TIMEOUT" : "j doctor");
+}
+
 static void draw(const struct board *b, const struct screen *v)
 {
     char date[32];
@@ -326,7 +371,7 @@ static void draw(const struct board *b, const struct screen *v)
     putchar('\n');
     label(v, "NEXT");
     if (b->failed)
-        puts(*b->here.root ? "j doctor   /   git fsck" : "j doctor");
+        unfinished_next(b, v, *b->here.root ? "j doctor   /   git fsck" : "j doctor");
     else if (b->history_error) /* A pause would fail. Recent explains the way back. */
         puts(v->width >= 48 ? "j recent   /   explains this error" : "j recent");
     else if (!b->repo)
@@ -343,6 +388,8 @@ static void draw(const struct board *b, const struct screen *v)
         puts("git ls-files -v :/");
     else if (b->here.staged || b->here.modified || b->here.untracked)
         puts("git status --short");
+    else if (b->cause)
+        unfinished_next(b, v, NULL);
     else if (b->tracking && (b->ahead || b->behind))
         puts(v->width >= 45 ? "j receipt   /   check live ref" : "j receipt (live)");
     else {

@@ -231,7 +231,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-same-remote-tags-") as director
             remote("self", ".")
             fetch("self")
             shim(f'case "$*" in {pattern}) {action};; esac')
-            assert departure(2, path=path)["tags"] == ("UNKNOWN", detail)
+            killed = "" if action == "exit 3" else "Git process was killed"
+            assert departure(2, path=path)["tags"] == (
+                "UNKNOWN", detail if not killed else killed if "compare tags" in detail else
+                f"{detail}, {killed}")
     shim()
 
     def calls(status, outside, total):

@@ -880,9 +880,12 @@ static int scan_worktree(struct session *s, struct output *o, const char *path, 
     if (filters == 0 && filters_idle(&idle, o, path, dirfd))
         filters = 1;
     s->scan = filters == 1 ? read_status(s, o, path, dirfd, &idle, in) : filters == 0 ? 1 : -1;
-    /* Name a timeout here, before another Git call replaces it. */
-    if (s->scan && git_last_failure() == GIT_TIMEOUT)
+    /* Name the cause here, before another Git call replaces it. */
+    enum git_failure failure = s->scan ? git_last_failure() : GIT_COMPLETED;
+    if (failure == GIT_TIMEOUT)
         s->scan = -2;
+    else if (failure == GIT_KILLED || failure == GIT_NOT_STARTED)
+        s->scan = failure == GIT_KILLED ? -3 : -4;
     return s->scan;
 }
 
@@ -904,6 +907,10 @@ const struct scan_cause *scan_cause(const struct session *s)
                   "sparse files", "git status", "git status"},
         stalled = {{CODE_CHANGES_UNKNOWN, "Git scan timed out, see JALONNE_GIT_TIMEOUT"},
                    "Git timed out", "git status   /   see JALONNE_GIT_TIMEOUT", "git status"},
+        killed = {{CODE_CHANGES_UNKNOWN, "Git process was killed"},
+                  "Git killed", "git status", "git status"},
+        unstarted = {{CODE_CHANGES_UNKNOWN, "Git could not start"},
+                     "Git not run", "j doctor", "j doctor"},
         failed = {{CODE_CHANGES_UNKNOWN, "Git scan failed, check git status"},
                   "scan failed", "git status", "git status"},
         edited = {{CODE_CHANGED, "files changed during inspection"},
@@ -916,6 +923,8 @@ const struct scan_cause *scan_cause(const struct session *s)
     case 2: return &flagged;
     case 3: return &sparse;
     case -2: return &stalled;
+    case -3: return &killed;
+    case -4: return &unstarted;
     default: return &failed;
     }
 }
@@ -1388,6 +1397,20 @@ const char *git_unfinished(struct output *o)
     }
 }
 
+const char *git_problem(const char *otherwise)
+{
+    switch (git_last_failure()) {
+    case GIT_TIMEOUT: return "Git check timed out, see JALONNE_GIT_TIMEOUT";
+    case GIT_OUTPUT_LIMIT: return "Git output limit exceeded";
+    case GIT_NOT_STARTED: return "Git could not start";
+    case GIT_KILLED: return "Git process was killed";
+    case GIT_FAILED: return "Git process unavailable";
+    case GIT_REFUSED:
+    case GIT_COMPLETED: break;
+    }
+    return otherwise;
+}
+
 const char *git_probe_failure(int rc)
 {
     return rc == 127 || rc == 129 ? "Git 2.45 or newer required" :
@@ -1492,15 +1515,15 @@ static int upstream_counts(struct output *o, int dirfd, const char *path,
         /* Cut history cannot support counts, but equal tips need no history. */
         if (UPSTREAM_GIT(o, dirfd, path, "rev-parse", "HEAD^{commit}",
                          "@{upstream}^{commit}") || !same_commits(o))
-            return -1;
+            return UPSTREAM_NOT_COMPARED;
         *ahead = *behind = 0;
         return 0;
     }
-    if (strncmp(o->data, "false\nrefs/remotes/", 19) ||
-        UPSTREAM_GIT(o, dirfd, path, "rev-list", "--left-right", "--count",
-                     "HEAD...@{upstream}", "--"))
+    if (strncmp(o->data, "false\nrefs/remotes/", 19))
         return -1;
-    return parse_counts(o, ahead, behind) ? 0 : -1;
+    return UPSTREAM_GIT(o, dirfd, path, "rev-list", "--left-right", "--count",
+                        "HEAD...@{upstream}", "--") ||
+           !parse_counts(o, ahead, behind) ? UPSTREAM_NOT_COMPARED : 0;
 }
 
 int inspected_counts(const struct inspection *in, struct output *o, int dirfd,
@@ -1549,15 +1572,21 @@ static size_t listed_url(const char *line, size_t n, bool *push)
     return 0;
 }
 
-/* The answer of remote_place. o is scratch space. */
-static int remote_is_local(struct output *o, const struct output *list, int dirfd,
-                           const char *root, const char *remote)
+void remotes_unfinished(struct remotes *b)
+{
+    if (!b->cause)
+        b->cause = git_problem(NULL);
+}
+
+/* The answer of remote_place. */
+static int remote_is_local(struct remotes *b, int dirfd, const char *root,
+                           const char *remote)
 {
     char url[4096], tried[4096] = "";
     int result = -1;
     size_t length = strlen(remote);
     const char *next;
-    for (const char *p = list->data; length && *p; p = next) {
+    for (const char *p = b->list->data; length && *p; p = next) {
         size_t n = strcspn(p, "\n");
         next = p + n + (p[n] == '\n');
         if (n <= length || strncmp(p, remote, length) || p[length] != '\t')
@@ -1576,11 +1605,13 @@ static int remote_is_local(struct output *o, const struct output *list, int dirf
         if (!local || !whole || !strcmp(url, tried))
             continue;
         strcpy(tried, url);
-        int same = inspected_remote(o, dirfd, root, url);
+        int same = inspected_remote(b->scratch, dirfd, root, url);
         if (same > 0)
             return 2;
-        if (same < 0)
+        if (same < 0) {
+            remotes_unfinished(b);
             result = -2;
+        }
     }
     return result;
 }
@@ -1628,6 +1659,8 @@ static bool read_remotes(struct remotes *b, int dirfd, const char *path)
         b->unlisted = !b->list || !b->scratch ||
                       UPSTREAM_GIT(b->list, dirfd, path, "remote", "-v") ||
                       memchr(b->list->data, 0, b->list->len);
+        if (b->unlisted)
+            remotes_unfinished(b);
     }
     return !b->unlisted;
 }
@@ -1649,7 +1682,7 @@ int remote_place(struct remotes *b, int dirfd, const char *path, const char *roo
     char *name = items ? strdup(remote) : NULL;
     if (!name)
         return -2;
-    int place = remote_is_local(b->scratch, b->list, dirfd, root, remote);
+    int place = remote_is_local(b, dirfd, root, remote);
     items[b->count++] = (struct remote_item){name, place};
     return place;
 }
@@ -1662,8 +1695,10 @@ bool remote_refspecs(struct remotes *b, int dirfd, const char *path)
     b->config = malloc(sizeof *b->config);
     int rc = !b->config ? -1 : UPSTREAM_GIT(b->config, dirfd, path, "config", "-z",
                                             "--get-regexp", "^remote\\..*\\.fetch$");
-    if (rc)
+    if (rc) {
+        remotes_unfinished(b);
         return b->specs_known = rc == 1; /* Git exits 1 when there is none. */
+    }
     size_t entries = 1;
     for (size_t i = 0; i < b->config->len; i++)
         entries += !b->config->data[i];
