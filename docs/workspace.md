@@ -188,7 +188,7 @@ Do not repeat `j forget 1` before that check, because position 1 now holds anoth
 
 ## Automation
 
-Pause, ordinary resume and recent accept `--json`. Their version 1 objects contain respectively `session`, `session` with `current` and `changed`, or `sessions`. The current snapshot and recent list omit notes. An empty branch means detached HEAD. An empty head means no commit. Counts are -1 when unavailable, including when an [index flag](privacy.md) could hide an edit. The `current` object also has `conflicts`, the number of unmerged paths. Each of those paths is included in `staged` and in `modified` too. Saved sessions do not store this number, so `session` and `sessions` have no `conflicts` field and `recent` does not show one. Pause and resume text name the conflicts seen at the time of the command. External filters, index flags or a failed status scan leave the other counts at -1, but the conflicts can still be counted from the index. Changed concerns the branch and commit only. When the saved root is unavailable, current and changed are null. When there is no result, they print an [error object](#json-errors).
+Pause, ordinary resume and recent accept `--json`. Their version 1 objects contain respectively `session`, `session` with `current` and `changed`, or `sessions`. The current snapshot and recent list omit notes. An empty branch means detached HEAD. An empty head means no commit. Counts are -1 when unavailable, including when an [index flag](privacy.md) could hide an edit. The `current` object also has `conflicts`, the number of unmerged paths. Each of those paths is included in `staged` and in `modified` too. Saved sessions do not store this number, so `session` and `sessions` have no `conflicts` field and `recent` does not show one. Pause and resume text name the conflicts seen at the time of the command. External filters, index flags or a failed status scan leave the other counts at -1, but the conflicts can still be counted from the index. Changed concerns the branch and commit only. When the saved root is unavailable, current and changed are null. When there is no result, they print an [error object](#json-errors). Every member of these objects is listed under [saved and current project objects](#saved-and-current-project-objects).
 
 `recent --json` also has the boolean `state_exists`. It is false when there is no state directory, as before the first pause or scan. If you expect saved projects, check `HOME` and `XDG_STATE_HOME`: a script with another home or a disk that is not mounted gives the same empty list and exit 0. It is true once the directory exists, even if the list is empty, as after `j forget --all`. Reading never creates the directory. [Sweep](sweep.md) and [dashboard](commands.md#dashboard) JSON have the same member. An object with an `error_code` does not.
 
@@ -210,6 +210,60 @@ JSON strings keep printable UTF-8 characters as-is. Non-printable Unicode scalar
 Paths, branch names and notes are bytes and need not be valid UTF-8. In `root`, `branch` and `note`, each invalid byte appears as `\u00NN`, which decodes like the character U+00NN. When a value is not valid UTF-8, its object also has `root_hex`, `branch_hex` or `note_hex`: the exact bytes as lowercase hexadecimal, two digits per byte. Use that member when present to open or compare a value. It is absent otherwise, and `note_hex` appears only where `note` does. Two different worktrees can share a `root` string, so identify a saved path by `root_hex` if present and `root` if not. The `changes` list of `resume --changes --json` follows [its own byte mapping](specifications/changes.md).
 
 Success returns 0 even when the branch changed. Missing history on resume or an unavailable worktree returns 1. Storage or inspection errors return 2. This includes a resume whose current counts are -1, for example with a Git filter or a damaged index: the report, note and revision are still printed. `resume --path` checks the root, branch and commit but never counts edits, so it does not wait for a scan of the files and still returns 0. Invalid usage returns 64. Use only on your own trusted clones, including previously saved directories. See [privacy](privacy.md).
+
+### Saved and current project objects
+
+Two kinds of object describe a project. A saved session is what `j pause` recorded. It is `session` in pause and resume, each entry of `sessions` in recent and [dashboard](commands.md#dashboard), and `saved` in each [sweep](sweep.md) row. A current snapshot is what the command observed while it ran. It is `current` in resume, dashboard and each sweep row. The whole `current` object can be null. In dashboard it describes the repository around the current directory, which need not be a saved project.
+
+| Member | Type | Saved session | Current snapshot | Value |
+| --- | --- | --- | --- | --- |
+| `root` | string | Always | Always | Absolute path of the top of the worktree. |
+| `branch` | string | Always | Always | Branch name, empty for a detached HEAD. |
+| `head` | string | Always | Always | Full commit ID of 40 or 64 hexadecimal digits, empty when there is no commit. |
+| `note` | string | Only in `session` of pause and resume | Never | The saved note, empty when there is none. |
+| `root_hex` | string | Only if `root` is not valid UTF-8 | Same | Exact bytes of `root`, in hexadecimal. |
+| `branch_hex` | string | Only if `branch` is not valid UTF-8 | Same | Exact bytes of `branch`, in hexadecimal. |
+| `note_hex` | string | Only beside `note`, if it is not valid UTF-8 | Never | Exact bytes of `note`, in hexadecimal. |
+| `saved` | integer | Always | Always | Whole seconds since 1970-01-01 UTC. See below. |
+| `staged` | integer | Always | Always | Number of staged paths, -1 when unavailable. |
+| `modified` | integer | Always | Always | Number of paths with unstaged changes, -1 when unavailable. |
+| `untracked` | integer | Always | Always | Number of untracked paths, -1 when unavailable. |
+| `conflicts` | integer | Never | Always | Number of unmerged paths, -1 when unavailable. |
+
+In a saved session, `saved` is the time of the pause. In `current`, it is the time of this inspection, so it does not tell when the project was last paused. Read `session.saved`, or `saved.saved` in a sweep row, for that.
+
+This synthetic example is a successful `j resume --json` result, shown here on several lines. The pause was made in a clean worktree. Two seconds later, one file was modified and one was added.
+
+```json
+{
+  "schema": 1,
+  "session": {
+    "root": "/home/student/projects/api",
+    "branch": "main",
+    "head": "fd81dd5d97c3ab36b5aec574b273c7b4557e8ad0",
+    "note": "Add a test for empty input",
+    "saved": 1798171594,
+    "staged": 0,
+    "modified": 0,
+    "untracked": 0
+  },
+  "current": {
+    "root": "/home/student/projects/api",
+    "branch": "main",
+    "head": "fd81dd5d97c3ab36b5aec574b273c7b4557e8ad0",
+    "saved": 1798171596,
+    "staged": 0,
+    "modified": 1,
+    "untracked": 1,
+    "conflicts": 0
+  },
+  "changed": false,
+  "saved_commit": "contained",
+  "operation": {"kind": "none", "autostash": false},
+  "submodule_files": false,
+  "submodule_no_commit": false
+}
+```
 
 ### JSON errors
 
