@@ -12,11 +12,21 @@ Pause stores one entry per absolute worktree root. Each entry contains the local
 
 A branch without any commit is saved as unborn. If the branch names a commit that Git cannot read, for example because its object is missing or damaged, pause returns 2 and keeps the previous entry, including its note and commit. Until the commit is readable again, resume still shows the saved entry but reports the current branch or commit as unreadable and returns 2. In JSON, current and changed are null. `--path` still prints the root and returns 0, with a warning on stderr, if Git confirms that root and the saved path and `.git` marker still identify it. This lets you open the project and run `git fsck`.
 
-When Git is missing or older than 2.45, pause, resume, `resume --path` and `resume --changes` say so and point to [`j doctor`](doctor.md). They still exit 2 and saved entries stay unchanged. The message appears only after Git also fails to report its version. After a timeout or a killed process, the general message remains, because neither says anything about the version.
+When Git is missing or older than 2.45, pause, resume, `resume --path` and `resume --changes` say so and point to [`j doctor`](doctor.md). They still exit 2 and saved entries stay unchanged. The message appears only after Git also fails to report its version. If Git [did not finish](#when-git-does-not-finish), the message says that instead.
 
 If the surrounding repository [ignores the current directory](departure.md#ignored-directory), the saved entry is that repository, not your directory. Plain output then adds a warning. JSON keeps the same shape and shows the saved root.
 
 If pause or resume cannot count the changes, the line shows `changes unknown` and a `Warning` line gives the [cause and next step](departure.md#when-changes-are-unknown). For resume, run the suggested command in that project.
+
+## When Git does not finish
+
+Pause, resume, `resume --path` and `resume --changes` name the cause and exit 2, except that `--path` still prints a root that Git confirmed and returns 0:
+
+- `Git timed out, see JALONNE_GIT_TIMEOUT`: the disk or the machine is slow. Raise the [Git time limit](commands.md#git-time-limit) or try again.
+- `Git was killed before it finished`: often a processor or memory limit of a shared machine. Try again.
+- `Git could not start, retry or run j doctor`: often a limit on the number of processes. Close some programs and try again.
+
+Pause then keeps the previous entry, and a saved project is not lost: do not forget its entry for this reason. `j spec check` and `j departure` use the same words. If the time runs out before the branch and commit are known, none of these commands waits for Git a second time.
 
 ## Unfinished Git operations
 
@@ -150,7 +160,7 @@ Text output shows printable UTF-8 file names as they are. Control characters, bi
 
 Zero changed paths means the two committed trees match. You might still have staged or working changes. Run plain `j resume` privately to see the current counts and your note. A new pause, including `j pause --keep-note`, replaces the baseline.
 
-Both commits must be available locally. If the saved one is missing, the message says so and the JSON code is [`saved_commit_missing`](specifications/codes.md). Run the command from a normal shell. To avoid comparing the wrong repository, all saved worktree inspections refuse [inherited Git overrides](privacy.md#saved-sessions), including those from hooks. The comparison runs from one opened saved-worktree directory and rechecks the saved path and `.git` identity before publishing results. A missing worktree, one found moved or replaced while the command runs, a pause before the first commit, a missing object, a detected change of HEAD or a Git reply over 1 MiB makes the comparison unavailable. No partial list is shown. A [checkout replaced before the command](#checkout-replaced-after-a-pause) is compared as the saved project if it contains the saved commit. See [exit codes](commands.md#workspace) and [the comparison JSON contract](specifications/changes.md).
+Both commits must be available locally. If the saved one is missing, the message says so and the JSON code is [`saved_commit_missing`](specifications/codes.md). Run the command from a normal shell. To avoid comparing the wrong repository, all saved worktree inspections refuse [inherited Git overrides](privacy.md#saved-sessions), including those from hooks. The comparison runs from one opened saved-worktree directory and rechecks the saved path and `.git` identity before publishing results. A missing worktree, one found moved or replaced while the command runs, a pause before the first commit, a missing object, a detected change of HEAD or a list of changed paths over 1 MiB (the message then names this limit) makes the comparison unavailable. No partial list is shown. A [checkout replaced before the command](#checkout-replaced-after-a-pause) is compared as the saved project if it contains the saved commit. See [exit codes](commands.md#workspace) and [the comparison JSON contract](specifications/changes.md).
 
 ## When storage fails
 

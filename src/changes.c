@@ -171,6 +171,18 @@ static const char *fail(struct changed_paths *paths, const char *code, const cha
     return message;
 }
 
+/* The same, unless Git did not finish. Ask before another Git call. */
+static const char *fail_git(struct changed_paths *paths, struct output *o, const char *code,
+                            const char *message)
+{
+    static char text[80];
+    const char *cause = git_unfinished(o);
+    if (!cause)
+        return fail(paths, code, message);
+    snprintf(text, sizeof text, "%s.", cause);
+    return fail(paths, CODE_QUERY_FAILED, text);
+}
+
 static const char *compare(struct output *o, const struct session *s,
                            const struct saved_worktree *worktree,
                            struct changed_paths *paths)
@@ -178,20 +190,28 @@ static const char *compare(struct output *o, const struct session *s,
     char *from = paths->from, *to = paths->to, after[65];
     if (!*s->head)
         return fail(paths, CODE_NO_COMMIT, "No commit was saved at pause.");
-    if (!current_head(o, worktree->fd, s->root, to))
-        return fail(paths, CODE_WORKTREE_UNAVAILABLE, git_unsupported(o) ?
-                    GIT_REQUIRED_SENTENCE : "Saved worktree or current commit unavailable.");
-    if (!resolve_commit_at_fd(o, worktree->fd, s->head, from))
-        return saved_commit_at_fd(o, worktree->fd, s->head, to) == SAVED_COMMIT_MISSING ?
+    if (!current_head(o, worktree->fd, s->root, to)) {
+        const char *cause = fail_git(paths, o, CODE_WORKTREE_UNAVAILABLE, NULL);
+        return cause ? cause : git_unsupported(o) ? GIT_REQUIRED_SENTENCE :
+               "Saved worktree or current commit unavailable.";
+    }
+    if (!resolve_commit_at_fd(o, worktree->fd, s->head, from)) {
+        /* Name an unfinished Git before another call hides it. */
+        const char *cause = fail_git(paths, o, CODE_QUERY_FAILED, NULL);
+        return cause ? cause :
+               saved_commit_at_fd(o, worktree->fd, s->head, to) == SAVED_COMMIT_MISSING ?
                fail(paths, CODE_SAVED_COMMIT_MISSING, COMMIT_MISSING " " COMMIT_MISSING_ADVICE) :
                fail(paths, CODE_QUERY_FAILED, "Cannot read the saved commit.");
+    }
 
     int rc = GIT_AT(o, worktree->fd, KEEP_SPARSE_INDEX, "diff-tree", "-r", "--name-status", "-z",
                     "--no-renames", "--no-ext-diff", "--no-textconv", "--no-relative",
                     "--ignore-submodules=none", "--no-color", "--no-commit-id", "--exit-code",
                     from, to, "--");
     if (rc < 0 || !complete(o, rc, &paths->count))
-        return fail(paths, CODE_QUERY_FAILED, "Cannot obtain a complete local comparison.");
+        return fail_git(paths, o, CODE_QUERY_FAILED, git_last_failure() == GIT_OUTPUT_LIMIT ?
+                        "The list of changed paths exceeds the 1 MiB limit." :
+                        "Cannot obtain a complete local comparison.");
     size_t len = o->len;
     char *data = malloc(len ? len : 1);
     if (!data)
@@ -200,8 +220,8 @@ static const char *compare(struct output *o, const struct session *s,
     bool known = current_head(o, worktree->fd, s->root, after);
     if (!known || strcmp(to, after)) {
         free(data);
-        return fail(paths, known ? CODE_CHANGED : CODE_QUERY_FAILED,
-                    "Worktree or HEAD changed during comparison. Retry the same selection.");
+        return fail_git(paths, o, known ? CODE_CHANGED : CODE_QUERY_FAILED,
+                        "Worktree or HEAD changed during comparison. Retry the same selection.");
     }
     paths->data = data;
     return NULL;

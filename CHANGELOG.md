@@ -2,6 +2,9 @@
 
 ## 0.6.0 — Unreleased
 
+- Check rules and forbidden paths in commits of any size. A listing above 1 MiB no longer leaves every rule UNKNOWN (#446).
+- Say when Git timed out, was killed or could not start in pause, resume, spec check and departure. JSON uses the code `query_failed` (#447).
+- Hint at required and forbidden names that differ only by the stored form of an accented letter (#444).
 - Say in resume and sweep when no branch or tag contains the commit saved at pause, or when it is missing from the checkout. JSON gains `saved_commit`, and `resume --changes` the code `saved_commit_missing` (#407, #435).
 - Say in resume and sweep that `j pause --keep-note` replaces the saved branch and commit (#436).
 - Say what is at an unavailable saved path and what to do next (#415).

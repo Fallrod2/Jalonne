@@ -361,8 +361,11 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
         return error_result(json, 2, CODE_OTHER, "Out of memory.");
     enum saved_worktree_state state = session_now(s, &now, o, path_only ? NULL : &op,
                                                   path_only ? NULL : &commit);
-    const char *cause = state == SAVED_WORKTREE_ERROR && !*now.root && git_unsupported(o) ?
-                        GIT_REQUIRED_SENTENCE : "Saved worktree unavailable.";
+    const char *unfinished = state == SAVED_WORKTREE_ERROR ? git_unfinished(o) : NULL;
+    char cause[80];
+    snprintf(cause, sizeof cause, "%s%s", unfinished ? unfinished :
+             state == SAVED_WORKTREE_ERROR && !*now.root && git_unsupported(o) ?
+             GIT_REQUIRED_SENTENCE : "Saved worktree unavailable.", unfinished ? "." : "");
     free(o);
     bool available = state == SAVED_WORKTREE_AVAILABLE;
     int unavailable = state == SAVED_WORKTREE_UNAVAILABLE;
@@ -374,7 +377,8 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
             return error_result(false, 2, CODE_OTHER, "Unsafe terminal path.");
         puts(s->root);
         if (!available)
-            fputs("j: Cannot read the current branch or commit there. Try git fsck.\n", stderr);
+            fprintf(stderr, "j: %s\n", unfinished ? cause :
+                    "Cannot read the current branch or commit there. Try git fsck.");
         return 0;
     } else if (json) {
         fputs("{\"schema\":1,\"session\":", stdout);
@@ -425,9 +429,9 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
                      "         This replaces the saved branch and commit.");
             }
         } else {
-            printf("\nWarning  %s\n", *now.root ?
+            printf("\nWarning  %s\n", *now.root && !unfinished ?
                    "Current branch or commit unreadable. Try git fsck there." : cause);
-            if (!*now.root)
+            if (!*now.root && !unfinished)
                 path_advice(s, state);
         }
         if (*s->note) {
@@ -577,28 +581,39 @@ static int pause_project(const char *note, bool json, bool keep_note)
         return error_result(json, 2, CODE_OTHER, "Out of memory.");
     const char *override = pause_override(o);
     if (override) {
-        char message[160];
-        snprintf(message, sizeof message, git_unsupported(o) ?
-                 "Cannot verify the %s override. " GIT_REQUIRED_SENTENCE
-                 " Saved context is unchanged." :
-                 "%s override does not match this worktree. Saved context is unchanged.",
-                 override);
+        char message[200];
+        const char *cause = git_unfinished(o);
+        if (cause)
+            snprintf(message, sizeof message, "Cannot verify the %s override. %s. "
+                     "Saved context is unchanged.", override, cause);
+        else
+            snprintf(message, sizeof message, git_unsupported(o) ?
+                     "Cannot verify the %s override. " GIT_REQUIRED_SENTENCE
+                     " Saved context is unchanged." :
+                     "%s override does not match this worktree. Saved context is unchanged.",
+                     override);
         free(o);
-        return error_result(json, 2, CODE_GIT_OVERRIDE, message);
+        return error_result(json, 2, cause ? CODE_QUERY_FAILED : CODE_GIT_OVERRIDE, message);
     }
     int rc = snapshot_folders(&s, o, -1, NULL);
+    const char *cause = rc ? git_unfinished(o) : NULL;
     struct operation op = {0};
     if (!rc)
         pending_operation(&op, o, -1);
     bool ignored = !rc && !json && directory_ignored(o, s.root) == 1;
     bool outer = !rc && inside_unusable_submodule(o, s.root) > 0;
-    bool unsupported = rc && !*s.root && git_unsupported(o);
-    bool gone = rc && !*s.root && folder_gone();
-    bool refused = rc && !*s.root && !gone && !unsupported && repository_refused(o, -1);
+    bool unsupported = rc && !cause && !*s.root && git_unsupported(o);
+    bool gone = rc && !cause && !*s.root && folder_gone();
+    bool refused = rc && !cause && !*s.root && !gone && !unsupported && repository_refused(o, -1);
     free(o);
     if (outer)
         return error_result(json, 2, CODE_SUBMODULE, "This submodule folder has no usable .git. "
                             "Saved context is unchanged.");
+    if (cause) {
+        char message[120];
+        snprintf(message, sizeof message, "%s. Saved context is unchanged.", cause);
+        return error_result(json, 2, CODE_QUERY_FAILED, message);
+    }
     if (rc)
         return error_result(json, 2, CODE_WORKTREE_UNAVAILABLE, *s.root ?
             "Cannot read the current branch or commit. Saved context is unchanged." :

@@ -82,7 +82,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-git-required-") as directory:
                                  " Saved context is unchanged."), override
     print("ok an old and a missing Git are named")
 
-    # Only a failed version probe supports that claim. A killed one does not.
+    # Only a failed version probe supports that claim. tests/git_unfinished.py covers
+    # a Git that was killed, timed out or could not start.
     unknown = ("Git worktree unavailable", "Saved worktree unavailable.",
                "Run j pause in a trusted Git worktree.",
                "Saved worktree or current commit unavailable.",
@@ -91,7 +92,6 @@ with tempfile.TemporaryDirectory(prefix="jalonne-git-required-") as directory:
     refused = (*unknown[:2], "Git cannot open this repository. Run j doctor. "
                "Saved context is unchanged.", *unknown[3:])
     commands(*refused, **fake('case " $* " in *" version "*) ;; *) exit 128 ;; esac'))
-    commands(*unknown, **fake("kill -9 $$"))
     # Git reads the user configuration even to print its version.
     config = home / "broken.config"
     config.write_text("[broken\n")
