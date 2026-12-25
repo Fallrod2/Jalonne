@@ -37,9 +37,6 @@ def dashboard(cwd, env):
         """A held key repeats every 30 ms until the frame is there."""
         data = b""
         os.write(master, keys)
-        if expected is None:  # Only the start of a sequence: nothing may be drawn.
-            assert not select.select([master], [], [], 0.2)[0], os.read(master, 8192)
-            return data
         deadline = time.monotonic() + 10
         while not (expected in data and (expected == CHECKING or FRAME.search(data))):
             assert time.monotonic() < deadline, (keys, expected, data[-160:])
@@ -52,6 +49,17 @@ def dashboard(cwd, env):
         while held and select.select([master], [], [], 0.5)[0]:
             os.read(master, 8192)
         return data
+
+    def begin(start):
+        """Send an unfinished sequence. Over a second later it has ended, so repeat it."""
+        while True:
+            sent = time.monotonic()
+            os.write(master, start)
+            drawn = select.select([master], [], [], 0.1)[0]
+            if time.monotonic() - sent < 0.7:
+                assert not drawn, os.read(master, 8192)
+                return
+            frame(b"", SWEEP)
 
     def leave(keys):
         os.write(master, keys)
@@ -68,7 +76,7 @@ def dashboard(cwd, env):
                   cwd=cwd, env=env) as proc:
         try:
             frame(b"", LIST)
-            yield frame, leave
+            yield frame, leave, begin
             assert proc.poll() is not None
         finally:
             if proc.poll() is None:
@@ -97,7 +105,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-escape-") as tmp:
             "JALONNE_GIT_TIMEOUT": "60"}
 
     # Escapes received together count as one, in every view and while Git runs.
-    with dashboard(repo, slow) as (frame, leave):
+    with dashboard(repo, slow) as (frame, leave, begin):
         for presses in (ESC, ESC * 2, ESC * 5):
             frame(b"\r", CONTEXT)
             frame(presses, LIST)
@@ -124,7 +132,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-escape-") as tmp:
 
     # What follows Escape keeps its meaning, whole or in pieces. The sweep
     # view draws one frame for each key, even an ignored one.
-    with dashboard(repo, env) as (frame, leave):
+    with dashboard(repo, env) as (frame, leave, begin):
         frame(b"s", SWEEP)
         for keys in (ESC + b"x", ESC + b"[B", ESC * 2 + b"[B", ESC + b"OA",
                      ESC + b"[200~" + ESC * 2 + b"q\x03" + ESC + b"[201~j",
@@ -132,17 +140,17 @@ with tempfile.TemporaryDirectory(prefix="jarvis-escape-") as tmp:
             frame(keys, SWEEP)
         for first, rest in ((ESC + b"[", b"B"), (ESC * 2 + b"[", b"A"),
                             (ESC * 2 + b"[20", b"0~q" + ESC + b"[201~j")):
-            frame(first, None)
+            begin(first)
             frame(rest, SWEEP)
         leave(b"q")
 
     # Ctrl-C, Ctrl-D, Ctrl-Z and Ctrl-\ leave as they do alone.
     for control in (b"\x03", b"\x04", b"\x1a", b"\x1c"):
         for keys in (control, ESC + control, ESC * 2 + control):
-            with dashboard(repo, env) as (frame, leave):
+            with dashboard(repo, env) as (frame, leave, begin):
                 frame(b"\r", CONTEXT)
                 leave(keys)
-    with dashboard(repo, slow) as (frame, leave):
+    with dashboard(repo, slow) as (frame, leave, begin):
         stalled.touch()
         frame(b"s", CHECKING)
         leave(ESC + b"\x03")
