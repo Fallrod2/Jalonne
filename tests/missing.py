@@ -17,9 +17,12 @@ LINK = "this revision has a symbolic link with this name, not a regular file"
 MODULE = "this revision has a submodule with this name, not a regular file"
 MODE = "this revision has the file without the executable bit"
 MATCH = "this revision has a match in different letter case"
+LINK_ABOVE = "this revision has a symbolic link at a parent of this path, not a folder"
+MODULE_ABOVE = "this revision has a submodule at a parent of this path, not a folder"
+DEEPER = "this revision has this path only in a subfolder; paths start at the repository root"
 ACCENTS = "this revision has the path with its accented letters stored in another form"
 MATCH_ACCENTS = "this revision has a match with its accented letters stored in another form"
-COMMITTED = (CASE, DIRECTORY, LINK, MODULE, MODE)  # Proved by the commit alone.
+COMMITTED = (CASE, DIRECTORY, LINK, MODULE, MODE, LINK_ABOVE, MODULE_ABOVE)  # By the commit.
 if not __debug__:
     raise RuntimeError("Run with Python assertions enabled")
 
@@ -43,10 +46,11 @@ def rows(*args, code, **options):
     assert report["schema"] == 1 and report["exit_code"] == code
     found = [(c["id"], c["status"], c["detail"], c.get("hint")) for c in report["checks"]
              if c["id"] in ("required_file", "executable_file", "forbidden_path")]
-    # A failed comparison names its next step. No other check has a hint.
+    # A failed comparison names its next step, and modified submodules a command. No
+    # other check has a hint.
     hinted = [c for c in report["checks"] if "hint" in c]
     others = [c["id"] for c in hinted if c["status"] == "FAIL" and
-              c["id"] in ("remote_commit", "revision")]
+              c["id"] in ("remote_commit", "revision") or c["id"] == "submodule_changes"]
     assert len(hinted) == len(others) + sum(bool(c[3]) for c in found), hinted
     plain = run(BIN, *args, **options)
     assert plain.returncode == code
@@ -91,6 +95,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     git("update-index", "--add", "--cacheinfo", f"120000,{module},link.sh")
     git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},linked")
     git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},sub")
+    git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},deep/er/sub")
+    git("update-index", "--add", "--cacheinfo", f"120000,{module},deep/er/link")
     git("commit", "-qm", "fixture")
     git("clone", "-q", "--bare", repo, tmp / "remote.git", cwd=tmp)
     git("remote", "add", "origin", tmp / "remote.git")
@@ -116,7 +122,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         "absent.c": None, "docs/absent": None,
         # Not regular files, or files that a commit here could not add.
         "folder": None, "pointer": None, "alias/deep/plan.txt": None, "nested/inner": None,
-        "module/file": None,
+        "module/file": MODULE_ABOVE,
         # The exact name is there as another kind of entry.
         "Readme": LINK, "case/a": LINK, "Src": DIRECTORY, "turned": LINK, "sub": MODULE,
     }
@@ -145,6 +151,70 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     assert rows("receipt", "--spec", spec, code=1) == rules
     assert (repo / ".git/index").read_bytes() == index
     print("ok letter case, ignored and uncommitted reasons")
+
+    # A parent is a link or a submodule. A mere prefix of its name is not one. These
+    # conflict with rules above for the parents themselves, so they have their own list.
+    parents = {
+        "turned/a": LINK_ABOVE, "Readme/deep/a": LINK_ABOVE, "deep/er/link/a/b": LINK_ABOVE,
+        "sub/a/b": MODULE_ABOVE, "deep/er/sub/a": MODULE_ABOVE, "linked/a.c": MODULE_ABOVE,
+        "sub0/a": None, "su/a": None, "turne/a": None, "deep/er/su": None,
+    }
+    nested = tmp / "nested.rules"
+    nested.write_text("jarvis-spec 1\n" + "".join(f"require {n}\n" for n in parents) +
+                      "executable module/file\n")
+    above = [("required_file", "FAIL", name, hint) for name, hint in parents.items()]
+    whole = above + [("executable_file", "FAIL", "module/file", MODULE_ABOVE)]
+    assert rows("spec", "check", nested, code=1) == whole
+    assert rows("receipt", "--spec", nested, code=1) == whole
+    options = [part for name in parents for part in ("--require", name)]
+    assert rows("receipt", *options, code=1) == above
+    assert rows("spec", "check", nested, code=1, cwd=tmp / "remote.git",
+                extra=dict(GIT_DIR=".")) == whole
+    print("ok a submodule or a symbolic link above the path")
+
+    # One folder too many. A passing exclusion and a mere suffix of a name get nothing.
+    root = repo
+    repo = tmp / "deeper"
+    git("init", "-q", "-b", "main", repo, cwd=tmp)
+    for name in ("project/Makefile", "project/src/main.c", "a/b/run.sh", "a/xnotes",
+                 "both/Case.c", "case.c", "a/staged.c"):
+        put(name)
+    (repo / "a/alias").symlink_to("xnotes")
+    git("add", ".")
+    git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},a/module")
+    git("commit", "-qm", "deeper")
+    git("clone", "-q", "--bare", repo, tmp / "deeper.git", cwd=tmp)
+    git("remote", "add", "origin", tmp / "deeper.git")
+    put("staged.c")
+    git("add", "staged.c")
+    deeper = {
+        "Makefile": DEEPER, "src/main.c": DEEPER, "run.sh": DEEPER, "b/run.sh": DEEPER,
+        # Existing hints come first, those about the working tree included.
+        "Case.c": CASE, "staged.c": UNCOMMITTED,
+        "absent.c": None, "notes": None, "akefile": None, "rc/main.c": None,
+        "makefile": None, "alias": None, "module": None,
+    }
+    nested = tmp / "deeper.rules"
+    nested.write_text("jarvis-spec 1\n" + "".join(f"require {n}\n" for n in deeper) +
+                      "executable a/xnotes\nexecutable xnotes\nforbid *.o\nforbid kept\n")
+    found = [("required_file", "FAIL", name, hint) for name, hint in deeper.items()]
+    whole = found + [("executable_file", "FAIL", "a/xnotes", MODE),
+                     ("executable_file", "FAIL", "xnotes", DEEPER),
+                     ("forbidden_path", "PASS", "*.o", None),
+                     ("forbidden_path", "PASS", "kept", None)]
+    assert rows("spec", "check", nested, code=1) == whole
+    assert rows("receipt", "--spec", nested, code=1) == whole
+    options = [part for name in deeper for part in ("--require", name)]
+    assert rows("receipt", *options, code=1) == found
+    # A parent that is a link wins over a file of the same path in a subfolder.
+    git("update-index", "--add", "--cacheinfo", f"120000,{module},sub2")
+    git("update-index", "--add", "--cacheinfo", f"100644,{module},x/sub2/file")
+    git("commit", "-qm", "both")
+    nested.write_text("jarvis-spec 1\nrequire sub2/file\n")
+    assert rows("spec", "check", nested, code=1) == [
+        ("required_file", "FAIL", "sub2/file", LINK_ABOVE)]
+    repo = root
+    print("ok a required file that is only in a subfolder")
 
     # A mode that Git does not compare can look executable here with a clean status.
     git("config", "core.fileMode", "false")
@@ -198,11 +268,13 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
                   "H NOTES/x\\0", "H NOTES\\0H NOTES/x\\0"):
         extra["REPLY"] = reply
         assert rows(*local, code=1, extra=extra) == from_commit, reply
-    # --require proves absence by path. Without a whole listing, only case is lost.
-    no_case = [(*c[:3], None if c[3] == CASE else c[3]) for c in rules[:len(expected)]]
+    # --require proves absence by path. Without a whole listing, only hints from other
+    # entries are lost there. The same listing shows submodules: the report is incomplete.
+    no_case = [(*c[:3], None if c[3] in (CASE, MODULE_ABOVE) else c[3])
+               for c in rules[:len(expected)]]
     for reply in ("", "garbage\\0", f"100644 blob {'a' * 40}\\tMAKEFILE"):
         extra = dict(PATH=path, BROKEN="-r -t", REPLY=reply)
-        found = rows(*receipt, code=1, extra=extra)
+        found = rows(*receipt, code=2, extra=extra)
         assert found == no_case, [pair for pair in zip(found, no_case) if pair[0] != pair[1]]
         assert all(c[1] == "UNKNOWN" and not c[3] for c in rows(*local, code=2, extra=extra))
     # A cut reply about the paths themselves proves nothing, not even their kind.
@@ -281,7 +353,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     both = ("receipt", "--require", "report.pdf", "--require", "NOTES", "--spec", spec)
     spec.write_text("jarvis-spec 1\nrequire NOTES\nrequire report.pdf\n")
     for stalled, code in (("ls-files -z -t", 1), ("--ignored", 1), ("-r -t", 2)):
-        found, used = calls(*both, code=code, JALONNE_GIT_TIMEOUT="1", STALL=stalled)
+        found, used = calls(*both, code=code, JALONNE_GIT_TIMEOUT="3", STALL=stalled)
         assert len(found) == 4 and not any(hint for _, hint in found), found
         first = next(i for i, c in enumerate(used) if stalled in c)
         assert not [c for c in used[first + 1:] if " ls-files -z " in c and "NOTES" in c], used
@@ -412,6 +484,6 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         f"exec '{shutil.which('git')}' \"$@\"\n")
     extra = dict(PATH=path)
     assert rows(*local, code=2, extra=extra) == [(c[0], "UNKNOWN", c[2], None) for c in expected]
-    assert rows("receipt", *options, code=1, extra=extra) == [
+    assert rows("receipt", *options, code=2, extra=extra) == [
         (*c[:3], None) for c in printed_rows("required_file", alone)]
     print("ok names that differ only by the form of their accented letters")

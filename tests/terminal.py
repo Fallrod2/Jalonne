@@ -653,7 +653,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-cursor-") as tmp:
         sp.run([binary, "pause"], cwd=repo, env=env, capture_output=True, check=True)
     follow(home, views)
     follow(home, split)
-    # A readable worktree adds a line above the list. An unreadable one does not.
+    # A readable worktree adds a line above the list. Ordinary failures do not.
     follow(repo, moves)
     follow(repo, moves, GIT_TEST_ASSUME_DIFFERENT_OWNER="1")
 
@@ -676,6 +676,27 @@ with tempfile.TemporaryDirectory(prefix="jarvis-cursor-") as tmp:
                 on("p12", frame_size, b"k")
 
         follow(gone, missing_cwd)
+
+    # The new bare-layout message also occupies an extra row.
+    lab = home / "lab"
+    lab.mkdir()
+    store = lab / ".bare"
+    sp.run(["git", "init", "-q", "--bare", "-b", "main", store], env=env, check=True)
+    (lab / ".git").write_text("gitdir: ./.bare\n")
+
+    def bare_cwd(size, change):
+        lines = on("p12", size)
+        assert any("Bare repository layout" in line for line in lines), lines
+        on("p11", size, b"j")
+        on("p12", size, b"k")
+        narrow = change(14, 38)
+        lines = on("p12", narrow)
+        assert any("Bare layout not opened" in line for line in lines), lines
+        on("p12", narrow, b"r")
+        on("p11", narrow, b"j")
+        on("p12", narrow, b"k")
+
+    follow(store, bare_cwd)
     os.close(master)
     os.close(slave)
     print("ok cursor on the selection after moving, paging and resizing the list and sweep, "
@@ -756,9 +777,19 @@ with tempfile.TemporaryDirectory(prefix="jarvis-paste-") as tmp:
     def selected(n, key):
         assert any(line.startswith(f"  >  {n}") for line in frame(size, key)), (n, key)
 
+    def begin(start):
+        """Send an unfinished sequence. Over a second later it has ended, so repeat it."""
+        while True:
+            sent = time.monotonic()
+            os.write(master, start)
+            drawn = select.select([master], [], [], 0.1)[0]
+            if time.monotonic() - sent < 0.7:
+                assert not drawn, os.read(master, 8192)
+                return
+            until(FRAME)
+
     def pastes(proc):
         for pieces in ([PASTE + text + END], [PASTE, text, END], [PASTE + text * 3000 + END],
-                       [b"\x1b[", b"200~" + text + b"\x1b[20", b"1~"],
                        # Neither control bytes nor a nested marker end a paste.
                        [PASTE + b"\x03\x04\x1a\x1c\x1b\x1b[201" + text + PASTE + END],
                        [b"\x1b[" + PASTE + text + END]):
@@ -769,10 +800,14 @@ with tempfile.TemporaryDirectory(prefix="jarvis-paste-") as tmp:
             # The first real key acts at once.
             selected(2, b"\x1b[B")
             selected(1, b"k")
+        begin(b"\x1b[")
+        os.write(master, b"200~" + text + b"\x1b[20")
+        quiet(proc, 0.1)
+        os.write(master, b"1~")
+        quiet(proc, 0.1)
         # Arrows still work in pieces, and other sequences leave no stray key.
-        for piece in (b"\x1b[", b"B"):
-            os.write(master, piece)
-            time.sleep(0.1)
+        begin(b"\x1b[")
+        os.write(master, b"B")
         selected(2, b"")
         frame(size, b"\x1b[1;5A")
         selected(1, b"\x1bOA")

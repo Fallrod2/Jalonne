@@ -24,6 +24,7 @@ static const struct cause
     head_moved = {CODE_CHANGED, "HEAD changed during inspection"},
     loose = {CODE_SUBMODULE, NULL}, /* The row already names this evidence. */
     unborn = {CODE_SUBMODULE_COMMIT, NULL},
+    uncompared = {CODE_SUBMODULE_REFS, NULL},
     no_commit = {CODE_NO_COMMIT, "no local commit"},
     detached = {CODE_DETACHED, "detached HEAD"},
     shallow = {CODE_SHALLOW, "shallow history"},
@@ -121,12 +122,14 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     else
         obs->upstream = stores ? upstream_cause(s, o, worktree.fd) : &no_store;
     obs->embedded = inspected_embedded(&first, o, worktree.fd, saved->root, &obs->local_modules);
+    obs->refs = *s->head ? submodule_refs(&first, o, worktree.fd, saved->root, s->head) :
+                           SUBMODULE_REFS_FOUND; /* Nothing is recorded yet. */
     bool blocked = inspected_operation(&first, &obs->operation, o, worktree.fd) ||
         s->staged < 0 || !obs->tracked || obs->local < 0 || obs->embedded < 0 ||
-        obs->local_modules < 0;
+        obs->local_modules < 0 || obs->refs < 0;
     /* A match with this same repository does not show that a copy exists. */
     bool review = obs->changed || obs->ahead || obs->behind || obs->local > 1 || s->staged ||
-        s->modified || s->untracked || obs->embedded || obs->local_modules ||
+        s->modified || s->untracked || obs->embedded || obs->local_modules || obs->refs ||
         operation_pending(&obs->operation);
     /* A row that can still be clean gets the slower look for commits at the end. */
     obs->submodules = inspected_submodules(&first, o, worktree.fd, saved->root,
@@ -203,6 +206,8 @@ static const char *reason(const struct observation *obs)
                                 obs->submodules > 0 ? &loose : obs->upstream;
     if (!first && obs->embedded >= 0 && obs->local_modules < 0)
         first = &unresolved;
+    if (!first && obs->embedded >= 0 && obs->refs < 0)
+        first = obs->refs == SUBMODULE_REFS_UNKNOWN ? &query_failed : &uncompared;
     if (!first && (!obs->operation.kind || obs->local < 0 || obs->embedded < 0 ||
                    obs->submodules < 0))
         first = &query_failed;
@@ -245,6 +250,9 @@ static void row(const struct session *s, const struct observation *obs,
                obs->embedded ? "true" : "false");
         printf(",\"local_submodules\":%s", !obs->available || obs->local_modules < 0 ? "null" :
                obs->local_modules ? "true" : "false");
+        printf(",\"submodule_uncached\":%s", !obs->available || obs->refs < 0 ||
+               obs->refs == SUBMODULE_REFS_ELSEWHERE ? "null" :
+               obs->refs == SUBMODULE_REFS_UNCACHED ? "true" : "false");
         submodules_json(obs->available ? obs->submodules : SUBMODULES_UNKNOWN);
         if (code == 2)
             printf(",\"reason\":\"%s\"}", reason(obs));
@@ -281,6 +289,13 @@ static void row(const struct session *s, const struct observation *obs,
         fputs(obs->submodules < 0 ? "   submodule folders unknown" :
               obs->submodules == SUBMODULE_NO_COMMIT ? "   " NO_SUBMODULE_COMMIT :
               "   " LOOSE_SUBMODULE_FILES, stdout);
+    else if (obs->refs)
+        fputs(obs->refs == SUBMODULE_REFS_UNCACHED ?
+                  "   submodule commit on no cached remote branch" :
+              obs->refs == SUBMODULE_REFS_ELSEWHERE ? "   submodule commit not in its checkout" :
+              obs->refs == SUBMODULE_REFS_SHALLOW ? "   submodule history may be incomplete" :
+              obs->refs == SUBMODULE_REFS_ABSENT ? "   submodule without a cached remote branch" :
+                  "   submodule commits not compared", stdout);
     if (obs->tracked)
         printf("   %u ahead, %u behind%s", obs->ahead, obs->behind,
                obs->local < 0 ? "   upstream address unknown" :
@@ -345,7 +360,10 @@ int sweep(int argc, char **argv)
         row(&h->items[i], &obs, i + 1, code, json);
         absent |= obs.worktree == &unavailable;
         changed |= obs.available && obs.changed;
-        comparable |= obs.changed && obs.commit != SAVED_COMMIT_MISSING;
+        /* A comparison needs two different commits. */
+        comparable |= obs.available && *h->items[i].head && *obs.now.head &&
+                      strcmp(h->items[i].head, obs.now.head) &&
+                      obs.commit != SAVED_COMMIT_MISSING;
         commits[obs.commit] = true;
         if (code > result)
             result = code;
@@ -364,8 +382,8 @@ int sweep(int argc, char **argv)
         if (commits[SAVED_COMMIT_UNKNOWN])
             puts("Saved commit unknown: Git could not tell whether a branch or tag still contains it.");
         if (commits[SAVED_COMMIT_MISSING])
-            puts("Saved commit not in this checkout: look for the earlier checkout or a backup\n"
-                 "before you record a new pause.");
+            puts("Saved commit not in this checkout: check unfetched branches, the old checkout\n"
+                 "or a backup before you record a new pause.");
         if (changed)
             puts("j pause --keep-note from that checkout keeps the note but replaces the saved branch\n"
                  "and commit. Return to the saved branch first if the note belongs there.");

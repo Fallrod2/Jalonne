@@ -119,7 +119,8 @@ static void state_checks(struct report *r, int inside)
 {
     static const char conflict[] =
         "inside this worktree, set XDG_STATE_HOME to a directory outside it";
-    static const char unknown[] = "cannot compare state location with this worktree";
+    /* Used only after state_in_worktree failed, and no Git runs in between. */
+    const char *unknown = git_problem("cannot compare state location with this worktree");
     int fd = state_directory(NULL);
     if (fd < 0) {
         if (errno == ENOENT) {
@@ -234,7 +235,7 @@ static void metadata_check(struct report *r, struct output *o)
     else if (rc == 128)
         check(r, "metadata", FAIL, "Git cannot read the index or HEAD tree, see git status");
     else
-        check(r, "metadata", UNKNOWN, "index and HEAD tree inspection incomplete");
+        check(r, "metadata", UNKNOWN, git_problem("index and HEAD tree inspection incomplete"));
 }
 
 /* Count the remotes in the output of git remote -v, and those with a fetch
@@ -293,14 +294,14 @@ static bool worktree_checks(struct report *r, struct output *o)
                   !memcmp(o->data, "true", length);
     if (rc == 128 && repository_possible()) {
         check(r, "worktree", UNKNOWN,
-              folder_gone() ? GONE_HINT :
+              folder_gone() ? GONE_HINT : bare_layout_here() ? BARE_HINT :
               "possible repository Git cannot open, check its ownership and metadata");
         return false;
     }
     bool outside = line && length == sizeof "false" - 1 && !memcmp(o->data, "false", length);
     if (!inside && !outside) {
         check(r, "worktree", rc == 128 ? SKIPPED : UNKNOWN,
-              "no accessible worktree, retry in a trusted clone");
+              git_problem("no accessible worktree, retry in a trusted clone"));
         return false;
     }
     /* Later checks would describe the wrong project. The repository above a damaged
@@ -309,7 +310,7 @@ static bool worktree_checks(struct report *r, struct output *o)
     if (unusable) {
         check(r, "worktree", unusable > 0 ? FAIL : UNKNOWN, unusable > 0 ?
               "nearest .git is unusable, Git selects a repository above it" :
-              "cannot confirm which repository Git selects");
+              git_problem("cannot confirm which repository Git selects"));
         return false;
     }
     if (outside) {
@@ -323,7 +324,7 @@ static bool worktree_checks(struct report *r, struct output *o)
     }
     /* A damaged index hides the links. Go on, as the next check names that cause. */
     check(r, "worktree", outer ? UNKNOWN : PASS, outer ?
-          "cannot tell whether this folder is a submodule without a usable .git" :
+          git_problem("cannot tell whether this folder is a submodule without a usable .git") :
           "inside a Git worktree");
     metadata_check(r, o);
     rc = GIT(o, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$");
@@ -333,7 +334,7 @@ static bool worktree_checks(struct report *r, struct output *o)
     else if (rc == 1)
         check(r, "filters", PASS, "no external clean or process filters configured");
     else
-        check(r, "filters", UNKNOWN, "cannot inspect filter configuration");
+        check(r, "filters", UNKNOWN, git_problem("cannot inspect filter configuration"));
 
     /* A row appears only when history is not known to be complete. */
     rc = GIT(o, "rev-parse", "--is-shallow-repository");
@@ -341,12 +342,12 @@ static bool worktree_checks(struct report *r, struct output *o)
     if (line && length == 4 && !memcmp(o->data, "true", length))
         check(r, "clone", WARNING, "shallow clone, ahead or behind counts unavailable");
     else if (!line || length != 5 || memcmp(o->data, "false", length))
-        check(r, "clone", UNKNOWN, "cannot tell whether history is complete");
+        check(r, "clone", UNKNOWN, git_problem("cannot tell whether history is complete"));
 
     rc = GIT(o, "remote", "-v");
     size_t remotes, usable;
     if (rc)
-        check(r, "remotes", UNKNOWN, "cannot list remotes");
+        check(r, "remotes", UNKNOWN, git_problem("cannot list remotes"));
     else if (!usable_remotes(o, NULL, &remotes, &usable))
         check(r, "remotes", UNKNOWN, "cannot list remotes");
     else if (!usable)
@@ -356,8 +357,8 @@ static bool worktree_checks(struct report *r, struct output *o)
     else if (upstream_selects(o))
         check(r, "remotes", PASS, "upstream selects one of several, connectivity untested");
     else
-        check(r, "remotes", WARNING,
-              "several remotes, use j receipt --remote NAME with --branch BRANCH or --tag TAG");
+        check(r, "remotes", WARNING, git_problem(
+              "several remotes, use j receipt --remote NAME with --branch BRANCH or --tag TAG"));
 
     rc = GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}");
     line = !rc && complete_line(o, &length);
@@ -367,11 +368,11 @@ static bool worktree_checks(struct report *r, struct output *o)
                       strncmp(o->data, "refs/remotes/", 13)))
         check(r, "upstream", WARNING, "no usable cached upstream, specify a remote and ref");
     else if (rc || !line || empty_remote)
-        check(r, "upstream", UNKNOWN, "cannot inspect local tracking configuration");
+        check(r, "upstream", UNKNOWN, git_problem("cannot inspect local tracking configuration"));
     else
         check(r, "upstream", PASS, "cached tracking ref present, possibly stale");
     if (!alternates_available(o, -1))
-        check(r, "objects", UNKNOWN, ALTERNATES_UNAVAILABLE);
+        check(r, "objects", UNKNOWN, git_problem(ALTERNATES_UNAVAILABLE));
     return true;
 }
 
@@ -429,7 +430,7 @@ int doctor(int argc, char **argv)
         /* Use the same flags as real checks, including --no-lazy-fetch. */
         int rc = GIT(o, "version");
         if (rc < 0 || rc == 125)
-            check(&r, "git", UNKNOWN, "Git process unavailable or timed out");
+            check(&r, "git", UNKNOWN, git_problem("Git process unavailable or timed out"));
         else if (rc)
             unsupported_git(&r, o, rc);
         else {

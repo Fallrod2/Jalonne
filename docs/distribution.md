@@ -1,12 +1,12 @@
 # Installation and distribution
 
-Jalonne runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) for seven downloads and their [reviewed manifest](releases/v0.6.0/SHA256SUMS): native archives for Linux x86_64, Linux arm64 and Apple Silicon Macs, two Debian packages, the source archive and the Homebrew formula. There is no native archive for Intel Macs, so [build from source](#install-from-source) there. For a source build, choose `jalonne-0.6.0-source.tar.gz`. GitHub also generates separate source snapshots.
+Jalonne runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) for seven downloads and their reviewed manifest, `docs/releases/v0.7.0/SHA256SUMS`: native archives for Linux x86_64, Linux arm64 and Apple Silicon Macs, two Debian packages, the source archive and the Homebrew formula. There is no native archive for Intel Macs, so [build from source](#install-from-source) there. For a source build, choose `jalonne-0.7.0-source.tar.gz`. GitHub also generates separate source snapshots.
 
 Compare the release checksums with the copy in the signed Git commit from a trusted checkout. This records the reviewed bytes. It does not certify the build environment. The macOS binaries lack Developer ID signing and notarization. Prefer a local source build on macOS. See the [Homebrew instructions](#homebrew) below.
 
 ## Name and compatibility
 
-Jalonne 0.6.0 keeps the `j` command, session and index paths and checklist format. The installer accepts both new native archives and [0.2.0 downloads](https://github.com/Fallrod2/Jalonne/releases/tag/v0.2.0) with their original filenames. Older checksums are available for [0.5.0](releases/v0.5.0/SHA256SUMS), [0.4.0](releases/v0.4.0/SHA256SUMS), [0.3.0](releases/v0.3.0/SHA256SUMS) and [0.2.0](releases/v0.2.0/SHA256SUMS).
+Jalonne 0.7.0 keeps the `j` command, session and index paths and checklist format. The installer accepts both new native archives and [0.2.0 downloads](https://github.com/Fallrod2/Jalonne/releases/tag/v0.2.0) with their original filenames. Older checksums are available for [0.6.0](releases/v0.6.0/SHA256SUMS), [0.5.0](releases/v0.5.0/SHA256SUMS), [0.4.0](releases/v0.4.0/SHA256SUMS), [0.3.0](releases/v0.3.0/SHA256SUMS) and [0.2.0](releases/v0.2.0/SHA256SUMS).
 
 The Debian package is now `jalonne-cli`. Both packages provide `/usr/bin/j`. If you installed `jarvis-cli` from this project, remove it before installing the new package. Saved sessions stay in your home directory.
 
@@ -41,27 +41,27 @@ set -gx PATH "$HOME/.local/bin" $PATH
 
 Then `command -v j` should print `~/.local/bin/j` as a full path. These commands put that directory first, ahead of any other `j`. With another prefix, use its `bin` directory. To keep the setting, add the line to your shell startup file yourself.
 
-### Upgrade a 0.5.0 source install to 0.6.0
+### Upgrade a source install
 
-`make install` never replaces an existing `j`, and it keeps no record of what it installed. Check the old copy yourself and move it aside. In the verified 0.6.0 checkout, run `make` and `make test`. Then inspect the installed command, using the same prefix as before. Run it only if you recognize it as your Jalonne copy.
+`make install` never replaces an existing `j`, and it keeps no record of what it installed. Check the old copy yourself and move it aside. In the verified 0.7.0 checkout, run `make` and `make test`. Then inspect the installed command, using the same prefix as before. Run it only if you recognize it as your Jalonne copy. These commands replace version 0.6.0. For an older one, write its number instead.
 
 ```sh
 prefix="$HOME/.local"
 old="$prefix/bin/j"
-backup="$prefix/bin/j-0.5.0"
+backup="$prefix/bin/j-0.6.0"
 ls -l "$old"
 "$old" --version
 ```
 
-Continue in the same shell only if `$old` is the regular file you installed and it prints `Jalonne 0.5.0`. The next command stops without moving anything if the file is a link, reports another version or the backup name is taken.
+Continue in the same shell only if `$old` is the regular file you installed and it prints `Jalonne 0.6.0`. The next command stops without moving anything if the file is a link, reports another version or the backup name is taken.
 
 ```sh
-test -f "$old" && test ! -L "$old" && test "$("$old" --version)" = "Jalonne 0.5.0" &&
+test -f "$old" && test ! -L "$old" && test "$("$old" --version)" = "Jalonne 0.6.0" &&
     test ! -e "$backup" && test ! -L "$backup" && mv "$old" "$backup" &&
     make install PREFIX="$prefix" && "$old" --version
 ```
 
-It should end with `Jalonne 0.6.0`. Saved sessions and the path index are not touched. If installation fails after the move, the old copy remains at `$backup`. To return to it after a successful upgrade, run this before rebuilding. It restores the backup only after `make uninstall` accepts the installed copy.
+It should end with `Jalonne 0.7.0`. Saved sessions and the path index are not touched. If installation fails after the move, the old copy remains at `$backup`. To return to it after a successful upgrade, run this before rebuilding. It restores the backup only after `make uninstall` accepts the installed copy.
 
 ```sh
 make uninstall PREFIX="$prefix" && mv "$backup" "$old"
@@ -71,15 +71,48 @@ Delete the backup yourself once you no longer need it.
 
 ## Verify and install a native build
 
-Use a reviewed copy of scripts/install.py from the trusted source, an unrenamed local archive for your system and a SHA-256 digest obtained independently through an authenticated channel. Set ARCHIVE to the path and DIGEST to the 64 hexadecimal digits.
+Use a reviewed copy of scripts/install.py from the trusted source and an unrenamed local archive for your system. The expected SHA-256 digest is the line for that file in the reviewed manifest, `docs/releases/v0.7.0/SHA256SUMS`, of your trusted checkout. The manifest is added after the release is tagged, so use an up-to-date checkout of `main`. A checkout of the `v0.7.0` tag and the source archive do not contain it.
 
-    python3 scripts/install.py "$ARCHIVE" --sha256 "$DIGEST"
+In Bash, Zsh or another POSIX shell, go to the root of that checkout. Set ARCHIVE to the path of your download, then run these commands.
+
+```sh
+ARCHIVE="$HOME/Downloads/jalonne-0.7.0-linux-x86_64.tar.gz"
+DIGEST=$(awk -v name="${ARCHIVE##*/}" '$2 == name { print $1 }' docs/releases/v0.7.0/SHA256SUMS)
+python3 scripts/install.py "$ARCHIVE" --sha256 "$DIGEST"
+```
+
+If the manifest has no line for the file name, DIGEST is empty and the installer refuses to continue. Never set DIGEST from `sha256sum` or `shasum` run on the download itself. Such a digest always matches and proves nothing about where the file came from.
 
 The installer verifies the archive before processing it and only writes the executable. It uses `~/.local/bin/j` by default. Choose another trusted directory with `--prefix DIR`. A symbolic link above the `bin` directory, such as a system `/home` link to `/var/home` or `/tmp` on macOS, is followed under the same [rule as above saved state](decisions/002-session-storage.md#symlinks-above-the-state-directory): root or you own it, only root can change the directory holding it, its target exists and contains no `..`, and no more than 8 links are followed. The `bin` directory and `j` must not be links. A refusal names the link and, when possible, the physical `--prefix` to use if you trust where it leads. The installer keeps the checked `bin` directory open and writes only there. If the path leads elsewhere before `j` is put in place, it stops, leaves any existing `j` unchanged and says so. If that happens at the last moment, it reports that `j` went to the checked directory. Directories it created may remain. Check the existing executable before using `--replace` for an update or rollback. The installer does not run the downloaded program. A checksum distributed alongside an archive detects accidental corruption but cannot authenticate the publisher. Never execute an installer from an unverified download.
 
+## Install the Debian package
+
+The `.deb` files are for Debian family systems whose package manager can provide Git 2.45 or newer. `jalonne-cli` depends on the `git` package at that version, so a Git that you built yourself, for example under `$HOME/.local`, does not satisfy it. Run `apt-cache policy git` and check the `Candidate` version. The default packages of Ubuntu 22.04, Ubuntu 24.04 and Debian 12 are [too old](#git-on-ubuntu-lts-and-debian-stable). On those systems, use the [native archive](#verify-and-install-a-native-build) or a [source build](#install-from-source) with a newer Git.
+
+Run `dpkg --print-architecture` and download the file for `amd64` or `arm64`. From the root of an up-to-date trusted checkout, set PACKAGE to its path. The first command compares the file with the reviewed manifest, `docs/releases/v0.7.0/SHA256SUMS`, and installation starts only if it prints `OK`.
+
+```sh
+PACKAGE="$HOME/Downloads/jalonne-cli_0.7.0_amd64.deb"
+DIGEST=$(awk -v name="${PACKAGE##*/}" '$2 == name { print $1 }' docs/releases/v0.7.0/SHA256SUMS)
+printf '%s  %s\n' "$DIGEST" "$PACKAGE" | sha256sum -c - && sudo apt-get install "$PACKAGE"
+```
+
+Then check the installed version. The first command should print `Jalonne 0.7.0`. If the second shows another path than `/usr/bin/j`, a different `j` comes first on your PATH.
+
+```sh
+/usr/bin/j --version
+command -v j
+```
+
+To remove the package, run this command. Saved sessions and the path index stay in your home directory.
+
+```sh
+sudo apt-get remove jalonne-cli
+```
+
 ## Minimum platform versions
 
-These limits apply to the native downloads of 0.6.0. The v0.5.0 archives predate them and record no minimum. Source and Homebrew builds use the toolchain of the building host.
+These limits apply to the native downloads since 0.6.0. The v0.5.0 archives predate them and record no minimum. Source and Homebrew builds use the toolchain of the building host.
 
 - macOS: 13.0 or newer on Apple Silicon. Testing and staging for Intel Macs are paused, so this release has no Intel archive and source builds there are not tested. `scripts/dist.py` pins `MACOSX_DEPLOYMENT_TARGET`, and staging checks it with `otool -l`. Tests run on macOS 15 only, so startup on macOS 13 and 14 has not been verified.
 - Linux: glibc 2.34 or newer on x86_64 and arm64. CI and staging check the required symbol versions with `readelf -V` and fail above this ceiling. There is no musl archive. Build from source on older or musl systems.
@@ -123,7 +156,7 @@ again in the shell where you will use `j`.
 
 The native build uses the compiler named by `CC`, or `cc`, with `-O2` and the [hardening options](#binary-hardening). The packager ignores inherited compiler, linker and Make settings such as `CFLAGS`, `CPPFLAGS`, `LDFLAGS`, `MAKEFLAGS`, `CPATH`, `LIBRARY_PATH` and `LD_RUN_PATH`, and names the ones it dropped on standard error, except `MAKEFLAGS` and `MFLAGS`, which `make dist` sets itself. It prints the compiler, its first version line and the exact `CFLAGS` and `LDFLAGS` it passes, but stores no record in the artifacts, so keep the output with a candidate. `PATH`, the content of `CC` and the macOS SDK selection (`SDKROOT`, `DEVELOPER_DIR`) still choose the toolchain. Put an option that a custom or cross toolchain needs in `CC`, where it is printed.
 
-The source tarball contains regular Git blobs from the committed HEAD of the packager's repository under a versioned prefix. The index, working tree and replacement refs do not supply archive content. Git lazy fetching is disabled: every HEAD blob must already exist in the local object database, or packaging fails instead of contacting a promisor remote. This selection does not authenticate the commit or repository. Trust the checked-out packager, Git executable, repository metadata and object database. Gzip compression is pinned to level 9 to keep Python defaults from changing the source digest. File ordering, times, permissions and ownership are normalized following [reproducible archive guidance](https://reproducible-builds.org/docs/archives/). The binary tarball contains j, README, LICENSE and VERSION. Repeatability is scoped to the same commit, host ABI and toolchain, including compression libraries. A build may differ across platforms.
+The source tarball contains regular Git blobs from the committed HEAD of the packager's repository under a versioned prefix. The index, working tree and replacement refs do not supply archive content. Git lazy fetching is disabled: every HEAD blob must already exist in the local object database, or packaging fails instead of contacting a promisor remote. This selection does not authenticate the commit or repository. Trust the checked-out packager, Git executable, repository metadata and object database. Gzip compression is pinned to level 9 to keep Python defaults from changing the source digest. File ordering, times, permissions and ownership are normalized following [reproducible archive guidance](https://reproducible-builds.org/docs/archives/). The binary tarball contains j, LICENSE, VERSION and a short README that the packager writes, with links to the guides at the release tag. Repeatability is scoped to the same commit, host ABI and toolchain, including compression libraries. A build may differ across platforms.
 
 ### Binary hardening
 
@@ -163,7 +196,7 @@ This method needs no maintainer signing key. The signature covers the manifest c
 
 ## Platform checklist
 
-- Debian and Ubuntu need a recent Git, build-essential and Python for tests. The optional native package needs dpkg-dev. Inspect with `dpkg-deb --info FILE` and extract into a temporary directory before considering system installation. It targets /usr/bin/j and uses [dpkg-shlibdeps](https://manpages.debian.org/trixie/dpkg-dev/dpkg-shlibdeps.1.en.html) for the libc constraint.
+- Debian and Ubuntu need a recent Git, build-essential and Python for tests. Building the optional native package needs dpkg-dev. To [install a published package](#install-the-debian-package), follow its section. Inspect with `dpkg-deb --info FILE` and extract into a temporary directory before considering system installation. It targets /usr/bin/j and uses [dpkg-shlibdeps](https://manpages.debian.org/trixie/dpkg-dev/dpkg-shlibdeps.1.en.html) for the libc constraint.
 - Fedora and Arch Linux can use a native source build with GCC or Clang, Make and Git. WSL users should build inside their Linux distribution and keep private state on its native filesystem. Linux binaries depend on the build host ABI. See [minimum platform versions](#minimum-platform-versions). Prefer building locally on older distributions or musl.
 - Build Linux candidates on x86_64 and arm64, and macOS candidates on Apple Silicon. Use native compiler tools on each target. Apple Silicon should use a native terminal, avoiding architecture translation. Verify Git 2.45+ separately. Unsigned local macOS artifacts need a distribution signing and notarization decision before public use.
 

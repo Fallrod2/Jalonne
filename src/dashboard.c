@@ -17,10 +17,25 @@ struct board {
     struct session here;
     struct operation operation; /* No kind without a readable worktree. */
     long long taken;
-    bool repo, failed, tracking;
+    bool repo, failed, bare, tracking;
     const char *history_error; /* Code from codes.h, NULL when readable. */
     unsigned ahead, behind;
+    const char *cause;      /* Why Git did not finish the failed inspection, or NULL. */
+    const char *brief;      /* The same, or why it did not count commits. At most 19 columns. */
+    const char *uncounted;  /* Set when Git failed instead of finding no upstream. */
 };
+
+/* Call right after a failed Git query. Keep the first cause. */
+static void failed_query(struct board *b, struct output *o)
+{
+    enum git_failure failure = git_last_failure();
+    const char *cause = b->cause ? NULL : git_unfinished(o);
+    if (!cause)
+        return;
+    b->cause = cause;
+    b->brief = failure == GIT_TIMEOUT ? "Git timed out" :
+               failure == GIT_KILLED ? "Git was killed" : "Git could not start";
+}
 
 static int refresh(struct board *b)
 {
@@ -30,19 +45,34 @@ static int refresh(struct board *b)
     b->taken = (long long)time(NULL);
     b->history_error = history_load(&b->history) ? state_failure_code() : NULL;
     b->repo = !snapshot_folders(&b->here, o, -1, NULL);
+    if (!b->repo)
+        failed_query(b, o);
     /* Never present the project around a damaged submodule as the current one. */
     if (b->repo && inside_unusable_submodule(o, b->here.root) > 0) {
         b->repo = false;
         *b->here.root = 0;
     }
     /* HEAD still resolves to an ID when its commit is missing. Exit 1 alone means unborn. */
-    if (b->repo && !*b->here.head)
+    if (b->repo && !*b->here.head) {
         b->repo = GIT(o, "rev-parse", "--verify", "--quiet", "HEAD") == 1;
+        if (!b->repo)
+            failed_query(b, o);
+    }
     b->failed = !b->repo && (*b->here.root || !worktree_absent(o));
+    if (b->failed)
+        failed_query(b, o);
+    /* Git refused, and the files show why. A timeout proves neither. */
+    b->bare = b->failed && !*b->here.root && repository_refused(o, -1) && bare_layout_here();
     if (b->repo)
         pending_operation(&b->operation, o, -1);
-    b->tracking = b->repo && *b->here.head && *b->here.branch &&
-        !cached_counts(o, ".", &b->ahead, &b->behind);
+    if (b->repo && *b->here.head && *b->here.branch) {
+        int rc = cached_counts(o, ".", &b->ahead, &b->behind);
+        b->tracking = !rc;
+        if (rc)
+            failed_query(b, o);
+        b->uncounted = rc == UPSTREAM_NOT_COMPARED ? "Upstream not compared" :
+                       rc && b->cause ? "Upstream unknown" : NULL;
+    }
     free(o);
     return 0;
 }
@@ -126,28 +156,37 @@ static const char *folder_line(const struct board *b, const struct screen *v)
            submodule_warning(&b->here, v->width - (stacked(v) ? 3 : 13));
 }
 
-static void current(const struct board *b, const struct screen *v, bool gone)
+/* Whether the NOW section adds a line beyond the two-line fallback. */
+static bool current(const struct board *b, const struct screen *v)
 {
     const struct session *s = &b->here;
     label(v, "NOW");
     if (b->failed) {
+        bool gone = folder_gone();
         puts("Git worktree unavailable");
         if (gone)
             puts(v->width < 64 ? "            Folder deleted/replaced.\n"
                                  "            Enter the project again." :
                                  "            The current folder was deleted or replaced.\n"
                                  "            Enter the project folder again.");
+        else if (b->bare)
+            puts(v->width < 64 ? "            Bare layout not opened.\n"
+                                 "            GIT_DIR, only if trusted." :
+                                 "            Bare repository layout, not opened.\n"
+                                 "            If you trust it, name it with GIT_DIR.");
+        else if (b->cause)
+            printf("            %s.\n", v->width < 64 ? b->brief : b->cause);
         else
             puts(v->width < 64 ? "            Git inspection failed." :
              *s->root ? "            Inspection failed. Cannot read branch or commit." :
                         "            Inspection failed. Check Git and repository access.");
-        return;
+        return gone || b->bare;
     }
     if (!b->repo) {
         puts("No active Git worktree");
         puts(v->width >= 52 ? "            Open a clone to inspect local changes." :
                               "            Open a trusted clone.");
-        return;
+        return false;
     }
     bool stack = stacked(v);
     int indent = stack ? 2 : 12, room = v->width - indent - 1;
@@ -204,8 +243,15 @@ static void current(const struct board *b, const struct screen *v, bool gone)
         snprintf(counts, sizeof counts, "%u ahead   %u behind", b->ahead, b->behind);
         items(v, counts, 12);
         putchar('\n');
+    } else if (b->uncounted) {
+        char text[64];
+        snprintf(text, sizeof text, "%s   %s", b->uncounted,
+                 b->brief && v->width >= 56 ? b->brief : "");
+        items(v, text, 12);
+        putchar('\n');
     } else
         puts("No upstream evidence");
+    return true;
 }
 
 /* Name the cause of unreadable history within a 38-column view. */
@@ -281,6 +327,15 @@ static int projects(const struct board *b, const struct screen *v)
     return 2 + (int)(v->selected - from);
 }
 
+/* After Git did not finish, no advice about damage applies. */
+static void unfinished_next(const struct board *b, const struct screen *v,
+                            const char *otherwise)
+{
+    bool slow = b->cause && strstr(b->cause, "JALONNE_GIT_TIMEOUT");
+    puts(!b->cause ? otherwise : slow && v->width > 53 ?
+         "j doctor   /   see JALONNE_GIT_TIMEOUT" : "j doctor");
+}
+
 static void draw(const struct board *b, const struct screen *v)
 {
     char date[32];
@@ -309,8 +364,7 @@ static void draw(const struct board *b, const struct screen *v)
         return;
     }
     rule(v);
-    bool gone = b->failed && folder_gone();
-    current(b, v, gone);
+    bool extra = current(b, v);
     /* The first warning takes the place of this blank line, so that the smallest
      * terminal still fits and the selected row does not move. */
     bool pending = b->repo && unsettled(&b->operation), folders = folder_line(b, v);
@@ -320,7 +374,7 @@ static void draw(const struct board *b, const struct screen *v)
     putchar('\n');
     label(v, "NEXT");
     if (b->failed)
-        puts(*b->here.root ? "j doctor   /   git fsck" : "j doctor");
+        unfinished_next(b, v, *b->here.root ? "j doctor   /   git fsck" : "j doctor");
     else if (b->history_error) /* A pause would fail. Recent explains the way back. */
         puts(v->width >= 48 ? "j recent   /   explains this error" : "j recent");
     else if (!b->repo)
@@ -337,6 +391,8 @@ static void draw(const struct board *b, const struct screen *v)
         puts("git ls-files -v :/");
     else if (b->here.staged || b->here.modified || b->here.untracked)
         puts("git status --short");
+    else if (b->cause)
+        unfinished_next(b, v, NULL);
     else if (b->tracking && (b->ahead || b->behind))
         puts(v->width >= 45 ? "j receipt   /   check live ref" : "j receipt (live)");
     else {
@@ -361,9 +417,9 @@ static void draw(const struct board *b, const struct screen *v)
         else
             puts("  j/k move  Enter  c paths  s sweep\n"
                  "  d depart  r reload  q quit");
-        /* A readable worktree or a deleted folder adds one line above the list. */
+        /* The current section reports its extra line, if any. */
         if (marker)
-            place_cursor(5 + b->repo + gone + (pending && folders) + marker, 3);
+            place_cursor(5 + extra + (pending && folders) + marker, 3);
         else
             place_cursor(1, 1);
     }
@@ -459,7 +515,7 @@ static int load_detail(struct page *p, const struct session *s)
     struct output *o = malloc(sizeof *o);
     if (!o)
         return -1;
-    p->state = session_now(s, &p->now, o, &p->operation, &p->commit);
+    p->state = session_now(s, &p->now, o, &p->operation, &p->commit, NULL);
     free(o);
     size_t length;
     FILE *out = open_memstream(&p->text, &length);

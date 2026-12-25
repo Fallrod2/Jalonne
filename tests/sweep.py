@@ -276,6 +276,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         (flagged / name).write_text("base\n")
     run(flagged, "git", "init", "module")
     run(flagged / "module", "git", "commit", "--allow-empty", "-m", "base")
+    run(flagged / "module", "git", "remote", "add", "origin", "https://example.invalid/module")
+    run(flagged / "module", "git", "update-ref", "refs/remotes/origin/main", "HEAD")
     (flagged / ".gitmodules").write_text('[submodule "module"]\n\tpath = module\n\turl = https://example.invalid/module\n')
     run(flagged, "git", "add", ".")
     run(flagged, "git", "commit", "-m", "files")
@@ -313,6 +315,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     assert sweep(0)[0]["status"] == "CLEAN"
     run(outer, "git", "init", "-b", "main", "inner-marker")
     run(outer / "inner-marker", "git", "commit", "--allow-empty", "-m", "inner work")
+    run(outer / "inner-marker", "git", "remote", "add", "origin", "https://example.invalid/inner")
+    run(outer / "inner-marker", "git", "update-ref", "refs/remotes/origin/main", "HEAD")
     run(outer, "git", "add", "inner-marker")
     row = sweep(1)[0]
     assert row["status"] == "REVIEW" and row["embedded_repos"] is True

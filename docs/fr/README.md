@@ -4,7 +4,7 @@
 
 [Accueil du projet](../../README.md) · [Commandes](../commands.md) · [Confidentialité](../privacy.md) · [Contribuer](../../CONTRIBUTING.md)
 
-La [version 0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) permet de vérifier ou d’effacer un projet en pause depuis n’importe quel dossier, et signale mieux les erreurs de rendu. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
+La [version 0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) prévient quand le projet enregistre un commit de sous-module que personne d’autre ne peut récupérer, et dit quand Git n’a pas terminé une vérification. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
 
 ## Essayer Jalonne en deux minutes
 
@@ -133,6 +133,8 @@ Le tableau de bord, `j sweep` et `j departure` s’appuient sur les informations
 
 Sous WSL, si `j departure` signale que tous les fichiers texte sont modifiés après un clonage avec Git pour Windows, vérifie les fins de ligne avec `git ls-files --eol`. La mention `i/lf` avec `w/crlf` indique que l’index utilise LF et la copie de travail CRLF. Sauvegarde d’abord tes vraies modifications. Ne fais pas de commit juste pour effacer l’alerte. Utilise une seule installation de Git par copie de travail. Pour travailler sous WSL, crée un clone séparé dans ton dossier personnel Linux avec Git sous WSL.
 
+Dans `other_branches`, `without cached upstream` compte les branches sans copie connue sur un serveur, par exemple jamais envoyées : regarde-les d’abord. `whose cached upstream is gone` compte celles dont la branche distante a disparu, souvent après une fusion. Des commits ajoutés après la fusion donnent le même résultat. Avant de supprimer une telle branche, lance `git fetch`, puis compare-la avec la branche principale : `git log origin/main..BRANCHE` et `git diff origin/main BRANCHE`. Le [guide du départ](../departure.md) explique comment lire ces résultats.
+
 `j departure`, `j sweep` et `j receipt` laissent de côté les fichiers ignorés par Git et le contenu des sous-modules. Pour lister les fichiers ignorés, lance `git status --ignored`. `j sweep` ignore aussi les autres branches et les mises de côté (`git stash`). Pour les examiner, lance `j departure` dans la copie de travail concernée.
 
 | Résultat de `j sweep` | Signification |
@@ -193,6 +195,10 @@ Jalonne vérifie les fichiers demandés dans la révision annoncée par le serve
 
 `j receipt` ne demande jamais de mot de passe, de phrase secrète ni de confirmation pour une nouvelle clé SSH. Si la ligne `remote_commit` indique `remote unavailable` alors que `git push` fonctionne, lance `git ls-remote origin` et réponds aux questions. Avant d’accepter une nouvelle clé de serveur, compare son empreinte avec celle publiée par ton école. Relance `git ls-remote origin` : quand la commande répond sans rien demander, relance le reçu. Fais cet essai avant le jour du rendu. Si elle demande encore un mot de passe ou une phrase secrète, la [préparation des identifiants](../privacy.md#credentials-for-a-live-receipt) (en anglais) explique l’assistant d’identification de Git (credential helper) et `ssh-add`. Un serveur injoignable donne le même message : si la commande échoue sans rien demander, vérifie le réseau, l’adresse et tes droits d’accès.
 
+Si la ligne indique `http:// and git:// are not queried`, le serveur n’a pas été contacté : un reçu n’interroge que les dossiers locaux, SSH et `https://`. Si le serveur a aussi une adresse `https://` ou SSH, donne-la au remote avec `git remote set-url origin ADRESSE`, puis relance le reçu.
+
+Si tu as cloné le dépôt du cours, puis ajouté le tien comme second remote, ta branche peut encore suivre celle du cours. Sans `--remote`, le reçu se compare alors au dépôt du cours et affiche `ahead`, et un simple `git push` peut y envoyer ton travail. Quand l’indication dit `another remote already has these commits`, ne pousse pas tout de suite : compare `git remote -v` avec les consignes, puis indique le remote du rendu, par exemple `j receipt --remote origin --branch main`. Jalonne ne sait pas lequel est le bon.
+
 Pour retrouver un changement de cible, conserve en privé la destination vérifiée et l’identifiant complet affiché sur la ligne `remote_commit` du premier contrôle. Passe cet identifiant en minuscules à `j receipt --remote origin --tag rendu-final --expect "$COMMIT_ATTENDU"`. Une différence est signalée même si ta copie locale a suivi le changement. Le contrôle porte sur le commit visé, sans vérifier le texte d’un tag annoté.
 
 Pour réutiliser des contraintes, affiche un modèle avec `j spec template`. Crée ton propre fichier hors du dépôt, par exemple `~/rendu.rules`, après avoir relu les consignes. Voici un exemple fictif.
@@ -221,7 +227,7 @@ Depuis la version 0.6.0, `j forget --project api` efface la session et la note d
 
 ### Les lignes qui demandent une action
 
-Ces lignes n’apparaissent que s’il y a quelque chose à signaler, sauf `ignored_files`, toujours présente dans un reçu. La plupart viennent de la version de développement 0.6.0. Les lignes `SKIPPED` ne changent pas le code de sortie : il peut rester **0**. `WARNING` donne le code 1 et `UNKNOWN` le code 2.
+Ces lignes n’apparaissent que s’il y a quelque chose à signaler, sauf `ignored_files`, toujours présente dans un reçu. La plupart datent de la version 0.6.0, et celles des commits de sous-modules de la 0.7.0. Les lignes `SKIPPED` ne changent pas le code de sortie : il peut rester **0**. `WARNING` donne le code 1 et `UNKNOWN` le code 2.
 
 | Ligne | Commande et résultat | Signification et prochaine étape |
 | --- | --- | --- |
@@ -235,12 +241,39 @@ Ces lignes n’apparaissent que s’il y a quelque chose à signaler, sauf `igno
 | `https_identity` | `receipt` : `WARNING` ou `UNKNOWN` | La vérification du certificat HTTPS est désactivée ou son réglage est ambigu. [Fais confiance au certificat de ton école](../configuration.md#https-certificates) au lieu de désactiver la vérification. |
 | `outside_links` | `receipt`, `departure` : `WARNING` ou `UNKNOWN` | Un lien symbolique enregistré sort du dépôt, ou les liens n’ont pas tous pu être vérifiés. [Remplace le lien par les fichiers](../departure.md#links-that-leave-the-repository), puis fais un commit et un push. |
 | `embedded_repos` | `receipt`, `departure` : `WARNING` ou `UNKNOWN` | Un dépôt Git imbriqué est enregistré sans ses fichiers, ou ce point n’a pas pu être vérifié. Suis le [guide des dépôts imbriqués](../departure.md#embedded-git-repositories). |
-| `local_submodules` | `receipt`, `departure` : `WARNING` (`UNKNOWN` possible avec `departure`) | L’adresse d’un sous-module ne fonctionne que sur ta machine ou dans ton dépôt. Publie ce dépôt, lance `git submodule set-url CHEMIN ADRESSE`, puis fais un commit et un push. Voir [les sous-modules locaux](../departure.md#submodules-on-this-machine). |
+| `local_submodules` | `receipt`, `departure` : `WARNING` (`UNKNOWN` possible avec `departure`) | L’adresse d’un sous-module ne fonctionne que sur ta machine ou dans ton dépôt. Publie ce dépôt, lance `git submodule set-url CHEMIN ADRESSE`, puis `git -C CHEMIN fetch --prune` pour oublier les branches de l’ancienne adresse. Fais ensuite un commit et un push. Voir [les sous-modules locaux](../departure.md#submodules-on-this-machine). |
 | `submodule_files` | `receipt`, `departure` : `UNKNOWN` | Un dossier de sous-module contient des fichiers sans `.git` utilisable, ou les dossiers sont illisibles. Copie d’abord ce dossier ailleurs, car `git submodule update` peut [remplacer tes modifications](../departure.md#submodule-folders-without-a-usable-git). |
 | `submodule_commit` | `receipt`, `departure` : `UNKNOWN` | Git ne peut lire aucun commit dans un dépôt de sous-module. Copie le dossier avant toute réparation, puis lance `git log -1` dans chaque sous-module pour [le trouver](../departure.md#submodule-repositories-without-a-commit). |
+| `submodule_uncached` | `receipt`, `departure` : `WARNING`, `UNKNOWN` ou `SKIPPED` | Ton projet enregistre un commit de sous-module absent des branches distantes en cache, ou la comparaison est impossible. `git submodule status --cached` liste les commits enregistrés : [pousse celui qui manque depuis son sous-module](#sous-modules). |
+| `submodule_changes` | `receipt`, `departure` : `SKIPPED` | Une partie des fichiers modifiés sont des sous-modules, souvent restés en arrière après un pull. Lance `git diff HEAD --submodule` [avant de faire un commit](#sous-modules). |
 | `history` | `departure` : `UNKNOWN` | L’historique est incomplet ou n’a pas pu être vérifié. C’est le cas de tout clone superficiel (shallow) : `git fetch --unshallow` récupère l’historique complet depuis le serveur. |
 
 La [référence du reçu](../specifications/receipt.md#check-reference) et la [référence du départ](../departure.md#check-reference) décrivent chaque ligne en anglais.
+
+### Sous-modules
+
+Un commit fait dans un sous-module se pousse depuis ce sous-module. Si tu ne pousses que le projet principal, le rendu désigne un commit qui n’existe que sur ta machine et un clone récursif échoue. `submodule_uncached` le signale à partir des branches distantes en cache, sans contacter de serveur. Si un camarade a poussé ce commit, lance d’abord `git fetch` dans le sous-module. Dans un sous-module limité à une seule branche (`--single-branch` ou `--depth`), lance avant cela `git remote set-branches origin '*'`. Un sous-module superficiel (shallow) donne souvent `UNKNOWN` sans erreur de ta part : `git fetch --unshallow` récupère son historique. Une branche de ton propre fork suffit à ce contrôle : vérifie que l’adresse dans `.gitmodules` mène bien à un dépôt qui contient le commit.
+
+Le commit enregistré peut être différent de celui que le sous-module a sous la main, par exemple après un `git checkout main`. Trouve-le depuis le projet principal, puis publie-le sous un nouveau nom de branche :
+
+```sh
+git submodule status --cached
+git -C CHEMIN branch -r --contains ID
+git -C CHEMIN push origin ID:refs/heads/NOM
+```
+
+La deuxième commande n’affiche rien pour le sous-module concerné. Si le commit vient d’un tag `v1` de la bibliothèque et d’aucune branche, lance plutôt `git -C CHEMIN fetch origin refs/tags/v1:refs/remotes/origin/v1` : l’avertissement disparaît si le serveur a ce tag.
+
+Après un `git pull`, un sous-module mis à jour par un camarade reste sur son ancien commit. Il apparaît alors comme modifié, même si tu n’as rien changé. Compare les deux côtés avant tout commit :
+
+```sh
+git diff HEAD --submodule --ignore-submodules=none
+```
+
+- Les lignes `<` et la mention `(rewind)` indiquent que ton dossier est en retard sur le commit enregistré. C’est normal après un pull.
+- Les lignes `>` sont des commits présents dans ton dossier seulement, en général les tiens. Pousse-les depuis le sous-module, puis enregistre-les avec `git add`.
+
+**Ne lance pas `git commit -a` avec un dossier en retard** : tu enregistrerais l’ancien commit et annulerais la mise à jour de ton camarade. Lance d’abord `j departure` dans le sous-module. S’il n’a ni modification ni commit non publié, `git submodule update` le replace sur le commit enregistré. Si cette commande échoue avec `did not contain`, l’adresse a peut-être changé : lance `git submodule sync`, puis réessaie. Sinon, l’auteur du commit doit le pousser depuis son sous-module. Le [guide du départ](../departure.md#submodules-left-behind-by-a-pull) donne les détails en anglais.
 
 ### Quand la révision diffère
 
@@ -322,7 +355,7 @@ Avec `ahead`, la ligne `unpushed` est aussi en `FAIL`, même si ta branche est d
 
 ## Noms, variables Git et codes de sortie
 
-Cette partie décrit la version 0.6.0.
+Cette partie décrit la version 0.7.0.
 
 ### Un nom qui commence par un tiret
 

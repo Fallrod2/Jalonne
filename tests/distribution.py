@@ -388,6 +388,28 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
             dest.write_bytes(tar.extractfile(member).read())
     print("ok byte-identical builds, SHA-256 manifest and Homebrew source pin")
 
+    with tarfile.open(native) as tar:
+        names = {member.name.removeprefix(f"{prefix}/") for member in tar}
+        readme = tar.extractfile(f"{prefix}/README.md").read().decode()
+    assert names == {"j", "VERSION", "LICENSE", "README.md"}
+    documented = 0
+    for link in re.findall(r"\]\(([^ )\n]+)\)", readme):
+        if not link.startswith(("https://", "#")):
+            assert link.partition("#")[0] in names, f"packaged README links to missing {link}"
+            continue
+        if link.startswith(f"{project}/blob/"):
+            # The linked guide and heading must exist in the packaged commit.
+            path, _, anchor = link.removeprefix(f"{project}/blob/v{version}/").partition("#")
+            assert path != link and (tmp / prefix / path).is_file(), link
+            headings = re.findall(r"^#+ (.+)$", (tmp / prefix / path).read_text(), re.M)
+            assert not anchor or anchor in {
+                re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
+                for heading in headings}, link
+            documented += 1
+    assert documented and "/distribution.md#verify-and-install-a-native-build)" in readme
+    assert f"need the source archive `{source.name}`" in " ".join(readme.split())
+    print("ok packaged README links only to packaged files and guides of its release")
+
     host = native.name.removeprefix(f"{prefix}-").removesuffix(".tar.gz")
 
     def stand_in(name, files):
@@ -527,11 +549,11 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
 
     # Run the documented upgrade commands against an older, different binary.
     section = (ROOT / "docs/distribution.md").read_text().split(
-        "### Upgrade a 0.5.0 source install to 0.6.0\n")[1].split("\n## ")[0]
+        "### Upgrade a source install\n")[1].split("\n## ")[0]
     inspect, replace, rollback = (part.split("```")[0] for part in section.split("```sh\n")[1:])
     home = tmp / "upgrade home"
     installed = home / ".local/bin/j"
-    backup = installed.with_name("j-0.5.0")
+    backup = installed.with_name("j-0.6.0")
     make = ["make", f"PREFIX={home / '.local'}"]
 
     def documented(*blocks, fail=False):
@@ -539,7 +561,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
                    extra_env={"HOME": str(home)})
 
     run("make", "clean", cwd=checkout)
-    run(*make, "VERSION=0.5.0", "install", cwd=checkout)
+    run(*make, "VERSION=0.6.0", "install", cwd=checkout)
     old_binary = installed.read_bytes()
     run("make", "clean", cwd=checkout)
     run("make", cwd=checkout)
@@ -552,7 +574,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     documented(inspect, replace, fail=True)
     assert backup.read_text() == "unrelated backup" and installed.read_bytes() == old_binary
     backup.unlink()
-    assert b"Jalonne 0.5.0" in documented(inspect)
+    assert b"Jalonne 0.6.0" in documented(inspect)
     documented(inspect, replace)
     assert backup.read_bytes() == old_binary
     assert run(installed, "--version").decode().strip() == f"Jalonne {version}"
@@ -568,7 +590,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     installed.symlink_to(checkout / "j")
     documented(inspect, replace, fail=True)
     assert installed.is_symlink() and not backup.exists()
-    print("ok documented 0.5.0 upgrade, rollback and refusal of unrelated commands")
+    print("ok documented upgrade, rollback and refusal of unrelated commands")
 
     if deb:
         package, = first.glob("*.deb")

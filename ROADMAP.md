@@ -2,6 +2,11 @@
 
 Help someone return to work and decide what needs attention before leaving a machine. A misleading success near a deadline blocks the affected feature. The [research and prioritization matrix](docs/research/ecosystem.md) explains the choices and what could change them.
 
+## Shipped in [0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0)
+
+- Warn when the project records a submodule commit that is on no cached remote branch.
+- Name a Git call that timed out or was killed instead of guessing a cause.
+
 ## Shipped in [0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0)
 
 - Check one paused project from any folder, and remove its saved session by name without reopening the worktree.
