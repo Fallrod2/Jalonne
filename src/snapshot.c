@@ -2518,6 +2518,19 @@ int upstream_is_local(struct output *o, int dirfd, const char *path, const char 
     return local;
 }
 
+/* IDs recorded for some paths. Repeated ones are dropped when there is no room left and
+ * at the end. More than DISTINCT_LIMIT different ones are too many. */
+enum { RECORDED_LIMIT = 8192, DISTINCT_LIMIT = 6144 };
+struct recorded_ids {
+    char *const *paths;
+    size_t count, used;
+    bool full; /* There were more. */
+    struct recorded_id {
+        size_t path;
+        char id[65];
+    } items[RECORDED_LIMIT];
+};
+
 /* Paths of index links, plus the record being read. Other entries need no
  * memory, so only the number of links limits the size of the index. */
 struct link_scan {
@@ -2525,6 +2538,9 @@ struct link_scan {
     bool raw, header, wanted; /* Raw diff records instead of an index listing. */
     bool counting;            /* Only count the changed links of a raw diff. */
     int changed;
+    struct recorded_ids *ids; /* Collect the new links of raw commit diffs here. */
+    size_t commits;           /* How many of those diffs Git announced. */
+    char id[65];
     char modules[65];         /* Object ID of the recorded .gitmodules. */
     size_t width, length, used;
     char record[sizeof ((struct session *)0)->root + 80];
@@ -2575,9 +2591,67 @@ static int scan_index_entry(struct link_scan *scan)
     return 0;
 }
 
+static int recorded_order(const void *left, const void *right)
+{
+    const struct recorded_id *a = left, *b = right;
+    int order = (a->path > b->path) - (a->path < b->path);
+    return order ? order : strcmp(a->id, b->id);
+}
+
+static void distinct_ids(struct recorded_ids *ids)
+{
+    size_t kept = 0;
+    qsort(ids->items, ids->used, sizeof *ids->items, recorded_order);
+    for (size_t i = 0; i < ids->used; i++)
+        if (!kept || recorded_order(&ids->items[kept - 1], &ids->items[i]))
+            ids->items[kept++] = ids->items[i];
+    ids->used = kept;
+    ids->full |= kept > DISTINCT_LIMIT;
+}
+
+static int add_recorded(struct recorded_ids *ids, const char *path, const char *id)
+{
+    size_t k = 0;
+    while (k < ids->count && strcmp(ids->paths[k], path))
+        k++;
+    if (k == ids->count)
+        return -1;
+    if (ids->used == RECORDED_LIMIT && !ids->full)
+        distinct_ids(ids);
+    if (ids->full)
+        return 0;
+    ids->items[ids->used].path = k;
+    strcpy(ids->items[ids->used++].id, id);
+    return 0;
+}
+
+/* The ID of each compared commit, then its raw entries. */
+static int scan_commit_entry(struct link_scan *scan)
+{
+    if (scan->header) {
+        scan->header = false;
+        return scan->wanted ? add_recorded(scan->ids, scan->record, scan->id) : 0;
+    }
+    if (*scan->record != ':') {
+        scan->commits++;
+        return valid_oid(scan->record) ? 0 : -1;
+    }
+    size_t width = scan->length < 15 ? 0 : strspn(scan->record + 15, "0123456789abcdef");
+    if ((width != 40 && width != 64) || scan->length < 15 + 2 * width + 3 ||
+        scan->record[7] != ' ' || scan->record[15 + width] != ' ')
+        return -1;
+    scan->header = true;
+    scan->wanted = !strncmp(scan->record + 8, "160000 ", 7);
+    memcpy(scan->id, scan->record + 15 + width + 1, width);
+    scan->id[width] = 0;
+    return valid_oid(scan->id) ? 0 : -1;
+}
+
 /* ":OLDMODE NEWMODE OLDID NEWID STATUS", then the path as its own record. */
 static int scan_raw_entry(struct link_scan *scan)
 {
+    if (scan->ids)
+        return scan_commit_entry(scan);
     scan->header = !scan->header;
     if (!scan->header && scan->counting) {
         scan->changed += scan->wanted;
@@ -2788,7 +2862,7 @@ enum { FOLDER_UNKNOWN = -1, FOLDER_CLEAR, FOLDER_LOOSE, FOLDER_MARKED, FOLDER_UN
 /* What visit_submodules was asked. */
 struct link_visit {
     int dirfd; /* Where Git finds the outer repository, negative as everywhere. */
-    const char *root, *commit;
+    const char *root, *commit, *others; /* See visit_other_records. */
     submodule_visitor visit;
     void *context;
 };
@@ -3033,6 +3107,82 @@ static int visit_folders(struct folder_scan *f, struct output *o, size_t length)
     return result == FOLDER_ENOUGH ? FOLDER_CLEAR : result;
 }
 
+/* Compare every other commit in one process, or a few if they do not fit in its input.
+ * Without --always, Git would pass over a commit that it cannot read. */
+static bool read_others(struct folder_scan *f, struct output *o, struct recorded_ids *ids)
+{
+    static const char top[] = ":(top,literal)";
+    enum { SPEC = sizeof top + sizeof ((struct link_scan *)0)->record };
+    struct link_scan *scan = malloc(sizeof *scan);
+    char (*specs)[SPEC] = malloc(MARKER_BATCH * sizeof *specs);
+    char *args[MARKER_BATCH + 16] = {
+        "--no-literal-pathspecs", "diff-tree", "--stdin", "--always", "-r", "-z", "--raw",
+        "--no-abbrev", "--no-renames", "--no-relative", "-O/dev/null",
+        "--ignore-submodules=none", "--"
+    };
+    size_t n = 13, lines = 0;
+    const char *left = f->visit->others;
+    bool ok = scan && specs;
+    for (size_t k = 0; ok && k < ids->count; k++) {
+        snprintf(specs[k], SPEC, "%s%s", top, ids->paths[k]);
+        args[n++] = specs[k];
+    }
+    if (ok) {
+        reset_links(scan);
+        scan->raw = true;
+        scan->ids = ids;
+    }
+    for (const char *p = left; (p = strchr(p, '\n')); p++)
+        lines++;
+    for (size_t sent; ok && *left; left += sent)
+        ok = !git_feed(o, f->visit->dirfd, args, left, strlen(left), &sent, scan_links, scan) &&
+             !o->warned && !scan->length && !scan->header;
+    ok = ok && scan->commits == lines;
+    free(specs);
+    free(scan);
+    return ok;
+}
+
+/* As visit_folders, for the commits that only other commits record. */
+static int visit_others(struct folder_scan *f, struct output *o, size_t length)
+{
+    int calls = ALL_VISIT_CALLS, result = keep_declared(f, o, &length);
+    struct recorded_ids *ids = malloc(sizeof *ids);
+    char *list = malloc(RECORDED_LIMIT * sizeof ids->items->id + 1);
+    bool full = false;
+    if (!ids || !list)
+        result = FOLDER_UNKNOWN;
+    for (size_t i = 0; !result && i < length;) {
+        char *paths[MARKER_BATCH], *saved[OWN_NAMES];
+        ids->paths = paths;
+        ids->count = ids->used = 0;
+        ids->full = false;
+        for (; ids->count < MARKER_BATCH && i < length; i += strlen(f->marked + i) + 1)
+            paths[ids->count++] = f->marked + i;
+        if (!read_others(f, o, ids)) {
+            result = FOLDER_UNKNOWN;
+            break;
+        }
+        distinct_ids(ids);
+        full |= ids->full;
+        if (!clear_environment(saved))
+            result = FOLDER_UNKNOWN;
+        for (size_t k = 0; !result && k < ids->count; k++) {
+            size_t used = 0;
+            for (size_t m = 0; m < ids->used; m++)
+                if (ids->items[m].path == k)
+                    used += (size_t)sprintf(list + used, "%s\n", ids->items[m].id);
+            if (used)
+                result = visit_folder(f, o, paths[k], list, &calls);
+        }
+        if (!restore_environment(saved))
+            result = FOLDER_UNKNOWN;
+    }
+    free(list);
+    free(ids);
+    return result == FOLDER_ENOUGH ? FOLDER_CLEAR : full ? FOLDER_UNKNOWN : result;
+}
+
 /* Whether the current directory is folder or lies below it. Stop at the top of
  * the worktree. True if this cannot be determined. */
 static bool started_inside(const struct stat *top, const struct stat *folder)
@@ -3089,7 +3239,8 @@ static enum submodule_folders examine_folders(struct folder_scan *f, struct outp
     if (!result && f->pending)
         result = check_markers(f, o, 0, f->pending);
     if (!result && kept && f->marked)
-        result = f->visit ? visit_folders(f, o, kept) : check_own_commits(f, o, kept);
+        result = !f->visit ? check_own_commits(f, o, kept) :
+                 f->visit->others ? visit_others(f, o, kept) : visit_folders(f, o, kept);
     return result == FOLDER_LOOSE ? SUBMODULE_UNUSABLE :
            result == FOLDER_UNBORN ? SUBMODULE_NO_COMMIT :
            result ? SUBMODULES_UNKNOWN : SUBMODULES_USABLE;
@@ -3146,24 +3297,23 @@ enum submodule_folders unusable_submodules(struct output *o, int dirfd, const ch
     return find_unusable(o, dirfd, root, commits ? FOLDERS_AND_COMMITS : FOLDERS);
 }
 
-int visit_submodules(const struct inspection *in, struct output *o, int dirfd,
-                     const char *root, const char *commit, submodule_visitor visit,
-                     void *context)
+static int visit_links(const struct inspection *in, struct output *o,
+                       const struct link_visit *wanted)
 {
+    int dirfd = wanted->dirfd;
     struct link_scan *own = in && in->listed ? NULL : malloc(sizeof *own);
     struct link_scan *links = in && in->listed ? in->links : own;
     struct folder_scan *f = NULL;
-    struct link_visit wanted = {dirfd, root, commit, visit, context};
     int result = !links || (own && read_links(own, o, dirfd, ".")) ? -1 : 0;
     if (!result && links->used) {
         result = -1;
         f = malloc(sizeof *f);
         char *marked = f ? malloc(links->used) : NULL;
         int fd = !marked ? -1 : dirfd >= 0 ? dirfd :
-                 open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+                 open(wanted->root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (fd >= 0) {
             f->links = links;
-            f->visit = &wanted;
+            f->visit = wanted;
             f->marked = marked;
             f->pending = f->asked = 0;
             f->visited = 0;
@@ -3177,6 +3327,20 @@ int visit_submodules(const struct inspection *in, struct output *o, int dirfd,
     free(f);
     free(own);
     return result;
+}
+
+int visit_submodules(const struct inspection *in, struct output *o, int dirfd,
+                     const char *root, const char *commit, submodule_visitor visit,
+                     void *context)
+{
+    return visit_links(in, o, &(struct link_visit){dirfd, root, commit, NULL, visit, context});
+}
+
+int visit_other_records(const struct inspection *in, struct output *o, int dirfd,
+                        const char *root, const char *others, submodule_visitor visit,
+                        void *context)
+{
+    return visit_links(in, o, &(struct link_visit){dirfd, root, NULL, others, visit, context});
 }
 
 int inside_unusable_submodule(struct output *o, const char *root)

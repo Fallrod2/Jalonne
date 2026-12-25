@@ -178,7 +178,7 @@ Departure therefore looks up each submodule commit that HEAD records in the cach
 | Status | Detail | Meaning |
 | --- | --- | --- |
 | WARNING | `recorded submodule commit not found on a cached remote branch` | The submodule here has the commit, but none of its cached remote branches contains it. |
-| UNKNOWN | `submodule history may be incomplete, recorded commit not compared` | The submodule is a shallow clone, and the commit is neither on a cached remote branch nor listed by Git as one that a remote sent. `git fetch --unshallow` inside it retrieves the history. |
+| UNKNOWN | `submodule history may be incomplete, recorded commit not compared` | The submodule is a shallow clone, the commit is on no cached remote branch, and the missing history could hide it. Nothing shows that [the current address sent it](#shallow-submodules) either. `git fetch --unshallow` inside it retrieves the history. |
 | UNKNOWN | `submodule without a cached remote branch, recorded commit not compared` | The submodule has no remote, was never fetched, or its only remote is that same repository. |
 | UNKNOWN | `recorded submodule commits not compared with cached remote branches` | A Git query failed or timed out, a remote [could not be compared](#remotes-without-an-address), or a limit was reached. |
 | SKIPPED | `recorded submodule commit not in its checkout, not compared` | The submodule here does not have the commit, for example after a pull that did not fetch it. Its folder is then a staged or modified entry as well. |
@@ -210,11 +210,59 @@ git -C PATH fetch origin refs/tags/v1:refs/remotes/origin/v1
 
 For a merge or pull request, use the ref name of your server in the same way, such as `refs/merge-requests/12/head` or `refs/pull/12/head`. The name exists in this clone only, and a later `git fetch --prune` can remove it.
 
-In a shallow submodule, `git submodule update` can fetch the recorded commit by its ID when no branch leads to it any more. If it fetched with a depth, as after `git clone --shallow-submodules`, Git lists the commit in the `shallow` file of that repository, where a commit made on your machine never appears. Such a commit counts as found if the submodule has a usable remote. With `shallow = true` in `.gitmodules`, Git fetches a commit behind the branch tip without a depth and leaves no such trace. The result is then UNKNOWN in a fresh clone although you did nothing wrong, until you run `git fetch --unshallow` in that submodule.
+### Shallow submodules
+
+In a shallow submodule, `git submodule update` can fetch the recorded commit by its ID when no branch leads to it any more. If it fetched with a depth, as after `git clone --shallow-submodules`, Git lists the commit in the `shallow` file of that repository, where a commit made on your machine never appears. The list proves that some server sent the commit, but not which one, and it survives a change of address. A listed commit therefore counts as found only if it came with the clone of the submodule, from the address that one of its remotes still has. Jalonne reads both from Git's log of HEAD: the clone, and the first checkout after it. An address changed through `url.*.insteadOf` alone goes unnoticed. Git can drop log entries after 90 days, and a commit fetched by its ID later has no such proof. The result is then UNKNOWN until you run `git fetch --unshallow` in that submodule.
+
+If the address of a shallow submodule changed, get the branches and history of the new server with your own PATH:
+
+```sh
+git submodule sync
+git -C PATH fetch --unshallow --prune
+```
+
+If the new server lacks the commit, the submodule stays shallow after that, but its cached remote branches have their complete history. The result is then the WARNING, and no longer UNKNOWN. A server can refuse the push from a shallow submodule with `shallow update not allowed`. Fetch the missing history from the address that sent the commit, then push:
+
+```sh
+git -C PATH fetch --unshallow OLD-ADDRESS
+git -C PATH push origin ID:refs/heads/NAME
+```
+
+With `shallow = true` in `.gitmodules`, Git fetches a commit behind the branch tip without a depth and leaves no such trace. The result is then UNKNOWN in a fresh clone although you did nothing wrong, until you run `git fetch --unshallow` in that submodule.
+
+### Submodule commits that other branches record
+
+Another branch can record such a commit too. After `git switch main` and `git submodule update`, nothing in the checkout shows it any more, and a commit made on a detached HEAD is then only in the log of the submodule. Departure therefore compares the last commit of each other local branch with HEAD and looks up every submodule commit that only they record. The other_submodules line appears when there is something to report, once for all branches and without a name:
+
+| Status | Detail | Meaning |
+| --- | --- | --- |
+| WARNING | `another local branch records a submodule commit on no cached remote branch` | The submodule here has the commit, but none of its cached remote branches contains it. |
+| UNKNOWN | `submodule commits of other local branches not compared` | A Git query failed, a remote could not be compared, or a limit was reached. Switch to each branch that matters, then run `git submodule update` and departure. |
+| UNKNOWN | The details for a [shallow submodule](#shallow-submodules) or one without a cached remote branch | As in the table above, with the same next step. |
+
+To find the commit, list what each branch records, with the ID and the path of each submodule:
+
+```sh
+git for-each-ref --format='%(refname:short)' refs/heads |
+while read -r branch; do
+    echo "$branch"
+    git ls-tree -r --full-tree "$branch" | grep '^160000'
+done
+git -C PATH branch -r --contains ID
+git -C PATH push origin ID:refs/heads/NAME
+```
+
+The second command prints nothing for the commit concerned, and the third publishes it. Do this soon if no branch of the submodule holds the commit, because Git can delete it once its log entry expires.
+
+A commit that the submodule here does not have adds no line: it may be a teammate's, and nothing here could publish it. Only submodules that the current index declares and that are checked out are compared, and only the last commit of each branch. [Embedded repositories](#embedded-git-repositories) and [links that leave the repository](#links-that-leave-the-repository) are still checked for the current branch only, so run departure on each branch for those. Receipt and sweep do not look at other branches.
+
+The number of Git processes does not follow the branches. A project without submodules needs none, and one without another branch tip needs one more. Otherwise it takes four, plus four for each submodule for which another branch records a different commit, and a few more for a commit that is not found. Each different commit is looked up once. Departure compares up to 4096 branch tips and 6144 different commits. Beyond that the result is UNKNOWN, unless a compared commit already gives the WARNING.
+
+### What the submodule check covers
 
 A submodule that is not checked out adds no line, and neither does a link without a usable declaration, which is an [embedded repository](#embedded-git-repositories). A branch of any remote of the submodule counts, such as your own fork, even if the url in `.gitmodules` names another repository: check that others can fetch the commit from that url. A remote on a local path counts too, as it does for your own branches. The submodules inside a submodule belong to that one: run departure there. The check needs every `.git` to be usable, see [above](#submodule-folders-without-a-usable-git).
 
-Git runs in a submodule for this check only, after its `.git` was found to lead to a repository. Jalonne names that `.git`, so Git never searches the outer project, and clears the inherited variables that select another repository, as Git does itself. Every protection of the other Git calls applies: no hook, filter, file system monitor or fetch can start, whatever the submodule configures. A submodule with one hosted remote takes three short Git processes. A commit that is not found at first takes one more, so that [wrong commit dates](#before-switching-machines) cause no alert. Each can take 32 at most and all of them together 4096, enough for about 1300 such submodules. The search ends at the first commit that is not found, and after a query that times out.
+Git runs in a submodule for this check only, after its `.git` was found to lead to a repository. Jalonne names that `.git`, so Git never searches the outer project, and clears the inherited variables that select another repository, as Git does itself. Every protection of the other Git calls applies: no hook, filter, file system monitor or fetch can start, whatever the submodule configures. A submodule with one hosted remote takes three short Git processes. A commit that is not found at first takes one more, so that [wrong commit dates](#before-switching-machines) cause no alert, and a few more in a shallow submodule. Each can take 32 at most and all of them together 4096, enough for about 1300 such submodules. The search ends at the first commit that is not found, and after a query that times out.
 
 ## Submodules left behind by a pull
 
@@ -353,6 +401,7 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `local_submodules` | WARNING, UNKNOWN | A declared submodule has a url that [only works on this machine](#submodules-on-this-machine), or the remotes leave that open. Absent otherwise. |
 | `submodule_files` | UNKNOWN | A [submodule folder](#submodule-folders-without-a-usable-git) holds files but no usable `.git`, or the folders could not be read. Absent otherwise. |
 | `submodule_uncached` | WARNING, SKIPPED, UNKNOWN | A submodule commit that HEAD records is [on no cached remote branch](#submodule-commits-that-others-cannot-fetch) of that submodule, or could not be compared. Absent otherwise. |
+| `other_submodules` | WARNING, UNKNOWN | Another local branch records a submodule commit that is [on no cached remote branch](#submodule-commits-that-other-branches-record) of that submodule, or this could not be compared. Absent otherwise. |
 | `outside_links` | WARNING, UNKNOWN | The current commit has a symbolic link that [leads outside the repository](#links-that-leave-the-repository), or this could not be checked. Both rows can appear. Absent otherwise. |
 | `branches` | UNKNOWN | Branches could not be listed. Replaces the next two checks. |
 | `current_branch` | PASS, WARNING, UNKNOWN | Current branch compared with its cached upstream, or with the cached branches of every configured remote. |

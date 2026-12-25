@@ -71,6 +71,7 @@ TEST_SCRIPTS = \
 	tests/submodule_folder.py \
 	tests/submodule_push.py \
 	tests/submodule_settings.py \
+	tests/submodule_branches.py \
 	tests/dashboard.py \
 	tests/dashboard_changes.py \
 	tests/dashboard_stale.py \

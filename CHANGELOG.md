@@ -13,6 +13,12 @@
 - `j doctor` exits 1 instead of 0 when a clone has one remote but plain `j receipt` cannot choose its target, or 2 if a setting cannot be read (#609).
 - `upstream_local_path` in `j sweep --json` also covers push addresses and Windows paths. Exit codes do not change (#607, #608).
 - `make install` stops when `./j` does not match VERSION. Run `make clean`, then `make` (#610).
+- `j departure` can exit 1 instead of 0 when another local branch records an unpublished submodule commit, and 2 when that comparison is incomplete, for example in a shallow submodule. The new JSON check ID is `other_submodules` (#604).
+- A shallow submodule can go from exit 0 to 1 or 2 after a change of address, and from 0 to 2 when its commit was fetched by ID after the clone or when Git's log of that clone expired. It can go from 2 to 1 when the cached branches have their full history. Fresh `--shallow-submodules` clones keep exit 0 (#605).
+
+### Added
+
+- Departure warns when another local branch records a submodule commit that is on no cached remote branch of that submodule, as after a switch back to `main` (#604).
 
 ### Fixed
 
@@ -35,6 +41,7 @@
 - Departure and sweep say that commits may exist only on this machine when a push address of the upstream's remote is a folder, even if its fetch address is a server. Departure covers other branches too (#607).
 - Departure and sweep treat a remote address such as `C:/Users/me/backup.git` as a folder, for clones on a Windows drive opened from WSL (#608).
 - `make install` no longer reports success for an older program than the source tree (#610).
+- Departure, receipt and sweep no longer pass a shallow submodule whose address changed when only the old server sent the recorded commit (#605).
 
 ## [0.8.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.0) — 2026-12-25
 
