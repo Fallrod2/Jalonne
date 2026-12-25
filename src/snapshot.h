@@ -79,7 +79,10 @@ struct remotes {
     size_t count, spec_count;
     bool listed, unlisted;   /* The addresses were read, or could not be. */
     bool specs_read, specs_known;
+    const char *cause; /* The first git_problem behind missing evidence, or NULL. */
 };
+/* Keep the git_problem of a query about these remotes that just failed. */
+void remotes_unfinished(struct remotes *b);
 /* Whether a remote is a path or file:// URL: 1 if so, 2 if it is the inspected
  * repository or one of its worktrees, 0 for another address, -1 if none can be
  * read, -2 if a Git query failed. A push address also gives 2, because a push
@@ -234,8 +237,8 @@ void operation_text(const struct operation *op, int room, char text[80]);
 void snapshot_set_scan(bool enabled);
 /* 0 on success, 1 for configured filters unless no path selects them, 2 for
  * index flags that can hide edits, 3 for staged changes with files outside a
- * sparse checkout, -2 after a timeout, -1 if unavailable for another reason.
- * path can be nested in the worktree at root. */
+ * sparse checkout, -2 after a timeout, -3 if Git was killed, -4 if it could not
+ * start, -1 if unavailable for another reason. path can be nested in the worktree at root. */
 int scan_changes(struct session *s, struct output *o, const char *path, const char *root);
 /* Why evidence is missing: a value from codes.h for JSON and the same cause in
  * words for the plain report, NULL when there is nothing to add. */

@@ -495,7 +495,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     for mode in ("broken", "cut"):
         for command in ("departure", "receipt"):
             found = checks(top, command, code=2, PATH=path, MODE=mode)
-            detail = unread if command == "departure" or mode == "cut" else "Git could not start"
+            detail = unread if mode == "cut" else "Git could not start"
             assert submodules(found) == {"submodule_files": ("UNKNOWN", detail)}, found
         saved, = json.loads(run(root, "sweep", "--json", code=2, PATH=path, MODE=mode))["projects"]
         assert saved["submodule_files"] is None and saved["submodule_no_commit"] is None, saved

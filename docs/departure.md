@@ -78,9 +78,14 @@ Departure, receipt, sweep, pause, resume and the dashboard use the same words wh
 | Index flags may hide edits | Look for lowercase letters and S in `git ls-files -v :/`. |
 | Files outside the sparse checkout | Run `git status`. |
 | Git scan timed out | Raise the [Git time limit](commands.md#git-time-limit) with `JALONNE_GIT_TIMEOUT`. `git status` shows whether Git itself is slow. |
+| Git process was killed, Git could not start | The machine may be short of memory or processes. Try again, then run `j doctor`. |
 | Git scan failed | Run `git status` to see the error or warning. |
 
 The dashboard and the interactive sweep shorten the cause when the terminal is narrow. If an edited file has the skip-worktree flag, they count it but suggest `git ls-files -v :/`, because a plain `git status` can omit it.
+
+## When Git does not finish
+
+When the Git call of a check times out, is killed or cannot start, the detail says so: `Git check timed out, see JALONNE_GIT_TIMEOUT`, `Git process was killed` or `Git could not start`. After a timeout, raise the [Git time limit](commands.md#git-time-limit). Comparing branches and tags with cached remote branches walks the history, so it can take longer than the scan for changes. If that comparison fails, the cause follows the counts of other_branches. A snapshot detail speaks of a change only when Git could read the worktree both times.
 
 ## When every text file looks modified under WSL
 
@@ -172,7 +177,7 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `tags` | PASS, WARNING, UNKNOWN | Counts of local tags: total, outside cached remote branches, without a commit. |
 | `worktrees` | PASS, WARNING, UNKNOWN | Whether there are other linked worktrees. |
 | `submodule_commit` | UNKNOWN | A submodule repository has [no commit that Git can read](#submodule-repositories-without-a-commit). Absent otherwise. |
-| `snapshot` | UNKNOWN | The worktree changed during the check. Absent otherwise. |
+| `snapshot` | UNKNOWN | The worktree changed during the check, or could not be read again. Absent otherwise. |
 
 A check that cannot run is absent. `repository` can appear twice. [`j receipt`](specifications/receipt.md#check-reference) reports the same unstaged changes under the ID `unstaged`, without a count. Both names are kept so that existing scripts still work.
 

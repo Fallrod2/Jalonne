@@ -121,3 +121,55 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     expect(receipt, "remote_commit", "cookiefile", 1, ("stall", "kill"))
     git("remote", "set-url", "origin", str(server))
     print("ok receipt names a query that did not finish and keeps real changes")
+
+    # Departure: each check names its own query.
+    leave = ["departure"]
+    LIST, OBJECTS = "for-each-ref --format=%(HEAD)", "--show-cdup --git-path objects"
+    COMMIT = "rev-parse --verify --quiet HEAD^{commit}"
+    assert "snapshot" not in details(leave, code=0)
+    for row, query, nth in (("branches", LIST, 1), ("objects", OBJECTS, 1),
+                            ("snapshot", COMMIT, 2)):
+        expect(leave, row, query, nth, ALL)
+    for row, query, nth in (
+            ("directory", "check-ignore", 1), ("staged", " status --porcelain", 1),
+            ("embedded_repos", "--format=%(objectmode)", 2), ("history", "--is-shallow", 1),
+            ("submodule_files", "--format=%(objectmode)", 1),
+            ("submodule_files", "--format=%(objectmode)", 3),
+            ("outside_links", "ls-tree", 1), ("stash", "--exists refs/stash", 1),
+            ("operation", "--show-ref-format --git-dir", 1), ("tags", "refs/tags", 1),
+            ("worktrees", "worktree list", 1), ("snapshot", " status --porcelain", 2),
+            ("snapshot", "--show-toplevel", 2), ("snapshot", "--show-toplevel", 3)):
+        expect(leave, row, query, nth)
+    # The index is asked again only after the scan failed.
+    index = repo / ".git/index"
+    intact = index.read_bytes()
+    index.write_bytes(b"garbage")
+    expect(leave, "conflicts", "--unmerged")
+    assert details(leave)["conflicts"] == ("UNKNOWN", "index unavailable")
+    index.write_bytes(intact)
+    found = details(leave, "worktree list", "printf new > new")
+    assert found["snapshot"] == ("UNKNOWN", "worktree changed during inspection"), found
+    (repo / "new").unlink()
+    # Only an answer of Git leads to the file that names other stores.
+    alternates = repo / ".git/objects/info/alternates"
+    alternates.write_text(str(root / "missing") + "\n")
+    assert details(leave)["objects"] == (
+        "UNKNOWN", "alternate store unavailable, check objects/info/alternates")
+    alternates.unlink()
+    # The comparison of the commits walks the history, so it can be the slow one.
+    git("branch", "-q", "--no-track", "side")
+    git("tag", "v1")
+    COMPARED = "1 total, 0 ahead or divergent, 0 behind, 1 without cached upstream, {}"
+    expect(leave, "other_branches", "rev-list --branches", 1, ("stall", "kill"), text=COMPARED)
+    expect(leave, "tags", "rev-list --tags")
+    expect(leave, "other_branches", "config|.*\\.fetch$", text=COMPARED)
+    git("switch", "-q", "side")
+    # main has its upstream on a path, so the first list leaves such remotes out.
+    expect(leave, "other_remotes", "rev-list --branches", 1, status="SKIPPED", code=0)
+    expect(leave, "current_branch", "rev-list --branches", 2)
+    git("switch", "-q", "--detach")
+    expect(leave, "current_branch", "rev-list -1")
+    git("switch", "-q", "main")
+    git("branch", "-q", "-D", "side")
+    git("tag", "-d", "v1")
+    print("ok departure names a query that did not finish and keeps real changes")
