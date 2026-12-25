@@ -4,7 +4,7 @@
 
 ### What you will notice
 
-- **Submodule commits that nobody else can fetch.** Departure, receipt and sweep warn when the project records a submodule commit that is on none of the cached remote branches of that submodule (#503). Departure and receipt also say how many modified entries are submodules, as after a pull that did not update them (#505).
+- **Submodule commits that nobody else can fetch.** Departure, receipt and sweep warn when the project records a submodule commit that is on none of the cached remote branches of that submodule (#503). Departure and receipt also say how many modified entries are submodules, as after a pull that did not update them (#505). The report names the next step for each cause (#529, #530), and the guides explain old cached addresses, failed updates and commits pinned by a tag (#531, #532, #533).
 - **The cause instead of a guess.** Receipt, departure, doctor and the dashboard name a Git call that timed out, was killed or could not start, instead of reporting a change, a missing store, a missing upstream or insufficient history (#509, #510, #511, #512). They do not ask a stalled Git again for each branch or remote.
 
 ### Compatibility changes

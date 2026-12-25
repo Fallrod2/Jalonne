@@ -21,6 +21,9 @@ SHALLOW = ("UNKNOWN", "submodule history may be incomplete, recorded commit not 
 ABSENT = ("UNKNOWN", "submodule without a cached remote branch, recorded commit not compared")
 FAILED = ("UNKNOWN", "recorded submodule commits not compared with cached remote branches")
 STALLED = ("UNKNOWN", "Git check timed out, see JALONNE_GIT_TIMEOUT")
+HINTS = {UNCACHED: "Push the commit listed by git submodule status --cached from that submodule",
+         SHALLOW: "Run git fetch --unshallow inside each shallow submodule",
+         ABSENT: "Check git remote -v inside each submodule, then run git fetch there"}
 ELSEWHERE = ("SKIPPED", "recorded submodule commit not in its checkout, not compared")
 
 
@@ -58,7 +61,9 @@ def every(code, wanted=None, receipt=None, **extra):
         assert row(found) == wanted, found
         found = checks(cwd, "receipt", code=code, **extra)
         assert row(found) == (receipt or wanted), found
-        assert not wanted or found["submodule_uncached"]["hint"] == "Run j departure inside each submodule"
+        if wanted:
+            assert found["submodule_uncached"]["hint"] == HINTS.get(
+                wanted, "Run j departure inside each submodule"), found
     assert row(checks(root, "departure", "--project", "team", code=code, **extra)) == wanted
     saved, = json.loads(run(root, "sweep", "--json", code=code, **extra))["projects"]
     assert (saved["submodule_uncached"], saved["status"]) == (flag, status), saved
@@ -121,12 +126,31 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
     record()
     every(1, UNCACHED)
     plain = run(top, "departure", code=1)
-    assert b"Run j departure inside each submodule" in plain, plain
+    assert b"listed by git submodule status --cached" in plain, plain
     assert checks(mod, "departure", code=1)["current_branch"]["status"] == "WARNING"
     assert b"submodule commit on no cached remote branch" in run(root, "sweep", code=1)
     # The dashboard names the same cause.
     shown = "\n".join(browse([binary, "-i"], top, {**env, "TERM": "xterm"}, 24, 80, (b"s",))[1][0])
     assert "REVIEW" in shown and "Submodule not cached" in shown and "j departure" in shown, shown
+    # The recorded commit can differ from the checkout, and only the project can name it.
+    recorded = git(top, "rev-parse", "HEAD:libs/mod-marker")
+    git(mod, "checkout", "-q", "--detach", "origin/main")
+    assert row(checks(top, "departure", code=1)) == UNCACHED
+    assert git(top, "submodule", "status", "--cached").split()[0].lstrip("+") == recorded
+    assert not git(top, "-C", "libs/mod-marker", "branch", "-r", "--contains", recorded)
+    git(top, "-C", "libs/mod-marker", "push", "origin", f"{recorded}:refs/heads/found")
+    assert row(checks(top, "departure", code=1)) is None
+    git(mod, "push", "origin", ":refs/heads/found")
+    git(mod, "checkout", "-q", "main")
+    every(1, UNCACHED)
+    # A tag alone proves nothing. The documented fetch asks the server for it.
+    git(mod, "push", "origin", "HEAD:refs/tags/pinned")
+    git(mod, "fetch", "-q", "--tags")
+    every(1, UNCACHED)
+    git(mod, "fetch", "-q", "origin", "refs/tags/pinned:refs/remotes/origin/pinned")
+    every(0)
+    git(mod, "update-ref", "-d", "refs/remotes/origin/pinned")
+    git(mod, "push", "origin", ":refs/tags/pinned")
     # Local evidence follows the push, also to another branch.
     git(mod, "push", "origin", "HEAD:refs/heads/branch-marker")
     every(0)
@@ -304,6 +328,20 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
     git(inner, "checkout", before)
     git(clone, "switch", "main")
     git(clone, "branch", "-D", "shallow")
+    # Without a depth, a fetch by ID leaves no trace. The hint names the way out.
+    git(clone, "submodule", "deinit", "-q", "-f", "--all")
+    shutil.rmtree(clone / ".git/modules")
+    git(clone, "config", "submodule.libs/mod-marker.url", (root / "seed.git").as_uri())
+    git(clone, "config", "-f", ".gitmodules", "submodule.libs/mod-marker.shallow", "true")
+    git(clone, "commit", "-qam", "shallow")
+    git(clone, "submodule", "update", "--init")
+    assert git(inner, "rev-parse", "HEAD") == before
+    assert before not in (clone / ".git/modules/libs/mod-marker/shallow").read_text()
+    assert row(checks(clone, "departure", code=2)) == SHALLOW
+    assert HINTS[SHALLOW].encode() in run(clone, "departure", code=2)
+    git(inner, "fetch", "-q", "--unshallow")
+    assert row(checks(clone, "departure", code=1)) is None  # Only the new local commit.
+    git(clone, "reset", "-q", "--hard", "origin/main")
     print("ok shallow submodules")
 
     # An old checkout after a pull: the recorded commit was not even fetched.
@@ -438,7 +476,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
     git(mod, "checkout", "-q", "HEAD~")
     modified(2, 1)
     for command in ("departure", "receipt"):
-        assert b"git diff --submodule" in run(top, command, code=1)
+        assert b"git diff HEAD --submodule" in run(top, command, code=1)
     git(top, "checkout", "-q", "plain/file")
     modified(1, 1)
     # A new time stamp alone is no edit, and a filter must not run to find out.

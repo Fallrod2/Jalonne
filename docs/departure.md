@@ -87,9 +87,27 @@ Departure therefore looks up each submodule commit that HEAD records in the cach
 | UNKNOWN | `recorded submodule commits not compared with cached remote branches` | A Git query failed or timed out, a remote could not be read, or a limit was reached. |
 | SKIPPED | `recorded submodule commit not in its checkout, not compared` | The submodule here does not have the commit, for example after a pull that did not fetch it. Its folder is then a staged or modified entry as well. |
 
-Run `j departure` inside each submodule to find the one concerned and see its branches, then push the commit there. On a detached HEAD, give it a branch first with `git switch -c NAME`. No server is contacted, so a WARNING does not prove that the server lacks the commit. Run `git fetch` in the submodule if someone else pushed it. A submodule cloned with `--single-branch`, or with `--depth` together with the project, can be limited to one branch, and then neither `git fetch` nor `git fetch --unshallow` brings the others: run `git remote set-branches origin '*'` in it first. A submodule pinned to a commit that only a tag or a merge request holds gives the same WARNING, because a local tag does not show that it was pushed.
+First find the recorded commit. It can differ from what the submodule has checked out, for example after `git checkout main` there, and then `j departure` inside the submodule says nothing about it. Run these commands in the main project, with your own PATH, ID and branch NAME:
 
-In a shallow submodule, `git submodule update` can fetch the recorded commit by its ID when no branch leads to it any more. Git then lists it in the `shallow` file of that repository, where a commit made on your machine never appears. Such a commit counts as found if the submodule has a usable remote.
+```sh
+git submodule status --cached
+git -C PATH branch -r --contains ID
+git -C PATH push origin ID:refs/heads/NAME
+```
+
+The first prints the ID recorded for each submodule, which may be followed by a tag or branch name. The second prints nothing for the submodule concerned. The third publishes that commit under a new branch name and clears the warning. Push only to a repository that is yours to change, and check that others can fetch from the url in `.gitmodules`.
+
+No server is contacted, so a WARNING does not prove that the server lacks the commit. Run `git fetch` in the submodule if someone else pushed it. A submodule cloned with `--single-branch`, or with `--depth` together with the project, can be limited to one branch, and then neither `git fetch` nor `git fetch --unshallow` brings the others: run `git remote set-branches origin '*'` in it first.
+
+A submodule pinned to a commit that only a tag or a merge request holds gives the same WARNING, because a local tag does not show that it was pushed. For a tag `v1`, this asks the server for it and keeps the answer as a remote branch name:
+
+```sh
+git -C PATH fetch origin refs/tags/v1:refs/remotes/origin/v1
+```
+
+For a merge or pull request, use the ref name of your server in the same way, such as `refs/merge-requests/12/head` or `refs/pull/12/head`. The name exists in this clone only, and a later `git fetch --prune` can remove it.
+
+In a shallow submodule, `git submodule update` can fetch the recorded commit by its ID when no branch leads to it any more. If it fetched with a depth, as after `git clone --shallow-submodules`, Git lists the commit in the `shallow` file of that repository, where a commit made on your machine never appears. Such a commit counts as found if the submodule has a usable remote. With `shallow = true` in `.gitmodules`, Git fetches a commit behind the branch tip without a depth and leaves no such trace. The result is then UNKNOWN in a fresh clone although you did nothing wrong, until you run `git fetch --unshallow` in that submodule.
 
 A submodule that is not checked out adds no line, and neither does a link without a usable declaration, which is an [embedded repository](#embedded-git-repositories). A branch of any remote of the submodule counts, such as your own fork, even if the url in `.gitmodules` names another repository: check that others can fetch the commit from that url. A remote on a local path counts too, as it does for your own branches. The submodules inside a submodule belong to that one: run departure there. The check needs every `.git` to be usable, see [above](#submodule-folders-without-a-usable-git).
 
@@ -102,7 +120,7 @@ When a teammate updates a submodule, a plain `git pull` changes the commit that 
 Before you commit, find out which side is newer:
 
 ```sh
-git diff --submodule
+git diff HEAD --submodule --ignore-submodules=none
 ```
 
 - Lines that start with `<`, and `(rewind)` after the commit IDs, mean that your checkout is older than the recorded commit. This is normal after a pull.
@@ -110,6 +128,11 @@ git diff --submodule
 - `(commits not present)` means that the submodule has not fetched the recorded commit yet.
 
 **Do not run `git commit -a` on an old checkout.** It records the old commit again and undoes your teammate's update, and later checks find nothing wrong with the result. `git submodule update` moves the folder to the recorded commit instead. Run `j departure` inside the submodule first and use the update only if it has no edits and no unpublished commits, because the update can leave such commits on no branch.
+
+If `git submodule update` fails with `did not contain` and the ID of the commit, there are two usual causes:
+
+- The url in `.gitmodules` changed. An existing clone keeps the old address, so run `git submodule sync`, then `git submodule update` again.
+- The commit was never pushed. Ask the person who recorded it to [push it from the submodule](#submodule-commits-that-others-cannot-fetch). Nobody else can.
 
 ## When changes are unknown
 
@@ -146,7 +169,7 @@ This check reads the index and never runs Git in the inner repository. Of the ot
 
 ## Submodules on this machine
 
-A declared submodule can still have a url that only works here. When the index links to a submodule whose recorded url is a path, such as `/home/me/lib`, `C:/Users/me/lib`, `lib` or `file:///home/me/lib`, the report adds local_submodules WARNING without showing the url. Publish that repository and run `git submodule set-url PATH URL` with its address.
+A declared submodule can still have a url that only works here. When the index links to a submodule whose recorded url is a path, such as `/home/me/lib`, `C:/Users/me/lib`, `lib` or `file:///home/me/lib`, the report adds local_submodules WARNING without showing the url. Publish that repository and run `git submodule set-url PATH URL` with its address. Then run `git -C PATH fetch --prune` and check again: the cached branches still describe the old address until that fetch, and could hide a commit that the published copy lacks.
 
 A url that starts with `./`, as after `git submodule add ./DIR`, is a WARNING too. It names a place inside your repository's own address, where a push puts nothing. Git resolves a url that starts with `../` from the address of the remote. It adds no line with an SSH or HTTPS remote, and is a WARNING with a remote that is a local path or without any remote. If several remotes give different answers for it, the check is UNKNOWN. The check reads the configured remotes and contacts none.
 

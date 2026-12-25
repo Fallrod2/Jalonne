@@ -895,6 +895,18 @@ enum submodule_refs submodule_refs(const struct inspection *in, struct output *o
     return refs;
 }
 
+/* A report from inside the submodule covers its own HEAD, which can be another commit. */
+const char *submodule_refs_hint(enum submodule_refs refs)
+{
+    return refs == SUBMODULE_REFS_UNCACHED ?
+               "Push the commit listed by git submodule status --cached from that submodule" :
+           refs == SUBMODULE_REFS_SHALLOW ?
+               "Run git fetch --unshallow inside each shallow submodule" :
+           refs == SUBMODULE_REFS_ABSENT ?
+               "Check git remote -v inside each submodule, then run git fetch there" :
+               "Run j departure inside each submodule";
+}
+
 enum state submodule_refs_row(enum submodule_refs refs, const char **detail)
 {
     *detail = refs == SUBMODULE_REFS_UNCACHED ?
@@ -1229,7 +1241,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         const char *detail;
         enum state state = submodule_refs_row(refs, &detail);
         check(r, "submodule_uncached", state, detail);
-        hint(r, state, SUBMODULE_REFS_HINT);
+        hint(r, state, submodule_refs_hint(refs));
     }
 
     /* Without a readable commit, another check already says so. */
