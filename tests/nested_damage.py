@@ -88,6 +88,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-nested-") as home:
         (inner[name] / "work.c").write_text("one\n")
         git(inner[name], "add", ".")
         git(inner[name], "commit", "-m", "inner")
+    # Its recorded commit was pushed. The other branch has no copy, so the state seen
+    # from inside stays incomplete.
+    git(inner["recorded"], "remote", "add", "lib", "https://example.invalid/recorded")
+    git(inner["recorded"], "update-ref", "refs/remotes/lib/main", "HEAD")
+    git(inner["recorded"], "switch", "-c", "draft")
+    git(inner["recorded"], "commit", "--allow-empty", "-m", "draft")
+    git(inner["recorded"], "switch", "main")
     (outer / ".gitignore").write_text("/ignored/\n")
     # A declared link raises no alert of its own, so the outer report stays clean.
     (outer / ".gitmodules").write_text('[submodule "recorded"]\n\tpath = recorded\n\turl = https://example.invalid/recorded\n')

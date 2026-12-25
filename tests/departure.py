@@ -690,6 +690,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     repo = root / "parent"
     git("init", "module")
     git("-C", "module", "commit", "--allow-empty", "-m", "base")
+    git("-C", "module", "remote", "add", "origin", "https://example.invalid/module")
+    git("-C", "module", "update-ref", "refs/remotes/origin/main", "HEAD")
     (repo / ".gitmodules").write_text('[submodule "module"]\n\tpath = module\n\turl = https://example.invalid/module\n')
     git("add", ".gitmodules", "module")
     check(1, staged="WARNING", modified="PASS")
@@ -709,6 +711,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     inner = 'private-marker "inner"'
     git("init", "-b", "main", repo / inner)
     git("-C", inner, "commit", "--allow-empty", "-m", "inner work")
+    git("-C", inner, "remote", "add", "origin", "https://example.invalid/inner")
+    git("-C", inner, "update-ref", "refs/remotes/origin/main", "HEAD")
     git("init", "-b", "main")
     (repo / "nested").mkdir()
     (repo / "nested" / "file").touch()

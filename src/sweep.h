@@ -1,6 +1,7 @@
 #ifndef JARVIS_SWEEP_H
 #define JARVIS_SWEEP_H
 
+#include "departure.h"
 #include "snapshot.h"
 #include "workspace.h"
 #include <stdbool.h>
@@ -14,6 +15,7 @@ struct observation {
     int embedded; /* See embedded_repositories. */
     int local_modules; /* Submodule urls that only work here. Set by the same call. */
     enum submodule_folders submodules;
+    enum submodule_refs refs; /* Of the commits that HEAD records for submodules. */
     enum saved_commit commit;
     const struct cause *worktree, *changes, *upstream; /* NULL when known. */
 };

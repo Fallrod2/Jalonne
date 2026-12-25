@@ -205,6 +205,12 @@ int git_set_limit(const char *seconds)
     return 0;
 }
 
+int git_set_allowance(int calls)
+{
+    (void)calls;
+    return calls;
+}
+
 enum git_failure git_last_failure(void)
 {
     return GIT_COMPLETED;
@@ -243,7 +249,7 @@ int git_run(struct output *o, char *const args[])
         raw = advertisement_reply;
     else if (!filter_reply && !strcmp(command, "ls-files") && !strcmp(args[1], "-z"))
         raw = links_reply;
-    else if (!strcmp(command, "diff"))
+    else if (!strcmp(command, "diff") || !strcmp(command, "diff-files"))
         raw = raw_links_reply;
     else if (args[1] && !strcmp(args[1], "--resolve-git-dir"))
         for (size_t i = 1; !rc && args[i]; i += 2)
@@ -803,7 +809,8 @@ static const struct seed link_seeds[] = {
     SEED("100644 " B " 0 .gitmodules\0" LISTED("links/usable") LISTED("links/empty")
          LISTED("absent/link")),
     SEED(LISTED("links/usable") LISTED("links/loose")),
-    SEED(RAW("links/usable") ":000000 100644 " B " " A " A\0links/loose\0" RAW("links/loose")),
+    SEED(RAW("links/usable") ":000000 100644 " B " " A " A\0links/loose\0" RAW("links/loose")
+         ":160000 000000 " A " " B " D\0gone\0"),
 };
 
 static bool fuzz_links(struct input *in, bool mutated)
@@ -822,6 +829,10 @@ static bool fuzz_links(struct input *in, bool mutated)
     REQUIRE_THAT(out && fd >= 0);
     enum submodule_folders result = unusable_submodules(out, pick(2) ? fd : -1, work,
                                                         pick(2));
+    /* The same records as unstaged changes. Only a link in the index counts. */
+    int changed = modified_submodules(out, fd, work);
+    REQUIRE_THAT(changed >= -1 && (!in->len || !in->data[in->len - 1] || changed < 0));
+    REQUIRE_THAT(mutated || changed == (which == 2 ? 1 : -1));
     close(fd);
     free(out);
     links_reply = raw_links_reply = NULL;
