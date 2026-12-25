@@ -53,12 +53,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     git(repo, "remote", "add", "origin", server)
     git(repo, "commit", "--allow-empty", "-m", "first")
     first = git(repo, "rev-parse", "HEAD")
-    tag = ("--tag", "handin")
+    tag, main_only = ("--tag", "handin"), ("--branch", "main")
 
     text = hint("remote_commit", "FAIL", "ref not advertised")
     assert "push that branch" in text and "tag" not in text, text
     text = hint("remote_commit", "FAIL", "ref not advertised", *tag)
-    assert "push that tag by name" in text, text
+    assert "create the tag" in text, text
 
     # The name is there as the other kind of ref, or in another letter case. Pushing the
     # requested name would send that other ref or fail.
@@ -74,6 +74,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
                "run receipt again with --tag NAME")
     use_branch = ("this clone has a branch of that name but no such tag; if you meant the "
                   "branch, run receipt again with --branch NAME")
+    no_branch = ("this clone has no branch of that name; check the instructions, then push "
+                 "your current branch under it with git push REMOTE HEAD:refs/heads/NAME")
+    no_tag = ("this clone has no tag of that name; check the name, create the tag on the "
+              "commit to submit, then push it by name")
     letters = ("the local tag has different letter case; compare git tag with the "
                "instructions before you create or push a tag")
     either = ("this clone has a branch of that name, and a tag in different letter case; "
@@ -84,16 +88,18 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
         text = hint("remote_commit", "FAIL", "ref not advertised", option, name, cwd=names)
         assert text == expected, (option, name, text)
 
-    wrong("--branch", "submission", push_branch)
+    wrong("--branch", "submission", no_branch)
+    wrong("--tag", "submission", no_tag)
     git(names, "tag", "submission/older")  # Only below that name.
-    wrong("--branch", "submission", push_branch)
+    wrong("--branch", "submission", no_branch)
+    wrong("--tag", "submission", no_tag)
     git(names, "tag", "-d", "submission/older")
     for options in ((), ("-a", "-m", "note")):
         git(names, "tag", "-f", *options, "submission")
         wrong("--branch", "submission", use_tag)
     git(names, "push", "origin", "submission")
     wrong("--branch", "submission", use_tag)
-    wrong("--branch", "Submission", push_branch)  # Neither kind has that exact name.
+    wrong("--branch", "Submission", no_branch)  # Neither kind has that exact name.
     git(names, "branch", "submission")
     wrong("--branch", "submission", push_branch)  # Both kinds are here.
     git(names, "branch", "work/one")
@@ -110,7 +116,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     # Two candidates, so none is named. A case-insensitive volume needs one packed.
     git(names, "pack-refs", "--all")
     git(names, "tag", "RENDU")
-    wrong("--tag", "rendu", push_tag)
+    wrong("--tag", "rendu", no_tag)
     git(names, "tag", "-d", "RENDU")
     # A failed or partial lookup proves nothing, and a mirror keeps its warning.
     lookup, usual_path = root / "lookup/git", env["PATH"]
@@ -121,7 +127,44 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
         lookup.chmod(0o700)
         env["PATH"] = f"{lookup.parent}{os.pathsep}{usual_path}"
         wrong("--tag", "rendu", push_tag)
+        wrong("--tag", "absent", push_tag)
+        wrong("--branch", "absent", push_branch)
         env["PATH"] = usual_path
+    # A reply that lost its end does not prove that the ref is absent.
+    git(names, "branch", "lonely")
+    for option, cut_ref in (("--branch", "refs/heads/lone"), ("--tag", "refs/tags/lone")):
+        lookup.write_text("#!/bin/sh\nfor a; do [ \"$a\" = --ignore-case ] && "
+                          f"{{ printf {cut_ref}; exit 0; }}; done\n"
+                          f"exec '{shutil.which('git')}' \"$@\"\n")
+        env["PATH"] = f"{lookup.parent}{os.pathsep}{usual_path}"
+        wrong(option, "lonely", push_tag if option == "--tag" else push_branch)
+        env["PATH"] = usual_path
+    # Pushing HEAD under these names would publish other work or create a stray branch.
+    alone = ("that name starts with refs/ or the remote; if you meant the branch or tag after "
+             "it, run receipt again with that name alone")
+    wrong("--branch", "origin/main", alone)
+    wrong("--branch", "refs/heads/main", alone)
+    wrong("--tag", "refs/tags/submission", alone)
+    wrong("--branch", "HEAD", push_branch)
+    wrong("--branch", "Lonely", "a local branch has that name in different letter case; check "
+          "the instructions, then switch to that branch and run receipt again")
+    git(names, "switch", "lonely")
+    wrong("--branch", "Lonely", no_branch)
+    git(names, "switch", "main")
+    git(names, "update-ref", "refs/remotes/other/release", "HEAD")
+    wrong("--branch", "release", "this clone has that branch only as a copy from another "
+          "remote; run git switch NAME, review it, then run receipt again")
+    git(names, "update-ref", "refs/remotes/origin/release", "HEAD")
+    for query in ("*show-ref*", "*'refs/remotes/*/release'*"):
+        lookup.write_text(f"#!/bin/sh\ncase \"$*\" in {query}) kill -9 $$;; esac\n"
+                          f"exec '{shutil.which('git')}' \"$@\"\n")
+        env["PATH"] = f"{lookup.parent}{os.pathsep}{usual_path}"
+        text = hint("remote_commit", "FAIL", "ref not advertised", "--branch", "release",
+                    code=2 if "show-ref" in query else 1, cwd=names)
+        assert text == push_branch, (query, text)
+        env["PATH"] = usual_path
+        git(names, "update-ref", "-d", "refs/remotes/origin/release")
+    git(names, "update-ref", "-d", "refs/remotes/other/release")
     git(names, "tag", "topic")
     git(names, "config", "remote.other.mirror", "true")
     wrong("--branch", "topic", use_tag)  # No push is advised, so no mirror matters.
@@ -131,6 +174,57 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
         text = hint("remote_commit", "FAIL", "ref not advertised", *args, cwd=names)
         assert text.startswith("git push mirrors all refs here"), text
     git(names, "config", "--unset", "remote.origin.mirror")
+
+    # Until the first push, the tag can still be put on the commit to submit.
+    git(names, "branch", "early")  # A branch of that name must not answer for the tag.
+    off = ("in this clone, that tag leads to another commit than HEAD; check which commit "
+           "to submit before you push the tag")
+    for options in ((), ("-a", "-m", "note")):
+        git(names, "tag", "-f", *options, "early")
+        wrong("--tag", "early", push_tag)
+        git(names, "commit", "--allow-empty", "-m", "last fix")
+        wrong("--tag", "early", off)
+        git(names, "branch", "-f", "early")
+        wrong("--tag", "early", off)
+        # A failed lookup of its commit, or none to find, keeps the usual hint.
+        lookup.write_text("#!/bin/sh\ncase \"$*\" in *'refs/tags/early^{commit}'*) exit 128;; esac\n"
+                          f"exec '{shutil.which('git')}' \"$@\"\n")
+        env["PATH"] = f"{lookup.parent}{os.pathsep}{usual_path}"
+        wrong("--tag", "early", push_tag)
+        env["PATH"] = usual_path
+    git(names, "tag", "files", "HEAD^{tree}")
+    wrong("--tag", "files", push_tag)
+    git(names, "config", "remote.origin.mirror", "true")
+    text = hint("remote_commit", "FAIL", "ref not advertised", "--tag", "early", cwd=names)
+    assert text.startswith("git push mirrors all refs here"), text
+    git(names, "config", "--unset", "remote.origin.mirror")
+    git(names, "push", "origin", "refs/tags/early")  # Published, so another rule applies.
+    text = hint("revision", "FAIL", "ahead", "--tag", "early", cwd=names)
+    assert "resubmission rules" in text, text
+
+    # The instructions ask for main, but git init created master. Follow the hint, also
+    # when the server and this clone have a tag of either name.
+    init, asked = root / "init", root / "asked.git"
+    git(root, "init", "--bare", "-b", "main", asked)
+    git(root, "init", "-b", "master", init)
+    git(init, "remote", "add", "origin", asked)
+    text = hint("remote_commit", "FAIL", "ref not advertised", *main_only, code=2, cwd=init)
+    assert text == push_branch, text  # Without a commit there is nothing to push.
+    git(init, "commit", "--allow-empty", "-m", "first")
+    git(init, "tag", "master")
+    git(init, "push", "origin", "refs/tags/master:refs/tags/main")
+    git(init, "switch", "--detach")
+    text = hint("remote_commit", "FAIL", "ref not advertised", *main_only, cwd=init)
+    assert "HEAD is on no branch" in text and "push" not in text, text
+    git(init, "switch", "master")
+    text = hint("remote_commit", "FAIL", "ref not advertised", *main_only, cwd=init)
+    assert text == no_branch, text
+    command = text.partition(" with ")[2].replace("REMOTE", "origin").replace("NAME", "main")
+    run(init, *command.split())
+    assert hint("revision", "PASS", "synchronized", *main_only, code=0, cwd=init) is None
+    git(init, "tag", "handin")
+    text = hint("remote_commit", "FAIL", "ref not advertised", *tag, cwd=init)
+    assert text == push_tag, text
     git(names, "update-ref", "refs/remotes/origin/topic", "HEAD")
     text = hint("remote_commit", "FAIL", "ref not advertised", "--branch", "topic", cwd=names)
     assert "merged and deleted" in text, text
@@ -306,8 +400,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
         git(repo, "switch", "main")
         dropped("--branch", "topic")
         git(repo, "branch", "-D", "topic")
-        assert "push that branch" in hint("remote_commit", "FAIL", "ref not advertised",
-                                          "--branch", "topic")
+        assert hint("remote_commit", "FAIL", "ref not advertised",
+                    "--branch", "topic") == no_branch
 
     # The clone of an empty server names an upstream that was never there.
     git(root, "init", "--bare", "-b", "main", root / "empty.git")
@@ -477,6 +571,70 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
         assert ("a plain git fetch leaves this branch out" in text) == limit, text
         git(narrow / name, "fetch", "origin", *([name] if limit else []))
         hint("revision", "FAIL", "behind", cwd=narrow / name)
+
+    # A project started with git init beside a server that already had a commit.
+    school, apart, again = root / "school.git", root / "apart", root / "again"
+    git(root, "init", "--bare", "-b", "main", school)
+    git(root, "init", "-b", "main", root / "teacher")
+    git(root / "teacher", "commit", "--allow-empty", "-m", "start")
+    git(root / "teacher", "tag", "handin")
+    git(root / "teacher", "push", school, "main", "handin")
+    git(root, "init", "-b", "main", apart)
+    (apart / "main.c").write_text("int main(void) { return 0; }\n")
+    git(apart, "add", ".")
+    git(apart, "commit", "-m", "mine")
+    git(apart, "remote", "add", "origin", school)
+    git(apart, "fetch", "origin")
+    no_history = "HEAD shares no history with the target; "
+    new_clone = ("clone the server's repository in a new folder, copy your files to the right "
+                 "branch there without the old .git, then commit them")
+    ordinary = "review and integrate the server's commits before you push"
+    refused = sp.run(["git", "merge", "origin/main"], cwd=apart, env=env, capture_output=True)
+    assert refused.returncode and b"refusing to merge unrelated histories" in refused.stderr
+    for args in ((), main_only):
+        assert hint("revision", "FAIL", "divergent", *args, cwd=apart) == no_history + new_clone
+    switch = "switch to the branch you submit, or "  # HEAD can be separate on purpose.
+    text = hint("revision", "FAIL", "divergent", *tag, cwd=apart)
+    assert text == no_history + switch + new_clone, text
+    git(apart, "config", "remote.origin.mirror", "true")
+    text = hint("revision", "FAIL", "divergent", cwd=apart)
+    assert text.startswith("git push mirrors all refs here") and text.endswith(new_clone), text
+    git(apart, "config", "--unset", "remote.origin.mirror")
+    git(apart, "switch", "-c", "pages")
+    text = hint("revision", "FAIL", "divergent", *main_only, cwd=apart)
+    assert "check it with --branch, or " + new_clone in text, text
+    git(apart, "switch", "--detach")
+    for args in (main_only, tag):  # A rebase can rewrite the first commit.
+        text = hint("revision", "FAIL", "divergent", *args, cwd=apart)
+        assert text == ("HEAD is on no branch and shares no history with the target; finish any "
+                        "rebase, " + switch + new_clone), text
+    git(apart, "switch", "main")
+    # A failed query proves nothing. The two before it have --is-ancestor.
+    for action in ("exit 128", "kill -9 $$", "echo warning: fixture >&2; exit 1",
+                   "echo 12ab; exit 1"):
+        shim.write_text("#!/bin/sh\ncase \"$*\" in *--is-ancestor*) ;; "
+                        f"*merge-base*) {action};; esac\nexec '{real}' \"$@\"\n")
+        env["PATH"] = f"{shim.parent}{os.pathsep}{normal}"
+        assert hint("revision", "FAIL", "divergent", cwd=apart) == ordinary, action
+        env["PATH"] = normal
+    # Cut history can hide the common ancestor.
+    git(root, "clone", "--depth", "1", apart.as_uri(), root / "cut")
+    git(root / "cut", "remote", "set-url", "origin", school)
+    git(root / "cut", "fetch", "origin", "main")
+    (root / "cut/.git/shallow").write_text(git(root / "cut", "rev-parse", "HEAD") + "\n")
+    assert hint("revision", "FAIL", "different", code=2, cwd=root / "cut") == cut
+    # Follow the advice.
+    git(root, "clone", school, again)
+    shutil.copy(apart / "main.c", again)
+    git(again, "add", ".")
+    git(again, "commit", "-m", "mine")
+    git(again, "push", "origin", "main")
+    assert hint("revision", "PASS", "synchronized", code=0, cwd=again) is None
+    # The same files now, with a common first commit.
+    git(root / "teacher", "commit", "--allow-empty", "-m", "sibling")
+    git(root / "teacher", "remote", "add", "origin", school)
+    git(root / "teacher", "fetch", "origin")
+    assert hint("revision", "FAIL", "divergent", cwd=root / "teacher") == ordinary
 
     # A tag can lead to something other than a commit.
     git(repo, "tag", "tree", "HEAD^{tree}")

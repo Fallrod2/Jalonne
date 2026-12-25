@@ -762,26 +762,78 @@ static bool known_before(struct output *o, const char *remote, const char *ref,
     return false;
 }
 
+/* Whether no line of a list was cut. An empty list is complete. */
+static bool whole_lines(const struct output *o)
+{
+    return !o->len || (o->data[o->len - 1] == '\n' && !memchr(o->data, 0, o->len));
+}
+
+/* Before the first push of a tag, its commit can still be chosen freely. head is the
+ * commit of HEAD, or NULL. NULL if the tag is there or its commit cannot be read. */
+static const char *off_head(struct output *o, const char *ref, const char *head)
+{
+    char name[WIDTH + 16], commit[65];
+    snprintf(name, sizeof name, "%s^{commit}", ref);
+    if (!head || GIT(o, "rev-parse", "--verify", "--quiet", name) ||
+        !line(o, commit, sizeof commit) || !valid_oid(commit) || !strcmp(commit, head))
+        return NULL;
+    return "in this clone, that tag leads to another commit than HEAD; check which commit "
+           "to submit before you push the tag";
+}
+
+/* What to do when this clone has no branch of the requested name, before its commit is
+ * published under it. cased: a local branch has that name in another letter case. NULL
+ * if another copy of the branch cannot be excluded. */
+static const char *no_branch(struct output *o, const char *remote, const char *ref,
+                             const char *branch, bool cased)
+{
+    const char *name = ref + sizeof "refs/heads/" - 1;
+    char copies[WIDTH + 16], own[2 * WIDTH + 16];
+    if (!*branch)
+        return "this clone has no branch of that name, and HEAD is on no branch; check the "
+               "instructions, then switch to the branch you submit";
+    if (cased && !case_variant(branch, ref))
+        return "a local branch has that name in different letter case; check the "
+               "instructions, then switch to that branch and run receipt again";
+    snprintf(copies, sizeof copies, "refs/remotes/*/%s", name);
+    snprintf(own, sizeof own, "refs/remotes/%s/%s", remote, name);
+    if (!strcmp(name, "HEAD") ||
+        GIT(o, "for-each-ref", "--format=%(refname)", copies) || o->warned || !whole_lines(o))
+        return NULL;
+    char *save = NULL, *copy = strtok_r(o->data, "\n", &save);
+    if (!copy)
+        return "this clone has no branch of that name; check the instructions, then push your "
+               "current branch under it with git push REMOTE HEAD:refs/heads/NAME";
+    for (; copy; copy = strtok_r(NULL, "\n", &save))
+        if (!strcmp(copy, own)) /* The query for this copy failed before. */
+            return NULL;
+    return "this clone has that branch only as a copy from another remote; run git switch "
+           "NAME, review it, then run receipt again";
+}
+
 /* Why pushing the requested name cannot help: this clone has it only as the other
- * kind of ref, or has the tag in another letter case. NULL if it has the ref itself,
- * if nothing explains it or if the refs cannot be read. */
-static const char *misnamed(struct output *o, const char *ref, bool tag)
+ * kind of ref, has the tag in another letter case or off HEAD, or has no such ref.
+ * branch is the full ref in HEAD and head its commit, or NULL. NULL if the clone has
+ * the ref itself, if there is no commit to push or if the refs cannot be read. */
+static const char *misnamed(struct output *o, const char *remote, const char *ref,
+                            const char *branch, bool tag, const char *head)
 {
     const char *name = ref + (tag ? sizeof "refs/tags/" : sizeof "refs/heads/") - 1;
     char other[WIDTH + 16];
     snprintf(other, sizeof other, "%s%s", tag ? "refs/heads/" : "refs/tags/", name);
     /* A pattern also matches the refs below it, which the comparisons skip. */
     if (GIT(o, "for-each-ref", "--ignore-case", "--format=%(refname)", (char *)ref, other) ||
-        o->warned)
+        o->warned || !whole_lines(o))
         return NULL;
-    bool swapped = false;
+    bool swapped = false, cased = false;
     size_t variants = 0;
     char *save = NULL;
     for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
         if (!strcmp(p, ref))
-            return NULL;
+            return tag ? off_head(o, ref, head) : NULL;
         swapped = swapped || !strcmp(p, other);
         variants += tag && case_variant(p, ref);
+        cased = cased || (!tag && case_variant(p, ref));
     }
     if (variants == 1)
         return swapped ?
@@ -790,7 +842,21 @@ static const char *misnamed(struct output *o, const char *ref, bool tag)
                "exact tag name" :
                "the local tag has different letter case; compare git tag with the "
                "instructions before you create or push a tag";
-    return !swapped ? NULL : tag ?
+    if (!swapped) {
+        size_t length = strlen(remote);
+        /* Git lists the branch in HEAD once it has a commit, so its absence is unclear. */
+        if (!head || !strcmp(branch, ref))
+            return NULL;
+        /* Git would create such a ref on the server, beside the one that counts. */
+        if (!strncmp(name, "refs/", 5) ||
+            (!tag && !strncmp(name, remote, length) && name[length] == '/'))
+            return "that name starts with refs/ or the remote; if you meant the branch or tag "
+                   "after it, run receipt again with that name alone";
+        return tag ? "this clone has no tag of that name; check the name, create the tag on "
+                     "the commit to submit, then push it by name" :
+                     no_branch(o, remote, ref, branch, cased);
+    }
+    return tag ?
            "this clone has a branch of that name but no such tag; if you meant the branch, "
            "run receipt again with --branch NAME" :
            "this clone has a tag of that name but no such branch; if you meant the tag, "
@@ -818,9 +884,10 @@ static bool any_mirror(const struct remotes *b)
 }
 
 /* Report that the remote has no such ref. Pushing a branch sends no tag.
- * branch is the full ref in HEAD: under a wrong name, pushing it is no help. */
+ * branch is the full ref in HEAD: under a wrong name, pushing it is no help.
+ * head is its commit, or NULL. */
 static void unadvertised(struct report *r, struct output *o, const char *remote,
-                         const char *ref, const char *branch, bool tag)
+                         const char *ref, const char *branch, const char *head, bool tag)
 {
     if (!strcmp(branch, ref) && miscased(o, ref)) {
         check(r, "remote_commit", FAIL, "ref not advertised; " CASE_DIFFERS);
@@ -848,7 +915,7 @@ static void unadvertised(struct report *r, struct output *o, const char *remote,
                     "check the branch name, push that branch, then run receipt again";
     /* A mirror and a branch that was there before have more urgent advice. */
     if (read && !mirror && (tag || !known_before(o, remote, ref, branch))) {
-        const char *reason = misnamed(o, ref, tag);
+        const char *reason = misnamed(o, remote, ref, branch, tag, head);
         if (reason)
             r->hint = reason;
     }
@@ -858,8 +925,8 @@ static void unadvertised(struct report *r, struct output *o, const char *remote,
 /* branch is the full ref in HEAD, or empty. tag_object receives the advertised
  * ID of an annotated tag itself. */
 static bool advertised(struct report *r, struct output *o, char *remote, bool ssh,
-                       const char *branch, char *ref, char *dest, char *tag_object,
-                       bool *absent)
+                       const char *branch, const char *local, char *ref, char *dest,
+                       char *tag_object, bool *absent)
 {
     char peeled[WIDTH + 4];
     snprintf(peeled, sizeof peeled, "%s^{}", ref);
@@ -874,7 +941,7 @@ static bool advertised(struct report *r, struct output *o, char *remote, bool ss
     if (rc) {
         *absent = rc == 2 && git_answered();
         if (*absent) {
-            unadvertised(r, o, remote, ref, branch, tag_ref);
+            unadvertised(r, o, remote, ref, branch, local, tag_ref);
         } else if (rc == 2) { /* A page or an empty reply holds no ref either. */
             r->hint = "check the address with git remote -v, then run receipt again";
             check(r, "remote_commit", UNKNOWN, "no proof that a Git server answered");
@@ -936,7 +1003,7 @@ static bool advertised(struct report *r, struct output *o, char *remote, bool ss
     }
     if (valid && !tag_ref && !bases && !strays) {
         *absent = true; /* Only HEAD, or refs that share its name, matched. */
-        unadvertised(r, o, remote, ref, branch, false);
+        unadvertised(r, o, remote, ref, branch, local, false);
         return false;
     }
     if (!valid || bases != 1 || tags > 1 ||
@@ -1294,12 +1361,24 @@ static const char *fetch_step(const struct destination *dst)
                       "and branch names, then run receipt again" : fetch_first;
 }
 
+/* Whether two divergent commits have no common ancestor, so that Git refuses to merge
+ * them. The caller has seen complete history. A failed query proves nothing. */
+static bool unrelated(struct output *o, const char *local, const char *live)
+{
+    return GIT(o, "merge-base", (char *)local, (char *)live) == 1 && !o->len &&
+           !o->warned && !why(NULL);
+}
+
+#define NEW_CLONE "clone the server's repository in a new folder, copy your files to " \
+                  "the right branch there without the old .git, then commit them"
+
 /* Name the next safe action for each relation of HEAD to a branch or tag. Never
  * suggest a forced push, moving a published tag, or a push to the target while
  * HEAD is elsewhere: it would send the wrong commits or none. root is the top level
  * when the remote was chosen by default, else NULL. */
 static const char *next_step(struct output *o, struct destination *dst,
-                             enum relation relation, const char *local, const char *root)
+                             enum relation relation, const char *local, const char *live,
+                             const char *root)
 {
     static const char merge_first[] = "another branch is checked out; merge its commits "
                                       "into the target first, or check it with --branch";
@@ -1345,6 +1424,16 @@ static const char *next_step(struct output *o, struct destination *dst,
                    "run git fetch --refmap= --unshallow REMOTE NAME with the name of the target "
                    "on the server, then run receipt again before you push";
     }
+    bool foreign = relation == DIVERGENT && unrelated(o, local, live);
+    if (foreign && other && !detached) /* It can be separate on purpose. */
+        return "another branch is checked out and shares no history with the target; check it "
+               "with --branch, or " NEW_CLONE;
+    if (foreign && detached && (other || tag)) /* As in a rebase that rewrites the root. */
+        return "HEAD is on no branch and shares no history with the target; finish any rebase, "
+               "switch to the branch you submit, or " NEW_CLONE;
+    if (foreign && tag)
+        return "HEAD shares no history with the target; switch to the branch you submit, or "
+               NEW_CLONE;
     if (other)
         return elsewhere[relation][detached];
     if (tag || relation == BEHIND)
@@ -1356,6 +1445,9 @@ static const char *next_step(struct output *o, struct destination *dst,
     int held = relation == AHEAD && root ?
                held_elsewhere(o, &remotes, dst->remote, local, root) : 0;
     remotes_free(&remotes);
+    if (foreign)
+        return mirror ? MIRRORS "HEAD shares no history with the target, so " NEW_CLONE :
+                        "HEAD shares no history with the target; " NEW_CLONE;
     if (mirror)
         return relation == DIVERGENT ?
                    MIRRORS "integrate the server's commits, then run receipt again" :
@@ -1396,7 +1488,7 @@ static void compare(struct report *r, struct output *o, char *local, char *live,
     }
     const char *cause;
     enum relation relation = relate(o, local, live, &cause);
-    r->hint = next_step(o, dst, relation, local, root);
+    r->hint = next_step(o, dst, relation, local, live, root);
     if (relation == BEHIND) {
         check(r, "revision", FAIL, "behind");
         check(r, "unpushed", PASS, "none");
@@ -1691,8 +1783,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
                           "certificate checks off; server identity not verified");
                 git_set_ssh_command(*ssh ? ssh : NULL);
                 git_watch_packets(https_url(fetch));
-                known = advertised(r, o, remote, ssh_url(fetch), initial.branch, ref, live,
-                                   tag_object, &absent);
+                known = advertised(r, o, remote, ssh_url(fetch), initial.branch,
+                                   has_head ? local : NULL, ref, live, tag_object, &absent);
                 git_watch_packets(false);
                 git_set_ssh_command(NULL);
             }
@@ -1738,7 +1830,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         bool different = known && has_head && strcmp(local, live);
         if (different && !typed) { /* Another type of object already failed. */
             r->hint = foreign ? "clone the server's repository and bring your work there" :
-                                next_step(o, &initial, UNCLEAR, local, NULL);
+                                next_step(o, &initial, UNCLEAR, local, live, NULL);
             if (r->hint == fetch_first)
                 r->hint = fetch_step(&initial);
         } else if (different)
