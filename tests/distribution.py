@@ -448,6 +448,17 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     run(*make, "install", cwd=checkout)
     assert version.encode() in run(installed, "--version")
     run("make", "check-format", cwd=checkout)
+    # A test that nobody listed would never run, also in a copy without an index.
+    forgotten, makefile = checkout / "tests/newtest.py", checkout / "Makefile"
+    recipe = makefile.read_text()
+    forgotten.write_text("raise SystemExit(1)\n")
+    proc = sp.run(["make", "check-format"], cwd=checkout, env=env, timeout=30, capture_output=True)
+    assert proc.returncode and b"tests/newtest.py" in proc.stderr, proc
+    assert b"add one line to TEST_SCRIPTS" in proc.stderr, proc
+    makefile.write_text(recipe.replace("tests/receipt.py \\\n", "tests/receipt.py \\\n\ttests/newtest.py \\\n"))
+    run("make", "check-format", cwd=checkout)
+    makefile.write_text(recipe)
+    forgotten.unlink()
     run(installed, "spec", "validate", "examples/c.rules", cwd=checkout)
     if sys.platform.startswith("linux"):
         run(sys.executable, "-B", "scripts/demo.py", "--check", cwd=checkout)
