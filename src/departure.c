@@ -1018,12 +1018,14 @@ static const char *unpushed(const char *path, int dirfd, const char *branch, cha
     /* Names only: an address can hold credentials. */
     int rc = DEPARTURE_GIT(o, dirfd, path, "config", "--name-only", "--get-regexp",
                            "^(remote\\..*\\.(push)?url|branch\\..*\\.merge)$", NOT_HEADS);
+    if (!rc && (!o->len || o->data[o->len - 1] != '\n'))
+        goto done; /* Git exits 1 when there is none. */
     bool request = !rc && follows_request(o->data, branch, upstream);
     if (!rc && !request && strncmp(o->data, "remote.", 7) && !strstr(o->data, "\nremote."))
         rc = 1;
     if (rc == 1)
         result = "no remote configured";
-    if (rc || !o->len || o->data[o->len - 1] != '\n')
+    if (rc)
         goto done;
     if (*gap || (strncmp(upstream, "refs/remotes/", 13) &&
                  (*gap = upstream_gap(places, dirfd, path, branch)))) {

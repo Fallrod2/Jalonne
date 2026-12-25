@@ -112,6 +112,11 @@ exit 255
     slow = {"JALONNE_GIT_TIMEOUT": "2"}
     got, hint, checks = receipt(dict(slow, STALL="1"))
     assert got == ("UNKNOWN", TIMEOUT, 2) and hint == SILENT, (got, hint)
+    # Here the command that receipt leaves out can be the only way to the server.
+    git("config", "core.sshCommand", key)
+    got, hint, checks = receipt(dict(slow, STALL="1"))
+    git("config", "--unset", "core.sshCommand")
+    assert got == ("UNKNOWN", TIMEOUT, 2) and "that receipt ignored" in hint, (got, hint)
     exec_path = sp.run([real, "--exec-path"], env=env, capture_output=True, text=True, timeout=20)
     if (Path(exec_path.stdout.strip()) / "git-remote-https").exists():
         with socket.socket() as server:
