@@ -1469,17 +1469,14 @@ static void directory(struct report *r, struct output *o, const char *root)
     }
 }
 
-/* core.bare=true in an ordinary clone hides a checkout that still has files. */
-static bool has_index(const char *root)
+/* A bare repository has no index. With one, core.bare=true hides a checkout that still
+ * has files. Git lists the main checkout by its Git directory when that is no .git
+ * folder, so look in the common directory. Only a proven absence counts as none. */
+static bool has_index(int common)
 {
-    size_t size = strlen(root) + sizeof "/.git/index";
-    char *index = malloc(size);
-    if (!index)
-        return true;
-    snprintf(index, size, "%s/.git/index", root);
-    bool found = !access(index, F_OK);
-    free(index);
-    return found;
+    struct stat st;
+    return common < 0 || !fstatat(common, "index", &st, AT_SYMLINK_NOFOLLOW) ||
+           errno != ENOENT;
 }
 
 #define WORKTREE_CHANGED "worktree changed during inspection"
@@ -1694,7 +1691,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     const char *root = NULL;
     for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1) {
         const char *field = o->data + i;
-        bare += root && !strcmp(field, "bare") && !has_index(root);
+        bare += root && !strcmp(field, "bare") && !has_index(common);
         if (!strncmp(field, "worktree ", 9)) {
             total++;
             root = field + 9;

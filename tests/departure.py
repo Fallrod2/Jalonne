@@ -1264,6 +1264,33 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     config("core.bare", "true")
     check(1, cwd=root / "beside", other_branches="PASS", worktrees="WARNING")
 
+    # Git lists a checkout with a separate Git directory by that directory.
+    repo = root
+    git("init", "--bare", "-b", "main", root / "apart.git")
+    git("clone", root / "apart.git", root / "apart-seed")
+    git("-C", root / "apart-seed", "commit", "--allow-empty", "-m", "start")
+    git("-C", root / "apart-seed", "push", "origin", "HEAD:main")
+    git("clone", "--separate-git-dir", root / "apart-meta", root / "apart.git", root / "apart")
+    git("init", root / "super")
+    git("-C", root / "super", "-c", "protocol.file.allow=always", "submodule", "add",
+        root / "apart.git", "lib")
+    for main, meta in ((root / "apart", root / "apart-meta"),
+                       (root / "super/lib", root / "super/.git/modules/lib")):
+        side = root / f"beside-{main.name}"
+        git("-C", main, "worktree", "add", "--track", "-b", "side", side, "origin/main")
+        check(1, cwd=side, worktrees="WARNING")
+        git("--git-dir", meta, "config", "core.bare", "true")
+        check(1, cwd=side, worktrees="WARNING")
+        index = meta / "index"
+        check(1, cwd=side, locked=index, worktrees="WARNING")
+        # Without an index this is what a bare repository looks like.
+        index.rename(meta / "kept")
+        check(0, cwd=side, worktrees="PASS")
+        index.symlink_to("missing")
+        check(1, cwd=side, worktrees="WARNING")
+        index.unlink()
+        (meta / "kept").rename(index)
+
     # Squash-merged branches deleted on the server, then one that was never pushed.
     repo = root
     team = root / "team.git"
