@@ -93,17 +93,22 @@ This takes one more Git process for a tag, a detached HEAD or a submodule commit
 
 `git filter-branch ... -- --all` is an old recipe to remove a password or a large file. **A secret that was pushed must be changed, whatever you do to the history.** With `--all`, Git also rewrites the cached remote branches in your clone, although it contacts no server. Your branch and `origin/main` are then the same new commit, but the server still has the old history and the removed file.
 
-Git keeps the previous commit of `origin/main` in `refs/original/refs/remotes/origin/main`. When a clone has such refs, departure asks whether the cached branch still has the value that the rewrite gave it. If so, current_branch says `cached upstream may be only a local rewrite by git filter-branch` and other_branches counts the branch as `whose cached upstream may be only a local rewrite`. Both are UNKNOWN and exit 2, and a [sweep](sweep.md) row is UNKNOWN too. That cached branch does not count for a tag, a detached HEAD or another branch either. A rewrite of your own branch only, without `--all`, leaves the cached branches alone and shows the usual `diverged from cached upstream`.
+Git keeps the previous commit of `origin/main` in `refs/original/refs/remotes/origin/main`, and the reflog of `origin/main` ends with `filter-branch: rewrite`. When a clone has either sign, departure asks whether the cached branch still has the value that the rewrite gave it. If so, current_branch says `cached upstream may be only a local rewrite by git filter-branch` and other_branches counts the branch as `whose cached upstream may be only a local rewrite`. Both are UNKNOWN and exit 2, and a [sweep](sweep.md) row is UNKNOWN too. That cached branch does not count for a tag, a detached HEAD or another branch either. A rewrite of your own branch only, without `--all`, leaves the cached branches alone and shows the usual `diverged from cached upstream`.
 
 Do not run `git pull` or `git merge`, and do not copy files from an old clone: each can bring the removed file back. Agree with your team first, because everyone needs a new clone afterwards. Then use your own remote and branch names:
 
     git fetch origin
-    git log --oneline refs/original/refs/remotes/origin/main..origin/main
-    j receipt
+    git rev-parse origin/main
 
-The fetch brings the real `origin/main` back, so departure reports a divergence. If the second command lists commits, a teammate pushed them after your rewrite started. Stop there: your rewrite lacks them, and a forced push would delete them. Otherwise, copy the full ID that receipt shows as `remote_commit`. The push below replaces that commit only, and fails if the server has another one by then:
+The fetch brings the real `origin/main` back, so departure reports a divergence. Copy the full ID that the second command prints, and use it for REMOTE_COMMIT here and in the push:
+
+    git log --oneline refs/original/refs/heads/main..REMOTE_COMMIT
+
+This compares the server with your branch as it was before the rewrite. If it lists commits, your branch never had them: a teammate pushed them. Stop there, because a forced push would delete them. If it prints nothing, the push below replaces that commit only, and fails if the server has another one by then. Do not take a newer ID from receipt without the comparison:
 
     git push --force-with-lease=main:REMOTE_COMMIT origin main
+
+Then `j receipt` must say `synchronized`. If Git does not know `refs/original/refs/heads/main`, or you rewrote the branch more than once, run `git reflog show main`. The commit from before is in the line right below the oldest `filter-branch: rewrite`: use its ID instead. Without such a line, your branch was not rewritten or its reflog expired, so do not force the push.
 
 Repeat this for each rewritten branch. A tag on the server keeps the old commits until it is replaced as well, so ask before you change a published tag. The server or a fork can still keep the old commits for a while.
 
@@ -113,13 +118,15 @@ If you pushed without the fetch, the alert stays, because Git records nothing wh
     git fetch origin
 
 - Never delete a cached branch before the push if no local branch has its rewritten commits. The fetch would replace them.
+- Deleting `refs/original` does not end the alert, because the reflog still ends with the rewrite. The same command run again with `-f` also deletes it, and `--original` stores it elsewhere: departure and sweep still see the rewrite in the reflog.
 - In a clone without reflogs (`core.logAllRefUpdates=false`), or after they expired, nothing tells a rewrite from a later fetch, so the alert can stay. Once receipt is synchronized for each branch, end it with `git update-ref -d refs/original/refs/remotes/origin/main`.
-- If `refs/original` was already deleted, departure and sweep do not see the rewrite. The reflog is then the only trace: `git reflog show origin/main` starts with `filter-branch: rewrite`. The same command run a second time with `-f` also deletes it, and `--original` stores it elsewhere. Use `j receipt`, which reads the reflog.
+- If both signs are gone, because `refs/original` was deleted and the reflog is missing, expired or unreadable, departure and sweep do not see the rewrite. In a clone that uses reftable, they look at the reflog only while `refs/original` exists. Use `j receipt`, which asks the server.
 - If a file below `refs/original/refs/remotes`, or the reflogs, cannot be read, no cached branch counts.
 - Other tools leave no such refs. `git filter-repo` normally removes the remote, so there is no cached branch to match. After any rewrite, only `j receipt` shows what the server has. `git replace` changes nothing that you push: the server and every new clone keep the original commits.
+- The [dashboard](commands.md#dashboard) says `Upstream may be only a local rewrite` instead of its counts. It runs no Git process to look for the two signs, so it misses a clone that uses reftable, or one whose `refs/original` is packed and whose reflog is gone.
 - The cached branches inside a [submodule](#submodule-commits-that-others-cannot-fetch) are not checked for a rewrite.
 
-This takes no Git process in a clone without such refs, and up to two more in a clone that has them.
+This takes no Git process in a clone without these signs: departure reads the end of the reflog file of each cached branch. It takes up to two more in a clone that has one.
 
 ### Clones that write outside refs/remotes
 

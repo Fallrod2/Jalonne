@@ -3655,6 +3655,11 @@ int snapshot_folders(struct session *s, struct output *o, int dirfd, const char 
     int rc = observe(s, o, dirfd, root, &in);
     s->submodules = !rc && (in.listed || submodules_likely(in.links, dirfd, s->root)) ?
         inspected_submodules(&in, o, dirfd, s->root, true) : SUBMODULES_UNCHECKED;
+    int common = !rc && in.known ? openat(dirfd >= 0 ? dirfd : AT_FDCWD, in.common,
+                                          O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+    s->rewrites = rewrites_possible(common, in.known && in.reftable);
+    if (common >= 0)
+        close(common);
     inspection_close(&in);
     return rc;
 }
