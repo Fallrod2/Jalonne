@@ -4,7 +4,7 @@
 
 [Accueil du projet](../../README.md) · [Commandes](../commands.md) · [Confidentialité](../privacy.md) · [Contribuer](../../CONTRIBUTING.md)
 
-La [version 0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) permet de vérifier ou d’effacer un projet en pause depuis n’importe quel dossier, et signale mieux les erreurs de rendu. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
+La [version 0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) prévient quand le projet enregistre un commit de sous-module que personne d’autre ne peut récupérer, et dit quand Git n’a pas terminé une vérification. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
 
 ## Essayer Jalonne en deux minutes
 
@@ -227,7 +227,7 @@ Depuis la version 0.6.0, `j forget --project api` efface la session et la note d
 
 ### Les lignes qui demandent une action
 
-Ces lignes n’apparaissent que s’il y a quelque chose à signaler, sauf `ignored_files`, toujours présente dans un reçu. La plupart viennent de la version de développement 0.6.0. Les lignes `SKIPPED` ne changent pas le code de sortie : il peut rester **0**. `WARNING` donne le code 1 et `UNKNOWN` le code 2.
+Ces lignes n’apparaissent que s’il y a quelque chose à signaler, sauf `ignored_files`, toujours présente dans un reçu. La plupart datent de la version 0.6.0, et celles des commits de sous-modules de la 0.7.0. Les lignes `SKIPPED` ne changent pas le code de sortie : il peut rester **0**. `WARNING` donne le code 1 et `UNKNOWN` le code 2.
 
 | Ligne | Commande et résultat | Signification et prochaine étape |
 | --- | --- | --- |
@@ -345,7 +345,7 @@ Avec `ahead`, la ligne `unpushed` est aussi en `FAIL`, même si ta branche est d
 
 ## Noms, variables Git et codes de sortie
 
-Cette partie décrit la version 0.6.0.
+Cette partie décrit la version 0.7.0.
 
 ### Un nom qui commence par un tiret
 
