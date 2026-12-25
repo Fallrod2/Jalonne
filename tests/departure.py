@@ -915,6 +915,23 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     (root / "gone").rename(second)
     # A checkout that Git does not list must not hide the one linked worktree.
     git("-C", hub, "worktree", "remove", second)
+    # This moves core.bare to a file that Git 2.47 ignores in linked worktrees.
+    git("-C", first, "sparse-checkout", "set", "src")
+    assert "bare = true" in (hub / "config.worktree").read_text()
+    check(0, cwd=first, worktrees="PASS")
+    git("-C", hub, "worktree", "add", "--detach", second)
+    check(1, cwd=first, worktrees="WARNING")
+    second.rename(root / "gone")
+    assert check(1, cwd=first, worktrees="WARNING")["worktrees"] == stale
+    (root / "gone").rename(second)
+    git("-C", hub, "worktree", "remove", second)
+    git("-C", first, "sparse-checkout", "disable")
+    check(0, cwd=first, worktrees="PASS")
+    # A damaged setting proves nothing.
+    kept = (hub / "config.worktree").read_bytes()
+    (hub / "config.worktree").write_text("[core]\n\tbare = false\n")
+    check(1, cwd=first, worktrees="WARNING")
+    (hub / "config.worktree").write_bytes(kept)
     loose = root / "loose"
     loose.mkdir()
     env.update(GIT_DIR=str(hub), GIT_WORK_TREE=str(loose))
@@ -1263,6 +1280,63 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     git("branch", "--set-upstream-to=backup/feature", "feature")
     config("core.bare", "true")
     check(1, cwd=root / "beside", other_branches="PASS", worktrees="WARNING")
+
+    def asked(cwd):
+        """How often departure asks Git whether the main repository is bare."""
+        trace = root / "bare-events"
+        sp.run([binary, "departure"], env={**env, "GIT_TRACE2_EVENT": str(trace)}, cwd=cwd,
+               capture_output=True, timeout=15)
+        text = trace.read_text()
+        trace.unlink()
+        assert "--show-ref-format" in text
+        return sum("--is-bare-repository" in event["argv"]
+                   for event in map(json.loads, text.splitlines()) if event["event"] == "start")
+
+    # Git lists a checkout with a separate Git directory by that directory.
+    repo = root
+    git("init", "--bare", "-b", "main", root / "apart.git")
+    git("clone", root / "apart.git", root / "apart-seed")
+    git("-C", root / "apart-seed", "commit", "--allow-empty", "-m", "start")
+    git("-C", root / "apart-seed", "push", "origin", "HEAD:main")
+    git("clone", "--separate-git-dir", root / "apart-meta", root / "apart.git", root / "apart")
+    git("init", root / "super")
+    git("-C", root / "super", "-c", "protocol.file.allow=always", "submodule", "add",
+        root / "apart.git", "lib")
+    git("clone", root / "apart.git", root / "joined")
+    for main, meta in ((root / "joined", root / "joined/.git"),
+                       (root / "apart", root / "apart-meta"),
+                       (root / "super/lib", root / "super/.git/modules/lib")):
+        side = root / f"beside-{main.name}"
+        git("-C", main, "worktree", "add", "--track", "-b", "side", side, "origin/main")
+        check(1, cwd=side, worktrees="WARNING")
+        git("--git-dir", meta, "config", "core.bare", "true")
+        check(1, cwd=side, worktrees="WARNING")
+        index = meta / "index"
+        check(1, cwd=side, locked=index, worktrees="WARNING")
+        # Without an index this is what a bare repository looks like.
+        index.rename(meta / "kept")
+        check(0, cwd=side, worktrees="PASS")
+        index.symlink_to("missing")
+        check(1, cwd=side, worktrees="WARNING")
+        index.unlink()
+        (meta / "kept").rename(index)
+        # The same setting in the file of the main checkout.
+        git("-C", side, "sparse-checkout", "set", "src")
+        assert "bare = true" in (meta / "config.worktree").read_text()
+        check(1, cwd=side, worktrees="WARNING")
+        check(1, cwd=side, locked=index, worktrees="WARNING")
+        # Without an index, the log of HEAD still tells that this was a checkout.
+        index.rename(meta / "kept")
+        if b"\nbare\n" not in git("-C", side, "worktree", "list", "--porcelain"):
+            check(1, cwd=side, worktrees="WARNING")
+        (meta / "kept").rename(index)
+        # Files can be there without either, so Git has the last word.
+        git("--git-dir", meta, "config", "--file", meta / "config.worktree", "core.bare", "false")
+        assert asked(side) == 0
+        index.unlink()
+        (meta / "logs/HEAD").unlink()
+        check(1, cwd=side, worktrees="WARNING")
+        assert asked(side) == 1
 
     # Squash-merged branches deleted on the server, then one that was never pushed.
     repo = root

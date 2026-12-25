@@ -1469,17 +1469,28 @@ static void directory(struct report *r, struct output *o, const char *root)
     }
 }
 
-/* core.bare=true in an ordinary clone hides a checkout that still has files. */
-static bool has_index(const char *root)
+/* A bare repository has no index. With one, core.bare=true hides a checkout that still
+ * has files. Git lists the main checkout by its Git directory when that is no .git
+ * folder, so look in the common directory. Only a proven absence counts as none. */
+static bool has_index(int common)
 {
-    size_t size = strlen(root) + sizeof "/.git/index";
-    char *index = malloc(size);
-    if (!index)
-        return true;
-    snprintf(index, size, "%s/.git/index", root);
-    bool found = !access(index, F_OK);
-    free(index);
-    return found;
+    struct stat st;
+    return common < 0 || !fstatat(common, "index", &st, AT_SYMLINK_NOFOLLOW) ||
+           errno != ENOENT;
+}
+
+/* From a linked worktree, Git 2.47 for example does not read core.bare in the
+ * config.worktree file of a bare repository, where git sparse-checkout moves it, and
+ * lists it as a checkout. Ask in the repository itself, only if it has that file and no
+ * index. A HEAD log means that files were checked out once, as a bare repository keeps
+ * none by default. Any doubt keeps the checkout. Overwrites o. */
+static bool unlisted_bare(struct output *o, int common)
+{
+    struct stat st;
+    return !has_index(common) && !fstatat(common, "config.worktree", &st, 0) &&
+           fstatat(common, "logs/HEAD", &st, AT_SYMLINK_NOFOLLOW) && errno == ENOENT &&
+           !GIT_AT(o, common, "--git-dir=.", "rev-parse", "--is-bare-repository") &&
+           !o->warned && !strcmp(o->data, "true\n");
 }
 
 #define WORKTREE_CHANGED "worktree changed during inspection"
@@ -1690,20 +1701,26 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         return;
     }
     int total = 0, bare = 0, here = 0, prunable = 0;
-    bool windows = false;
+    bool windows = false, marked = false, linked_here = false;
     const char *root = NULL;
     for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1) {
         const char *field = o->data + i;
-        bare += root && !strcmp(field, "bare") && !has_index(root);
+        if (root && !strcmp(field, "bare")) {
+            marked = true;
+            bare += !has_index(common);
+        }
         if (!strncmp(field, "worktree ", 9)) {
             total++;
             root = field + 9;
             here |= !strcmp(root, s.root);
+            linked_here |= total > 1 && !strcmp(root, s.root); /* The main one is first. */
         } else if (!strncmp(field, "prunable", 8)) {
             prunable++;
             windows |= root && windows_path(root);
         }
     }
+    if (linked_here && !marked)
+        bare = unlisted_bare(o, common);
     /* A bare entry has no files. Then only the current checkout may be ignored. */
     bool more = bare ? total - bare - here > 0 : total > 1;
     /* A missing directory may only be unmounted or moved, so never call it deleted.
