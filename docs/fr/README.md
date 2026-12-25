@@ -251,7 +251,7 @@ La plupart de ces lignes n’apparaissent que s’il y a quelque chose à signal
 | `submodule_files` | `receipt`, `departure` : `UNKNOWN` | Un dossier de sous-module contient des fichiers sans `.git` utilisable, ou les dossiers sont illisibles. Copie d’abord ce dossier ailleurs, car `git submodule update` peut [remplacer tes modifications](../departure.md#submodule-folders-without-a-usable-git). |
 | `submodule_commit` | `receipt`, `departure` : `UNKNOWN` | Git ne peut lire aucun commit dans un dépôt de sous-module. Copie le dossier avant toute réparation, puis lance `git log -1` dans chaque sous-module pour [le trouver](../departure.md#submodule-repositories-without-a-commit). |
 | `submodule_uncached` | `receipt`, `departure` : `WARNING`, `UNKNOWN` ou `SKIPPED` | Ton projet enregistre un commit de sous-module absent des branches distantes en cache, ou la comparaison est impossible. `git submodule status --cached` liste les commits enregistrés : [pousse celui qui manque depuis son sous-module](#sous-modules). |
-| `submodule_changes` | `receipt`, `departure` : `SKIPPED` | Une partie des fichiers modifiés sont des sous-modules, souvent restés en arrière après un pull. Lance `git diff HEAD --submodule` [avant de faire un commit](#sous-modules). |
+| `submodule_changes` | `receipt`, `departure` : `SKIPPED` | Une partie des fichiers modifiés sont des sous-modules, souvent restés en arrière après un pull. Lance `git diff HEAD --ignore-submodules=none --submodule` [avant de faire un commit](#sous-modules). |
 | `history` | `departure` : `UNKNOWN` | L’historique est incomplet ou n’a pas pu être vérifié. C’est le cas de tout clone superficiel (shallow) : `git fetch --unshallow` récupère l’historique complet depuis le serveur. |
 
 La [référence du reçu](../specifications/receipt.md#check-reference) et la [référence du départ](../departure.md#check-reference) décrivent chaque ligne en anglais.
@@ -311,7 +311,7 @@ La deuxième commande n’affiche rien pour le sous-module concerné. Si le comm
 Après un `git pull`, un sous-module mis à jour par un camarade reste sur son ancien commit. Il apparaît alors comme modifié, même si tu n’as rien changé. Compare les deux côtés avant tout commit :
 
 ```sh
-git diff HEAD --submodule --ignore-submodules=none
+git diff HEAD --ignore-submodules=none --submodule
 ```
 
 - Les lignes `<` et la mention `(rewind)` indiquent que ton dossier est en retard sur le commit enregistré. C’est normal après un pull.

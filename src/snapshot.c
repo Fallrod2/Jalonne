@@ -653,7 +653,6 @@ static char *case_setting(int dirfd, const char *root)
 }
 
 enum { FILTER_LIMIT = 8, FILTER_NAME = 64, ATTR_BATCH = 2048, ATTR_BYTES = 64 * 1024 };
-#define FILTER_KEYS "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$"
 
 /* Configured drivers that no path selects, with the settings that disable them. */
 struct idle_filters {
@@ -662,6 +661,37 @@ struct idle_filters {
     char disable[FILTER_LIMIT][3][FILTER_NAME + sizeof "filter..required=true"];
     char *fold; /* See case_setting. The proof and status must see the same files. */
 };
+
+int configured_filters(struct output *o, int dirfd, const char *path, bool *no_exclusion)
+{
+    *no_exclusion = false;
+    int rc = SCAN_GIT(o, dirfd, path, "config", "-z", "--get-regexp",
+                      "^filter\\..*\\.(clean|process)$|^remote\\..*\\.fetch$");
+    if (rc) {
+        *no_exclusion = rc == 1; /* Git exits 1 when there is none. */
+        return rc;
+    }
+    bool excluded = false, valid = o->len && !o->data[o->len - 1];
+    size_t used = 0;
+    for (size_t at = 0; valid && at < o->len;) {
+        /* A key, then a newline and the value if there is one. */
+        char *key = o->data + at;
+        size_t size = strlen(key), n = strcspn(key, "\n");
+        at += size + 1;
+        if (!strncmp(key, "filter.", 7)) {
+            memmove(o->data + used, key, n);
+            used += n;
+            o->data[used++] = '\n';
+        } else if (!strncmp(key, "remote.", 7))
+            excluded |= n < size && key[n + 1] == '^';
+        else
+            valid = false;
+    }
+    o->len = valid ? used : 0;
+    o->data[o->len] = 0;
+    *no_exclusion = valid && !excluded;
+    return valid && !used;
+}
 
 /* Parse filter.NAME.clean and filter.NAME.process keys, one per line. */
 static bool read_filters(struct idle_filters *idle, const struct output *o)
@@ -787,7 +817,8 @@ static bool filters_unchanged(const struct idle_filters *idle, struct output *o,
                               const char *path, int dirfd)
 {
     struct idle_filters now = {0};
-    return !SCAN_GIT(o, dirfd, path, FILTER_KEYS) && read_filters(&now, o) &&
+    bool ignored;
+    return !configured_filters(o, dirfd, path, &ignored) && read_filters(&now, o) &&
            now.count == idle->count && !memcmp(now.name, idle->name, sizeof now.name);
 }
 
@@ -874,10 +905,10 @@ static int scan_worktree(struct session *s, struct output *o, const char *path, 
 {
     struct idle_filters idle = {0};
     s->staged = s->modified = s->untracked = s->conflicts = -1;
-    s->hidden = false;
+    s->hidden = s->no_exclusion = false;
     if (!scan_enabled)
         return s->scan = -1;
-    int filters = SCAN_GIT(o, dirfd, path, FILTER_KEYS);
+    int filters = configured_filters(o, dirfd, path, &s->no_exclusion);
     idle.fold = case_setting(dirfd, root);
     if (filters == 0 && filters_idle(&idle, o, path, dirfd))
         filters = 1;
@@ -2221,6 +2252,27 @@ enum fetch_gap upstream_exclusion(struct remotes *b, int dirfd, const char *path
     return gap == GAP_EXCLUDED || gap == GAP_UNREAD ? gap :
            !strncmp(cached, "refs/remotes/", 13) && cached_ref_frozen(b, cached) ?
                GAP_EXCLUDED : GAP_NONE;
+}
+
+enum fetch_gap current_exclusion(struct output *o)
+{
+    char ref[sizeof ((struct session *)0)->branch + 11], upstream[8192];
+    int rc = GIT(o, "symbolic-ref", "--quiet", "HEAD");
+    if (rc)
+        return rc == 1 ? GAP_NONE : GAP_UNREAD;
+    if (read_line(o, ref, sizeof ref) || strncmp(ref, "refs/heads/", 11) ||
+        GIT(o, "for-each-ref", "--format=%(upstream)", ref) || o->warned)
+        return GAP_UNREAD;
+    /* An empty line means no upstream. Without a line, the branch has no commit yet,
+     * and its settings alone tell whether a refspec excludes it. */
+    if (!o->len || (o->len == 1 && *o->data == '\n'))
+        *upstream = 0;
+    else if (read_line(o, upstream, sizeof upstream))
+        return GAP_UNREAD;
+    struct remotes remotes = {0};
+    enum fetch_gap gap = upstream_exclusion(&remotes, -1, ".", ref + 11, upstream);
+    remotes_free(&remotes);
+    return gap;
 }
 
 #define FETCH_ALL "git config --replace-all remote.REMOTE.fetch " \

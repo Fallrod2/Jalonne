@@ -138,6 +138,10 @@ enum fetch_gap upstream_gap(struct remotes *b, int dirfd, const char *path,
  * negative refspec. */
 enum fetch_gap upstream_exclusion(struct remotes *b, int dirfd, const char *path,
                                   const char *branch, const char *cached);
+/* The same for the branch at HEAD of the current directory, after asking Git for its
+ * upstream. GAP_NONE when HEAD is detached. Skip it when one configured_filters call
+ * already showed that there is no negative refspec. */
+enum fetch_gap current_exclusion(struct output *o);
 /* Give add every ref below refs/remotes that a negative refspec can leave outdated: a
  * full name or a pattern with one star, which stands for any text, as in a refspec and
  * in rev-list --exclude. A ref that another refspec or remote also writes is included,
@@ -335,6 +339,11 @@ bool operation_pending(const struct operation *op);
 void operation_text(const struct operation *op, int room, char text[80]);
 /* While disabled, snapshots leave staged, modified and untracked unknown. */
 void snapshot_set_scan(bool enabled);
+/* List the clean and process filter keys, one per line: 0 with a list, which is empty if
+ * the reply is malformed, 1 without any, else the failure of Git. The same call sets
+ * no_exclusion if it shows that no remote has a negative fetch refspec. Uses dirfd
+ * unless it is negative, else path. */
+int configured_filters(struct output *o, int dirfd, const char *path, bool *no_exclusion);
 /* 0 on success, 1 for configured filters unless no path selects them, 2 for
  * index flags that can hide edits, 3 for staged changes with files outside a
  * sparse checkout, -2 after a timeout, -3 if Git was killed, -4 if it could not

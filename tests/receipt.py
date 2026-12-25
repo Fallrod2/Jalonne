@@ -1288,3 +1288,21 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     receipt(1, cwd=parent, staged="WARNING", unstaged="PASS")
     git(parent, "rm", "--cached", "--force", "module")
     receipt(1, cwd=parent, staged="WARNING", unstaged="PASS")
+
+    # The printed command shows a rewind even when Git is told to ignore submodules.
+    quiet = tmp / "quiet"
+    git(tmp, "init", "-b", "main", quiet)
+    git(tmp, "init", "-b", "main", quiet / "module")
+    for message in ("base", "advance"):
+        git(quiet / "module", "commit", "--allow-empty", "-m", message)
+    (quiet / ".gitmodules").write_text(
+        '[submodule "module"]\n\tpath = module\n\turl = https://example.invalid/module\n')
+    git(quiet, "add", ".gitmodules", "module")
+    git(quiet, "commit", "-m", "base")
+    git(quiet / "module", "checkout", "HEAD~")
+    for setting in ((".gitmodules", "submodule.module.ignore"), (".git/config", "diff.ignoreSubmodules")):
+        git(quiet, "config", "-f", *setting, "all")
+        hint = receipt(1, cwd=quiet, unstaged="WARNING")["submodule_changes"]["hint"]
+        command = hint.removeprefix("Run ").split(" before a commit")[0].split()
+        assert command[:2] == ["git", "diff"] and "(rewind)" in git(quiet, *command[1:]), (setting, command)
+        git(quiet, "config", "-f", setting[0], "--unset", setting[1])

@@ -351,7 +351,8 @@ static bool worktree_checks(struct report *r, struct output *o)
           git_problem("cannot tell whether this folder is a submodule without a usable .git") :
           "inside a Git worktree");
     metadata_check(r, o);
-    rc = GIT(o, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$");
+    bool no_exclusion;
+    rc = configured_filters(o, -1, ".", &no_exclusion);
     if (rc == 0)
         check(r, "filters", WARNING, "clean/process filters can prevent passive status checks. "
               "If you trust them, run git status yourself");
@@ -396,10 +397,18 @@ static bool worktree_checks(struct report *r, struct output *o)
     line = !rc && complete_line(o, &length);
     bool empty_remote = line && length == sizeof "refs/remotes/" - 1 &&
                         !memcmp(o->data, "refs/remotes/", length);
-    if (rc == 128 || (line && !empty_remote &&
-                      strncmp(o->data, "refs/remotes/", 13)))
+    enum fetch_gap gap = GAP_NONE;
+    bool absent = rc == 128 || (line && !empty_remote && strncmp(o->data, "refs/remotes/", 13));
+    /* Git versions differ on whether they name an upstream that is left out. */
+    if (!no_exclusion && (absent || (line && !empty_remote)))
+        gap = current_exclusion(o);
+    if (gap == GAP_EXCLUDED) {
+        r->hint = fetch_gap_hint(gap);
+        check(r, "upstream", WARNING,
+              "upstream left out by the fetch settings, its cached copy can be out of date");
+    } else if (absent)
         check(r, "upstream", WARNING, "no usable cached upstream, specify a remote and ref");
-    else if (rc || !line || empty_remote)
+    else if (rc || !line || empty_remote || gap == GAP_UNREAD)
         check(r, "upstream", UNKNOWN, git_problem("cannot inspect local tracking configuration"));
     else
         check(r, "upstream", PASS, "cached tracking ref present, possibly stale");

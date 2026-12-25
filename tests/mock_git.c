@@ -87,8 +87,12 @@ int git_run(struct output *o, char *const args[])
         else if (SAME("unborn")) return 128;
         else v=A "\n";
     } else if (!strcmp(cmd,"config")) {
-        if (strncmp(scenario,"filter",6) || strcmp(args[1],"--name-only")) return 1;
-        v="filter.fixture.clean\n";
+        if (strncmp(scenario,"filter",6) || strcmp(args[1],"-z") || !strstr(args[3],"clean|process"))
+            return 1;
+        static const char keys[] = "remote.origin.fetch\n+a:b\0filter.fixture.clean\nx";
+        memcpy(o->data,keys,sizeof keys);
+        o->len=sizeof keys;
+        return 0;
     } else if (!strcmp(cmd,"check-attr")) {
         static const char selected[] = "a\0filter\0fixture";
         memcpy(o->data,selected,sizeof selected);

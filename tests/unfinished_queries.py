@@ -137,7 +137,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     for mode in (*ALL, "exit 128"):
         assert hint("for-each-ref --contains", mode) == UNCHECKED, mode
     # The same settings also tell whether a plain push would mirror every ref.
-    assert hint("config|.fetch$", "kill") == (
+    assert hint("config|.mirror$", "kill") == (
         "could not read your remote settings; check git remote -v and git config "
         "remote.REMOTE.mirror before you push")
     # Git only warns about a cached branch that it cannot read, and leaves it out.
@@ -148,7 +148,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     damaged.unlink()
     assert hint() == PUSH
     # The same settings tell whether a push would mirror every ref.
-    rows = json.loads(run(["receipt", "--remote", "origin", "--json"], "config|.fetch$", "kill",
+    rows = json.loads(run(["receipt", "--remote", "origin", "--json"], "config|.mirror$", "kill",
                           code=1))["checks"]
     assert [row["hint"] for row in rows if row["id"] == "revision"] == [
         "could not check whether git push mirrors all refs; check git config "
@@ -189,14 +189,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     COMMIT = "rev-parse --verify --quiet HEAD^{commit}"
     assert "snapshot" not in details(leave, code=0)
     # A match counts only if the fetch settings show that a fetch updates the cache.
-    expect(leave, "current_branch", "config|.fetch$", 1, ALL)
+    expect(leave, "current_branch", "config|.mirror$", 1, ALL)
     git("config", "--add", "remote.origin.fetch", "^refs/heads/other")
     assert details(leave, code=0)["current_branch"] == ("PASS", "matches cached upstream")
     expect(leave, "current_branch", "config|(remote|merge)", 1, ALL)
     run(["pause", "note"], code=0)
     clean, = json.loads(run(["sweep", "--json"], code=0))["projects"]
     assert clean["status"] == "CLEAN", clean
-    for query in ("config|.fetch$", "config|(remote|merge)"):
+    for query in ("config|.mirror$", "config|(remote|merge)"):
         for mode in ALL:
             row, = json.loads(run(["sweep", "--json"], query, mode))["projects"]
             assert (row["status"], row["reason"]) == ("UNKNOWN", "query_failed"), (query, row)
@@ -251,7 +251,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     COMPARED = "1 total, 0 ahead or divergent, 0 behind, 1 without cached upstream, {}"
     expect(leave, "other_branches", "rev-list --branches", 1, ("stall", "kill"), text=COMPARED)
     expect(leave, "tags", "rev-list --tags")
-    expect(leave, "other_branches", "config|.*\\.fetch$", text=COMPARED)
+    expect(leave, "other_branches", "config|.*\\.mirror$", text=COMPARED)
     git("switch", "-q", "side")
     # main has its upstream on a path, so the first list leaves such remotes out.
     expect(leave, "other_remotes", "rev-list --branches", 1, status="SKIPPED", code=0)

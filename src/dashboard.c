@@ -6,6 +6,7 @@
 #include "snapshot.h"
 #include "terminal.h"
 #include "workspace.h"
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,7 @@ struct board {
     const char *cause;      /* Why Git did not finish the failed inspection, or NULL. */
     const char *brief;      /* The same, or why it did not count commits. At most 19 columns. */
     const char *uncounted;  /* Set when Git failed instead of finding no upstream. */
+    enum fetch_gap gap;     /* Unless GAP_NONE, the cached upstream says nothing. */
 };
 
 /* Call right after a failed Git query. Keep the first cause. */
@@ -72,6 +74,15 @@ static int refresh(struct board *b)
             failed_query(b, o);
         b->uncounted = rc == UPSTREAM_NOT_COMPARED ? "Upstream not compared" :
                        rc && b->cause ? "Upstream unknown" : NULL;
+        /* The scan usually showed that no fetch setting excludes a branch. */
+        if (!b->here.no_exclusion && !b->cause) {
+            b->gap = current_exclusion(o);
+            b->tracking = b->tracking && b->gap == GAP_NONE;
+            if (b->gap == GAP_UNREAD) {
+                failed_query(b, o);
+                b->uncounted = "Upstream unknown";
+            }
+        }
     }
     free(o);
     return 0;
@@ -243,7 +254,9 @@ static bool current(const struct board *b, const struct screen *v)
         snprintf(counts, sizeof counts, "%u ahead   %u behind", b->ahead, b->behind);
         items(v, counts, 12);
         putchar('\n');
-    } else if (b->uncounted) {
+    } else if (b->gap == GAP_EXCLUDED)
+        puts(v->width >= 53 ? "Upstream left out by the fetch settings" : "Upstream not fetched");
+    else if (b->uncounted) {
         char text[64];
         snprintf(text, sizeof text, "%s   %s", b->uncounted,
                  b->brief && v->width >= 56 ? b->brief : "");
@@ -406,6 +419,8 @@ static void draw(const struct board *b, const struct screen *v)
         puts("git status --short");
     else if (b->cause)
         unfinished_next(b, v, NULL);
+    else if (b->gap != GAP_NONE) /* Departure explains the setting. */
+        puts("j departure");
     else if (b->tracking && (b->ahead || b->behind))
         puts(v->width >= 45 ? "j receipt   /   check live ref" : "j receipt (live)");
     else {
@@ -456,6 +471,7 @@ struct page {
     struct operation operation;
     enum saved_worktree_state state;
     enum saved_commit commit;
+    char cause[96];             /* Saved context only: warning when Git gave no commit. */
     char *text;
     size_t first, room, total;  /* Rows, as last drawn. */
     struct history *latest;     /* Saved context only: history as it opened. */
@@ -531,7 +547,18 @@ static int load_detail(struct page *p, const struct session *s)
     struct output *o = malloc(sizeof *o);
     if (!o)
         return -1;
+    /* If the folder cannot be opened, no Git runs. The list's last call is not the cause. */
+    git_forget_failure();
     p->state = session_now(s, &p->now, o, &p->operation, &p->commit, NULL);
+    if (p->state != SAVED_WORKTREE_AVAILABLE) {
+        /* The words of plain resume. Ask before any other Git call. */
+        bool error = p->state == SAVED_WORKTREE_ERROR;
+        const char *unfinished = error ? git_unfinished(o) : NULL;
+        snprintf(p->cause, sizeof p->cause, "Warning  %s%s", unfinished ? unfinished :
+                 *p->now.root ? "Current commit unreadable." :
+                 error && git_unsupported(o) ? GIT_REQUIRED_SENTENCE :
+                 "Saved worktree unavailable.", unfinished ? "." : "");
+    }
     free(o);
     size_t length;
     FILE *out = open_memstream(&p->text, &length);
@@ -673,13 +700,12 @@ static int detail_header(const struct page *p, const struct history *h,
             return used;
     }
     paint(v, REVIEW);
-    fputs(!available && *p->now.root ? "Warning  Current commit unreadable." :
-          !available ? "Warning  Saved worktree unavailable." :
-          v->width > 46 ? "Warning  Branch or commit changed since pause." :
-                          "Warning  Branch or commit changed.", stdout);
+    used += (int)rows(!available ? p->cause :
+                      v->width > 46 ? "Warning  Branch or commit changed since pause." :
+                                      "Warning  Branch or commit changed.",
+                      v->width - 1, 0, SIZE_MAX);
     paint(v, NORMAL);
-    putchar('\n');
-    return used + 1;
+    return used;
 }
 
 static int departure_header(const struct page *p, const struct history *h,

@@ -427,6 +427,27 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     remote.rename(root / "disconnected")
     check(metadata="PASS", remotes="PASS", upstream="PASS")
 
+    # No fetch updates the cached copy of a branch that a negative refspec excludes.
+    for rule in ("^refs/heads/private-marker-branch", "^refs/heads/private-marker-*"):
+        run("git", "config", "--add", "remote.origin.fetch", rule)
+        details = check(1, remotes="PASS", upstream="WARNING")
+        assert "left out by the fetch settings" in details["upstream"], details
+        rows = {row["id"]: row for row in json.loads(
+            run(binary, "doctor", "--json", code=1).stdout)["checks"]}
+        assert "--unset-all" in rows["upstream"]["hint"], rows["upstream"]
+        run("git", "config", "--unset-all", "remote.origin.fetch", "^\\^")
+    run("git", "config", "--add", "remote.origin.fetch", "^refs/heads/other")
+    check(remotes="PASS", upstream="PASS")
+    # A branch without a commit has no ref to list, but its settings are readable.
+    run("git", "symbolic-ref", "HEAD", "refs/heads/private-marker-new")
+    for merge, code, status in (("private-marker-branch", 0, "PASS"), ("other", 1, "WARNING")):
+        run("git", "config", "branch.private-marker-new.remote", "origin")
+        run("git", "config", "branch.private-marker-new.merge", f"refs/heads/{merge}")
+        details = check(code, remotes="PASS", upstream=status)
+        assert ("left out" in details["upstream"]) == (merge == "other"), details
+    run("git", "symbolic-ref", "HEAD", "refs/heads/private-marker-branch")
+    run("git", "config", "--unset-all", "remote.origin.fetch", "^\\^")
+
     # Git passes over an unusable .git and describes the repository above it.
     nested = project / "private-marker-nested"
     deep = nested / "deep"
