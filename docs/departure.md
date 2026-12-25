@@ -88,6 +88,38 @@ Such a cached copy does not count for anything else either: another local branch
 
 This takes one more Git process for a tag, a detached HEAD or a submodule commit that no counted branch contains, two if commit dates have to be checked. A clone without an exclusion needs none.
 
+### Rewritten history
+
+`git filter-branch ... -- --all` is an old recipe to remove a password or a large file. **A secret that was pushed must be changed, whatever you do to the history.** With `--all`, Git also rewrites the cached remote branches in your clone, although it contacts no server. Your branch and `origin/main` are then the same new commit, but the server still has the old history and the removed file.
+
+Git keeps the previous commit of `origin/main` in `refs/original/refs/remotes/origin/main`. When a clone has such refs, departure asks whether the cached branch still has the value that the rewrite gave it. If so, current_branch says `cached upstream may be only a local rewrite by git filter-branch` and other_branches counts the branch as `whose cached upstream may be only a local rewrite`. Both are UNKNOWN and exit 2, and a [sweep](sweep.md) row is UNKNOWN too. That cached branch does not count for a tag, a detached HEAD or another branch either. A rewrite of your own branch only, without `--all`, leaves the cached branches alone and shows the usual `diverged from cached upstream`.
+
+Do not run `git pull` or `git merge`, and do not copy files from an old clone: each can bring the removed file back. Agree with your team first, because everyone needs a new clone afterwards. Then use your own remote and branch names:
+
+    git fetch origin
+    git log --oneline refs/original/refs/remotes/origin/main..origin/main
+    j receipt
+
+The fetch brings the real `origin/main` back, so departure reports a divergence. If the second command lists commits, a teammate pushed them after your rewrite started. Stop there: your rewrite lacks them, and a forced push would delete them. Otherwise, copy the full ID that receipt shows as `remote_commit`. The push below replaces that commit only, and fails if the server has another one by then:
+
+    git push --force-with-lease=main:REMOTE_COMMIT origin main
+
+Repeat this for each rewritten branch. A tag on the server keeps the old commits until it is replaced as well, so ask before you change a published tag. The server or a fork can still keep the old commits for a while.
+
+If you pushed without the fetch, the alert stays, because Git records nothing when a push leaves `origin/main` unchanged. Once `j receipt` says `synchronized`, delete the cached branch and fetch it again. Departure then sees that the value came from the server:
+
+    git update-ref -d refs/remotes/origin/main
+    git fetch origin
+
+- Never delete a cached branch before the push if no local branch has its rewritten commits. The fetch would replace them.
+- In a clone without reflogs (`core.logAllRefUpdates=false`), or after they expired, nothing tells a rewrite from a later fetch, so the alert can stay. Once receipt is synchronized for each branch, end it with `git update-ref -d refs/original/refs/remotes/origin/main`.
+- If `refs/original` was already deleted, departure and sweep do not see the rewrite. The reflog is then the only trace: `git reflog show origin/main` starts with `filter-branch: rewrite`. The same command run a second time with `-f` also deletes it, and `--original` stores it elsewhere. Use `j receipt`, which reads the reflog.
+- If a file below `refs/original/refs/remotes`, or the reflogs, cannot be read, no cached branch counts.
+- Other tools leave no such refs. `git filter-repo` normally removes the remote, so there is no cached branch to match. After any rewrite, only `j receipt` shows what the server has. `git replace` changes nothing that you push: the server and every new clone keep the original commits.
+- The cached branches inside a [submodule](#submodule-commits-that-others-cannot-fetch) are not checked for a rewrite.
+
+This takes no Git process in a clone without such refs, and up to two more in a clone that has them.
+
 ### Clones that write outside refs/remotes
 
 A clone made with `git clone --mirror`, or a bare clone whose fetch setting is `+refs/heads/*:refs/heads/*`, fetches every branch but writes it over your own branches instead of below `refs/remotes`. A setting without a target, such as `refs/heads/main`, writes nothing. Jalonne then has no cached copy to compare with. Departure says `this clone keeps no cached copy of this branch, its fetch settings write nothing below refs/remotes`, and other_branches counts such branches as left out. This also covers a branch without a configured upstream, which is compared with the branch of the same name on the only remote, or on `origin`.
@@ -538,7 +570,7 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `outside_links` | WARNING, UNKNOWN | The current commit has a symbolic link that [leads outside the repository](#links-that-leave-the-repository), or this could not be checked. Both rows can appear. Absent otherwise. |
 | `branches` | UNKNOWN | Branches could not be listed. Replaces the next two checks. |
 | `current_branch` | PASS, WARNING, UNKNOWN | Current branch compared with its cached upstream, or with the cached branches of every configured remote. |
-| `other_branches` | PASS, WARNING, UNKNOWN | Counts of the other local branches: total, ahead or divergent, behind, without cached upstream, whose cached upstream is gone, whose upstream is [not a branch on the server](#branches-that-follow-a-pull-or-merge-request), [left out by the fetch settings](#branches-that-a-clone-does-not-cache), [not naming a commit](#other-branches-and-incomplete-lists), on a cached remote branch, matching only this same repository. The last six appear only when they are not zero. |
+| `other_branches` | PASS, WARNING, UNKNOWN | Counts of the other local branches: total, ahead or divergent, behind, without cached upstream, whose cached upstream is gone, whose upstream is [not a branch on the server](#branches-that-follow-a-pull-or-merge-request), [left out by the fetch settings](#branches-that-a-clone-does-not-cache), whose cached upstream may be [only a local rewrite](#rewritten-history), [not naming a commit](#other-branches-and-incomplete-lists), on a cached remote branch, matching only this same repository. The last seven appear only when they are not zero. |
 | `upstream_remote` | SKIPPED, UNKNOWN | The current branch relies on a remote whose fetch address or a push address is a local path, or the address cannot be read or compared with this repository. Absent otherwise. |
 | `push_addresses` | SKIPPED | The current branch matches the cached upstream of a remote with [several push addresses](#several-push-addresses). Absent otherwise. |
 | `other_remotes` | SKIPPED | How many other branches without an alert rely only on a remote with such a local path, or on an unreadable address. Absent otherwise. |

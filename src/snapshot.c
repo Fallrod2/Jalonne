@@ -4,6 +4,7 @@
 #include "letters.h"
 #include "modules.h"
 #include "receipt.h"
+#include "rewrites.h"
 #include "rules.h"
 #include <dirent.h>
 #include <errno.h>
@@ -2581,7 +2582,12 @@ const char *fetch_gap_hint(enum fetch_gap gap)
                "--fixed-value remote.REMOTE.fetch 'VALUE', then git fetch --prune REMOTE" :
            gap == GAP_OUTSIDE ? "Run " FETCH_ALL :
            gap == GAP_MIRROR ?
-               "Run git config remote.REMOTE.mirror false, then " FETCH_ALL : NULL;
+               "Run git config remote.REMOTE.mirror false, then " FETCH_ALL :
+           gap == GAP_REWRITTEN ?
+               "Run j receipt to see what the server has. Do not pull or merge the old commits: "
+               "that can bring removed files back. Agree with your team, then push on purpose. "
+               "Once receipt says synchronized, run git update-ref -d "
+               "refs/remotes/REMOTE/BRANCH, then git fetch REMOTE" : NULL;
 }
 
 void remotes_free(struct remotes *b)
@@ -2666,7 +2672,8 @@ bool served_ref(const struct remotes *b, const char *remote, const char *ref)
 }
 
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
-                      const char *branch, int *several, enum fetch_gap *gap)
+                      const char *branch, const struct inspection *in, int *several,
+                      enum fetch_gap *gap)
 {
     *several = -1;
     *gap = GAP_NONE; /* A missing address already makes the upstream unknown. */
@@ -2674,8 +2681,10 @@ int upstream_is_local(struct output *o, int dirfd, const char *path, const char 
     int n = snprintf(ref, sizeof ref, "refs/heads/%s", branch);
     if (n < 0 || (size_t)n >= sizeof ref ||
         UPSTREAM_GIT(o, dirfd, path, "for-each-ref",
-                     "--format=%(upstream:remotename)%09%(upstream)", ref) ||
-        read_line(o, remote, sizeof remote))
+                     "--format=%(upstream:remotename)%09%(upstream)" REWRITES_MARK, ref, REWRITES_BELOW))
+        return -1;
+    bool original = rewrites_cut(o);
+    if (read_line(o, remote, sizeof remote))
         return -1;
     char *upstream = strrchr(remote, '\t');
     if (!upstream)
@@ -2688,6 +2697,9 @@ int upstream_is_local(struct output *o, int dirfd, const char *path, const char 
     *several = several_push_addresses(&remotes, remote);
     if (local > -2) /* Do not ask a stalled Git again. */
         *gap = upstream_exclusion(&remotes, dirfd, path, branch, upstream);
+    if (local > -2 && *gap == GAP_NONE &&
+        cached_ref_rewritten(in, original, dirfd, path, upstream))
+        *gap = GAP_REWRITTEN;
     remotes_free(&remotes);
     return local;
 }

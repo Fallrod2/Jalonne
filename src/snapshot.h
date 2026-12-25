@@ -131,6 +131,7 @@ enum fetch_gap {
     GAP_EXCLUDED,    /* A negative refspec. A push can still write a cached ref. */
     GAP_OUTSIDE,     /* It is fetched, but not to a ref below refs/remotes. */
     GAP_MIRROR,      /* The same, and a push to this remote mirrors every ref. */
+    GAP_REWRITTEN,   /* No gap: git filter-branch wrote the cached ref. See rewrites.h. */
     GAP_COUNT
 };
 enum fetch_gap fetch_gap(const struct remotes *b, const char *remote, const char *ref);
@@ -174,10 +175,13 @@ int combined_place(int a, int b);
 /* Whether a refspec such as +source:ref can put another ref's commit below
  * refs/remotes. A mirror of this repository copies each ref onto itself. */
 bool refspec_caches(const char *spec, const char *ref);
+struct inspection;
 /* cached_ref_place for the upstream of a branch, or -1 without one. several receives
- * several_push_addresses for its remote, and gap its upstream_exclusion. */
+ * several_push_addresses for its remote, and gap its upstream_exclusion or
+ * GAP_REWRITTEN. in holds the facts of a scan. */
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
-                      const char *branch, int *several, enum fetch_gap *gap);
+                      const char *branch, const struct inspection *in, int *several,
+                      enum fetch_gap *gap);
 /* Why Git opened a repository and puts the current directory in no worktree. */
 enum no_worktree {
     NO_WORKTREE_EXPECTED, /* A Git directory, a bare repository or a variable. */

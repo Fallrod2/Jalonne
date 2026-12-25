@@ -1,0 +1,36 @@
+#ifndef JARVIS_REWRITES_H
+#define JARVIS_REWRITES_H
+
+#include "snapshot.h"
+
+/* git filter-branch with --all also rewrites the cached remote branches, and keeps the
+ * previous commit of refs/remotes/X in refs/original/refs/remotes/X. Such a cached branch
+ * matches the rewritten local one although no server has these commits. */
+#define REWRITES_BELOW "refs/original/refs/remotes/"
+/* Put this after the upstream, the first field but for %(HEAD) or a remote name, in the
+ * format of a for-each-ref call that also gets REWRITES_BELOW. Git sorts refs/original
+ * after refs/heads, and no upstream starts with an equals sign. */
+#define REWRITES_MARK "%(if:equals=refs/original)%(refname:rstrip=-2)%(then)=%(end)"
+/* Remove those lines from the end of a reply. Return whether there was one. */
+bool rewrites_cut(struct output *o);
+
+struct rewrites {
+    char *text;
+    char **items; /* Full names of cached refs that prove nothing. */
+    size_t count;
+    bool all; /* The evidence is incomplete, so no cached ref counts. */
+};
+/* Judge what is true now: a fetch or push recorded after the rewrite makes a cached ref
+ * count again. listed is the answer of rewrites_cut. Without it and without a file below
+ * refs/original in the opened common directory, this needs no Git call, else two. Keeps
+ * no other output. path and dirfd as for the snapshots. */
+void rewrites_read(struct rewrites *w, bool listed, int dirfd, const char *path, int common,
+                   bool reftable);
+bool rewrites_any(const struct rewrites *w);
+bool rewrites_has(const struct rewrites *w, const char *ref);
+void rewrites_free(struct rewrites *w);
+/* The same for one cached ref, from the facts of a scan if it has them. */
+bool cached_ref_rewritten(const struct inspection *in, bool listed, int dirfd,
+                          const char *path, const char *ref);
+
+#endif

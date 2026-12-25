@@ -395,6 +395,17 @@ N’envoie pas `avant-reset` tant qu’elle contient ce qui a été retiré. `gi
 
 Si tu as ajouté un commit par-dessus, ou si l’historique du cache manque, l’indice habituel reste affiché. Relis `git log origin/main..HEAD` avant d’envoyer des commits que tu ne reconnais pas comme nouveaux.
 
+### Un historique réécrit avec filter-branch
+
+`git filter-branch ... -- --all` sert souvent à retirer un mot de passe ou un gros fichier. **Un secret déjà envoyé doit être changé, quoi que tu fasses de l’historique.** Avec `--all`, Git réécrit aussi `origin/main` dans ton clone, sans contacter le serveur, qui garde l’ancien historique. `j departure` affiche alors `cached upstream may be only a local rewrite by git filter-branch` avec UNKNOWN, et `j sweep` n’affiche pas CLEAN. L’indice de `j receipt` commence par `git filter-branch rewrote these commits here`.
+
+Ne lance ni `git pull` ni `git merge`, et ne recopie pas de fichiers dans un nouveau clone : le fichier retiré pourrait revenir. Mets-toi d’accord avec ton équipe, puis lance `git fetch origin` et suis les étapes de [Rewritten history](../departure.md#rewritten-history) (en anglais). Elles montrent comment ne pas écraser le travail des autres. Si tu as déjà fait le push et que `j receipt` affiche `synchronized`, ces commandes mettent fin à l’alerte :
+
+```sh
+git update-ref -d refs/remotes/origin/main
+git fetch origin
+```
+
 ### Des commits perdus après un rebase
 
 Si le push forcé d’un camarade a retiré un commit que tu avais déjà envoyé, `git pull --rebase` et `git rebase` seul le croient publié et le laissent de côté sans message. Ton travail n’est alors sur aucune branche, alors que `j receipt` et `j departure` peuvent sortir avec le code 0. `git merge origin/main` et `git rebase origin/main` gardent ce commit. S’il a été [retiré exprès](#des-commits-retirés-du-serveur), mets-toi d’abord d’accord avec ton équipe.

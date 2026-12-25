@@ -6,6 +6,7 @@
 #include "names.h"
 #include "receipt.h"
 #include "report.h"
+#include "rewrites.h"
 #include "snapshot.h"
 #include <ctype.h>
 #include <dirent.h>
@@ -272,6 +273,13 @@ static bool refs_complete(struct ref_names *b, const char *root, int common, boo
     return loose_listed(b, common, root, 0, 0);
 }
 
+bool ref_names_complete(char **names, size_t count, const char *root, int common,
+                        bool reftable)
+{
+    struct ref_names b = {.items = names, .count = count};
+    return refs_complete(&b, root, common, reftable);
+}
+
 /* Fill b with the names in a for-each-ref reply. Each follows these separators, and
  * ends at the next one or with its line. The caller frees the text and b->items. */
 static char *read_names(struct ref_names *b, const struct output *o, const char *separators)
@@ -313,14 +321,27 @@ static bool missing_listed(struct ref_names *b, const char *root, int common)
     return found;
 }
 
+/* original, unless NULL, receives whether the clone has refs of REWRITES_BELOW. They are
+ * not in the reply. */
+static int ask_refs(struct output *o, const char *path, int dirfd, const char *format,
+                    const char *root, bool *original)
+{
+    int rc = DEPARTURE_GIT(o, dirfd, path, "for-each-ref", (char *)format,
+                           original ? REWRITES_BELOW : (char *)root,
+                           original ? (char *)root : NULL);
+    if (original)
+        *original = !rc && rewrites_cut(o);
+    return rc;
+}
+
 /* List the refs below root in o, and tell whether none is missing. A ref created
  * after Git read them looks like one that Git cannot read, so ask once more before
  * that verdict. The caller then judges the later list, new refs included. */
 static int list_refs(struct output *o, const char *path, int dirfd, const char *format,
                      const char *root, const char *separators, int common, bool reftable,
-                     bool *complete)
+                     bool *complete, bool *original)
 {
-    int rc = DEPARTURE_GIT(o, dirfd, path, "for-each-ref", (char *)format, (char *)root);
+    int rc = ask_refs(o, path, dirfd, format, root, original);
     *complete = false;
     if (rc || o->warned || (o->len && o->data[o->len - 1] != '\n'))
         return rc;
@@ -331,7 +352,7 @@ static int list_refs(struct output *o, const char *path, int dirfd, const char *
         free(text);
         free(names.items);
         names.items = NULL;
-        rc = DEPARTURE_GIT(o, dirfd, path, "for-each-ref", (char *)format, (char *)root);
+        rc = ask_refs(o, path, dirfd, format, root, original);
         text = rc || o->warned || (o->len && o->data[o->len - 1] != '\n') ?
                    NULL : read_names(&names, o, separators);
         *complete = text && names.items && missing_listed(&names, root, common);
@@ -430,6 +451,8 @@ struct evidence {
     bool malformed; /* Git gave a commit list that is not made of whole lines. */
     bool unconfirmed; /* A second look for listed commits did not finish. */
     bool shallow; /* Set by recorded_commit. */
+    struct rewrites rewrites; /* Read with the branches. Empty for a submodule. */
+    bool advised; /* A row above already explains them. */
 };
 
 /* Too many excluded refs leave the evidence unknown. */
@@ -537,6 +560,11 @@ static void read_evidence(struct evidence *e, const char *path, const char *root
         e->globs[e->count++] = glob;
     }
     e->known = e->known && frozen_refs(&e->places, exclude_frozen, e);
+    /* A cached branch that was rewritten here proves as little. */
+    if (e->known && rewrites_any(&e->rewrites))
+        exclude_frozen(e, e->rewrites.all ? "refs/remotes/*" : "refs/remotes/*/HEAD");
+    for (size_t i = 0; e->known && i < e->rewrites.count; i++)
+        exclude_frozen(e, e->rewrites.items[i]);
     /* These only refine the count of branches in a folder, so they come last and
      * reaching the limit does no harm. */
     for (size_t i = 0; e->known && i < e->places.spec_count; i++) {
@@ -608,6 +636,16 @@ static void evidence_free(struct evidence *e)
     for (size_t i = 0; i < e->excluded; i++)
         free(e->excludes[i]);
     remotes_free(&e->places);
+    rewrites_free(&e->rewrites);
+}
+
+/* Once, after the first row that a rewritten cached branch can have left unknown. */
+static void rewrite_hint(struct report *r, struct evidence *e, enum state state)
+{
+    if (state != UNKNOWN || e->advised || !rewrites_any(&e->rewrites))
+        return;
+    hint(r, state, fetch_gap_hint(GAP_REWRITTEN));
+    e->advised = true;
 }
 
 /* Whether a rev-list reply holds only complete lines, each with an object ID. A tip
@@ -874,15 +912,19 @@ static void branch_tips(struct tag_scan *tips, char **text, const char *list, si
  * missing or damaged object and refuses the whole list. Then every line says commit,
  * and the later comparison fails for such a branch alone. */
 static int list_branches(struct output *o, const char *path, int dirfd, int common,
-                         bool reftable, bool *complete)
+                         bool reftable, bool *complete, struct rewrites *rewrites)
 {
-#define BRANCH_FIELDS "--format=%(HEAD)%09%(upstream)%09%(upstream:trackshort)%09" \
+    bool original = false;
+#define BRANCH_FIELDS "--format=%(HEAD)%09%(upstream)" REWRITES_MARK "%09%(upstream:trackshort)%09" \
                       "%(objectname)%09%(refname:lstrip=2)%09%(upstream:remotename)%09"
     int rc = list_refs(o, path, dirfd, BRANCH_FIELDS "%(objecttype)", "refs/heads", "\t\t\t\t",
-                       common, reftable, complete);
-    return rc && git_last_failure() == GIT_COMPLETED ?
-           list_refs(o, path, dirfd, BRANCH_FIELDS "commit", "refs/heads", "\t\t\t\t", common,
-                     reftable, complete) : rc;
+                       common, reftable, complete, &original);
+    if (rc && git_last_failure() == GIT_COMPLETED)
+        rc = list_refs(o, path, dirfd, BRANCH_FIELDS "commit", "refs/heads", "\t\t\t\t", common,
+                       reftable, complete, &original);
+    if (!rc)
+        rewrites_read(rewrites, original, dirfd, path, common, reftable);
+    return rc;
 }
 
 #define NEVER_CACHED "remote configured, but no cached remote branch for the current branch"
@@ -1130,7 +1172,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
 {
     /* Tab and LF cannot occur in ref names. Never print refs or remote URLs. */
     bool all_listed;
-    if (list_branches(o, path, dirfd, common, reftable, &all_listed)) {
+    if (list_branches(o, path, dirfd, common, reftable, &all_listed, &evidence->rewrites)) {
         check(r, "branches", UNKNOWN, git_problem("cannot inspect cached tracking refs"));
         return NO_NOTE;
     }
@@ -1145,6 +1187,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     enum state status = UNKNOWN;
     int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0, circular = 0;
     int folders = 0, unreadable = 0, gone = 0, unfetched = 0, requests = 0, odd = 0;
+    int rewritten = 0;
     enum fetch_gap gap = GAP_NONE;
     bool other_gaps[GAP_COUNT] = {false};
     struct output *unpublished = NULL, *unhosted = NULL, *reply = NULL;
@@ -1191,6 +1234,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
          * versions differ on whether they report such an upstream. */
         enum fetch_gap stale = upstream_exclusion(&evidence->places, dirfd, path, name,
                                                   sep + 1);
+        if (!stale && remote && rewrites_has(&evidence->rewrites, sep + 1))
+            stale = GAP_REWRITTEN;
         remote = remote && !stale;
         bool equal = remote && !strcmp(track, "=");
         bool local = remote && (!strcmp(track, ">") || !strcmp(track, "<>"));
@@ -1279,7 +1324,9 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                                       upstream_gap(&evidence->places, dirfd, path, name);
             if (left_out == GAP_UNREAD)
                 lost = evidence->places.cause;
-            if (left_out > GAP_NONE) {
+            if (left_out == GAP_REWRITTEN)
+                rewritten++;
+            else if (left_out > GAP_NONE) {
                 unfetched++;
                 other_gaps[left_out] = true;
             } else if (ref == REF_GONE)
@@ -1334,7 +1381,9 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             status = WARNING;
         } else {
             gap = stale;
-            current = cause ? cause : unpushed(path, dirfd, name, sep + 1, source,
+            current = gap == GAP_REWRITTEN ? "cached upstream may be only a local rewrite by "
+                                             "git filter-branch" :
+                      cause ? cause : unpushed(path, dirfd, name, sep + 1, source,
                                                &evidence->places, &gap);
         }
     }
@@ -1359,8 +1408,9 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     /* Git can omit damaged refs from a successful list. Never pass on absence. */
     enum state clear = damaged ? UNKNOWN : PASS;
     check(r, "current_branch", status == PASS ? clear : status, current);
-    if (gap > GAP_NONE)
+    if (gap > GAP_NONE && gap != GAP_REWRITTEN)
         hint(r, status, fetch_gap_hint(gap));
+    rewrite_hint(r, evidence, status);
     if (current == not_a_branch)
         hint(r, status, REQUEST_HINT);
     if (unsaved)
@@ -1383,6 +1433,9 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     if (unfetched && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n,
                       ", %d left out by the fetch settings of this clone", unfetched);
+    if (rewritten && n > 0 && (size_t)n < sizeof summary)
+        n += snprintf(summary + n, sizeof summary - (size_t)n,
+                      ", %d whose cached upstream may be only a local rewrite", rewritten);
     if (odd && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n,
                       ", %d not naming a commit", odd);
@@ -1400,7 +1453,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         n += snprintf(summary + n, sizeof summary - (size_t)n, ", %s", doubt);
     if (!all_listed && n > 0 && (size_t)n < sizeof summary)
         snprintf(summary + n, sizeof summary - (size_t)n, ", list incomplete");
-    status = missing || gone || unfetched || requests || odd || !all_listed || unjudged ||
+    status = missing || gone || unfetched || rewritten || requests || odd || !all_listed || unjudged ||
              (doubt && evidence->malformed) ? UNKNOWN :
              ahead || behind || circular ? WARNING : clear;
     first->clear = status == PASS;
@@ -1410,6 +1463,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             hint(r, status, fetch_gap_hint(i));
     if (requests && current != not_a_branch)
         hint(r, status, REQUEST_HINT);
+    rewrite_hint(r, evidence, status);
     if (missing || gone || unfetched || requests || ahead || behind || circular || !all_listed ||
         unjudged)
         hint(r, status, "Review individual branches with git branch -vv");
@@ -1976,7 +2030,7 @@ static bool tags(struct report *r, struct output *o, const char *path, int dirfd
     if (list_refs(o, path, dirfd,
                   "--format=%(if)%(*objectname)%(then)%(*objecttype) %(*objectname)"
                   "%(else)%(objecttype) %(objectname)%(end) %(refname:lstrip=2)",
-                  "refs/tags", "  ", common, reftable, &complete)) {
+                  "refs/tags", "  ", common, reftable, &complete, NULL)) {
         check(r, "tags", UNKNOWN, git_problem("cannot list tags"));
         return false;
     }
@@ -2034,6 +2088,7 @@ static bool tags(struct report *r, struct output *o, const char *path, int dirfd
     enum state status = !complete || unjudged ? UNKNOWN : other || outside ? WARNING :
                         damaged ? UNKNOWN : PASS;
     check(r, "tags", status, summary);
+    rewrite_hint(r, evidence, status);
     if (!complete)
         incomplete_hint(r, status, "Run git tag: a warning there can name a file in .git");
     else if (total)
