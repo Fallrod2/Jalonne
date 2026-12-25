@@ -41,6 +41,7 @@
 - The pause that reaches the 32-project limit names the project it drops, points to `j departure` and says that `j forget` makes room ([#718](https://github.com/Fallrod2/Jalonne/issues/718)).
 - Departure and receipt warn, and sweep asks for a review, when a file or folder was renamed only by letter case on a volume that ignores case, as on macOS. Exit 0 becomes 1 ([#711](https://github.com/Fallrod2/Jalonne/issues/711)).
 - On such volumes the result is UNKNOWN when tracked names cannot be compared, including beyond fixed limits ([#711](https://github.com/Fallrod2/Jalonne/issues/711)).
+- On such volumes the warning also covers a folder that Git tracks in two letter cases, and says what to do when a pull brought the rename ([#711](https://github.com/Fallrod2/Jalonne/issues/711)).
 
 ## [0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) — 2026-12-25
 
