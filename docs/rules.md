@@ -101,6 +101,8 @@ A failed `require` or `executable` rule can be followed by one hint when the rea
 
 A passing `forbid` rule can also have a hint: `this revision has a match in different letter case`. The commit has for example `Build/` or `MAIN.O` while the rules are `forbid build` and `forbid *.o`. The result stays `PASS` because names are compared exactly. If the entry should be excluded too, add a rule with its spelling. Only the letters A to Z are compared this way. In the same way, `this revision has a match with its accented letters stored in another form` means that the commit has an entry that looks the same as the excluded name.
 
+The third hint is `this revision has this name in a subfolder; paths start at the repository root`. The rule `forbid build` covers only a `build` at the root, and the commit has for example `lib/build`. If your instructions exclude that name everywhere, add a rule for each path, such as `forbid lib/build`. To find them, run `git -c core.quotePath=false ls-tree -r -t --name-only --full-tree HEAD` and look for the name, or replace `HEAD` with the commit ID you checked. The hint needs a complete tree listing and an entry whose path ends with a slash and the whole operand: `lib/rebuild` does not count, and a `*.` rule already covers every depth. The other two hints take priority.
+
 A passing `executable` rule can have a hint about the [first line of a script](#scripts-with-windows-line-ends).
 
 A hint never changes a result. It never names another file. No hint means that no reason was certain. `j receipt` gives the same hints for its rules and for `--require`.

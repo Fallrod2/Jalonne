@@ -437,6 +437,39 @@ else:
         "this revision has a match with its accented letters stored in another form"], hints
     print("ok suffix hints stay quick for names full of dots")
 
+    # An excluded name that is only in a subfolder keeps PASS and gives a hint.
+    deeper = "this revision has this name in a subfolder; paths start at the repository root"
+    case = "this revision has a match in different letter case"
+    accents = "this revision has a match with its accented letters stored in another form"
+    large(["lib/build/z", "app/src/gen/x", "bin/solver", "lib/rebuild", "a/b/late", "LATE",
+           "deep/th\u00e8se", "the\u0300se", "sub/TP 1", "x/y.o", "top", "sub/top"], "deeper")
+    hints = {"build": deeper, "src/gen": deeper, "solver": deeper, "build/z": deeper,
+             "gen/x": deeper, "late": case, "th\u00e8se": accents, "TP\u00a01": deeper,
+             # Longer names, partial paths, another case and a suffix rule add nothing.
+             "uild": None, "ild/z": None, "Solver": None, "rc/gen": None, "lib/solver": None,
+             "z/lib/build": None, "*.build": None, "absent": None}
+    spec.write_text("jarvis-spec 1\n" + "".join(f"forbid {n}\n" for n in hints), encoding="utf-8")
+    expected = [("forbidden_path", "PASS", n.encode().decode("latin-1"), hint)
+                for n, hint in hints.items()]
+    assert verdicts(local(code=0)) == expected, verdicts(local(code=0))
+    assert verdicts(local("--show-paths", code=0)) == expected
+    plain = run(binary, "spec", "check", spec).decode()
+    assert plain.count(f"  hint: {deeper}\n") == 6, plain
+    assert "app/" not in plain and "lib/build/z" not in plain, plain
+    git("push", "-q", "--force", str(tmp / "large.git"), "main")
+    git("read-tree", "HEAD")
+    receipt = json.loads(run(binary, "receipt", "--spec", spec, "--json", code=1))
+    assert verdicts(receipt) == expected, receipt
+    # A match at the root fails, and a name below a submodule stays unknown.
+    git("update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",vendor")
+    git("update-index", "--add", "--cacheinfo",
+        "100644," + git("rev-parse", "HEAD:top") + ",sub/vendor/x")
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "commit", "-qm", "vendor")
+    spec.write_text("jarvis-spec 1\nforbid top\nforbid vendor/x\n")
+    assert [row[1::2] for row in verdicts(local(code=2))] == [("FAIL", None), ("UNKNOWN", None)]
+    print("ok an excluded name in a subfolder gives a hint and still passes")
+
     # Only --show-paths names entries behind a failure. Default output never does.
     repo = tmp / "paths"
     repo.mkdir()

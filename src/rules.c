@@ -182,6 +182,21 @@ static bool matches_any_accent(const struct rule *rule, const char *name, size_t
     return false;
 }
 
+/* Whether an entry below the root ends with the whole literal operand. It can only
+ * start after one slash of the name: the one with as many slashes after it. */
+static bool matches_deeper(const struct rule *rule, const char *name, size_t len)
+{
+    if (*rule->path == '*')
+        return false; /* A suffix already applies at any depth. */
+    size_t slashes = 1;
+    for (const char *p = rule->path; *p; p++)
+        slashes += *p == '/';
+    for (const char *p = name + len; p > name;)
+        if (*--p == '/' && !--slashes)
+            return matches(rule, p + 1, len - (size_t)(p + 1 - name));
+    return false;
+}
+
 /* Selectors can end a visible emoji name, so they do not count as blank. */
 static bool blank(enum glyph kind)
 {
@@ -506,7 +521,8 @@ struct finding {
     enum state result;
     struct near_name near; /* For a requirement. */
     bool other_case;       /* An exclusion has an entry in different letter case, */
-    bool other_accents;    /* or with accented letters stored in another form. */
+    bool other_accents;    /* or with accented letters stored in another form, */
+    bool deeper;           /* or the same name in a subfolder. */
     const char *observed;  /* The entry at the exact path of a requirement. */
     size_t shown, total;   /* Matches of an exclusion. */
     char *names[SHOWN_PATHS]; /* Owned. Only for --show-paths. */
@@ -552,6 +568,7 @@ static int inspect_entry(void *context, const char *record, const char *name, si
         if (!match) {
             f->other_case = f->other_case || matches_any_case(rule, name, len);
             f->other_accents = f->other_accents || matches_any_accent(rule, name, len);
+            f->deeper = f->deeper || matches_deeper(rule, name, len);
             continue;
         }
         f->result = FAIL;
@@ -644,7 +661,9 @@ int rules_check(const struct rules *rules, struct report *r, struct output *o,
         if (complete && f->rule->kind == FORBID && f->result == PASS)
             r->hint = f->other_case ? "this revision has a match in different letter case" :
                       f->other_accents ? "this revision has a match with its accented letters "
-                                         "stored in another form" : NULL;
+                                         "stored in another form" :
+                      f->deeper ? "this revision has this name in a subfolder; "
+                                  "paths start at the repository root" : NULL;
         check_at(r, ids[f->rule->kind], complete ? f->result : UNKNOWN, f->rule->path,
                  show_lines ? f->rule->line : 0);
         r->extra = NULL;
