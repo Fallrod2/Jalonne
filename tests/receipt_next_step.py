@@ -53,12 +53,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     git(repo, "remote", "add", "origin", server)
     git(repo, "commit", "--allow-empty", "-m", "first")
     first = git(repo, "rev-parse", "HEAD")
-    tag = ("--tag", "handin")
+    tag, main_only = ("--tag", "handin"), ("--branch", "main")
 
     text = hint("remote_commit", "FAIL", "ref not advertised")
     assert "push that branch" in text and "tag" not in text, text
     text = hint("remote_commit", "FAIL", "ref not advertised", *tag)
-    assert "push that tag by name" in text, text
+    assert "create the tag" in text, text
 
     # The name is there as the other kind of ref, or in another letter case. Pushing the
     # requested name would send that other ref or fail.
@@ -74,6 +74,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
                "run receipt again with --tag NAME")
     use_branch = ("this clone has a branch of that name but no such tag; if you meant the "
                   "branch, run receipt again with --branch NAME")
+    no_branch = ("this clone has no branch of that name; check the instructions, then push "
+                 "your current branch under it with git push REMOTE HEAD:refs/heads/NAME")
+    no_tag = ("this clone has no tag of that name; check the name, create the tag on the "
+              "commit to submit, then push it by name")
     letters = ("the local tag has different letter case; compare git tag with the "
                "instructions before you create or push a tag")
     either = ("this clone has a branch of that name, and a tag in different letter case; "
@@ -84,16 +88,18 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
         text = hint("remote_commit", "FAIL", "ref not advertised", option, name, cwd=names)
         assert text == expected, (option, name, text)
 
-    wrong("--branch", "submission", push_branch)
+    wrong("--branch", "submission", no_branch)
+    wrong("--tag", "submission", no_tag)
     git(names, "tag", "submission/older")  # Only below that name.
-    wrong("--branch", "submission", push_branch)
+    wrong("--branch", "submission", no_branch)
+    wrong("--tag", "submission", no_tag)
     git(names, "tag", "-d", "submission/older")
     for options in ((), ("-a", "-m", "note")):
         git(names, "tag", "-f", *options, "submission")
         wrong("--branch", "submission", use_tag)
     git(names, "push", "origin", "submission")
     wrong("--branch", "submission", use_tag)
-    wrong("--branch", "Submission", push_branch)  # Neither kind has that exact name.
+    wrong("--branch", "Submission", no_branch)  # Neither kind has that exact name.
     git(names, "branch", "submission")
     wrong("--branch", "submission", push_branch)  # Both kinds are here.
     git(names, "branch", "work/one")
@@ -110,7 +116,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     # Two candidates, so none is named. A case-insensitive volume needs one packed.
     git(names, "pack-refs", "--all")
     git(names, "tag", "RENDU")
-    wrong("--tag", "rendu", push_tag)
+    wrong("--tag", "rendu", no_tag)
     git(names, "tag", "-d", "RENDU")
     # A failed or partial lookup proves nothing, and a mirror keeps its warning.
     lookup, usual_path = root / "lookup/git", env["PATH"]
@@ -121,6 +127,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
         lookup.chmod(0o700)
         env["PATH"] = f"{lookup.parent}{os.pathsep}{usual_path}"
         wrong("--tag", "rendu", push_tag)
+        wrong("--tag", "absent", push_tag)
+        wrong("--branch", "absent", push_branch)
         env["PATH"] = usual_path
     git(names, "tag", "topic")
     git(names, "config", "remote.other.mirror", "true")
@@ -158,6 +166,30 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     git(names, "push", "origin", "refs/tags/early")  # Published, so another rule applies.
     text = hint("revision", "FAIL", "ahead", "--tag", "early", cwd=names)
     assert "resubmission rules" in text, text
+
+    # The instructions ask for main, but git init created master. Follow the hint, also
+    # when the server and this clone have a tag of either name.
+    init, asked = root / "init", root / "asked.git"
+    git(root, "init", "--bare", "-b", "main", asked)
+    git(root, "init", "-b", "master", init)
+    git(init, "remote", "add", "origin", asked)
+    text = hint("remote_commit", "FAIL", "ref not advertised", *main_only, code=2, cwd=init)
+    assert text == push_branch, text  # Without a commit there is nothing to push.
+    git(init, "commit", "--allow-empty", "-m", "first")
+    git(init, "tag", "master")
+    git(init, "push", "origin", "refs/tags/master:refs/tags/main")
+    git(init, "switch", "--detach")
+    text = hint("remote_commit", "FAIL", "ref not advertised", *main_only, cwd=init)
+    assert "HEAD is on no branch" in text and "push" not in text, text
+    git(init, "switch", "master")
+    text = hint("remote_commit", "FAIL", "ref not advertised", *main_only, cwd=init)
+    assert text == no_branch, text
+    command = text.partition(" with ")[2].replace("REMOTE", "origin").replace("NAME", "main")
+    run(init, *command.split())
+    assert hint("revision", "PASS", "synchronized", *main_only, code=0, cwd=init) is None
+    git(init, "tag", "handin")
+    text = hint("remote_commit", "FAIL", "ref not advertised", *tag, cwd=init)
+    assert text == push_tag, text
     git(names, "update-ref", "refs/remotes/origin/topic", "HEAD")
     text = hint("remote_commit", "FAIL", "ref not advertised", "--branch", "topic", cwd=names)
     assert "merged and deleted" in text, text
@@ -333,8 +365,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
         git(repo, "switch", "main")
         dropped("--branch", "topic")
         git(repo, "branch", "-D", "topic")
-        assert "push that branch" in hint("remote_commit", "FAIL", "ref not advertised",
-                                          "--branch", "topic")
+        assert hint("remote_commit", "FAIL", "ref not advertised",
+                    "--branch", "topic") == no_branch
 
     # The clone of an empty server names an upstream that was never there.
     git(root, "init", "--bare", "-b", "main", root / "empty.git")

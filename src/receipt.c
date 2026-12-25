@@ -776,9 +776,11 @@ static const char *off_head(struct output *o, const char *ref, const char *head)
 }
 
 /* Why pushing the requested name cannot help: this clone has it only as the other
- * kind of ref, or has the tag in another letter case or off HEAD. NULL if it has the
- * ref itself, if nothing explains it or if the refs cannot be read. */
-static const char *misnamed(struct output *o, const char *ref, bool tag, const char *head)
+ * kind of ref, has the tag in another letter case or off HEAD, or has no such ref.
+ * branch is the full ref in HEAD and head its commit, or NULL. NULL if the clone has
+ * the ref itself, if there is no commit to push or if the refs cannot be read. */
+static const char *misnamed(struct output *o, const char *ref, const char *branch, bool tag,
+                            const char *head)
 {
     const char *name = ref + (tag ? sizeof "refs/tags/" : sizeof "refs/heads/") - 1;
     char other[WIDTH + 16];
@@ -803,7 +805,16 @@ static const char *misnamed(struct output *o, const char *ref, bool tag, const c
                "exact tag name" :
                "the local tag has different letter case; compare git tag with the "
                "instructions before you create or push a tag";
-    return !swapped ? NULL : tag ?
+    if (!swapped)
+        /* Git lists the branch in HEAD once it has a commit, so its absence is unclear. */
+        return !head || !strcmp(branch, ref) ? NULL : tag ?
+               "this clone has no tag of that name; check the name, create the tag on the "
+               "commit to submit, then push it by name" : *branch ?
+               "this clone has no branch of that name; check the instructions, then push your "
+               "current branch under it with git push REMOTE HEAD:refs/heads/NAME" :
+               "this clone has no branch of that name, and HEAD is on no branch; check the "
+               "instructions, then switch to the branch you submit";
+    return tag ?
            "this clone has a branch of that name but no such tag; if you meant the branch, "
            "run receipt again with --branch NAME" :
            "this clone has a tag of that name but no such branch; if you meant the tag, "
@@ -862,7 +873,7 @@ static void unadvertised(struct report *r, struct output *o, const char *remote,
                     "check the branch name, push that branch, then run receipt again";
     /* A mirror and a branch that was there before have more urgent advice. */
     if (read && !mirror && (tag || !known_before(o, remote, ref, branch))) {
-        const char *reason = misnamed(o, ref, tag, head);
+        const char *reason = misnamed(o, ref, branch, tag, head);
         if (reason)
             r->hint = reason;
     }

@@ -175,7 +175,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-replies-") as directory:
             assert receipt("git", "vacant.git", version=version)[0] == missing, version
             for option in ("--branch", "--tag"):
                 got, hint = receipt("git", "full.git", option, "absent", version=version)
-                assert got == missing and "push that" in hint, (version, got, hint)
+                assert got == missing and "this clone has no" in hint, (version, got, hint)
         print("ok empty repositories and missing refs fail with protocol 0, 1 and 2")
 
         # An editor or a build tool can leave descriptors open. Git takes one digit.

@@ -125,8 +125,12 @@ After `ref not advertised`, receipt also looks up the name in your clone, becaus
 | A tag with the name given to `--branch`, and no such branch | Names `--tag`. `git push origin submission` would send the tag and still leave the server without the branch. |
 | A branch with the name given to `--tag`, and no such tag | Names `--branch`. |
 | One tag that differs from the name given to `--tag` only by letter case, such as `Rendu` for `rendu` | Says so. Run `git tag` and compare with your instructions. If the tag needs the other spelling, create it on the commit you submit, then push it. |
+| No branch with the name given to `--branch`, for example because `git init` created `master` and the instructions ask for `main` | Says so. `git push origin main` would fail with `src refspec main does not match any`. Check the instructions, then push your current branch under the requested name: `git push origin master:main`, in general `git push origin LOCAL:REQUESTED`. |
+| No tag with the name given to `--tag` | Says so. Check the name, create the tag on the commit you submit, for example with `git tag submission`, then push it: `git push origin submission`. |
 
-Receipt never checks the other ref for you, and these hints do not say whether the server has it. If your clone has both kinds, or the lookup fails, the usual hint stays. A remote that mirrors and a branch that was on the server before keep their own hints.
+The hint for a missing branch uses `git push REMOTE HEAD:refs/heads/NAME`, which does the same and still works when a tag has one of the two names. With such a tag, write both names in full: `git push origin refs/heads/master:refs/heads/main`. On a detached HEAD, the hint asks you to switch to the branch you submit first. `git branch -m master main` renames your local branch if you prefer the same name on both sides.
+
+Receipt never checks the other ref for you, and these hints do not say whether the server has it. If your clone has both kinds, has no commit yet, or the lookup fails, the usual hint stays. A remote that mirrors and a branch that was on the server before keep their own hints.
 
 After `ref not advertised`, the hint can say that the branch may have been merged and deleted. The server had it before: your clone still holds its cached ref, or a local branch names it as upstream beside other cached branches of that remote. Teams often delete a branch once a pull request is merged, and pushing it again brings it back. Run `git fetch origin`, look for your work in `origin/main` and check that branch instead with `j receipt --branch main` from an updated `main`. Push the old branch only if work is missing. Receipt cannot tell a merge from another deletion.
 

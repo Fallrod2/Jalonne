@@ -327,13 +327,22 @@ La ligne `revision` compare ton HEAD local au commit du serveur. Une ligne `hint
 
 | Détail | Signification | Pour une branche | Pour un tag |
 | --- | --- | --- | --- |
-| `ref not advertised` (ligne `remote_commit`) | Le serveur n’a aucune référence de ce nom. | Vérifie le nom, puis envoie la branche avec `git push origin main`. | Vérifie le nom et [le commit du tag](#avant-le-premier-envoi-dun-tag), puis envoie le tag par son nom. Envoyer la branche ne suffit pas. |
+| `ref not advertised` (ligne `remote_commit`) | Le serveur n’a aucune référence de ce nom. | Vérifie le nom, puis envoie la branche avec `git push origin main`. Si elle [n’existe pas dans ton clone](#quand-le-nom-demandé-nexiste-pas-dans-ton-clone), envoie ta branche sous ce nom. | Vérifie le nom et [le commit du tag](#avant-le-premier-envoi-dun-tag), puis envoie le tag par son nom. Envoyer la branche ne suffit pas. |
 | `ahead` | Tu as des commits que le serveur n’a pas. | S’ils font partie du rendu, envoie la branche et relance le reçu. | Le tag ne suit pas tes nouveaux commits. Envoyer la branche ne le déplace pas. |
 | `behind` | Le serveur a tous tes commits, et d’autres en plus. Tu n’as rien à envoyer. | Relis-les avec `git log HEAD..origin/main`, puis lance `git pull --ff-only`. | Le tag désigne un travail plus récent que ton HEAD. Relis-le avant de continuer. |
 | `divergent` | Chaque côté a des commits que l’autre n’a pas. | Relis les commits du serveur, intègre-les avec un merge ou un rebase de tes commits non envoyés, puis envoie la branche. | Compare les deux commits. Le tag ne contient pas ton HEAD. |
 | `different` | Les commits diffèrent, mais ton clone n’a pas assez d’historique pour en dire plus. | Lance `git fetch origin main`, ou `git fetch --unshallow` dans un clone superficiel (shallow), puis relance le reçu. Indique bien la branche : `git fetch` seul peut [la laisser de côté](#branche-absente-du-cache). | Récupère le tag avec `git fetch origin refs/tags/rendu-final`, puis relance le reçu. |
 
 Lance `git fetch origin` avant de lire `origin/main`. Si un push est refusé, le serveur a des commits que tu n’as pas : récupère-les et relis-les. Ne force pas le push, car tu pourrais effacer le travail d’un camarade. Ne déplace pas non plus un tag déjà publié. S’il lui manque une correction, applique les règles de nouveau rendu des consignes.
+
+### Quand le nom demandé n’existe pas dans ton clone
+
+Après `ref not advertised`, l’indice peut dire que ton clone n’a pas de branche ou de tag de ce nom. Un simple `git push origin main` échouerait alors avec `src refspec main does not match any`.
+
+| Ton clone n’a pas | Que faire |
+| --- | --- |
+| La branche demandée, par exemple parce que `git init` a créé `master` et que les consignes demandent `main` | Vérifie les consignes, puis envoie ta branche actuelle sous le nom demandé : `git push origin master:main`, ou en général `git push origin LOCALE:DEMANDÉE`. Si un tag porte l’un de ces noms, écris les noms complets : `git push origin refs/heads/master:refs/heads/main`. Si HEAD n’est sur aucune branche, place-toi d’abord sur celle du rendu. |
+| Le tag demandé | Vérifie le nom, crée le tag sur le commit à rendre, par exemple avec `git tag rendu-final`, puis envoie-le avec `git push origin rendu-final`. |
 
 ### Avant le premier envoi d’un tag
 
