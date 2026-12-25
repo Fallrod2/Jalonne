@@ -8,6 +8,7 @@
 - Point to `git status` in `j doctor` when Git cannot open a repository, for example because a newer Git added an extension. The status and exit code are unchanged (#456).
 - Show the full date in the dashboard list for a project paused in another year, so that an old pause does not look recent (#445).
 - Say in receipt when the upstream is a local branch, and to choose the target with `--remote` (#426).
+- Show the advice for an ignored directory in the dashboard departure view too, instead of printing it behind the view (#443).
 
 ## [0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) — 2026-12-25
 

@@ -375,10 +375,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
     master, slave = pty.openpty()
     original = settings(slave)
 
-    def browse(size, check):
+    def browse(size, check, cwd=None):
         resize(*size)
         with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
-                      cwd=repo, env=env) as proc:
+                      cwd=cwd or repo, env=env) as proc:
             try:
                 frame(size)
                 check(proc)
@@ -430,6 +430,24 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
     size = SIZES[0]
     browse(size, embedded)
     git("reset", "-q")
+
+    # The advice of every row belongs to the view. Text printed while Git runs is erased.
+    (repo / ".git/info/exclude").write_text("build/\n")
+    (repo / "build").mkdir()
+
+    def ignored(proc):
+        os.write(master, b"d")
+        data = until(FRAME)
+        assert b"To include them" not in data[:data.rindex(b"\x1b[2J")], data
+        text, _ = pages(size, visible(data, *size), CHECKED + ("2 alerts   1 unknown",))
+        assert "files here are not in Git. Run git check-ignore -v . to see why " \
+               "To include them, edit that rule. For a separate project, run git init in its " \
+               "top directory. If these are only build files, check again from the project root." \
+               in text, (size, text)
+
+    for size in SIZES:
+        browse(size, ignored, repo / "build")
+    (repo / "build").rmdir()
 
     branch = "topic/" + "long-" * 20 + "end"
     git("checkout", "-qb", branch)
