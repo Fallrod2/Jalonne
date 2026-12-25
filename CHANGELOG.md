@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Judge symbolic links in departure and receipt also when a branch or tag is named after the full commit ID (#455).
+
 ## [0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) — 2026-12-25
 
 ### What you will notice

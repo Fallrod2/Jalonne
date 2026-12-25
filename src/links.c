@@ -187,8 +187,11 @@ unsigned outside_links(struct output *o, int dirfd, const char *commit)
 {
     struct listing l = {.width = strlen(commit)};
     unsigned found = LINKS_UNREAD;
-    if (!git_stream(o, dirfd, (char *const[]){"ls-tree", "-r", "-z", "--full-tree",
-                    (char *)commit, NULL}, scan_listing, &l) &&
+    /* A full ID always names the object, even if a branch or tag has that name.
+     * Git warns about such a ref, and a warning would discard the listing. */
+    if (!git_stream(o, dirfd, (char *const[]){"-c", "core.warnAmbiguousRefs=false",
+                    "ls-tree", "-r", "-z", "--full-tree", (char *)commit, NULL},
+                    scan_listing, &l) &&
         !o->warned && !l.used && !l.path)
         found = l.count ? judge(o, dirfd, &l) : 0;
     free(l.items);
