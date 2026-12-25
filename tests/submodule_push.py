@@ -246,6 +246,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
     every(2, FAILED)
     broken.unlink()
     every(1, UNCACHED)
+    # Any remote counts, even if the declared url names another one. The guides say so.
+    refspec("fork", "https://example.invalid/fork")
+    git(mod, "update-ref", "refs/remotes/fork/main", "HEAD")
+    every(0)
+    git(mod, "update-ref", "-d", "refs/remotes/fork/main")
+    (store / "config").write_bytes(config)
     print("ok submodules without usable cached branches")
 
     # A cut history can still show that a commit is there, never that it is not.
