@@ -442,7 +442,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
         text, count = pages(size, shown, pinned)
         packed = text.replace(" ", "")
         assert escaped.replace(" ", "") in packed, (size, text)
-        assert str(repo) in packed and "word001 word002" in text
+        assert str(repo).replace(" ", "") in packed and "word001 word002" in text
         assert "Branchmain" in packed and "Nowon" + branch in packed
         assert (count > 1) == (size[0] < 40), (size, count)
 
