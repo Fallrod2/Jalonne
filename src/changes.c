@@ -69,12 +69,15 @@ static bool commit_promised(struct output *o, int dirfd, const char *id)
                     "^(remote\\..*\\.promisor|extensions\\.partialclone)$");
     if (rc == 1 && !o->warned) /* Not a partial clone. */
         return false;
+    if (rc)
+        return true;
     /* Only fsck tells the two apart by its status: 0 when a promisor remote sent an
-     * object that refers to this one, 1 when the object is just missing. It then
-     * prints an error, so o->warned means nothing here. */
-    return rc || GIT_AT(o, dirfd, "-c", "core.commitGraph=false", "-c",
-                        "core.multiPackIndex=false", "fsck", "--connectivity-only",
-                        "--no-dangling", "--no-progress", (char *)id) != 1;
+     * object that refers to this one, else its bits for a missing object, 1 in older
+     * versions of Git and 2 in newer ones. It then prints an error, so o->warned means
+     * nothing here. */
+    rc = GIT_AT(o, dirfd, "-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false",
+                "fsck", "--connectivity-only", "--no-dangling", "--no-progress", (char *)id);
+    return rc < 1 || rc > 3;
 }
 
 /* For a commit that Git could not read. Only status 1 proves absence, and only with

@@ -389,6 +389,14 @@ def promised():
     git(repo, "update-ref", "-d", "refs/remotes/origin/shared")
     git(repo, "reflog", "expire", "--expire=now", "--all")
     git(repo, "prune", "--expire=now")
+    # Git 2.48 and later pack local commits that a received one names, and keep them.
+    for index in sorted((repo / ".git/objects/pack").glob("*.idx")):
+        with index.open("rb") as stream:
+            listed = sp.run([real_git, "show-index"], cwd=repo, env=env, stdin=stream,
+                            capture_output=True, check=True).stdout
+        if saved.encode() in listed:
+            for part in index.parent.glob(index.stem + ".*"):
+                part.unlink()
 
     def absent():
         run(repo, real_git, "--no-lazy-fetch", "cat-file", "-e", saved, code=1)

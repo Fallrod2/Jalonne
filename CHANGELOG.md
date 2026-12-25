@@ -20,10 +20,13 @@ Saved pauses, checklists and existing JSON members keep their format. To replace
 | Dashboard inside `.git` when `core.worktree` names another directory | 2 | 0 |
 | Departure or sweep when a negative fetch refspec excludes the upstream | 0 or 1 | 2 |
 | Departure when only a cached branch excluded that way holds the commits | 0 | 1 or 2 |
-| Departure, receipt or sweep with published work and commit dates that go backwards | 1 or 2 | 0 |
-| The same with an unpushed submodule commit and a global fetch setting for a remote that the clone lacks | 2 | 1 |
+| Departure with published work and commit dates that go backwards | 1 or 2 | 0 |
+| Departure, receipt or sweep with a published submodule commit and such dates | 1 | 0 |
+| Departure, receipt or sweep with an unpushed submodule commit and a global fetch setting for a remote that the clone lacks | 2 | 1 |
+| Departure or receipt with symbolic links when a branch or tag is named after the full commit ID | 2 | 0 or 1 |
+| `j -i` with an empty `TERM` | starts | 64 |
 
-In resume and sweep, `saved_commit` can change from `unreferenced` to `missing` or `contained`, and from `missing` to `unknown` in a partial clone.
+In resume and sweep, `saved_commit` can change from `unreferenced` to `missing` or `contained`, and from `missing` to `unknown` in a partial clone. `j resume --changes` keeps exit 2 for a pruned commit, but its `error_code` changes from `query_failed` to `saved_commit_missing`.
 
 ### Remotes and clones
 
@@ -36,7 +39,7 @@ In resume and sweep, `saved_commit` can change from `unreferenced` to `missing` 
 - Departure no longer reports published branches, tags, detached commits or recorded submodule commits as unpublished when commit dates go backwards, for example after work on a machine with a wrong clock. Receipt and sweep get the same correction for recorded submodule commits (#559).
 - Departure, receipt and sweep keep the warning for an unpushed submodule commit, and departure the advice for a detached HEAD, when a global fetch setting names a remote that the clone does not have (#573).
 - The hint for a submodule commit on no cached remote branch names `git remote set-branches` and `git fetch` before a push when that submodule fetches only some branches, as after `git clone --depth 1 --recurse-submodules` (#565).
-- Receipt, departure and doctor name `git fetch --unshallow` where a shallow clone blocks the comparison (#566).
+- Receipt, departure and doctor name `git fetch --unshallow` where a shallow clone blocks the comparison. In a shallow clone that fetches over its own branches, such as a mirror, they name a fetch that keeps your local branches (#566).
 - Departure, receipt and sweep say when a partial clone has not fetched symbolic links or `.gitmodules`, and name a command that fetches them, instead of calling them unreadable (#535).
 - Receipt no longer advises a plain push when it could not check whether another remote already has the commits, for example because a cached branch is unreadable (#523).
 - Say in receipt when the upstream is a local branch, and to choose the target with `--remote` (#426).

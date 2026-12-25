@@ -1825,6 +1825,23 @@ bool push_mirrors(const struct remotes *b, const char *remote)
     return true;
 }
 
+int fetch_writes_branches(struct remotes *b, int dirfd, const char *path)
+{
+    static const char heads[] = "refs/heads/";
+    if (!remote_refspecs(b, dirfd, path))
+        return -1;
+    for (size_t i = 0; i < b->spec_count; i++) {
+        const char *ref = b->specs[i].ref;
+        size_t n = strcspn(ref, "*");
+        /* Git puts other short names, such as main, below refs/heads. */
+        if (!strncmp(ref, "refs/", 5) ?
+                !strncmp(ref, heads, n < sizeof heads - 1 ? n : sizeof heads - 1) :
+                *ref && strncmp(ref, "tags/", 5) && strncmp(ref, "remotes/", 8))
+            return 1;
+    }
+    return 0;
+}
+
 /* Whether a refspec source of this size, possibly a pattern, covers a full ref name. */
 static bool source_covers(const char *source, size_t size, const char *ref)
 {

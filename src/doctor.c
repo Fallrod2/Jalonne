@@ -363,10 +363,17 @@ static bool worktree_checks(struct report *r, struct output *o)
     /* A row appears only when history is not known to be complete. */
     rc = GIT(o, "rev-parse", "--is-shallow-repository");
     line = !rc && complete_line(o, &length);
-    if (line && length == 4 && !memcmp(o->data, "true", length))
-        check(r, "clone", WARNING, "shallow clone, ahead or behind counts unavailable, "
+    if (line && length == 4 && !memcmp(o->data, "true", length)) {
+        struct remotes settings = {0};
+        int writes = fetch_writes_branches(&settings, -1, ".");
+        remotes_free(&settings);
+        check(r, "clone", WARNING, writes < 0 ?
+              "shallow clone, ahead or behind counts unavailable" : writes ?
+              "shallow clone, ahead or behind counts unavailable, run git fetch --refmap= "
+              "--unshallow REMOTE BRANCH, a plain fetch can overwrite local branches here" :
+              "shallow clone, ahead or behind counts unavailable, "
               "run git fetch --unshallow");
-    else if (!line || length != 5 || memcmp(o->data, "false", length))
+    } else if (!line || length != 5 || memcmp(o->data, "false", length))
         check(r, "clone", UNKNOWN, git_problem("cannot tell whether history is complete"));
 
     rc = GIT(o, "remote", "-v");
