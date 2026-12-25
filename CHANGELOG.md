@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Show the full date in the dashboard list for a project paused in another year, so that an old pause does not look recent (#445).
+
 ## [0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) — 2026-12-25
 
 ### What you will notice
