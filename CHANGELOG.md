@@ -39,6 +39,8 @@
 - Resume says when a paused folder was renamed only by letter case, and how to keep its note ([#714](https://github.com/Fallrod2/Jalonne/issues/714)).
 - When nothing exists at the saved path, `j resume` also says how to clear a project you deleted: `j forget N` ([#717](https://github.com/Fallrod2/Jalonne/issues/717)).
 - The pause that reaches the 32-project limit names the project it drops, points to `j departure` and says that `j forget` makes room ([#718](https://github.com/Fallrod2/Jalonne/issues/718)).
+- Departure and receipt warn, and sweep asks for a review, when a file or folder was renamed only by letter case on a volume that ignores case, as on macOS. Exit 0 becomes 1 ([#711](https://github.com/Fallrod2/Jalonne/issues/711)).
+- On such volumes the result is UNKNOWN when tracked names cannot be compared, including beyond fixed limits ([#711](https://github.com/Fallrod2/Jalonne/issues/711)).
 
 ## [0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) — 2026-12-25
 
