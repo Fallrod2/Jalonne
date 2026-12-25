@@ -24,6 +24,7 @@ exit "$code"
 '''
 FILTERS, FETCH = "^filter", ".mirror$"
 TRACKED, ADDRESSES, HIDDEN = "(remote|merge)|remote", "remote -v", "--ignored"
+MODULES = "--no-includes -z --list"
 
 
 def git(*args, cwd=None):
@@ -127,3 +128,19 @@ with tempfile.TemporaryDirectory(prefix="jalonne-cut-replies-") as directory:
     (folder / "b.c").write_text("text\n")
     assert rows("departure", 1, HIDDEN, cwd=folder)["directory"][0] == "WARNING"
     print("ok cut list of hidden files")
+
+    # A cut path or url in .gitmodules would describe another submodule.
+    shutil.rmtree(folder)
+    (repo / ".gitmodules").write_text('[submodule "lib"]\n\turl = https://example.invalid/lib\n'
+                                      "\tpath = lib\n")
+    git("add", "-f", ".gitmodules")
+    git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},lib")
+    (repo / "lib").mkdir()
+    git("commit", "-q", "-m", "submodule")
+    git("push", "-q")
+    for command in ("departure", "receipt"):
+        assert "embedded_repos" not in rows(command, 0), command
+        for lost in (1, 3):
+            row = rows(command, 2, MODULES, lost)["embedded_repos"]
+            assert row[0] == "UNKNOWN", (command, lost, row)
+    print("ok cut submodule settings")
