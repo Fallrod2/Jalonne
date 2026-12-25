@@ -53,7 +53,8 @@ struct removal {
     size_t count;     /* Zero if the whole history was unreadable. */
     size_t leftovers; /* Session temporaries erased with it. */
     bool unreadable;
-    char root[4096];  /* The one removed entry. Empty after removing all. */
+    char name[4096];  /* The one removed entry, as session_name() gave it before the
+                       * removal. Empty after removing all. */
 };
 
 /* Caller owns all arguments. Unless noted, return 0 on success or -1 with errno set.
@@ -97,6 +98,9 @@ int history_load(struct history *h);
 int history_save(struct session *s, bool keep_note, struct save_effect *effect);
 int history_forget(size_t number, struct removal *removed);
 
+/* The folder name of entry i, or the shortest end of its path that no other entry
+ * shares. It points into the entry. */
+const char *session_name(const struct history *h, size_t i);
 /* Return the unique one-based session number, zero for no match, or a number
  * above SESSION_LIMIT for several. */
 size_t history_project(const struct history *h, const char *query);

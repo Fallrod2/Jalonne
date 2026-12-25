@@ -326,6 +326,73 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
         line = next(x for x in plain(project(name)).decode().splitlines() if "NOW" in x)
         assert line.split("NOW")[1].split("  /  ")[0].strip() == shown, (name, line)
     print("ok combining marks and unsafe characters")
+
+    def committed(path):
+        sp.run(["git", "init", "-q", "-b", "main", path], env=env, check=True)
+        sp.run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                "commit", "-q", "--allow-empty", "-m", "base"], cwd=path, env=env, check=True)
+        return path
+
+    def departures(cwd, *changes):
+        """Return the departure view as opened first and after each change, without a reload."""
+        global master, slave
+        master, slave = pty.openpty()
+        resize(40, 80)
+        frames = []
+        with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
+                      cwd=cwd, env=env) as proc:
+            try:
+                until(FRAME)
+                for change in (None, *changes):
+                    if change:
+                        change()
+                    os.write(master, b"d")
+                    frames.append(visible(until(FRAME), 40, 80))
+                    os.write(master, b"\r")
+                    until(FRAME)
+                os.write(master, b"q")
+                until(b"\x1b[?1049l")
+            finally:
+                # Closing the terminal ends the child, even after a failed check.
+                os.close(slave)
+                os.close(master)
+                try:
+                    proc.wait(timeout=5)
+                except sp.TimeoutExpired:
+                    proc.kill()
+                    raise
+            assert proc.returncode == 0
+        return frames
+
+    # The header names the worktree that the rows describe, not the one of the list.
+    moving = committed(home / "tp2")
+
+    def replace():
+        moving.rename(home / "tp2-old")
+        committed(moving)
+        (moving / "draft").touch()
+
+    before, after = departures(moving, replace)
+    assert before[0] == "Current worktree: tp2", before
+    assert after[0] == "Current worktree: tp2-old", after
+    assert any(re.match(r"PASS +untracked +0", line) for line in after), after
+
+    outer = committed(home / "outer")
+    lab = committed(outer / "lab")
+    subfolder = outer / "plain"
+    subfolder.mkdir()
+    before, after, neither = departures(lab, lambda: (lab / ".git").rename(home / "lab-git"),
+                                        lambda: (outer / ".git").rename(home / "outer-git"))
+    assert before[0] == "Current worktree: lab", before
+    assert after[0] == "Current worktree: outer", after
+    # Without a worktree, no project is named as the inspected one.
+    assert neither[0] == "Current worktree unavailable", neither
+    assert any(line.startswith("UNKNOWN  repository") for line in neither), neither
+    (home / "outer-git").rename(outer / ".git")
+    before, after = departures(subfolder, lambda: committed(subfolder))
+    assert before[0] == "Current worktree: outer", before
+    assert after[0] == "Current worktree: plain", after
+    print("ok departure view names the inspected worktree after a project changed")
     print("ok terminal movement, private detail, snapshot time, resize, refresh, styles and signal cleanup, blocked-output resize")
 
 

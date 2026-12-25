@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "screen.h"
+#include "names.h"
 #include "terminal.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -199,32 +200,6 @@ void tail_field(const char *p, int width)
     field(p, width, false);
 }
 
-static const char *last_component(const char *path)
-{
-    const char *p = strrchr(path, '/');
-    return p && p[1] ? p + 1 : path;
-}
-
-/* Extend the last component until no other saved path ends the same way. */
-static const char *distinct_suffix(char (*paths)[TEXT_LIMIT], size_t count, size_t self)
-{
-    const char *path = paths[self], *start = last_component(path);
-    for (;;) {
-        size_t length = strlen(start), i;
-        for (i = 0; i < count; i++) {
-            size_t other = strlen(paths[i]);
-            if (i != self && other >= length && !strcmp(paths[i] + other - length, start) &&
-                (other == length || paths[i][other - length - 1] == '/'))
-                break;
-        }
-        if (i == count || start == path)
-            return start;
-        start--;
-        while (start > path && start[-1] != '/')
-            start--;
-    }
-}
-
 /* Candidate n of a shortened suffix: split around '~', then later windows. */
 static bool shorten(char *out, const char *suffix, int n, int width)
 {
@@ -285,9 +260,11 @@ void project_field(const struct history *h, const char *root, int width, bool pa
         if (strcmp(h->items[i].root, root) && !strcmp(last_component(paths[count]), name))
             count++;
     }
-    const char *suffixes[SESSION_LIMIT + 1];
+    const char *shown[SESSION_LIMIT + 1], *suffixes[SESSION_LIMIT + 1];
     for (size_t i = 0; i < count; i++)
-        suffixes[i] = distinct_suffix(paths, count, i);
+        shown[i] = paths[i];
+    for (size_t i = 0; i < count; i++)
+        suffixes[i] = distinct_suffix(shown, count, i);
     const char *suffix = suffixes[0];
     if (whole || suffix == name || text_width(suffix) <= width) {
         field(suffix, width, pad);

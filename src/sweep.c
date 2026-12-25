@@ -319,9 +319,10 @@ static void unknown(const char *evidence, const char *conflicts, const struct ca
         printf(" (%s)", cause->text);
 }
 
-static void row(const struct session *s, const struct observation *obs,
+static void row(const struct history *h, const struct observation *obs,
                 size_t number, int code, bool json)
 {
+    const struct session *s = &h->items[number - 1];
     const char *status = sweep_status(code);
     if (json) {
         printf("%s{\"number\":%zu,\"status\":\"%s\",\"saved\":",
@@ -361,7 +362,7 @@ static void row(const struct session *s, const struct observation *obs,
         return;
     }
     printf("%-8s  j resume %-2zu   ", status, number);
-    write_string(project_name(s), false);
+    write_string(session_name(h, number - 1), false);
     if (!obs->available) {
         printf("   %s\n", obs->worktree->why.text);
         return;
@@ -443,7 +444,7 @@ int sweep(int argc, char **argv)
     for (size_t i = 0; i < h->count; i++) {
         struct observation obs = {0};
         int code = sweep_inspect(&h->items[i], &obs, o);
-        row(&h->items[i], &obs, i + 1, code, json);
+        row(h, &obs, i + 1, code, json);
         absent |= obs.worktree == &unavailable;
         unfetched |= obs.embedded == MODULES_NOT_FETCHED;
         for (size_t j = GAP_NONE + 1; j < GAP_COUNT; j++)
@@ -463,6 +464,10 @@ int sweep(int argc, char **argv)
     else if (!h->count)
         puts("Nothing to inspect. Use j pause in each project you want to review.");
     else {
+        /* A dropped project is not recorded, so only say that there can be one. */
+        if (h->count == SESSION_LIMIT)
+            printf("Limit of %d projects reached: older ones may have been dropped and are not "
+                   "checked. Run j departure in their folder.\n", SESSION_LIMIT);
         if (comparable)
             puts("Revision changed: j resume N --changes lists committed paths (N is the row number).");
         if (commits[SAVED_COMMIT_UNREFERENCED])
