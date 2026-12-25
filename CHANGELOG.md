@@ -6,6 +6,9 @@
 - The compact view test no longer fails when the minute changes between two runs ([#635](https://github.com/Fallrod2/Jalonne/issues/635)).
 - `j receipt` without `--tag` says when a local tag is on one of the five commits before HEAD but none is on HEAD, as after a last fix. The line is SKIPPED and does not change the exit code ([#620](https://github.com/Fallrod2/Jalonne/issues/620)).
 - After `ref not advertised`, `j receipt` no longer suggests a push that cannot help when `--branch` names a local tag, `--tag` names a local branch, or the local tag has different letter case ([#621](https://github.com/Fallrod2/Jalonne/issues/621)).
+- `pause --json` has `directory_ignored`: true when the surrounding repository ignores the current directory, so only that repository was paused, and null when Git cannot tell ([#631](https://github.com/Fallrod2/Jalonne/issues/631)).
+- `pause --json` and `resume --json` have `changes_reason`, the code of the cause when the changes could not be counted ([#631](https://github.com/Fallrod2/Jalonne/issues/631)).
+- The tests compare check IDs, statuses and JSON codes in the sources with the guides, and the `j spec check` reference has a table of its checks ([#634](https://github.com/Fallrod2/Jalonne/issues/634)).
 
 ## [0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) — 2026-12-25
 
