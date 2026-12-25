@@ -30,6 +30,8 @@ static const struct cause
     shallow = {CODE_SHALLOW, "shallow history"},
     no_store = {CODE_OBJECTS, "alternate store unavailable"},
     no_upstream = {CODE_NO_UPSTREAM, "no cached remote upstream"},
+    left_out = {CODE_NO_UPSTREAM, "upstream left out by the fetch settings"},
+    no_refspec = {CODE_NO_UPSTREAM, "remote without fetch settings"},
     unresolved = {CODE_SUBMODULE_ADDRESS, NULL},
     query_failed = {CODE_QUERY_FAILED, "Git query failed"},
     not_established = {CODE_OTHER, NULL};
@@ -64,8 +66,14 @@ static const struct cause *upstream_cause(const struct session *s, struct output
         return &query_failed;
     if (!o->len || o->len > sizeof ref) /* The branch itself disappeared. */
         return &not_established;
-    if (strncmp(o->data, "refs/remotes/", 13))
-        return &no_upstream;
+    if (strncmp(o->data, "refs/remotes/", 13)) {
+        struct remotes remotes = {0};
+        enum fetch_gap gap = *o->data != '\n' ? GAP_NONE :
+                             upstream_gap(&remotes, dirfd, NULL, s->branch);
+        remotes_free(&remotes);
+        return gap == GAP_BRANCH ? &left_out : gap == GAP_REMOTE ? &no_refspec :
+               gap == GAP_UNREAD ? &query_failed : &no_upstream;
+    }
     memcpy(ref, o->data, o->len);
     ref[o->len - 1] = 0;
     /* The ref is there, so a query failed instead of finding nothing. */
@@ -359,7 +367,7 @@ int sweep(int argc, char **argv)
     else
         puts("JALONNE   /   PAUSED PROJECTS   /   cached upstreams may be stale");
     int result = 0;
-    bool absent = false, unfetched = false, changed = false, comparable = false;
+    bool absent = false, unfetched = false, narrow = false, bare = false, changed = false, comparable = false;
     bool commits[SAVED_COMMIT_UNKNOWN + 1] = {false};
     for (size_t i = 0; i < h->count; i++) {
         struct observation obs = {0};
@@ -367,6 +375,8 @@ int sweep(int argc, char **argv)
         row(&h->items[i], &obs, i + 1, code, json);
         absent |= obs.worktree == &unavailable;
         unfetched |= obs.embedded == MODULES_NOT_FETCHED;
+        narrow |= obs.upstream == &left_out;
+        bare |= obs.upstream == &no_refspec;
         changed |= obs.available && obs.changed;
         /* A comparison needs two different commits. */
         comparable |= obs.available && *h->items[i].head && *obs.now.head &&
@@ -398,6 +408,12 @@ int sweep(int argc, char **argv)
         if (unfetched)
             puts(".gitmodules not fetched: run git show HEAD:.gitmodules in that partial clone, then\n"
                  "sweep again.");
+        if (narrow)
+            printf("Upstream left out by the fetch settings, in that project:\n%s.\n",
+                   fetch_gap_hint(GAP_BRANCH));
+        if (bare)
+            printf("Remote without fetch settings, in that project:\n%s.\n",
+                   fetch_gap_hint(GAP_REMOTE));
         if (absent)
             puts("Worktree unavailable: j resume N says what is at the saved path and what to do next.");
         puts("Cached upstream only. Push destination may differ.\n"

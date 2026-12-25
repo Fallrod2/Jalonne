@@ -70,7 +70,7 @@ int worktree_root(struct output *o, const char *path, char *root, size_t size);
 /* The remotes of one project. Start with {0}. Git lists the addresses and the fetch
  * settings at most once and compares each remote once, whatever the branches. */
 struct remotes {
-    struct output *list, *scratch, *config;
+    struct output *list, *scratch, *config, *settings;
     struct remote_item {
         char *name;
         int place;
@@ -78,9 +78,11 @@ struct remotes {
     struct refspec { /* +source:ref */
         char *name, *source, *ref;
     } *specs;
-    size_t count, spec_count;
+    struct branch_setting *tracked; /* Sorted. See upstream_gap. */
+    size_t count, spec_count, tracked_count;
     bool listed, unlisted;   /* The addresses were read, or could not be. */
     bool specs_read, specs_known;
+    bool tracked_read, tracked_known;
     const char *cause; /* The first git_problem behind missing evidence, or NULL. */
 };
 /* Keep the git_problem of a query about these remotes that just failed. */
@@ -98,6 +100,23 @@ int cached_ref_place(struct remotes *b, int dirfd, const char *path, const char 
                      const char *remote, const char *ref);
 /* Fill specs with the fetch refspecs that name a target. False if unreadable. */
 bool remote_refspecs(struct remotes *b, int dirfd, const char *path);
+/* Whether the fetch settings of a remote leave out a branch, given by its full name
+ * there, so that no fetch or push gives it a cached ref. Call it after
+ * remote_refspecs succeeded. */
+enum fetch_gap {
+    GAP_UNREAD = -1, /* A query failed. */
+    GAP_NONE,        /* Fetched, or nothing shows the opposite. */
+    GAP_BRANCH,      /* The remote fetches other branches only. */
+    GAP_REMOTE,      /* The remote has no fetch refspec, as in a bare clone. */
+};
+enum fetch_gap fetch_gap(const struct remotes *b, const char *remote, const char *ref);
+/* The same for the configured upstream of a local branch for which Git reports none.
+ * It needs one more Git call for all branches, and none when the addresses were
+ * listed and every remote fetches all branches. */
+enum fetch_gap upstream_gap(struct remotes *b, int dirfd, const char *path,
+                            const char *branch);
+/* The commands that end such a gap, or NULL. */
+const char *fetch_gap_hint(enum fetch_gap gap);
 void remotes_free(struct remotes *b);
 /* 1 if git push sends to more than one address of this remote, 0 if not, -1 if the
  * addresses were not read. Git moves one cached ref once any of them accepts. Runs

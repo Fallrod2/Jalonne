@@ -263,6 +263,7 @@ La ligne `current_branch` compare avec le cache Git, sans contacter de serveur. 
 | Début du détail | Statut | Signification et prochaine étape |
 | --- | --- | --- |
 | `remote configured, but no cached remote branch` | `UNKNOWN` | D’après ce clone, la branche n’a jamais été envoyée. Lance `git push -u origin BRANCHE`. |
+| `this clone keeps no cached copy of this branch` | `UNKNOWN` | Ce clone ne récupère pas cette branche, donc un nouveau push ou `git fetch` ne change rien. [Complète ses réglages](#branche-absente-du-cache). |
 | `no remote configured` | `UNKNOWN` | Git ne connaît aucune autre copie. Ajoute l’adresse avec `git remote add origin ADRESSE`, puis lance `git push -u origin BRANCHE`. |
 | `ahead of cached upstream` | `WARNING` | Tu as des commits à envoyer : `git push`. Si Git refuse parce que les noms des branches diffèrent, lance `git push -u origin BRANCHE`. |
 | `behind cached upstream` | `WARNING` | Le serveur avait des commits que tu n’as pas. Lance `git pull --ff-only`. |
@@ -274,6 +275,24 @@ La ligne `current_branch` compare avec le cache Git, sans contacter de serveur. 
 | `detached HEAD`, sans précision | `UNKNOWN` | Jalonne ne sait pas où sont les commits. Termine ou abandonne l’opération en cours, ou garde-les avec `git switch -c NOM`. |
 
 Les autres détails sont expliqués dans le [guide du départ](../departure.md), en anglais.
+
+### Branche absente du cache
+
+Un clone créé avec `--single-branch` ou `--depth 1` ne récupère qu’une branche. Si tu en envoies une autre avec `git push -u`, Git n’en garde aucune copie en cache. `j departure` et `j sweep` restent alors sur `UNKNOWN`, même si le push a réussi : ils ne peuvent pas le prouver. Envoie d’abord la branche si ce n’est pas fait, puis lance ces deux commandes, avec le nom de ton remote et celui de la branche sur le serveur :
+
+```sh
+git remote set-branches --add origin BRANCHE
+git fetch origin
+```
+
+Un clone créé avec `git clone --bare`, souvent utilisé avec `git worktree`, n’a aucun réglage de ce type et la première commande y échoue. Lance plutôt :
+
+```sh
+git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+git fetch origin
+```
+
+Dans un clone superficiel (shallow), la ligne `history` reste `UNKNOWN` tant que tu n’as pas lancé `git fetch --unshallow`.
 
 ### Sous-modules
 
@@ -310,7 +329,7 @@ La ligne `revision` compare ton HEAD local au commit du serveur. Une ligne `hint
 | `ahead` | Tu as des commits que le serveur n’a pas. | S’ils font partie du rendu, envoie la branche et relance le reçu. | Le tag ne suit pas tes nouveaux commits. Envoyer la branche ne le déplace pas. |
 | `behind` | Le serveur a tous tes commits, et d’autres en plus. Tu n’as rien à envoyer. | Relis-les avec `git log HEAD..origin/main`, puis lance `git pull --ff-only`. | Le tag désigne un travail plus récent que ton HEAD. Relis-le avant de continuer. |
 | `divergent` | Chaque côté a des commits que l’autre n’a pas. | Relis les commits du serveur, intègre-les avec un merge ou un rebase de tes commits non envoyés, puis envoie la branche. | Compare les deux commits. Le tag ne contient pas ton HEAD. |
-| `different` | Les commits diffèrent, mais ton clone n’a pas assez d’historique pour en dire plus. | Lance `git fetch origin main`, ou `git fetch --unshallow` dans un clone superficiel (shallow), puis relance le reçu. | Récupère le tag avec `git fetch origin refs/tags/rendu-final`, puis relance le reçu. |
+| `different` | Les commits diffèrent, mais ton clone n’a pas assez d’historique pour en dire plus. | Lance `git fetch origin main`, ou `git fetch --unshallow` dans un clone superficiel (shallow), puis relance le reçu. Indique bien la branche : `git fetch` seul peut [la laisser de côté](#branche-absente-du-cache). | Récupère le tag avec `git fetch origin refs/tags/rendu-final`, puis relance le reçu. |
 
 Lance `git fetch origin` avant de lire `origin/main`. Si un push est refusé, le serveur a des commits que tu n’as pas : récupère-les et relis-les. Ne force pas le push, car tu pourrais effacer le travail d’un camarade. Ne déplace pas non plus un tag déjà publié. S’il lui manque une correction, applique les règles de nouveau rendu des consignes.
 

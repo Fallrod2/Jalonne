@@ -333,6 +333,27 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
             assert "clone the server's repository" in text, text
             assert "fetch" not in text and "push" not in text, text
 
+    # A plain git fetch cannot bring a branch that the fetch settings leave out.
+    git(root, "clone", "--bare", served, root / "shared.git")
+    mate, narrow = root / "mate", root / "narrow"
+    git(root, "clone", root / "shared.git", mate)
+    for limit in (True, False):
+        name = f"limited-{limit}"
+        git(root, "clone", *(["--single-branch"] if limit else []),
+            f"file://{root / 'shared.git'}", narrow / name)
+        git(narrow / name, "switch", "-c", name)
+        git(narrow / name, "push", "origin", name)
+        git(mate, "fetch", "origin")
+        git(mate, "switch", name)
+        git(mate, "commit", "--allow-empty", "-m", f"reply {name}")
+        git(mate, "push", "origin", name)
+        if limit:
+            git(narrow / name, "fetch", "origin")
+        text = hint("revision", "FAIL", "different", code=2, cwd=narrow / name)
+        assert ("a plain git fetch leaves this branch out" in text) == limit, text
+        git(narrow / name, "fetch", "origin", *([name] if limit else []))
+        hint("revision", "FAIL", "behind", cwd=narrow / name)
+
     # A tag can lead to something other than a commit.
     git(repo, "tag", "tree", "HEAD^{tree}")
     git(repo, "push", "origin", "refs/tags/tree")

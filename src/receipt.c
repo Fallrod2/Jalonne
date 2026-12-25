@@ -1059,6 +1059,20 @@ static int held_elsewhere(struct output *o, const char *remote, const char *loca
     return held ? 1 : unchecked ? -1 : 0;
 }
 
+static const char fetch_first[] = "fetch missing history and review the server's commits "
+                                  "before you push";
+
+/* A plain git fetch does not bring a branch that the fetch settings leave out. */
+static const char *fetch_step(const struct destination *dst)
+{
+    struct remotes remotes = {0};
+    bool left_out = remote_refspecs(&remotes, -1, ".") &&
+                    fetch_gap(&remotes, dst->remote, dst->ref) > GAP_NONE;
+    remotes_free(&remotes);
+    return left_out ? "a plain git fetch leaves this branch out; run git fetch with the remote "
+                      "and branch names, then run receipt again" : fetch_first;
+}
+
 /* Name the next safe action for each relation of HEAD to a branch or tag. Never
  * suggest a forced push, moving a published tag, or a push to the target while
  * HEAD is elsewhere: it would send the wrong commits or none. root is the top level
@@ -1086,7 +1100,7 @@ static const char *next_step(struct output *o, struct destination *dst,
                    "the tag lacks your latest commits; check the resubmission rules"},
         [DIVERGENT] = {"review and integrate the server's commits before you push",
                        "HEAD and the tag have different commits; review both first"},
-        [UNCLEAR] = {"fetch missing history and review the server's commits before you push",
+        [UNCLEAR] = {fetch_first,
                      "fetch missing history and review the tagged commit first"},
     };
     bool tag = !strncmp(dst->ref, "refs/tags/", sizeof "refs/tags/" - 1);
@@ -1446,10 +1460,12 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         compare(r, o, local, live, &initial, opt->remote ? NULL : root);
     else {
         bool different = known && has_head && strcmp(local, live);
-        if (different && !typed) /* Another type of object already failed. */
+        if (different && !typed) { /* Another type of object already failed. */
             r->hint = foreign ? "clone the server's repository and bring your work there" :
                                 next_step(o, &initial, UNCLEAR, local, NULL);
-        else if (different)
+            if (r->hint == fetch_first)
+                r->hint = fetch_step(&initial);
+        } else if (different)
             r->hint = "check the ref name; it does not lead to a commit";
         check(r, "revision", different ? FAIL : SKIPPED,
               different ? "different" : "no comparison");
