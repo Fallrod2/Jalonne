@@ -1182,30 +1182,23 @@ static void pointers(struct report *r, struct output *o, char *live, struct opti
     lfs_pointers(r, o, live, paths, count);
 }
 
-/* Report gitlinks in the advertised tree without entering them. Listing only the
- * modes keeps large trees within the reply limit: six octal digits and a NUL.
- * remote is the address that advertised the commit. */
+static int count_link(void *context, const char *record, const char *name, size_t len)
+{
+    (void)name;
+    (void)len;
+    *(size_t *)context += !strncmp(record, "160000 ", 7);
+    return 0;
+}
+
+/* Report gitlinks in the advertised tree without entering them. Only a complete
+ * listing counts. remote is the address that advertised the commit. */
 static void submodule_links(struct report *r, struct output *o, char *live, const char *remote)
 {
-    enum { RECORD = 7 };
     static const char unknown[] = "target tree not listed";
-    const char *detail = unknown;
     size_t links = 0;
-    if (live && !GIT(o, "ls-tree", "-r", "-z", "--full-tree", "--format=%(objectmode)", live) &&
-        o->len % RECORD == 0) {
-        detail = "none in target commit";
-        for (size_t pos = 0; pos < o->len; pos += RECORD) {
-            const char *mode = o->data + pos;
-            if (strspn(mode, "01234567") != RECORD - 1 || mode[RECORD - 1]) {
-                detail = unknown;
-                break;
-            }
-            if (!strcmp(mode, "160000")) {
-                links++;
-                detail = "present in target commit; contents not verified";
-            }
-        }
-    }
+    const char *detail = !live || !tree_walk(o, live, count_link, &links) ? unknown :
+                         links ? "present in target commit; contents not verified" :
+                                 "none in target commit";
     check(r, "submodule_links", SKIPPED, detail);
     if (!live) /* Another check already says why. */
         return;
