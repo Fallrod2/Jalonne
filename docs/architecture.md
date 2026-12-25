@@ -8,7 +8,7 @@ The report reflects successive observations. A second lookup of HEAD, branch and
 
 The command router in src/main.c keeps the receipt contract separate from workspace operations. src/snapshot.c shares the passive status parser across commands. src/changes.c compares pinned trees and holds at most 1 MiB of validated records while rechecking HEAD. src/workspace.c presents context and src/store.c owns [bounded local storage](decisions/002-session-storage.md).
 
-The dashboard uses a single current snapshot plus stored entries. The terminal layer owns keyboard mode and restoration. Departure combines the current snapshot with cached local branch evidence. Both operate offline. The rules module parses a bounded set of predicates and evaluates them over a single recursive Git tree listing, keeping one record at a time, of the advertised revision or a [pinned local commit](decisions/005-local-checklist.md).
+The dashboard uses a single current snapshot plus stored entries. The terminal layer owns keyboard mode and restoration. Departure combines the current snapshot with cached local branch evidence. Every snapshot first asks Git about the repository and HEAD in one `rev-parse`. A reply that is not exactly one line per question proves nothing, and the separate queries then decide. Both operate offline. The rules module parses a bounded set of predicates and evaluates them over a single recursive Git tree listing, keeping one record at a time, of the advertised revision or a [pinned local commit](decisions/005-local-checklist.md).
 
 ## Module boundaries
 

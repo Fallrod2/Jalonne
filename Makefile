@@ -93,6 +93,7 @@ TEST_SCRIPTS = \
 	tests/nested_damage.py \
 	tests/departure_transition.py \
 	tests/departure_drift.py \
+	tests/departure_processes.py \
 	tests/ignored_directory.py \
 	tests/shallow.py \
 	tests/local_upstream.py \

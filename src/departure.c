@@ -238,6 +238,22 @@ static int open_common(struct output *o, const char *path, int dirfd, bool *reft
     return openat(dirfd >= 0 ? dirfd : AT_FDCWD, common, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 }
 
+/* The same from the facts of a scan if it has them. shallow tells that Git said so. */
+static int inspected_common(const struct inspection *in, struct output *o, const char *path,
+                            int dirfd, bool *reftable, bool *complete, bool *shallow)
+{
+    if (!in->known) {
+        int common = open_common(o, path, dirfd, reftable, complete);
+        *shallow = common >= 0 && !strcmp(o->data, "true");
+        return common;
+    }
+    git_forget_failure();
+    *reftable = in->reftable;
+    *complete = !in->shallow;
+    *shallow = in->shallow;
+    return openat(dirfd >= 0 ? dirfd : AT_FDCWD, in->common, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+}
+
 static bool refs_complete(struct ref_names *b, const char *root, int common, bool reftable)
 {
     if (common < 0 || !b->items)
@@ -1749,11 +1765,13 @@ bool submodule_changes(struct output *o, int dirfd, const char *path,
     return count;
 }
 
-static void operation(struct report *r, struct output *o, int dirfd)
+static void operation(struct report *r, struct output *o, const struct inspection *in, int dirfd)
 {
     struct operation op;
     char detail[80];
-    if (pending_operation(&op, o, dirfd)) {
+    if (in->known)
+        git_forget_failure();
+    if (inspected_operation(in, &op, o, dirfd)) {
         check(r, "operation", UNKNOWN, git_problem("operation state unavailable"));
         return;
     }
@@ -1978,8 +1996,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
                     struct session *seen)
 {
     struct session s = {0};
-    int snapshot = dirfd >= 0 ? snapshot_at_fd(&s, o, dirfd, path) :
-                                snapshot_at(&s, o, path);
+    struct inspection in = {0}, closing = {0};
+    int snapshot = inspect_at_fd(&s, o, dirfd, path, &in);
     /* Before another Git call replaces it. A stalled Git is not asked again. */
     const char *cause = snapshot ? git_unfinished(o) : NULL;
     const char *index = !snapshot && s.conflicts < 0 ? git_problem(NULL) : NULL;
@@ -1987,13 +2005,18 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         strcpy(seen->root, s.root);
     if (cause && git_last_failure() == GIT_TIMEOUT) {
         check(r, "repository", UNKNOWN, cause);
+        inspection_close(&in);
         return;
     }
     /* One listing of the index for every question about submodules before the closing
-     * scan. If it failed, that is the answer here, and the others ask Git again. */
-    struct inspection in = {0};
+     * scan: that of the first scan, or another if it gave none. If that failed, it is the
+     * answer here, and the others ask Git again. */
+    bool scanned = in.listed;
+    if (scanned)
+        git_forget_failure();
     enum submodule_folders folders = !*s.root ? SUBMODULES_USABLE :
-                                     !inspection_list(&in, o, dirfd) ? SUBMODULES_UNKNOWN :
+                                     !scanned && !inspection_list(&in, o, dirfd) ?
+                                     SUBMODULES_UNKNOWN :
                                      inspected_submodules(&in, o, dirfd, s.root, false);
     const char *unlisted = folders == SUBMODULES_UNKNOWN ?
                            git_problem("submodule folders unavailable") : NULL;
@@ -2086,7 +2109,6 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         git_forget_failure();
         other_submodules(r, o, &in, &s, path, dirfd);
     }
-    inspection_close(&in);
 
     /* Without a readable commit, another check already says so. */
     unsigned links = damaged || !s.head[0] ? 0 : outside_links(o, dirfd, s.head);
@@ -2102,10 +2124,9 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         hint(r, WARNING, "Find mode 120000 with git ls-tree -r --full-tree HEAD");
     }
 
-    bool reftable = false, complete = false;
-    int common = open_common(o, path, dirfd, &reftable, &complete);
+    bool reftable = false, complete = false, shallow = false;
+    int common = inspected_common(&in, o, path, dirfd, &reftable, &complete, &shallow);
     const char *cut = complete ? NULL : git_problem("history may be incomplete");
-    bool shallow = common >= 0 && !strcmp(o->data, "true");
     struct evidence evidence = {0};
     enum remote_note note = branches(r, o, &s, path, dirfd, damaged, complete, common,
                                      reftable, &evidence);
@@ -2132,7 +2153,10 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
              "Run git fetch --refmap= --unshallow REMOTE BRANCH to retrieve the full history. "
              "A plain git fetch can overwrite local branches here" :
              "Run git fetch --unshallow to retrieve the full history");
-    if (!alternates_available(o, dirfd))
+    if (in.known)
+        git_forget_failure();
+    if (in.known ? !alternates_available_at(o, dirfd, in.cdup, in.objects) :
+                   !alternates_available(o, dirfd))
         check(r, "objects", UNKNOWN, git_problem(ALTERNATES_UNAVAILABLE));
 
     /* Only exit 2 means absent. --verify then rejects a missing stash object. */
@@ -2144,7 +2168,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "stash", UNKNOWN, "no readable stash");
     else
         check(r, "stash", rc ? PASS : WARNING, rc ? "none" : "review git stash list");
-    operation(r, o, dirfd);
+    operation(r, o, &in, dirfd);
     tags(r, o, path, dirfd, damaged, common, reftable, s.root, &evidence);
     evidence_free(&evidence);
 
@@ -2153,6 +2177,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "worktrees", UNKNOWN, git_problem("worktree list unavailable"));
         if (common >= 0)
             close(common);
+        inspection_close(&in);
         return;
     }
     int total = 0, bare = 0, here = 0, prunable = 0;
@@ -2205,10 +2230,18 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     struct session after = {0};
     /* Unknown counts are already reported. Still compare the root and HEAD. */
     snapshot_set_scan(s.staged >= 0);
-    int final = damaged ? 0 : dirfd >= 0 ? snapshot_at_fd(&after, o, dirfd, path) :
-                                           snapshot_at(&after, o, path);
+    int final = damaged ? 0 : inspect_at_fd(&after, o, dirfd, path, &closing);
     snapshot_set_scan(true);
     const char *unfinished = final || after.conflicts < 0 ? git_problem(NULL) : NULL;
+    /* The facts read once at the start must still hold. Without counts, there is no
+     * second listing to compare. */
+    const char *moved =
+        in.known && !closing.known ? "cannot recheck worktree" :
+        (in.known && !inspection_same(&in, &closing)) ||
+        (scanned && s.staged >= 0 && !inspection_same_links(&in, &closing)) ?
+        WORKTREE_CHANGED : NULL;
+    inspection_close(&in);
+    inspection_close(&closing);
     /* Git also stops comparing a submodule damaged meanwhile. Look for commits
      * only now, so that one pass covers every scan above. */
     enum submodule_folders last = folders ? SUBMODULES_USABLE :
@@ -2224,6 +2257,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         last == SUBMODULE_UNUSABLE || last == SUBMODULE_HERE ? WORKTREE_CHANGED :
         !final ? drift(&s, &after, unfinished) :
         unfinished ? unfinished : "cannot recheck worktree";
+    problem = problem ? problem : moved;
     if (problem) {
         check(r, "snapshot", UNKNOWN, problem);
         return;
