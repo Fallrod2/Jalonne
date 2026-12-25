@@ -4,7 +4,7 @@
 
 [Accueil du projet](../../README.md) · [Commandes](../commands.md) · [Confidentialité](../privacy.md) · [Contribuer](../../CONTRIBUTING.md)
 
-La [version 0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) signale un tag resté derrière tes derniers commits et un script enregistré sous Windows qui risque de ne pas démarrer ailleurs. Elle dit aussi comment mettre fin à l’alerte sur les tags déjà envoyés. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
+La [version 0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) signale un tag resté derrière tes derniers commits et, si tes règles l’exigent avec `executable`, un script enregistré sous Windows qui risque de ne pas démarrer ailleurs. Elle dit aussi comment mettre fin à l’alerte sur les tags déjà envoyés. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
 
 ## Essayer Jalonne en deux minutes
 
@@ -263,7 +263,7 @@ La ligne `current_branch` compare avec le cache Git, sans contacter de serveur. 
 
 | Début du détail | Statut | Signification et prochaine étape |
 | --- | --- | --- |
-| `remote configured, but no cached remote branch` | `UNKNOWN` | D’après ce clone, la branche n’a jamais été envoyée. Lance `git push -u origin BRANCHE`. |
+| `remote configured, but no cached remote branch` | `UNKNOWN` | D’après ce clone, la branche n’a jamais été envoyée. Si elle contient la [pull request de quelqu’un d’autre](../departure.md#branches-that-follow-a-pull-or-merge-request), ne l’envoie pas. Sinon, lance `git push -u origin BRANCHE`. |
 | `this clone keeps no cached copy of this branch` | `UNKNOWN` | Ce clone ne récupère pas cette branche, donc un nouveau push ou `git fetch` ne change rien. [Complète ses réglages](#branche-absente-du-cache). |
 | `upstream is not a branch on the server` | `UNKNOWN` | La branche suit sans doute une pull request ou une merge request que tu as récupérée pour la relire. Ne l’envoie pas : tu publierais le travail de son auteur. [Compare-la, puis supprime-la](../departure.md#branches-that-follow-a-pull-or-merge-request) après la relecture. |
 | `no remote configured` | `UNKNOWN` | Git ne connaît aucune autre copie. Ajoute l’adresse avec `git remote add origin ADRESSE`, puis lance `git push -u origin BRANCHE`. |

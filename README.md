@@ -40,7 +40,7 @@ These commands work offline. No daemon, account, AI service or telemetry. Cached
 
 ### What’s new in 0.9.0
 
-`j receipt` says when your [tag stayed behind](docs/commands.md) your last commits, and when a script saved on Windows [may not start](docs/rules.md#scripts-with-windows-line-ends) on Linux or macOS. `j departure` tells how to end the alert for [tags already on the server](docs/departure.md#tags-that-are-already-on-the-server) and for a [pull request that you only reviewed](docs/departure.md#branches-that-follow-a-pull-or-merge-request), also in JSON. An unused Git LFS setup no longer makes `j doctor` warn.
+`j receipt` says when your [tag stayed behind](docs/commands.md) your last commits, and when a script that your rules require as `executable` was saved on Windows and [may not start](docs/rules.md#scripts-with-windows-line-ends) on Linux or macOS. `j departure` tells how to end the alert for [tags already on the server](docs/departure.md#tags-that-are-already-on-the-server) and for a [pull request that you only reviewed](docs/departure.md#branches-that-follow-a-pull-or-merge-request), also in JSON. An unused Git LFS setup no longer makes `j doctor` warn.
 
 Read the [changes and upgrade notes](CHANGELOG.md) before you update a script. The Homebrew formula moves to a new release in a separate step after publication, so check `j --version`.
 

@@ -4,7 +4,7 @@
 
 ### What you will notice
 
-- **Mistakes named earlier.** Receipt says when your tag stayed behind your last commits, when a name is a tag and not a branch, and when a script saved on Windows may not start on Linux or macOS.
+- **Mistakes named earlier.** Receipt says when your tag stayed behind your last commits, when a name is a tag and not a branch, and when a script that your rules require as `executable` was saved on Windows and may not start on Linux or macOS.
 - **A next step almost everywhere.** Receipt advises on submodules and links, and `j departure --json` has the advice of the plain report. For tags already on the server and for a pull request that you only reviewed, the advice now ends the alert without a risky push.
 - **Fewer false alarms.** An unused Git LFS setup, a `.DS_Store` file or a project with 30,000 files no longer leaves a check incomplete.
 - **Steadier when something else runs.** Departure, pause and resume no longer mix two states when a branch, a commit or a tag changes during the command.
@@ -20,7 +20,7 @@ Schema 1 stays, and members are only added. A script that compares whole check o
 - `j doctor` exits 0 instead of 1 when no file selects a configured Git filter ([#640](https://github.com/Fallrod2/Jalonne/issues/640)). It exits 1 instead of 0 when the remote has several or different fetch and push addresses, or is only configured globally ([#638](https://github.com/Fallrod2/Jalonne/issues/638)).
 - `j pause` and `j resume` exit 2 when the branch or commit keeps changing during the command ([#641](https://github.com/Fallrod2/Jalonne/issues/641)).
 - Doctor, departure, sweep and receipt exit 2 when a Git reply about settings, addresses or hidden files lost its end ([#650](https://github.com/Fallrod2/Jalonne/issues/650)).
-- In `j sweep --json`, a Git that did not finish the last checks gives the reason `query_failed`, not `changed_during_inspection`, and a null `current` ([#651](https://github.com/Fallrod2/Jalonne/issues/651)).
+- In `j sweep --json`, a Git that did not finish the short checks around the second scan gives the reason `query_failed`, not `changed_during_inspection`, and a null `current` ([#651](https://github.com/Fallrod2/Jalonne/issues/651)).
 
 ### Added
 
@@ -44,15 +44,15 @@ Schema 1 stays, and members are only added. A script that compares whole check o
 - `j doctor` no longer warns about Git filters, such as a global Git LFS setup, that no file in the clone selects ([#640](https://github.com/Fallrod2/Jalonne/issues/640)).
 - Departure no longer passes another branch or a tag that is amended, rebased or moved during the check. It judges exactly the commits that it listed ([#642](https://github.com/Fallrod2/Jalonne/issues/642)).
 - Departure no longer reports `list incomplete` when a fetch or another command creates a tag or branch during the check ([#643](https://github.com/Fallrod2/Jalonne/issues/643)).
-- When Git times out, is killed or cannot start during the last checks of a clean project, `j sweep` names that cause instead of reporting a change or a failed scan. The JSON reason is `query_failed` and the row has no current observation. Status and exit code do not change ([#651](https://github.com/Fallrod2/Jalonne/issues/651)).
+- When Git times out, is killed or cannot start in the short checks around the second scan of a clean project, `j sweep` names that cause instead of reporting a change or a failed scan. The JSON reason is `query_failed` and the row has no current observation. A second scan that is stopped itself keeps `changes_unknown`. Status and exit code do not change ([#651](https://github.com/Fallrod2/Jalonne/issues/651)).
 - Departure and sweep recognize a remote or push address that is this same repository even when Git refuses to open its folder or its reply is cut. Departure returned 0 and sweep said CLEAN. If the files of the folder do not decide, the result is UNKNOWN with exit 2 ([#649](https://github.com/Fallrod2/Jalonne/issues/649)).
 - A cut Git reply about a folder inside this repository no longer makes departure count that folder as another copy ([#649](https://github.com/Fallrod2/Jalonne/issues/649)).
-- Departure no longer leads to a push of a pull or merge request branch that you only reviewed, and names the fetch setting to compare it ([#637](https://github.com/Fallrod2/Jalonne/issues/637)).
+- Departure no longer leads to a push of a reviewed branch whose upstream is a pull or merge request, such as `refs/pull/7/head`, and names the fetch setting to compare it. The guide covers the other reviewed branches ([#637](https://github.com/Fallrod2/Jalonne/issues/637)).
 - The hint about an old branch's submodule commit also offers to delete the branch, after a check ([#639](https://github.com/Fallrod2/Jalonne/issues/639)).
 - The review that departure and its guide ask for before you delete a branch names the branch in full. With a tag of the same name, Git showed the tag, so unpublished commits could go unnoticed ([#661](https://github.com/Fallrod2/Jalonne/issues/661)).
 - Changes are counted in projects with an unused Git filter, such as a global Git LFS setup, when the path list exceeds 1 MiB. The new limit is 8 MiB, and beyond it the text names the limit instead of a filter ([#646](https://github.com/Fallrod2/Jalonne/issues/646)).
 - Doctor, departure, sweep and receipt treat Git settings, remote addresses, submodule settings and hidden file lists that lost their end as unknown evidence ([#650](https://github.com/Fallrod2/Jalonne/issues/650)).
-- `j departure` starts 19 Git processes instead of 26 in an ordinary clone, and the dashboard and `j pause` 7 instead of 9. Departure is also UNKNOWN when the shallow state or the submodules in the index change during the check ([#645](https://github.com/Fallrod2/Jalonne/issues/645)).
+- `j departure` starts 19 Git processes instead of 26 in an ordinary clone, the dashboard 7 instead of 9 and `j pause` 7 instead of 8. `j resume` starts 6 instead of 5, to recheck the branch and commit. Departure is also UNKNOWN when the shallow state or the submodules in the index change during the check ([#645](https://github.com/Fallrod2/Jalonne/issues/645)).
 - Departure compares branches when more than about 25,000 commits are unpublished. Git output limits no longer apply to that list ([#647](https://github.com/Fallrod2/Jalonne/issues/647)).
 - Departure no longer passes when a branch takes over the only copy of a commit from a tag during the check. It lists the branches again after the tags ([#656](https://github.com/Fallrod2/Jalonne/issues/656)).
 - Departure reports a branch whose ref names a tag, a tree or a file instead of a commit as UNKNOWN, and compares the commits of a branch named `HEAD` ([#657](https://github.com/Fallrod2/Jalonne/issues/657)).
