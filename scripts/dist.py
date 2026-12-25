@@ -36,6 +36,36 @@ BUILD_CONTEXT = (
 )
 
 
+# README.md of a native archive. The repository page needs files that are not there.
+NATIVE_README = """# Jalonne @VERSION@
+
+This archive holds the `j` program for one platform, with its VERSION and LICENSE files.
+The source code, tests, demos and guides are not in it.
+
+## Install
+
+Follow the [installation guide](@DOCS@/distribution.md#verify-and-install-a-native-build)
+to check the downloaded archive and install `j`. Jalonne needs Git 2.45 or newer.
+
+## Use
+
+- [Quickstart](@DOCS@/quickstart.md)
+- [Command reference](@DOCS@/commands.md)
+- [Privacy and saved state](@DOCS@/privacy.md)
+
+## Build and demos
+
+`make`, the tests and the demos need the source archive `jalonne-@VERSION@-source.tar.gz`
+from the [release page](@PROJECT@/releases/tag/v@VERSION@).
+"""
+
+
+def native_readme(version):
+    docs = f"{PROJECT}/blob/v{version}/docs"
+    return (NATIVE_README.replace("@VERSION@", version).replace("@PROJECT@", PROJECT)
+            .replace("@DOCS@", docs))
+
+
 def run(*args, cwd=ROOT, timeout=60):
     return sp.check_output(args, cwd=cwd, timeout=timeout, text=True).strip()
 
@@ -224,6 +254,8 @@ def build(root, stage, args):
     run("make", "-j1", *flags, "j", cwd=root, timeout=180)
     if version not in run("./j", "--version", cwd=root).split():
         raise ValueError("executable version mismatch")
+    # The source archive above keeps the repository README.
+    (root / "README.md").write_text(native_readme(version), encoding="utf-8")
     archive(stage / f"{prefix}-{system}-{arch}.tar.gz", root, prefix,
             [Path(name) for name in ("j", "VERSION", "LICENSE", "README.md")], epoch)
     if args.deb:

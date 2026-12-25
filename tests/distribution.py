@@ -388,6 +388,28 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
             dest.write_bytes(tar.extractfile(member).read())
     print("ok byte-identical builds, SHA-256 manifest and Homebrew source pin")
 
+    with tarfile.open(native) as tar:
+        names = {member.name.removeprefix(f"{prefix}/") for member in tar}
+        readme = tar.extractfile(f"{prefix}/README.md").read().decode()
+    assert names == {"j", "VERSION", "LICENSE", "README.md"}
+    documented = 0
+    for link in re.findall(r"\]\(([^ )\n]+)\)", readme):
+        if not link.startswith(("https://", "#")):
+            assert link.partition("#")[0] in names, f"packaged README links to missing {link}"
+            continue
+        if link.startswith(f"{project}/blob/"):
+            # The linked guide and heading must exist in the packaged commit.
+            path, _, anchor = link.removeprefix(f"{project}/blob/v{version}/").partition("#")
+            assert path != link and (tmp / prefix / path).is_file(), link
+            headings = re.findall(r"^#+ (.+)$", (tmp / prefix / path).read_text(), re.M)
+            assert not anchor or anchor in {
+                re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
+                for heading in headings}, link
+            documented += 1
+    assert documented and "/distribution.md#verify-and-install-a-native-build)" in readme
+    assert f"need the source archive `{source.name}`" in " ".join(readme.split())
+    print("ok packaged README links only to packaged files and guides of its release")
+
     host = native.name.removeprefix(f"{prefix}-").removesuffix(".tar.gz")
 
     def stand_in(name, files):
