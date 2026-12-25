@@ -4,7 +4,7 @@ Jalonne reads Git settings and accepts explicit assignment checklists. The local
 
 With `--branch NAME` and no `--remote`, the settings of the local branch NAME choose the remote, whatever is checked out: `branch.NAME.remote`, with the push remote rule above applied to NAME. A detached HEAD or another checked-out branch never selects a different remote. If NAME has no remote setting, or exists only on the server, receipt uses the only remote with a URL, or `origin` when there are several or none. When neither a push setting nor NAME itself decides and the branch in HEAD has another remote or push remote, the target is unknown with `the named branch has no remote setting; choose with --remote`.
 
-A tag belongs to no branch. With `--tag` and no `--remote`, the branch in HEAD still supplies the remote, and a detached HEAD means `origin`. If you have several remotes, name the submission remote with `--remote`. The `remote` line always shows the name of the remote that was checked, never its address.
+A tag belongs to no branch. With `--tag` and no `--remote`, the branch in HEAD still supplies the remote, with the push remote rule above. On a detached HEAD, or when that branch has no remote setting, receipt uses the only remote with a URL, whatever its name. With several, it does not fall back to `origin`: the target is unknown with `several remotes for this tag; choose with --remote`, unless `remote.pushDefault` or the pushRemote of that branch is `origin`. If either selects another remote, the push remote rule leaves the target unknown. `--remote` always wins, so name the submission remote when you have several. The `remote` line always shows the name of the remote that was checked, never its address.
 
 ## SSH command
 

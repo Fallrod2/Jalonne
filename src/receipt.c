@@ -35,7 +35,8 @@ static const char help[] =
     "          [--expect OID] [--offline]\n"
     "Defaults to the configured upstream or origin and the current branch.\n"
     "An explicit remote uses the current branch unless a target is given.\n"
-    "Without --remote, --branch NAME uses the remote set for local branch NAME.\n"
+    "Without --remote, --branch NAME uses the remote set for local branch NAME,\n"
+    "and --tag the remote of the current branch or your only remote.\n"
     "If a remote is not configured, list yours with git remote -v and pass\n"
     "--remote NAME.\n"
     "Detached HEAD needs a branch or tag. Use only in trusted Git clones.\n"
@@ -225,9 +226,10 @@ struct destination {
     bool unread;         /* target() failed without a complete answer from Git. */
 };
 
-/* The remote of a named branch without its own setting, whatever is checked out: the
- * only one with an address, else origin. False when Git cannot list them. */
-static bool default_remote(struct output *o, char *remote)
+/* The remote of a tag or a named branch when no branch setting gives one: the only one
+ * with an address, else origin. Tell whether several have one. False when Git cannot
+ * list them. */
+static bool default_remote(struct output *o, char *remote, bool *several)
 {
     strcpy(remote, "origin");
     int rc = GIT(o, "config", "--null", "--name-only", "--get-regexp", "^remote\\..*\\.url$");
@@ -237,8 +239,10 @@ static bool default_remote(struct output *o, char *remote)
     if (length < sizeof "remote..url" || length >= WIDTH)
         return false;
     for (size_t at = length + 1; at < o->len; at += strlen(o->data + at) + 1)
-        if (strcmp(o->data, o->data + at)) /* A remote can have several addresses. */
+        if (strcmp(o->data, o->data + at)) { /* A remote can have several addresses. */
+            *several = true;
             return true;
+        }
     length -= sizeof "remote..url" - 1;
     memcpy(remote, o->data + sizeof "remote." - 1, length);
     remote[length] = 0;
@@ -273,7 +277,8 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
 {
     char *branch = dst->branch, *remote = dst->remote, *ref = dst->ref;
     char merge[WIDTH] = "";
-    bool unset = false; /* The named branch has no remote of its own. */
+    bool unset = false; /* No setting gives the remote of the named branch or tag. */
+    bool several = false;
     int rc = GIT(o, "symbolic-ref", "--quiet", "HEAD");
     dst->problem = "HEAD unavailable or not a local branch";
     if ((rc == 0 && (!line(o, branch, WIDTH) || strncmp(branch, "refs/heads/", 11))) ||
@@ -283,18 +288,18 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
     }
     /* The branch whose settings choose the remote. HEAD must not decide for another. */
     char *owner = opt->branch ? opt->branch : *branch ? branch + 11 : NULL;
-    if (owner && !opt->remote) {
+    if (!opt->remote) {
         dst->problem = "ambiguous or unreadable Git configuration";
-        if (!setting(o, owner, "remote", remote)) {
+        if (owner && !setting(o, owner, "remote", remote)) {
             dst->unread = true;
             return false;
         }
-        if (!opt->tag && !opt->branch && !setting(o, owner, "merge", merge)) {
+        if (owner && !opt->tag && !opt->branch && !setting(o, owner, "merge", merge)) {
             dst->unread = git_last_failure() != GIT_COMPLETED || !several_lines(o);
             return false;
         }
-        unset = opt->branch && !*remote;
-        if (unset && !default_remote(o, remote)) {
+        unset = (opt->branch || opt->tag) && !*remote;
+        if (unset && !default_remote(o, remote, &several)) {
             dst->unread = true;
             return false;
         }
@@ -319,8 +324,14 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
         dst->problem = "push remote differs; choose with --remote";
         if (*push_remote && strcmp(push_remote, remote))
             return false;
-        if (unset && !*push_remote && !undisputed(o, dst))
-            return false;
+        if (unset && !*push_remote) {
+            if (opt->branch && !undisputed(o, dst))
+                return false;
+            /* Nothing says which remote takes a tag, so origin would be a guess. */
+            dst->problem = "several remotes for this tag; choose with --remote";
+            if (opt->tag && several)
+                return false;
+        }
     }
     dst->problem = "invalid branch or tag name";
     if (opt->tag || opt->branch) {
