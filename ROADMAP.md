@@ -2,6 +2,12 @@
 
 Help someone return to work and decide what needs attention before leaving a machine. A misleading success near a deadline blocks the affected feature. The [research and prioritization matrix](docs/research/ecosystem.md) explains the choices and what could change them.
 
+## Shipped in [0.8.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.0)
+
+- Stop trusting cached branches that the fetch settings no longer update.
+- Name the command that ends an alert in shallow, single-branch, partial and mirror clones.
+- Explain each cause in the interactive sweep.
+
 ## Shipped in [0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0)
 
 - Warn when the project records a submodule commit that is on no cached remote branch.

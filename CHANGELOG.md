@@ -1,6 +1,31 @@
 # Changelog
 
-## Unreleased
+## [0.8.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.0) — 2026-12-25
+
+### What you will notice
+
+- **No false comfort from a stale copy.** Departure and sweep no longer trust a cached branch that your fetch settings stopped updating, and say when only one of several push addresses may have your commits.
+- **Safer advice.** Receipt no longer suggests a plain push from a mirror clone, where it can delete the branches of your teammates. In a shallow, single-branch or partial clone, the reports name the command that ends the alert.
+- **Fewer false alerts.** A teammate's wrong clock or a global fetch setting no longer makes published work look unpublished.
+- **The interactive views explain themselves.** The sweep view in `j -i` names each cause with a next step, and saved notes are read again when you open them.
+
+### Compatibility changes
+
+Saved pauses, checklists and existing JSON members keep their format. To replace a source install, follow the [upgrade steps](docs/distribution.md#upgrade-a-source-install). The departure check `push_addresses` and the sweep member `upstream_several_push_addresses` are new, and some fixed detail and hint texts changed.
+
+| Case | 0.7.0 | 0.8.0 |
+| --- | --- | --- |
+| Doctor when `core.worktree` or `core.bare` hides the checkout | 0 | 2 |
+| Dashboard, plain or `--json`, when `core.bare` hides the checkout | 0 | 2 |
+| Dashboard inside `.git` when `core.worktree` names another directory | 2 | 0 |
+| Departure or sweep when a negative fetch refspec excludes the upstream | 0 or 1 | 2 |
+| Departure when only a cached branch excluded that way holds the commits | 0 | 1 or 2 |
+| Departure, receipt or sweep with published work and commit dates that go backwards | 1 or 2 | 0 |
+| The same with an unpushed submodule commit and a global fetch setting for a remote that the clone lacks | 2 | 1 |
+
+In resume and sweep, `saved_commit` can change from `unreferenced` to `missing` or `contained`, and from `missing` to `unknown` in a partial clone.
+
+### Remotes and clones
 
 - Departure says when a cached match covers a remote with several push addresses, because only one of them may have the commits. The new check `push_addresses` is SKIPPED, so the exit code is unchanged. Sweep adds a note and the JSON member `upstream_several_push_addresses` (#534).
 - Departure and sweep say when the fetch settings of a clone leave a branch out, as after `git clone --single-branch`, `--depth 1` or `--bare`, and name the commands that end the alert. The receipt hint names the branch to fetch in such a clone (#554).
@@ -13,30 +38,42 @@
 - The hint for a submodule commit on no cached remote branch names `git remote set-branches` and `git fetch` before a push when that submodule fetches only some branches, as after `git clone --depth 1 --recurse-submodules` (#565).
 - Receipt, departure and doctor name `git fetch --unshallow` where a shallow clone blocks the comparison (#566).
 - Departure, receipt and sweep say when a partial clone has not fetched symbolic links or `.gitmodules`, and name a command that fetches them, instead of calling them unreadable (#535).
-- `j doctor` reports worktree UNKNOWN and exits 2, instead of skipping the check and exiting 0, when `core.worktree` names another directory or `core.bare` is true in a repository that still has an index (#537).
-- The dashboard also sends you to `j doctor` and exits 2, instead of saying that there is no worktree, when one of these settings hides a checkout. `j resume` names `j doctor` when Git fails in a saved folder that you can open (#567).
 - Receipt no longer advises a plain push when it could not check whether another remote already has the commits, for example because a cached branch is unreadable (#523).
+- Say in receipt when the upstream is a local branch, and to choose the target with `--remote` (#426).
+
+### Coming back and interactive views
+
 - The interactive sweep names why a worktree or an upstream is unknown, with a matching next step (#548, #550). Its panel names or counts submodule, operation and autostash alerts beside edits at any width (#549), and says when the upstream has several push addresses (#551).
 - Resume and sweep report a pruned saved commit as missing when Git's commit-graph still lists it, and as unknown when a partial clone can still fetch it (#569). They find the saved commit below a detached HEAD whatever the commit dates are (#571).
 - During a rebase, resume tells you to finish or abort it first, because Git refuses to switch branches then (#570).
 - `j -i` reads saved history again when a saved context, committed paths or a sweep opens, so a note replaced or removed in another terminal is no longer shown as current. Refreshing keeps the highlighted project (#526).
-- Departure looks up all branches whose cached upstream is gone with one Git call instead of one per branch (#540). Departure and receipt no longer scan the worktree twice in a project without submodules (#541).
-- Tab no longer inserts a dash after `j go`, `j find`, `j pause`, `j resume`, `j forget`, `j scan` or an option that takes a value, except `--spec` in Bash. Type a dash first to list the options there (#552).
-- The French guide checks for forgotten files before the tag is pushed (#544) and explains the lines that a departure or a receipt can add (#545).
-- Explain empty option values in receipt, including an unset shell variable and an empty `--require=` (#486).
-- Zsh now suggests files after `j receipt --require=` and keeps the option in place (#553).
-- Handle spaces in the temporary directory used by the terminal and HTTPS tests (#520).
 - Keep the interactive list cursor on the selected project when the current folder is deleted or replaced, or when a bare layout adds an advice line (#496).
-- Fail `make check-format` when a script in `tests/` is missing from `TEST_SCRIPTS` and would never run (#462).
-- Name the Git command, the scenario and `tests/mock_git.c` when `make unit` meets a Git call without a scripted reply (#461).
-- Point to `git status` in `j doctor` when Git cannot open a repository, for example because a newer Git added an extension. The status and exit code are unchanged (#456).
 - Show the full date in the dashboard list for a project paused in another year, so that an old pause does not look recent (#445).
-- Say in receipt when the upstream is a local branch, and to choose the target with `--remote` (#426).
 - Show the advice for an ignored directory in the dashboard departure view too, instead of printing it behind the view (#443).
-- Name `TERM` when `j -i` refuses to start in a terminal where it is missing, empty or `dumb`, and treat an empty `TERM` like a missing one (#434).
-- Judge symbolic links in departure and receipt also when a branch or tag is named after the full commit ID (#455).
 - Tell a `--project` name that matches no saved project from one that matches several, in resume, forget and departure. Exit codes and `no_unique_project` are unchanged (#416).
 - When an absolute path matches no saved project, `j find` and `j go` explain how to search by physical path or folder name (#558).
+
+### Doctor and reports
+
+- `j doctor` reports worktree UNKNOWN and exits 2, instead of skipping the check and exiting 0, when `core.worktree` names another directory or `core.bare` is true in a repository that still has an index (#537).
+- The dashboard also sends you to `j doctor` and exits 2, instead of saying that there is no worktree, when one of these settings hides a checkout. `j resume` names `j doctor` when Git fails in a saved folder that you can open (#567).
+- Departure looks up all branches whose cached upstream is gone with one Git call instead of one per branch (#540). Departure and receipt no longer scan the worktree twice in a project without submodules (#541).
+- Explain empty option values in receipt, including an unset shell variable and an empty `--require=` (#486).
+- Point to `git status` in `j doctor` when Git cannot open a repository, for example because a newer Git added an extension. The status and exit code are unchanged (#456).
+- Name `TERM` when `j -i` refuses to start in a terminal where it is missing, empty or `dumb`, and treat an empty `TERM` like a missing one (#434).
+- Judge symbolic links in departure and receipt also when a branch or tag is named after the full commit ID (#455).
+
+### Shell and French guide
+
+- Tab no longer inserts a dash after `j go`, `j find`, `j pause`, `j resume`, `j forget`, `j scan` or an option that takes a value, except `--spec` in Bash. Type a dash first to list the options there (#552).
+- The French guide checks for forgotten files before the tag is pushed (#544) and explains the lines that a departure or a receipt can add (#545).
+- Zsh now suggests files after `j receipt --require=` and keeps the option in place (#553).
+
+### Development
+
+- Handle spaces in the temporary directory used by the terminal and HTTPS tests (#520).
+- Fail `make check-format` when a script in `tests/` is missing from `TEST_SCRIPTS` and would never run (#462).
+- Name the Git command, the scenario and `tests/mock_git.c` when `make unit` meets a Git call without a scripted reply (#461).
 
 ## [0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) — 2026-12-25
 
