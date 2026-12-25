@@ -4,7 +4,7 @@
 
 Jalonne is a small C17 terminal tool for developers and students who move between Git projects and machines. Find the right checkout, recover your next step and spot local changes before you leave. When a deadline matters, check the exact revision a Git server advertises.
 
-[Homebrew](docs/distribution.md#homebrew) · [Download v0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
+[Homebrew](docs/distribution.md#homebrew) · [Download v0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
 
 ![Review three paused projects with local edits, a matching cached upstream and missing tracking](docs/demo/sweep.svg)
 
@@ -38,9 +38,9 @@ In your own trusted worktrees, use the arrow keys to browse, **Enter** for a not
 
 These commands work offline. No daemon, account, AI service or telemetry. Cached upstreams can be stale. Notes and paths stay in [unencrypted private files](docs/privacy.md). Only use Git checks in trusted clones.
 
-### What’s new in 0.8.1
+### What’s new in 0.9.0
 
-With several remotes, `j receipt --branch` and `--tag` check the remote set for that branch, or [ask you to choose one](docs/configuration.md) instead of trying `origin`. `j departure` and `j receipt` warn when a rule in a [surrounding repository](docs/departure.md#ignored-directory), such as your dotfiles, hides the whole project. `j departure` also looks at the submodule commits that your other branches record.
+`j receipt` says when your [tag stayed behind](docs/commands.md) your last commits, and when a script saved on Windows [may not start](docs/rules.md#scripts-with-windows-line-ends) on Linux or macOS. `j departure` tells how to end the alert for [tags already on the server](docs/departure.md#tags-that-are-already-on-the-server) and for a [pull request that you only reviewed](docs/departure.md#branches-that-follow-a-pull-or-merge-request), also in JSON. An unused Git LFS setup no longer makes `j doctor` warn.
 
 Read the [changes and upgrade notes](CHANGELOG.md) before you update a script. The Homebrew formula moves to a new release in a separate step after publication, so check `j --version`.
 

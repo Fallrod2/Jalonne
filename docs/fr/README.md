@@ -4,7 +4,7 @@
 
 [Accueil du projet](../../README.md) · [Commandes](../commands.md) · [Confidentialité](../privacy.md) · [Contribuer](../../CONTRIBUTING.md)
 
-La [version 0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) vérifie le serveur réglé pour la branche que tu nommes, ou te demande de choisir s’il y en a plusieurs, et prévient quand un dépôt parent ignore tout ton projet. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
+La [version 0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) signale un tag resté derrière tes derniers commits et un script enregistré sous Windows qui risque de ne pas démarrer ailleurs. Elle dit aussi comment mettre fin à l’alerte sur les tags déjà envoyés. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
 
 ## Essayer Jalonne en deux minutes
 
@@ -413,7 +413,7 @@ Avec `ahead`, la ligne `unpushed` est aussi en `FAIL`, même si ta branche est d
 
 ## Noms, variables Git et codes de sortie
 
-Cette partie décrit la version 0.8.1.
+Cette partie décrit la version 0.9.0.
 
 ### Un nom qui commence par un tiret
 
