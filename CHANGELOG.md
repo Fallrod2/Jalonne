@@ -22,6 +22,9 @@
 - When Git times out, is killed or cannot start during the last checks of a clean project, `j sweep` names that cause instead of reporting a change or a failed scan. The JSON reason is `query_failed` and the row has no current observation. Status and exit code do not change ([#651](https://github.com/Fallrod2/Jalonne/issues/651)).
 - Departure and sweep recognize a remote or push address that is this same repository even when Git refuses to open its folder or its reply is cut. Departure returned 0 and sweep said CLEAN. If the files of the folder do not decide, the result is UNKNOWN with exit 2 ([#649](https://github.com/Fallrod2/Jalonne/issues/649)).
 - A cut Git reply about a folder inside this repository no longer makes departure count that folder as another copy ([#649](https://github.com/Fallrod2/Jalonne/issues/649)).
+- Departure says how to end the tags alert for tags that are already on the server ([#636](https://github.com/Fallrod2/Jalonne/issues/636)).
+- Departure no longer leads to a push of a pull or merge request branch that you only reviewed, and names the fetch setting to compare it ([#637](https://github.com/Fallrod2/Jalonne/issues/637)).
+- The hint about an old branch's submodule commit also offers to delete the branch, after a check ([#639](https://github.com/Fallrod2/Jalonne/issues/639)).
 
 ## [0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) — 2026-12-25
 
