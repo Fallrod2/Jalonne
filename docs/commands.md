@@ -105,7 +105,7 @@ The `revision` words describe your local HEAD as seen against the commit on the 
 | `ref not advertised` (on `remote_commit`) | The server has no ref with that name. | Check the name, then push the branch: `git push origin main`. | Check the name and [the tag's commit](#before-the-first-push-of-a-tag), then push the tag by name: `git push origin submission`. Pushing the branch does not send it. |
 | `ahead` | You have commits that the server's commit lacks. | If they belong there, push the branch, then run receipt again. | The tag does not follow your new commits, and pushing the branch does not move it. This is normal if you kept working after a submission. |
 | `behind` | The server's commit has everything you have, and more. Nothing is left to push. | Review the new commits with `git log HEAD..origin/main`, then run `git pull --ff-only`. | The tag leads to later work than your HEAD. Review it before you continue. |
-| `divergent` | Both sides have commits that the other lacks. | Review the server's commits, integrate them with a merge or a rebase of your unpushed commits, then push. | Compare both commits. The tag does not contain your HEAD. |
+| `divergent` | Both sides have commits that the other lacks. | Review the server's commits, integrate them with a merge or a rebase of your unpushed commits, then push. If Git says `refusing to merge unrelated histories`, [start from a new clone](#a-project-that-shares-no-history-with-the-server). | Compare both commits. The tag does not contain your HEAD. |
 | `different` | The commits differ, but your clone lacks the history to say more. | Run `git fetch origin main`, or `git fetch --unshallow origin` in a shallow clone, then run receipt again. The hint names `git fetch --unshallow` when the server's commit is already here and only the cut history is missing. In a clone whose fetch settings [write over local branches](departure.md#clones-that-write-outside-refsremotes), use `git fetch --refmap= --unshallow origin main`, as the hint then says. Name the branch: a plain `git fetch` can leave it out in a [clone limited to one branch](departure.md#branches-that-a-clone-does-not-cache). With [another object format](#receipt), clone the server's repository instead. | Fetch the exact tag ref as described above, then run receipt again. |
 
 The branch column assumes that the target is the branch you have checked out. If another one is checked out, for example with `j receipt --branch main` on a feature branch, `git push origin main` sends your local `main`, not your work: Git answers `Everything up-to-date`, or sends other commits. The hint then says so instead:
@@ -146,6 +146,16 @@ A tag stays on its commit when you commit a last fix, so pushing it can publish 
 If the tag's commit is the one to submit, push the tag: `git push origin refs/tags/submission`. The full name also works when a branch has the same name. If you want to submit HEAD and never pushed the tag to any server, delete your local tag with `git tag -d submission`, create it again on HEAD, then push it. Once a tag is published, leave it where it is and follow the resubmission rules of your course.
 
 An annotated tag is compared by the commit it leads to. If that lookup fails, the usual hint stays, which does not say that the tag is on HEAD.
+
+### A project that shares no history with the server
+
+Your school may create the repository with a first commit. If you started with `git init` in another folder and added the remote later, the two histories have no common commit. The server rejects your push, and `git merge origin/main` stops with `refusing to merge unrelated histories`. A `divergent` hint then says that HEAD shares no history with the target. Do not force the push: it would remove the server's commits. Start from the server's repository instead, with your own address and folder names:
+
+    git clone URL project-new
+
+Copy your files into `project-new`, but not the old `.git` folder. Look at files that exist on both sides before you replace them. Then, in `project-new`, review `git status`, commit, push and run receipt again. Keep the old folder until then: it still has your earlier commits.
+
+If another branch is checked out, such as one for a website, it can be separate on purpose. The hint then also proposes to check that branch itself with `--branch`. In a shallow clone, or when Git cannot answer, the usual hint stays, because the common commit may only be out of sight.
 
 ### A course remote beside your own
 

@@ -330,7 +330,7 @@ La ligne `revision` compare ton HEAD local au commit du serveur. Une ligne `hint
 | `ref not advertised` (ligne `remote_commit`) | Le serveur n’a aucune référence de ce nom. | Vérifie le nom, puis envoie la branche avec `git push origin main`. Si elle [n’existe pas dans ton clone](#quand-le-nom-demandé-nexiste-pas-dans-ton-clone), envoie ta branche sous ce nom. | Vérifie le nom et [le commit du tag](#avant-le-premier-envoi-dun-tag), puis envoie le tag par son nom. Envoyer la branche ne suffit pas. |
 | `ahead` | Tu as des commits que le serveur n’a pas. | S’ils font partie du rendu, envoie la branche et relance le reçu. | Le tag ne suit pas tes nouveaux commits. Envoyer la branche ne le déplace pas. |
 | `behind` | Le serveur a tous tes commits, et d’autres en plus. Tu n’as rien à envoyer. | Relis-les avec `git log HEAD..origin/main`, puis lance `git pull --ff-only`. | Le tag désigne un travail plus récent que ton HEAD. Relis-le avant de continuer. |
-| `divergent` | Chaque côté a des commits que l’autre n’a pas. | Relis les commits du serveur, intègre-les avec un merge ou un rebase de tes commits non envoyés, puis envoie la branche. | Compare les deux commits. Le tag ne contient pas ton HEAD. |
+| `divergent` | Chaque côté a des commits que l’autre n’a pas. | Relis les commits du serveur, intègre-les avec un merge ou un rebase de tes commits non envoyés, puis envoie la branche. Si Git répond `refusing to merge unrelated histories`, [repars d’un nouveau clone](#un-projet-sans-historique-commun-avec-le-serveur). | Compare les deux commits. Le tag ne contient pas ton HEAD. |
 | `different` | Les commits diffèrent, mais ton clone n’a pas assez d’historique pour en dire plus. | Lance `git fetch origin main`, ou `git fetch --unshallow` dans un clone superficiel (shallow), puis relance le reçu. Indique bien la branche : `git fetch` seul peut [la laisser de côté](#branche-absente-du-cache). | Récupère le tag avec `git fetch origin refs/tags/rendu-final`, puis relance le reçu. |
 
 Lance `git fetch origin` avant de lire `origin/main`. Si un push est refusé, le serveur a des commits que tu n’as pas : récupère-les et relis-les. Ne force pas le push, car tu pourrais effacer le travail d’un camarade. Ne déplace pas non plus un tag déjà publié. S’il lui manque une correction, applique les règles de nouveau rendu des consignes.
@@ -354,6 +354,18 @@ git log -1 --oneline HEAD
 ```
 
 Si le commit du tag est bien celui à rendre, envoie le tag avec `git push origin refs/tags/rendu-final`. Ce nom complet marche aussi quand une branche porte le même nom. Si tu veux rendre HEAD et que tu n’as jamais envoyé ce tag à un serveur, supprime le tag local avec `git tag -d rendu-final`, recrée-le sur HEAD, puis envoie-le. Une fois le tag publié, n’y touche plus et applique les règles de nouveau rendu des consignes.
+
+### Un projet sans historique commun avec le serveur
+
+L’école crée parfois le dépôt avec un premier commit. Si tu as commencé avec `git init` dans un autre dossier, puis ajouté le remote, les deux historiques n’ont aucun commit commun. Le serveur refuse ton push et `git merge origin/main` s’arrête avec `refusing to merge unrelated histories`. Avec `divergent`, l’indice affiche alors `HEAD shares no history with the target`. Ne force pas le push : tu supprimerais les commits du serveur. Repars plutôt de son dépôt :
+
+```sh
+git clone "$ADRESSE_DU_DEPOT" projet-nouveau
+```
+
+Copie tes fichiers dans `projet-nouveau`, mais pas l’ancien dossier `.git`. Si un fichier existe des deux côtés, compare les deux versions avant de le remplacer. Ensuite, dans `projet-nouveau`, relis `git status`, fais un commit, envoie-le et relance le reçu. Garde l’ancien dossier jusque-là : il contient encore tes anciens commits.
+
+Si tu es sur une autre branche, volontairement séparée, l’indice propose aussi de la vérifier avec `--branch`. Dans un clone superficiel (shallow), ou si Git ne peut pas répondre, l’indice habituel reste affiché.
 
 ### Plusieurs adresses d’envoi
 

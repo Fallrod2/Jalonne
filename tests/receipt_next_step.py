@@ -537,6 +537,64 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
         git(narrow / name, "fetch", "origin", *([name] if limit else []))
         hint("revision", "FAIL", "behind", cwd=narrow / name)
 
+    # A project started with git init beside a server that already had a commit.
+    school, apart, again = root / "school.git", root / "apart", root / "again"
+    git(root, "init", "--bare", "-b", "main", school)
+    git(root, "init", "-b", "main", root / "teacher")
+    git(root / "teacher", "commit", "--allow-empty", "-m", "start")
+    git(root / "teacher", "tag", "handin")
+    git(root / "teacher", "push", school, "main", "handin")
+    git(root, "init", "-b", "main", apart)
+    (apart / "main.c").write_text("int main(void) { return 0; }\n")
+    git(apart, "add", ".")
+    git(apart, "commit", "-m", "mine")
+    git(apart, "remote", "add", "origin", school)
+    git(apart, "fetch", "origin")
+    no_history = "HEAD shares no history with the target; "
+    new_clone = ("clone the server's repository in a new folder, copy your files there without "
+                 "the old .git, then commit them")
+    ordinary = "review and integrate the server's commits before you push"
+    refused = sp.run(["git", "merge", "origin/main"], cwd=apart, env=env, capture_output=True)
+    assert refused.returncode and b"refusing to merge unrelated histories" in refused.stderr
+    for args in ((), main_only, tag):
+        assert hint("revision", "FAIL", "divergent", *args, cwd=apart) == no_history + new_clone
+    git(apart, "config", "remote.origin.mirror", "true")
+    text = hint("revision", "FAIL", "divergent", cwd=apart)
+    assert text.startswith("git push mirrors all refs here") and text.endswith(new_clone), text
+    git(apart, "config", "--unset", "remote.origin.mirror")
+    git(apart, "switch", "-c", "pages")
+    text = hint("revision", "FAIL", "divergent", *main_only, cwd=apart)
+    assert "check it with --branch, or " + new_clone in text, text
+    git(apart, "switch", "--detach")
+    text = hint("revision", "FAIL", "divergent", *main_only, cwd=apart)
+    assert text == no_history + new_clone, text
+    git(apart, "switch", "main")
+    # A failed query proves nothing. The two before it have --is-ancestor.
+    for action in ("exit 128", "kill -9 $$", "echo warning: fixture >&2; exit 1"):
+        shim.write_text("#!/bin/sh\ncase \"$*\" in *--is-ancestor*) ;; "
+                        f"*merge-base*) {action};; esac\nexec '{real}' \"$@\"\n")
+        env["PATH"] = f"{shim.parent}{os.pathsep}{normal}"
+        assert hint("revision", "FAIL", "divergent", cwd=apart) == ordinary, action
+        env["PATH"] = normal
+    # Cut history can hide the common ancestor.
+    git(root, "clone", "--depth", "1", apart.as_uri(), root / "cut")
+    git(root / "cut", "remote", "set-url", "origin", school)
+    git(root / "cut", "fetch", "origin", "main")
+    (root / "cut/.git/shallow").write_text(git(root / "cut", "rev-parse", "HEAD") + "\n")
+    assert hint("revision", "FAIL", "different", code=2, cwd=root / "cut") == cut
+    # Follow the advice.
+    git(root, "clone", school, again)
+    shutil.copy(apart / "main.c", again)
+    git(again, "add", ".")
+    git(again, "commit", "-m", "mine")
+    git(again, "push", "origin", "main")
+    assert hint("revision", "PASS", "synchronized", code=0, cwd=again) is None
+    # The same files now, with a common first commit.
+    git(root / "teacher", "commit", "--allow-empty", "-m", "sibling")
+    git(root / "teacher", "remote", "add", "origin", school)
+    git(root / "teacher", "fetch", "origin")
+    assert hint("revision", "FAIL", "divergent", cwd=root / "teacher") == ordinary
+
     # A tag can lead to something other than a commit.
     git(repo, "tag", "tree", "HEAD^{tree}")
     git(repo, "push", "origin", "refs/tags/tree")

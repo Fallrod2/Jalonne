@@ -1319,12 +1319,23 @@ static const char *fetch_step(const struct destination *dst)
                       "and branch names, then run receipt again" : fetch_first;
 }
 
+/* Whether two divergent commits have no common ancestor, so that Git refuses to merge
+ * them. The caller has seen complete history. A failed query proves nothing. */
+static bool unrelated(struct output *o, const char *local, const char *live)
+{
+    return GIT(o, "merge-base", (char *)local, (char *)live) == 1 && !o->warned && !why(NULL);
+}
+
+#define NEW_CLONE "clone the server's repository in a new folder, copy your files there " \
+                  "without the old .git, then commit them"
+
 /* Name the next safe action for each relation of HEAD to a branch or tag. Never
  * suggest a forced push, moving a published tag, or a push to the target while
  * HEAD is elsewhere: it would send the wrong commits or none. root is the top level
  * when the remote was chosen by default, else NULL. */
 static const char *next_step(struct output *o, struct destination *dst,
-                             enum relation relation, const char *local, const char *root)
+                             enum relation relation, const char *local, const char *live,
+                             const char *root)
 {
     static const char merge_first[] = "another branch is checked out; merge its commits "
                                       "into the target first, or check it with --branch";
@@ -1370,6 +1381,12 @@ static const char *next_step(struct output *o, struct destination *dst,
                    "run git fetch --refmap= --unshallow REMOTE NAME with the name of the target "
                    "on the server, then run receipt again before you push";
     }
+    bool foreign = relation == DIVERGENT && unrelated(o, local, live);
+    if (foreign && other && !detached) /* It can be separate on purpose. */
+        return "another branch is checked out and shares no history with the target; check it "
+               "with --branch, or " NEW_CLONE;
+    if (foreign && (other || tag))
+        return "HEAD shares no history with the target; " NEW_CLONE;
     if (other)
         return elsewhere[relation][detached];
     if (tag || relation == BEHIND)
@@ -1381,6 +1398,9 @@ static const char *next_step(struct output *o, struct destination *dst,
     int held = relation == AHEAD && root ?
                held_elsewhere(o, &remotes, dst->remote, local, root) : 0;
     remotes_free(&remotes);
+    if (foreign)
+        return mirror ? MIRRORS "HEAD shares no history with the target, so " NEW_CLONE :
+                        "HEAD shares no history with the target; " NEW_CLONE;
     if (mirror)
         return relation == DIVERGENT ?
                    MIRRORS "integrate the server's commits, then run receipt again" :
@@ -1421,7 +1441,7 @@ static void compare(struct report *r, struct output *o, char *local, char *live,
     }
     const char *cause;
     enum relation relation = relate(o, local, live, &cause);
-    r->hint = next_step(o, dst, relation, local, root);
+    r->hint = next_step(o, dst, relation, local, live, root);
     if (relation == BEHIND) {
         check(r, "revision", FAIL, "behind");
         check(r, "unpushed", PASS, "none");
@@ -1763,7 +1783,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         bool different = known && has_head && strcmp(local, live);
         if (different && !typed) { /* Another type of object already failed. */
             r->hint = foreign ? "clone the server's repository and bring your work there" :
-                                next_step(o, &initial, UNCLEAR, local, NULL);
+                                next_step(o, &initial, UNCLEAR, local, live, NULL);
             if (r->hint == fetch_first)
                 r->hint = fetch_step(&initial);
         } else if (different)
