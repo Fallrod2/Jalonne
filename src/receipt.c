@@ -1447,7 +1447,9 @@ static bool set_option(struct options *opt, const char *arg, char *value, bool a
                 strcmp(arg, "--help") ? "unknown option or unexpected value" : "use --help alone");
         return false;
     }
-    if (!attached && (!value || !*value || !strncmp(value, "--", 2)))
+    if (value && !*value)
+        problem = "needs a value, but the value is empty (a shell variable may not be set)";
+    else if (!attached && (!value || !strncmp(value, "--", 2)))
         problem = "needs a value that does not start with --";
     else if (path && opt->count == MAX_PATHS)
         problem = "can be used at most 64 times";

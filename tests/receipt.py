@@ -299,7 +299,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
                 (pinned[:7], pinned.upper(), "HEAD", MARKER)]
     options = ("--remote", "--branch", "--tag", "--require", "--spec", "--expect")
     refused += [((option, *value), f"{option} needs a value that does not start with --")
-                for option in options for value in ((), ("",), ("--json",), (f"--{MARKER}",))]
+                for option in options for value in ((), ("--json",), (f"--{MARKER}",))]
+    refused += [((option, ""), f"{option} needs a value, but the value is empty "
+                                "(a shell variable may not be set)")
+                for option in options]
     refused += [((option, value, option, value), f"{option} can be used only once")
                 for option in options if option != "--require"
                 for value in (pinned if option == "--expect" else "name",)]
