@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-processes-") as direc
     # The combined reply is used whole or not at all. Without it, separate queries give the
     # same report, even in a shallow clone and below the top.
     edits = ("$d", "1d", "2d", "4d", "1s/true/false/", "2s,^/,,", "s/^false$/maybe/",
-             "s/^true$/maybe/", "$s/$/\\nextra/", "s/^[0-9a-f]\\{40\\}$/short/",
+             "s/^true$/maybe/", "$a\\\nextra", "s/^[0-9a-f]\\{40\\}$/short/",
              "s,^refs/heads/,refs/,", "d")
     for cwd, code in ((repo, 0), (repo / "sub", 0), (home / "shallow", 2)):
         expected = inspect(cwd, "departure", "--json", code=code)[0]

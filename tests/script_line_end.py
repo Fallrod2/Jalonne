@@ -18,7 +18,7 @@ LIMIT = 64 * 1024
 def run(cwd, *args, code=0):
     proc = sp.run(args, cwd=cwd, env=env, stdin=sp.DEVNULL, capture_output=True, timeout=30)
     assert proc.returncode == code, (args, code, proc.returncode, proc.stderr)
-    assert b"private" not in proc.stdout + proc.stderr, proc
+    assert b"private-text" not in proc.stdout + proc.stderr, proc
     return proc.stdout
 
 
@@ -68,15 +68,15 @@ with tempfile.TemporaryDirectory(prefix="jalonne-line-end-") as directory:
                GIT_CEILING_DIRECTORIES=str(root.parent),
                GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
                GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid")
-    body = f"touch '{marker}' # private\n".encode()
+    body = f"touch '{marker}' # private-text\n".encode()
     LF = b"#!/bin/sh\n" + body
     CRLF = LF.replace(b"\n", b"\r\n")
     scripts = {
         "crlf.sh": (CRLF, NOTE), "dir/two words.sh": (b"#!/usr/bin/env python3\r\n", NOTE),
         "same.sh": (CRLF, NOTE), "lf.sh": (LF, None),
         "later.sh": (b"#!/bin/sh\n" + body.replace(b"\n", b"\r\n"), None),
-        "no-shebang": (b"echo private\r\n", None), "late-shebang": (b"\n#!/bin/sh\r\n", None),
-        "binary": (b"\x7fELF\0\0private\r\n", None), "empty": (b"", None),
+        "no-shebang": (b"echo private-text\r\n", None), "late-shebang": (b"\n#!/bin/sh\r\n", None),
+        "binary": (b"\x7fELF\0\0private-text\r\n", None), "empty": (b"", None),
         "one-byte": (b"#", None), "two-bytes": (b"#!", None),
         "no-end": (b"#!/bin/sh\r", None), "cr-inside": (b"#!/bin/sh\r \n", None),
         "largest": (CRLF.ljust(LIMIT - 1, b"#"), NOTE),
