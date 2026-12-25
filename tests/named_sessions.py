@@ -282,4 +282,24 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
                     b"\n         " + cr + b"\n         \\u0009last\\u001b\\u202e\n")
         assert plain.endswith(expected), plain
         assert b"\nWarning" not in plain and b"\r" not in plain and b"\x1b" not in plain
+    # Forget names the entry as the history stood before the removal.
+    env["XDG_STATE_HOME"] = str(home / "names-state")
+    folders = [home / name for name in ("team/api", "labs/api", "x/labs/api", "solo")]
+    for root in folders:
+        sp.run(["git", "init", "-q", "-b", "main", root], env=env, check=True, timeout=15)
+        run("pause", cwd=root)
+    # Newest first: solo, x/labs/api, labs/api and team/api.
+    for selector, name in ((("3",), f"{home.name}/labs/api"), (("--project", "x/labs/api"), "labs/api"),
+                           (("1",), "solo"), (("1",), "api")):
+        assert run("forget", *selector) == (f"Saved context removed for {name}. "
+                                            "Worktrees are unchanged.\n").encode()
+    assert report("recent")["sessions"] == []
+    # The whole path is the last resort: here the other path ends with all of it.
+    nested = Path(str(home / "deep") + str(home / "labs/api"))
+    sp.run(["git", "init", "-q", "-b", "main", nested], env=env, check=True, timeout=15)
+    for root in (nested, home / "labs/api"):
+        run("pause", cwd=root)
+    assert run("forget", "1") == (f"Saved context removed for {home}/labs/api. "
+                                  "Worktrees are unchanged.\n").encode()
+    env["XDG_STATE_HOME"] = str(home / "state")
     print("ok bounded note input, retained notes and exact saved-project selection")

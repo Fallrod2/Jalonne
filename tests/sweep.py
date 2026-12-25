@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess as sp
 import sys
@@ -509,6 +510,32 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         assert set(report) == members and len(report["projects"]) == rows, report
     run(tmp, binary, "forget", "1")
     assert notice not in run(tmp, binary, "sweep").splitlines(keepends=True)
+    del env["XDG_STATE_HOME"]
+    # Projects with the same folder name show the end of the path that differs.
+    env["XDG_STATE_HOME"] = str(tmp / "names-state")
+    # Two of them also share the folder above.
+    names = ("same/team/api", "same/labs/api", "same/deep/labs/api", "same/myapi")
+    for name in names:
+        run(tmp, "git", "clone", "-q", server, tmp / name)
+        run(tmp / name, binary, "pause")
+    (tmp / names[1] / "draft").touch()
+
+    def shown():
+        return re.findall(r"^\w+ +j resume \d+ +(\S+)   ",
+                          run(tmp, binary, "sweep", code=1).decode(), re.M)
+
+    assert shown() == ["myapi", "deep/labs/api", "same/labs/api", "team/api"]
+    rows = json.loads(run(tmp, binary, "sweep", "--json", code=1))["projects"]
+    assert [row["saved"]["root"] for row in rows] == [str(tmp / name) for name in names[::-1]]
+    assert all(set(row) == set(rows[0]) and "name" not in row for row in rows), rows[0]
+    # A missing worktree still counts, because its entry is listed too.
+    (tmp / names[2]).rename(tmp / "same/away")
+    lines = run(tmp, binary, "sweep", code=2)
+    assert b"   deep/labs/api   worktree unavailable\n" in lines, lines
+    run(tmp, binary, "forget", "2")
+    assert shown() == ["myapi", "labs/api", "team/api"]
+    run(tmp, binary, "forget", "3")
+    assert shown() == ["myapi", "api"]
     del env["XDG_STATE_HOME"]
     print("ok sweep clean, offline edits, unknown upstream, replaced root, embedded repository "
           "and note privacy")

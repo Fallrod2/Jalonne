@@ -704,6 +704,14 @@ size_t history_project(const struct history *h, const char *query)
     return number;
 }
 
+const char *session_name(const struct history *h, size_t i)
+{
+    const char *roots[SESSION_LIMIT];
+    for (size_t j = 0; j < h->count; j++)
+        roots[j] = h->items[j].root;
+    return distinct_suffix(roots, h->count, i);
+}
+
 static int update(int dir, struct session *s, size_t number, bool keep_note, const char *project,
                   struct save_effect *effect, struct removal *removed)
 {
@@ -761,7 +769,7 @@ static int update(int dir, struct session *s, size_t number, bool keep_note, con
             result = kept < 0 ? -1 : 0;
             if (number) {
                 removed->count = 1;
-                strcpy(removed->root, h->items[number - 1].root);
+                strcpy(removed->name, session_name(h, number - 1));
                 memmove(h->items + number - 1, h->items + number,
                         (h->count - number) * sizeof *h->items);
                 h->count--;
