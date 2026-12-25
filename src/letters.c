@@ -307,10 +307,12 @@ static enum letter_case check_name(struct walk *w, const char *name, bool is_fol
     return w->searched + w->length > MAX_SEARCHED ? LETTERS_UNKNOWN : found;
 }
 
-/* Whether an open folder holds nothing but folders. Finder leaves its own file behind.
- * Closes fd. */
-static bool only_folders(struct walk *w, int fd, size_t depth)
+/* Whether name, below an open folder, is a folder that holds nothing but folders. Finder
+ * leaves its own file behind. */
+static bool only_folders(struct walk *w, int parent, const char *name, size_t depth)
 {
+    int fd = parent < 0 ? -1 :
+             openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     DIR *dir = fd < 0 ? NULL : fdopendir(fd);
     if (!dir) {
         if (fd >= 0)
@@ -325,13 +327,10 @@ static bool only_folders(struct walk *w, int fd, size_t depth)
             only = !errno;
             break;
         }
-        const char *name = found->d_name;
-        if (!strcmp(name, ".") || !strcmp(name, "..") || !strcmp(name, ".DS_Store"))
+        const char *entry = found->d_name;
+        if (!strcmp(entry, ".") || !strcmp(entry, "..") || !strcmp(entry, ".DS_Store"))
             continue;
-        only = ++w->entries <= MAX_ENTRIES &&
-               only_folders(w, openat(dirfd(dir), name,
-                                      O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC),
-                            depth + 1);
+        only = ++w->entries <= MAX_ENTRIES && only_folders(w, dirfd(dir), entry, depth + 1);
     }
     closedir(dir);
     return only;
@@ -343,8 +342,7 @@ static bool only_folders(struct walk *w, int fd, size_t depth)
 static void check_collapsed(struct walk *w)
 {
     const struct folder *folder = &w->folders[w->depth - 1];
-    if (folder->count &&
-        !only_folders(w, openat(folder->fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), w->depth))
+    if (folder->count && !only_folders(w, folder->fd, ".", w->depth))
         w->result = LETTERS_UNKNOWN;
 }
 
