@@ -627,6 +627,31 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
                 ("--add", "remote.origin.push", f"{current}:refs/heads/private-marker-submit"),
                 ("--add", "push.default", "current")]
     ordinary = local.read_bytes()
+    # This Git answers "no upstream" to the first question about it, then names one.
+    with tempfile.TemporaryDirectory(prefix="jarvis-doctor-once-") as folder:
+        once, asked = Path(folder) / "git", Path(folder) / "asked"
+        once.write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys\n"
+            f"asked = {str(asked)!r}\n"
+            "if '@{upstream}' in sys.argv:\n"
+            "    first = not os.path.exists(asked)\n"
+            "    open(asked, 'a').write('asked\\n')\n"
+            "    if first:\n"
+            "        raise SystemExit(128)\n"
+            f"os.execv({shutil.which('git')!r}, ['git', *sys.argv[1:]])\n")
+        once.chmod(0o700)
+        path = env["PATH"]
+        for setting in (("remote.origin.push", f"{current}:refs/heads/private-marker-submit"),
+                        ("push.default", "current"),
+                        ("--add", f"{work}.merge", "refs/heads/private-marker-x")):
+            run("git", "config", *setting)
+            env["PATH"] = folder + os.pathsep + path
+            check(1, order=full, remotes="PASS", upstream="WARNING")
+            env["PATH"] = path
+            assert asked.read_text() == "asked\n", setting
+            asked.unlink()
+            local.write_bytes(ordinary)
     for setting in refused:
         if setting:
             run("git", "config", *setting)
