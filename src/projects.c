@@ -462,12 +462,15 @@ static bool usable(const char *path)
 }
 
 /* A lookup without results needs a different next step in each case. */
-static const char *no_result(const struct catalog *c)
+static const char *no_result(const struct catalog *c, const char *query)
 {
     if (!c->root)
         return "No project index yet. Run j scan ROOT to create it.";
     if (!c->count)
         return "The last scan found no projects. Run j scan with another ROOT.";
+    if (query && query[0] == '/')
+        return "No project matches. Use the complete saved path without symbolic links, "
+               "or search by folder name with j find.";
     return "No project matches. Try j find with fewer letters, or j scan ROOT to refresh the index.";
 }
 
@@ -493,7 +496,7 @@ static int display(struct catalog *c, const char *query, bool json, bool go)
     qsort(c->entries, matches, sizeof *c->entries, compare);
     if (go) {
         if (!matches) {
-            fprintf(stderr, "%s\n", no_result(c));
+            fprintf(stderr, "%s\n", no_result(c, query));
             return 1;
         }
         if (matches > 1 && c->entries[0].score == c->entries[1].score) {
@@ -544,7 +547,7 @@ static int display(struct catalog *c, const char *query, bool json, bool go)
         }
         puts("}");
     } else if (!matches)
-        puts(no_result(c));
+        puts(no_result(c, query));
     else {
         for (size_t i = 0; i < matches; i++) {
             write_string(c->entries[i].path, false);
