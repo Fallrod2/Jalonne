@@ -57,16 +57,25 @@ def ignored(path, name="."):
     assert "private-" not in row["detail"], row
     plain = j(path, 0, "pause")
     assert "Warning  Git ignores this directory" in plain and "j departure" in plain, plain
-    assert set(json.loads(j(path, 0, "pause", "--json"))) == {
-        "schema", "session", "note_cleared", "project_dropped", "operation",
-        "submodule_files", "submodule_no_commit"}
+    assert paused(path) is True
     print("ignored", path.relative_to(repo))
+
+
+def paused(path):
+    """The answer of pause JSON. The exit code and the other members never depend on it."""
+    report = json.loads(j(path, 0, "pause", "--json"))
+    assert set(report) == {"schema", "session", "note_cleared", "project_dropped", "operation",
+                           "submodule_files", "submodule_no_commit", "changes_reason",
+                           "directory_ignored"}, report
+    assert report["session"]["root"] == str(repo), report
+    return report["directory_ignored"]
 
 
 def included(path, code=0):
     assert "directory" not in checks(path, code, "departure")
     assert "directory" not in checks(path, code, "receipt")
     assert "Warning" not in j(path, 0, "pause")
+    assert paused(path) is False
     print("included", path.relative_to(repo))
 
 
@@ -230,6 +239,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-ignored-") as home:
         (path / "closed").chmod(0)
         for command in ("departure", "receipt"):
             assert checks(path, 2, command)["directory"]["status"] == "UNKNOWN"
+        assert paused(path) is None
         (path / "closed").chmod(0o700)
     ignored(path, ANY)
 
@@ -258,6 +268,7 @@ exec "{real}" "$@"
     for query in ("check-ignore", LISTED, HIDDEN):
         env["FAIL"] = query
         assert asked(path, 2)[0]["directory"]["status"] == "UNKNOWN", query
+        assert paused(path) is None, query
     del env["FAIL"]
     repo = root / "objects-0"
     for path in (repo, repo / "build"):

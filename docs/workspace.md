@@ -14,9 +14,9 @@ A branch without any commit is saved as unborn. If the branch names a commit tha
 
 When Git is missing or older than 2.45, pause, resume, `resume --path` and `resume --changes` say so and point to [`j doctor`](doctor.md). They still exit 2 and saved entries stay unchanged. The message appears only after Git also fails to report its version. If Git [did not finish](#when-git-does-not-finish), the message says that instead.
 
-If the surrounding repository [ignores the current directory](departure.md#ignored-directory), the saved entry is that repository, not your directory. Plain output then adds a warning. JSON keeps the same shape and shows the saved root.
+If the surrounding repository [ignores the current directory](departure.md#ignored-directory), the saved entry is that repository, not your directory. Plain output then adds a warning, and `--json` has [`directory_ignored`](#automation) set to true.
 
-If pause or resume cannot count the changes, the line shows `changes unknown` and a `Warning` line gives the [cause and next step](departure.md#when-changes-are-unknown). For resume, run the suggested command in that project.
+If pause or resume cannot count the changes, the line shows `changes unknown` and a `Warning` line gives the [cause and next step](departure.md#when-changes-are-unknown). For resume, run the suggested command in that project. In JSON, [`changes_reason`](#automation) names the cause.
 
 ## When Git does not finish
 
@@ -213,6 +213,10 @@ Successful `pause --json` and ordinary `resume --json` objects also have `operat
 
 They also have `submodule_files` and `submodule_no_commit`, with the same values as in [sweep](sweep.md). The first is true when a submodule folder holds files without a usable `.git`, the second when a submodule repository has no readable commit. Null means that this was not checked or could not be established, including when `current` is null. The saved session never contains them.
 
+They also have `changes_reason`. It is null when the changes were counted. When the counts of this observation are -1, it is the [code](specifications/codes.md) of the cause: `git_filters`, `index_flags`, `sparse_files`, `changes_unknown` or `changed_during_inspection`. For the same changes, `reason` in [sweep](sweep.md) has the same code, unless an earlier cause applies there. Accept codes you do not know. The report is complete, so this is not an `error_code`. When `current` is null, there are no counts to explain and `changes_reason` is null too, so check `current` first. The saved session never contains it: counts of -1 in `session` of a resume come from the pause.
+
+A successful `pause --json` also has `directory_ignored`. It is true when the surrounding repository [ignores the current directory](departure.md#ignored-directory), so the saved entry is that repository and not your directory. It is false when it does not, and null when Git cannot tell. It never changes the exit code. If it is missing, an older version saved the entry and did not check.
+
 JSON strings keep printable UTF-8 characters as-is. Non-printable Unicode scalars above U+FFFF are escaped as UTF-16 surrogate pairs, so a conforming JSON decoder reconstructs the original scalar. This changes only the escaped representation; the version 1 objects and their fields are unchanged.
 
 Paths, branch names and notes are bytes and need not be valid UTF-8. In `root`, `branch` and `note`, each invalid byte appears as `\u00NN`, which decodes like the character U+00NN. When a value is not valid UTF-8, its object also has `root_hex`, `branch_hex` or `note_hex`: the exact bytes as lowercase hexadecimal, two digits per byte. Use that member when present to open or compare a value. It is absent otherwise, and `note_hex` appears only where `note` does. Two different worktrees can share a `root` string, so identify a saved path by `root_hex` if present and `root` if not. The `changes` list of `resume --changes --json` follows [its own byte mapping](specifications/changes.md).
@@ -269,7 +273,8 @@ This synthetic example is a successful `j resume --json` result, shown here on s
   "saved_commit": "contained",
   "operation": {"kind": "none", "autostash": false},
   "submodule_files": false,
-  "submodule_no_commit": false
+  "submodule_no_commit": false,
+  "changes_reason": null
 }
 ```
 

@@ -22,7 +22,7 @@ For coverage, use a temporary source copy and run `make CFLAGS="-O0 -g --coverag
 
 The workspace suite checks temporary worktrees, concurrent saves, local state permissions, path controls, unsafe state, private notes, missing directories and branch changes. It never uses the operator's home directory for application state. The [named session tests](../tests/named_sessions.py) cover exact suffix matching, ambiguous and missing projects, note retention, byte limits, CRLF, redirected input, terminal refusal and failed reads.
 
-Run `python3 -B tests/error_codes.py ./j` to compare the [documented JSON codes](specifications/codes.md) with `src/codes.h` and to check that one cause gives the same code in every command. Adding a code means changing both files.
+Run `python3 -B tests/error_codes.py ./j` to check that one cause gives the same code in every command. Adding a [documented code](specifications/codes.md) also means changing `src/codes.h`. `tests/check_reference.py` compares the two.
 
 Run `python3 -B tests/sweep_reason.py ./j` to check the cause of each UNKNOWN sweep row in both reports. A Git wrapper fails one chosen query or moves HEAD between two queries.
 
@@ -50,7 +50,7 @@ Run `python3 -B tests/ssh_command.py ./j` to check which SSH command a live rece
 
 Run `python3 -B tests/https_certificate.py ./j` to check when a receipt reports that certificate checks are off. A local stand-in answers the queries, and Git's own URL matching confirms each decided case with synthetic addresses. Then a server on the loopback interface confirms how Git behaves, with a key generated in the temporary fixture. This last part is skipped, with a message, without `openssl` or Git's HTTPS helper.
 
-Run `python3 -B tests/check_reference.py` after adding a check to departure, receipt or doctor. It reads the check IDs in the sources and fails when the table of that command lacks a row or has one too many. It does not check the statuses.
+Run `python3 -B tests/check_reference.py` after adding or renaming a check, a status or a JSON code. It needs no build. It reads the check IDs of departure, receipt, doctor and `j spec check` and their statuses from the sources, and compares them with the table of that command. It also compares the sweep statuses with [their table](sweep.md), `src/codes.h` with the [documented codes](specifications/codes.md), and the IDs, statuses and codes in the JSON examples. A difference names the guide and the value. A new check needs a row in its guide, and nothing in the test. The test follows a status held in a variable to every assignment in the same function, so give each check a variable of its own. It fails when it cannot read an ID or a status, for example because a check is no longer a call of `check()` or `check_at()`.
 
 Run `python3 -B tests/json_errors.py ./j` to check the JSON and exit code of each command when it cannot give a result. It compares the fixed objects with the examples in the documentation.
 

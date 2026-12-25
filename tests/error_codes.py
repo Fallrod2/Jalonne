@@ -1,14 +1,12 @@
-"""Keep the documented JSON codes, the source list and every command in step."""
+"""Give one cause the same JSON code in every command."""
 import json
 import os
 from pathlib import Path
-import re
 import subprocess as sp
 import sys
 import tempfile
 
 binary = Path(sys.argv[1]).resolve()
-source = Path(__file__).resolve().parents[1]
 if not __debug__:
     raise RuntimeError("Run with assertions enabled")
 
@@ -27,12 +25,6 @@ def failure(expected, *args, code=2, **extra):
     assert "PRIVATE" not in str({**result, "current": None}), (args, result)
     return result
 
-
-defined = re.findall(r'^#define CODE_\w+ "(\w+)"$', (source / "src/codes.h").read_text(), re.M)
-documented = re.findall(r"^\| `(\w+)` \|", (source / "docs/specifications/codes.md").read_text(), re.M)
-assert len(set(defined)) == len(defined) >= 7, defined
-assert sorted(documented) == sorted(defined), set(documented) ^ set(defined)
-print("ok documented codes match the source")
 
 with tempfile.TemporaryDirectory(prefix="jalonne-codes-") as directory:
     home = Path(directory).resolve()

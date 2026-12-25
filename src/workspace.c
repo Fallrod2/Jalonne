@@ -173,6 +173,16 @@ void submodules_json(int folders)
     printf(",\"submodule_no_commit\":%s", !known || loose ? "null" : bare ? "true" : "false");
 }
 
+/* Why the counts are -1, in the words of sweep. Without a snapshot there are none to explain. */
+static void changes_json(const struct session *s)
+{
+    const struct scan_cause *cause = s ? scan_cause(s) : NULL;
+    if (cause)
+        printf(",\"changes_reason\":\"%s\"", cause->why.code);
+    else
+        fputs(",\"changes_reason\":null", stdout);
+}
+
 /* Silent only when no operation is known to be unfinished. */
 static void operation_warning(const struct operation *op)
 {
@@ -440,6 +450,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
         saved_commit_json(commit);
         operation_json(&op);
         submodules_json(available ? now.submodules : SUBMODULES_UNKNOWN);
+        changes_json(available ? &now : NULL);
         puts("}");
     } else {
         char date[32];
@@ -661,7 +672,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
     struct operation op = {0};
     if (!rc)
         pending_operation(&op, o, -1);
-    bool ignored = !rc && !json && directory_ignored(o, s.root) > 0;
+    int ignored = rc ? -1 : directory_ignored(o, s.root);
     bool outer = !rc && inside_unusable_submodule(o, s.root) > 0;
     bool unsupported = rc && !cause && !*s.root && git_unsupported(o);
     bool gone = rc && !cause && !*s.root && folder_gone();
@@ -696,7 +707,8 @@ static int pause_project(const char *note, bool json, bool keep_note)
                effect.note_cleared ? "true" : "false", effect.evicted ? "true" : "false");
         operation_json(&op);
         submodules_json(s.submodules);
-        puts("}");
+        changes_json(&s);
+        printf(",\"directory_ignored\":%s}\n", ignored < 0 ? "null" : ignored ? "true" : "false");
     } else {
         fputs("Paused   ", stdout);
         write_string(project_name(&s), false);
@@ -714,7 +726,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
                  "         find its old entry with j recent before you forget it.");
         if (effect.evicted)
             puts("Warning  Project limit reached. Dropped the oldest entry and any note it had.");
-        if (ignored)
+        if (ignored > 0)
             puts("Warning  Git ignores this directory. Only the repository around it was paused.\n"
                  "         Run j departure here for the next step.");
     }

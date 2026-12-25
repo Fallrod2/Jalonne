@@ -10,6 +10,8 @@ A failed `--json` command names its cause with a short code. Match the code in s
 
 Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNOWN, and otherwise a code from the same list. When several causes apply, it names the first of these: the worktree itself, an unavailable object store, unknown changes, a submodule folder without a usable `.git` or a readable commit, unknown upstream counts, an unclear submodule address, submodule commits that were not compared, an unknown operation, upstream address, embedded repository or submodule folder (`query_failed`). The plain report names the same causes in words.
 
+`pause --json` and ordinary `resume --json` have a [`changes_reason`](../workspace.md#automation). It is null unless the changes could not be counted, and otherwise one of the codes that sweep gives for unknown changes: `git_filters`, `index_flags`, `sparse_files`, `changes_unknown` or `changed_during_inspection`.
+
 **Scripts must accept codes that are not in this list.** A later version can add one, even for a case that is `other` today. Treat an unknown code like `other`. A listed code is never renamed, removed or given another meaning. Check the exit status first: a code never changes it.
 
 | Code | Meaning | What to do |
