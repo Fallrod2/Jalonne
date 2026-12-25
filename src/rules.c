@@ -625,7 +625,7 @@ static void script_hints(const struct inspection_state *state, struct output *o,
 }
 
 int rules_check(const struct rules *rules, struct report *r, struct output *o,
-                char *commit, bool show_lines)
+                char *commit, bool local)
 {
     _Static_assert((int)RULE_LIMIT <= (int)MISSING_LIMIT, "hints cover every rule");
     struct inspection_state state = {.count = rules->count, .show_paths = r->show_paths};
@@ -658,6 +658,10 @@ int rules_check(const struct rules *rules, struct report *r, struct output *o,
             r->extra_data = f;
         }
         r->hint = hints[i];
+        if (complete && f->rule->kind == FORBID && f->result == FAIL && !r->show_paths)
+            r->hint = local ? "add --show-paths to list the matching names" :
+                      "run j spec check FILE --show-paths to list the matching names; "
+                      "add --commit with the remote_commit ID if it is not HEAD";
         if (complete && f->rule->kind == FORBID && f->result == PASS)
             r->hint = f->other_case ? "this revision has a match in different letter case" :
                       f->other_accents ? "this revision has a match with its accented letters "
@@ -665,7 +669,7 @@ int rules_check(const struct rules *rules, struct report *r, struct output *o,
                       f->deeper ? "this revision has this name in a subfolder; "
                                   "paths start at the repository root" : NULL;
         check_at(r, ids[f->rule->kind], complete ? f->result : UNKNOWN, f->rule->path,
-                 show_lines ? f->rule->line : 0);
+                 local ? f->rule->line : 0);
         r->extra = NULL;
         while (f->shown)
             free(f->names[--f->shown]);

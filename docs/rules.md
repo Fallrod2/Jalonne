@@ -103,6 +103,11 @@ A passing `forbid` rule can also have a hint: `this revision has a match in diff
 
 The third hint is `this revision has this name in a subfolder; paths start at the repository root`. The rule `forbid build` covers only a `build` at the root, and the commit has for example `lib/build`. If your instructions exclude that name everywhere, add a rule for each path, such as `forbid lib/build`. To find them, run `git -c core.quotePath=false ls-tree -r -t --name-only --full-tree HEAD` and look for the name, or replace `HEAD` with the commit ID you checked. The hint needs a complete tree listing and an entry whose path ends with a slash and the whole operand: `lib/rebuild` does not count, and a `*.` rule already covers every depth. The other two hints take priority.
 
+A failed `forbid` rule names no file. Its hint says how to list them:
+
+- In `j spec check`: `add --show-paths to list the matching names`. The hint is absent when you use that option.
+- In `j receipt --spec`: `run j spec check FILE --show-paths to list the matching names; add --commit with the remote_commit ID if it is not HEAD`. Replace `FILE` with your checklist and copy the full ID from the `remote_commit` row. Without `--commit`, the command reads your last local commit, which can differ from the one on the server.
+
 A passing `executable` rule can have a hint about the [first line of a script](#scripts-with-windows-line-ends).
 
 A hint never changes a result. It never names another file. No hint means that no reason was certain. `j receipt` gives the same hints for its rules and for `--require`.
@@ -155,7 +160,7 @@ A report normally names only what the checklist names. Add `--show-paths` to `j 
     FAIL     forbidden_path   line 5    *.o
       match src/main.o
 
-For `require` and `executable`, `found` is the entry that the commit has at that exact path: `absent`, `mode 100644` (a regular file without the executable bit), `symlink`, `directory` or `submodule`. Submodule contents are not listed, so a path below a submodule is `absent`. For `forbid`, up to 10 matching entries are listed per rule in Git tree order, followed by the number of other matches. A name longer than 4,095 bytes is counted without being printed. A matching directory is listed by its own name, not by the files inside it. Names use the same byte escaping as other report output. Nothing is added to passing or `UNKNOWN` rules, and `j receipt` has no such option. Read [privacy and limits](privacy.md) before sharing this output.
+For `require` and `executable`, `found` is the entry that the commit has at that exact path: `absent`, `mode 100644` (a regular file without the executable bit), `symlink`, `directory` or `submodule`. Submodule contents are not listed, so a path below a submodule is `absent`. For `forbid`, up to 10 matching entries are listed per rule in Git tree order, followed by the number of other matches. A name longer than 4,095 bytes is counted without being printed. A matching directory is listed by its own name, not by the files inside it. Names use the same byte escaping as other report output. Nothing is added to passing or `UNKNOWN` rules, and `j receipt` has no such option because its report is meant to be shared. Its [hint](#check-a-local-commit) names this command instead. Read [privacy and limits](privacy.md) before sharing this output.
 
 ## Evidence
 

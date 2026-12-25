@@ -337,11 +337,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
     spec.write_text("jarvis-spec 1\nrequire a\nforbid node_modules\nforbid *.o\nrequire zz/late.O\n"
                     "forbid *.js\nexecutable zz/Late.O\n")
     case = "this revision has the path with different letter case"
+    listing = "add --show-paths to list the matching names"
+    remote_listing = ("run j spec check FILE --show-paths to list the matching names; "
+                      "add --commit with the remote_commit ID if it is not HEAD")
     expected = [
-        ("required_file", "PASS", "a", None), ("forbidden_path", "FAIL", "node_modules", None),
+        ("required_file", "PASS", "a", None), ("forbidden_path", "FAIL", "node_modules", listing),
         ("forbidden_path", "PASS", "*.o", "this revision has a match in different letter case"),
         ("required_file", "FAIL", "zz/late.O", case),
-        ("forbidden_path", "FAIL", "*.js", None),
+        ("forbidden_path", "FAIL", "*.js", listing),
         ("executable_file", "FAIL", "zz/Late.O",
          "this revision has the file without the executable bit")]
 
@@ -366,7 +369,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
     git("read-tree", "HEAD")  # Every file is then deleted, which only adds a warning.
     receipt = json.loads(run(binary, "receipt", "--require", "a", "--require", "zz/late.O",
                              "--spec", spec, "--json", code=1))
-    assert verdicts(receipt, "tree_listing") == [expected[0], expected[3], *expected], receipt
+    remote = [(*row[:3], remote_listing if row[3] == listing else row[3]) for row in expected]
+    assert verdicts(receipt, "tree_listing") == [remote[0], remote[3], *remote], receipt
     print("ok rules in a commit with more than 1 MiB of tree records")
 
     # Nothing is published before Git ends well after a complete record, however much
@@ -425,7 +429,7 @@ else:
         assert large([*names, "z" * (room + extra)], "limit") == 1024 * 1024 + extra
         assert verdicts(local(code=1), "tree_listing") == [
             ("required_file", "PASS", "a", None), ("forbidden_path", "PASS", "zzz", None),
-            ("forbidden_path", "FAIL", "pad", None)]
+            ("forbidden_path", "FAIL", "pad", listing)]
     print("ok the former limit of 1 MiB changes nothing")
 
     # A name full of dots offers a suffix many places to start. Only one can match.
@@ -467,7 +471,7 @@ else:
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
         "commit", "-qm", "vendor")
     spec.write_text("jarvis-spec 1\nforbid top\nforbid vendor/x\n")
-    assert [row[1::2] for row in verdicts(local(code=2))] == [("FAIL", None), ("UNKNOWN", None)]
+    assert [row[1::2] for row in verdicts(local(code=2))] == [("FAIL", listing), ("UNKNOWN", None)]
     print("ok an excluded name in a subfolder gives a hint and still passes")
 
     # Only --show-paths names entries behind a failure. Default output never does.
@@ -502,8 +506,13 @@ else:
     base = json.loads(run(*command, "--json", code=1))
     full = json.loads(run(*command, "--json", "--show-paths", code=1))
     assert b"private" not in shown and b"\x1b" not in shown
+    # Without the option, each failed exclusion names it, and no entry.
+    hint = f"  hint: {listing}\n".encode()
+    assert plain.count(hint) == 3 and hint not in shown and b"m00.o" not in plain, plain
+    assert [c["detail"] for c in base["checks"] if c.get("hint") == listing] == [
+        "build", "*.o", "*.big"], base
     assert b"".join(x for x in shown.splitlines(True)
-                    if not x.startswith(b"  ") or x.startswith(b"  hint: ")) == plain
+                    if not x.startswith(b"  ") or x.startswith(b"  hint: ")) == plain.replace(hint, b"")
     assert b"  found symlink\n" in shown and b"  found mode 100644\n" in shown
     assert b'  match a \\"q\\"\\\\\\x0a\\x1b\\xc3\\xa9.o\n' in shown, shown
     assert b"  match m08.o\n  3 more not shown\n" in shown, shown
@@ -517,6 +526,9 @@ else:
     encoded = odd.encode().decode("latin-1")
     assert listed == [None] * 5 + [
         ["build"], [encoded] + [f"m{n:02}.o" for n in range(9)], None, []]
+    for row in base["checks"]:
+        if row.get("hint") == listing:
+            del row["hint"]
     assert full == base
     run(*command, "--show-paths", "--show-paths", code=64)
     assert b"--show-paths" in run(binary, "spec", "check", "--help")
