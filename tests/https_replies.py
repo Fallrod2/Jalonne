@@ -257,6 +257,14 @@ with tempfile.TemporaryDirectory(prefix="jarvis-replies-") as directory:
         print("ok an askpass program that receipt does not use is named in the hint")
         print("ok Git saves and erases credentials outside the clone")
 
+        # A helper that waits for an answer looks like a silent server.
+        git("config", "--global", "credential.helper", "!sleep 300; :")
+        got, hint = receipt("account", "full.git", environment={"JALONNE_GIT_TIMEOUT": "3"})
+        git("config", "--global", "--unset", "credential.helper")
+        assert got[1] == "Git check timed out, see JALONNE_GIT_TIMEOUT", got
+        assert "a login helper did not answer in time" in hint, hint
+        print("ok a waiting credential helper gets the hint of a silent server")
+
         # The trace is far larger than a pipe, so it must be read while Git runs.
         with (served / "full.git/packed-refs").open("w") as refs:
             refs.write("# pack-refs with: peeled fully-peeled sorted \n")

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess as sp
 import sys
 import tempfile
@@ -12,6 +13,9 @@ if not __debug__:
     raise RuntimeError("Run with assertions enabled")
 
 USUAL = "run git ls-remote with this remote to see why, then run receipt again"
+SILENT = ("the server or a login helper did not answer in time; check the network and run "
+          "git ls-remote with this remote before you raise the limit")
+TIMEOUT = "Git check timed out, see JALONNE_GIT_TIMEOUT"
 ADDRESS = "ssh://student@private-marker.invalid/lab.git"
 
 
@@ -68,6 +72,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-hint-") as directory:
 
     # The server only accepts one key. The wrapper has the same access.
     (tmp / "bin/ssh").write_text("""#!/bin/sh
+if [ -n "$STALL" ]; then exec sleep 300; fi
 case " $* " in *marker-key*) exec "$REAL_GIT" upload-pack "$HOME/origin.git" ;; esac
 exit 255
 """)
@@ -102,3 +107,31 @@ exit 255
     assert receipt(ask)[1] == USUAL
     git("remote", "set-url", "origin", ADDRESS)
     print("ok the hint names an SSH command that only plain Git uses")
+
+    # A server that never answers. Nothing here accepts or reads the connection.
+    slow = {"JALONNE_GIT_TIMEOUT": "2"}
+    got, hint, checks = receipt(dict(slow, STALL="1"))
+    assert got == ("UNKNOWN", TIMEOUT, 2) and hint == SILENT, (got, hint)
+    exec_path = sp.run([real, "--exec-path"], env=env, capture_output=True, text=True, timeout=20)
+    if (Path(exec_path.stdout.strip()) / "git-remote-https").exists():
+        with socket.socket() as server:
+            server.bind(("127.0.0.1", 0))
+            server.listen(5)
+            port = server.getsockname()[1]
+            git("remote", "set-url", "origin", f"https://127.0.0.1:{port}/marker.git")
+            got, hint, checks = receipt(dict(slow, NO_PROXY="*"))
+            assert got == ("UNKNOWN", TIMEOUT, 2) and hint == SILENT, (got, hint)
+    else:
+        print("skip silent HTTPS server (git-remote-https is not installed)")
+    # A local Git call that is too slow has nothing to do with the network.
+    git("remote", "set-url", "origin", tmp / "origin.git")
+    (tmp / "bin/git").write_text("""#!/bin/sh
+for arg in "$@"; do if [ "$arg" = status ]; then exec sleep 300; fi; done
+exec "$REAL_GIT" "$@"
+""")
+    (tmp / "bin/git").chmod(0o700)
+    got, hint, checks = receipt(slow)
+    assert got[0] == "PASS" and hint is None, (got, hint)
+    row = checks["worktree"]
+    assert row["detail"] == TIMEOUT.replace("check", "scan") and "hint" not in row, row
+    print("ok a silent server gives advice about the network, a slow local call does not")
