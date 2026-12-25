@@ -19,6 +19,7 @@ MODE = "this revision has the file without the executable bit"
 MATCH = "this revision has a match in different letter case"
 LINK_ABOVE = "this revision has a symbolic link at a parent of this path, not a folder"
 MODULE_ABOVE = "this revision has a submodule at a parent of this path, not a folder"
+DEEPER = "this revision has it in a subfolder; checklist paths start at the repository root"
 ACCENTS = "this revision has the path with its accented letters stored in another form"
 MATCH_ACCENTS = "this revision has a match with its accented letters stored in another form"
 COMMITTED = (CASE, DIRECTORY, LINK, MODULE, MODE, LINK_ABOVE, MODULE_ABOVE)  # By the commit.
@@ -169,6 +170,50 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     assert rows("spec", "check", nested, code=1, cwd=tmp / "remote.git",
                 extra=dict(GIT_DIR=".")) == whole
     print("ok a submodule or a symbolic link above the path")
+
+    # One folder too many. A passing exclusion and a mere suffix of a name get nothing.
+    root = repo
+    repo = tmp / "deeper"
+    git("init", "-q", "-b", "main", repo, cwd=tmp)
+    for name in ("project/Makefile", "project/src/main.c", "a/b/run.sh", "a/xnotes",
+                 "both/Case.c", "case.c", "a/staged.c"):
+        put(name)
+    (repo / "a/alias").symlink_to("xnotes")
+    git("add", ".")
+    git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},a/module")
+    git("commit", "-qm", "deeper")
+    git("clone", "-q", "--bare", repo, tmp / "deeper.git", cwd=tmp)
+    git("remote", "add", "origin", tmp / "deeper.git")
+    put("staged.c")
+    git("add", "staged.c")
+    deeper = {
+        "Makefile": DEEPER, "src/main.c": DEEPER, "run.sh": DEEPER, "b/run.sh": DEEPER,
+        # Existing hints come first, those about the working tree included.
+        "Case.c": CASE, "staged.c": UNCOMMITTED,
+        "absent.c": None, "notes": None, "akefile": None, "rc/main.c": None,
+        "makefile": None, "alias": None, "module": None,
+    }
+    nested = tmp / "deeper.rules"
+    nested.write_text("jarvis-spec 1\n" + "".join(f"require {n}\n" for n in deeper) +
+                      "executable a/xnotes\nexecutable xnotes\nforbid *.o\nforbid kept\n")
+    found = [("required_file", "FAIL", name, hint) for name, hint in deeper.items()]
+    whole = found + [("executable_file", "FAIL", "a/xnotes", MODE),
+                     ("executable_file", "FAIL", "xnotes", DEEPER),
+                     ("forbidden_path", "PASS", "*.o", None),
+                     ("forbidden_path", "PASS", "kept", None)]
+    assert rows("spec", "check", nested, code=1) == whole
+    assert rows("receipt", "--spec", nested, code=1) == whole
+    options = [part for name in deeper for part in ("--require", name)]
+    assert rows("receipt", *options, code=1) == found
+    # A parent that is a link wins over a file of the same path in a subfolder.
+    git("update-index", "--add", "--cacheinfo", f"120000,{module},sub2")
+    git("update-index", "--add", "--cacheinfo", f"100644,{module},x/sub2/file")
+    git("commit", "-qm", "both")
+    nested.write_text("jarvis-spec 1\nrequire sub2/file\n")
+    assert rows("spec", "check", nested, code=1) == [
+        ("required_file", "FAIL", "sub2/file", LINK_ABOVE)]
+    repo = root
+    print("ok a required file that is only in a subfolder")
 
     # A mode that Git does not compare can look executable here with a clean status.
     git("config", "core.fileMode", "false")

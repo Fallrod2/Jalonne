@@ -602,7 +602,8 @@ int rules_check(const struct rules *rules, struct report *r, struct output *o,
         missing_hints(missing, hints, rules->count);
     for (size_t i = 0; i < rules->count; i++)
         if (missing[i] && !hints[i])
-            hints[i] = state.found[i].near.parent;
+            hints[i] = state.found[i].near.parent ? state.found[i].near.parent :
+                       state.found[i].near.deeper;
     for (size_t i = 0; i < rules->count; i++) {
         struct finding *f = &state.found[i];
         if (r->show_paths && complete && f->result == FAIL) {
