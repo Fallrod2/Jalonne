@@ -9,6 +9,8 @@
 ### Fixed
 
 - The dashboard no longer shows ahead and behind counts for an upstream that a negative fetch refspec excludes, and `j doctor` warns about it with the commands to run (#582).
+- The rules and departure guides give `git add` steps that work on a case-sensitive filesystem when `core.ignoreCase` is true, as in a checkout copied from macOS or Windows (#584).
+- The submodule hint of departure and receipt names a `git diff` command that also shows the difference when Git is told to ignore submodules (#586).
 
 ## [0.8.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.0) — 2026-12-25
 
