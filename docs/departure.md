@@ -19,8 +19,8 @@ If the nearest `.git` is damaged, Git can silently pass over it and use a reposi
 - Check index flags if all three counts are unknown. Edits to an existing skip-worktree file count as modified. An assume-unchanged file, or an absent skip-worktree file when sparse checkout is off, could hide an edit, so the counts are unknown even if nothing changed. `git ls-files -v :/` lists the whole worktree from any of its directories. It marks assume-unchanged files with a lowercase letter and skip-worktree files with S. Clear a flag with `git update-index --no-assume-unchanged FILE` or `--no-skip-worktree FILE`. Files left out by a sparse checkout raise no alert. If the repository uses a sparse index, has staged changes and holds files in a directory left out of the checkout, the counts are unknown as well: Git would have to write objects to compare those files. `git status` can show them.
 - A new file whose name differs from a tracked file only by case, such as `Notes.c` beside `notes.c`, counts as untracked on a case-sensitive filesystem. Plain `git status` omits it when `core.ignoreCase` is true, for example in a checkout copied from macOS or Windows. Use `git -c core.ignoreCase=false -c core.untrackedCache=false status -uall` to list it. There, a plain `git add Notes.c` stages nothing: run `git config core.ignoreCase false` in this checkout, then `git add -- Notes.c`, commit and push. Keep the setting off. Turned on again, a later `git add Notes.c` can stage its content as `notes.c`. On a case-insensitive filesystem, Jalonne keeps Git's setting.
 - Compare the current branch and all other local branches with their **cached** remote-tracking refs. Ahead and divergent tips can represent work missing from another machine. Behind tips indicate a newer cached history. A branch that is ahead or has no usable upstream counts as published when a cached branch of any configured remote contains all its commits, for example after a merge or a push to a fork. Such other branches are reported as `on a cached remote branch`. A diverged branch whose commits are all published counts as behind. Inspect individual branches with `git branch -vv`.
-- If current_branch says `no remote configured`, Git knows no other copy of these commits. Create or find the repository that should receive them, then add it with `git remote add origin ADDRESS`. If it says `remote configured, but no cached remote branch for the current branch`, this clone has no record of a push or fetch of a branch with that name. Confirm the destination with `git remote -v`, then run `git push -u origin BRANCH`, with your own remote and branch names. Both messages describe local configuration and cached refs only: the server may already have the commits, for example after a push from another clone. `git fetch` or `j receipt` can tell. `cached upstream is gone, the branch may have been merged and deleted` means that the branch has a configured upstream, that this clone no longer holds its cached ref, and that it still holds other branches of that remote. This is usual after a team merges a pull request, deletes its branch and you run `git fetch --prune`. Do not push it again right away, because that restores the deleted branch: compare your work with the main branch first, for example with `git diff origin/main`. After a squash merge the commits themselves are on no remote branch, so an offline check cannot confirm that the work arrived. `no usable cached remote upstream` means that a cached branch exists but does not contain all the commits, or that the evidence is incomplete. `cannot read remotes or cached remote branches` means that a Git query failed. `this clone keeps no cached copy of this branch, its fetch settings leave it out` has [its own steps](#branches-that-a-clone-does-not-cache). All six are UNKNOWN and exit 2.
-- other_branches counts the branches `whose cached upstream is gone` apart from those `without cached upstream`, by the same rule as for the current branch. A branch that was never pushed is in the second group and may be the only copy of your work, so look at that number first. The first group is usually finished work whose branch was deleted on the server, but the check stays UNKNOWN: **commits added after the merge look exactly the same**. Before you delete such a branch:
+- If current_branch says `no remote configured`, Git knows no other copy of these commits. Create or find the repository that should receive them, then add it with `git remote add origin ADDRESS`. If it says `remote configured, but no cached remote branch for the current branch`, this clone has no record of a push or fetch of a branch with that name. Confirm the destination with `git remote -v`, then run `git push -u origin BRANCH`, with your own remote and branch names. Both messages describe local configuration and cached refs only: the server may already have the commits, for example after a push from another clone. `git fetch` or `j receipt` can tell. `cached upstream is gone, the branch may have been merged and deleted` means that the branch has a configured upstream, that this clone no longer holds its cached ref, and that it still holds other branches of that remote. This is usual after a team merges a pull request, deletes its branch and you run `git fetch --prune`. Do not push it again right away, because that restores the deleted branch: compare your work with the main branch first, for example with `git diff origin/main`. After a squash merge the commits themselves are on no remote branch, so an offline check cannot confirm that the work arrived. `no usable cached remote upstream` means that a cached branch exists but does not contain all the commits, or that the evidence is incomplete. `cannot read remotes or cached remote branches` means that a Git query failed. `this clone keeps no cached copy of this branch, its fetch settings leave it out` has [its own steps](#branches-that-a-clone-does-not-cache). `upstream is not a branch on the server, it may be a pull or merge request` means that you probably checked out someone else's work: [do not push it](#branches-that-follow-a-pull-or-merge-request). All seven are UNKNOWN and exit 2.
+- other_branches counts the branches `whose cached upstream is gone` apart from those `without cached upstream`, by the same rule as for the current branch. Those `whose upstream is not a branch on the server` usually [follow a pull or merge request](#branches-that-follow-a-pull-or-merge-request). A branch that was never pushed is in the second group and may be the only copy of your work, so look at that number first. The first group is usually finished work whose branch was deleted on the server, but the check stays UNKNOWN: **commits added after the merge look exactly the same**. Before you delete such a branch:
   1. Run `git fetch`, then `git branch -vv`, which marks these branches `gone`.
   2. Run `git log origin/main..BRANCH`, with the name of your main branch. After a squash merge it still lists the merged commits. Look for commits newer than the merge.
   3. Run `git diff origin/main BRANCH`. Lines with `+` exist only in your branch, or were changed in the main branch since. Lines with `-` are usually later work by others.
@@ -35,7 +35,7 @@ If the nearest `.git` is damaged, Git can silently pass over it and use a reposi
 - When Git marks every other entry prunable, departure says they look stale. It stays a warning: the directory may have been deleted, moved or be on a disk that is not mounted. Review `git worktree list` first. Reconnect the disk, or run `git worktree repair <new-path>` for a moved checkout. Use `git worktree prune` only for checkouts you no longer need; Jalonne never prunes. `git worktree lock` protects a checkout on removable storage from pruning.
 - A clone on a Windows drive can also be opened from WSL. Git marks a linked worktree created by Git for Windows as prunable there, because Linux cannot find a path such as `C:/...`, although the checkout works in Windows. When a prunable path starts with a drive letter and a colon, departure says that the worktree may belong to Windows Git and must be checked there. Do not prune it from WSL: that deletes its index and HEAD record, including the list of staged changes. This advice replaces the stale one even when other entries are stale too.
 - Finish or abort an unfinished merge, cherry-pick, revert, am or rebase, even when no file looks modified. `git merge --autostash` and `git rebase --autostash` hold uncommitted edits outside both the worktree and `git stash list` until that operation ends. The operation check reports them as edits held in autostash. It covers the inspected worktree only.
-- Check local tags whose commit is missing from every **cached** remote branch (`refs/remotes`). Unlike the branch checks, this one accepts any reference there, including one no configured remote fetches into, except the refs written by a remote that is this same repository or [excluded from fetches](#branches-that-a-negative-refspec-excludes). The commit may exist only on this machine, even when all branches match. The tags check counts tags, including annotated ones, without naming them. It uses cached remote branches only and cannot tell whether a tag was pushed. A published tag on a commit outside every remote branch therefore also needs review, and a local tag on a cached commit passes even if nobody pushed it. A tag on a file or a directory tree cannot be compared this way, so it needs review as well. Use `j receipt --tag NAME` to verify one tag live.
+- Check local tags whose commit is missing from every **cached** remote branch (`refs/remotes`). Unlike the branch checks, this one accepts any reference there, including one no configured remote fetches into, except the refs written by a remote that is this same repository or [excluded from fetches](#branches-that-a-negative-refspec-excludes). The commit may exist only on this machine, even when all branches match. The tags check counts tags, including annotated ones, without naming them. It uses cached remote branches only and cannot tell whether a tag was pushed. A published tag on a commit outside every remote branch therefore also needs review until this clone [keeps the tags of the server](#tags-that-are-already-on-the-server), and a local tag on a cached commit passes even if nobody pushed it. A tag on a file or a directory tree cannot be compared this way, so it needs review as well. Use `j receipt --tag NAME` to verify one tag live.
 - The cached refs of a remote that is this same repository are copies of your own branches, so they never count for a tag, nor for another remote whose refs share the same directory, such as `school` when this repository is also `school/me`. This follows every `remote.<name>.fetch` target of that remote, plus its `HEAD`. A ref below such a target is not counted even if another remote can write it too, because its origin is unclear. A mirror of this repository copies each ref onto itself, so it excludes nothing. Refs of a remote without a readable address, or one that Git failed to compare, do not count: if a tag is covered only by them, tags is UNKNOWN with `remotes not compared`. The limit is 100 targets, or 16 KiB of them, across these remotes and those that are a path. Beyond it, tags is UNKNOWN and no commit counts as published through a remote other than its branch's upstream.
 - Published means present in the local cache of a remote. A branch deleted or rewritten on the server stays in that cache until a fetch with pruning updates it. A match also says nothing about which remote or branch holds the commits. Only refs that a configured `remote.<name>.fetch` writes below `refs/remotes/` count, up to 16 fetch refspecs. Refs created by hand or left by a removed remote do not, and neither does a remote whose path or `file://` address is this same repository. Another folder on this computer still counts as a remote. This also holds in a hook or a Git alias, where Git can set `GIT_DIR` to the current repository.
 - A computer or virtual machine with a slow or reset clock can give later commits an earlier date. Git walks history by date, so its first answer can then list commits that a cached remote branch does contain. Before departure reports a listed branch, tag or detached commit, it looks for it again from the cached remote branches that count, in a way that does not depend on dates. Only a commit found there counts as published. If this second look fails or takes too long, the alert stays. Nothing listed means no further Git call. Otherwise each comparison takes one more, whatever the number of branches and tags. With several different commits listed, that call reads the whole history of the cached branches: about 0.4 seconds for 100000 commits on a Linux laptop.
@@ -100,6 +100,70 @@ Pushing does not help: in a mirror clone Git refuses `git push -u origin BRANCH`
 Until then, a plain `git fetch`, also with `--unshallow`, can replace local branches with those of the server, and commits that only they held are then lost. `git fetch --refmap= origin BRANCH` changes no branch. In a shallow clone, add `--unshallow` to it to retrieve the full history.
 
 The replacement above removes every fetch setting of that remote for all linked worktrees, and your local branches stay as they are. A branch that was never pushed then needs `git push -u origin BRANCH`, as usual. Keep the settings if the clone is only a backup, and work in an ordinary clone.
+
+### Tags that are already on the server
+
+Git does not record which server has a tag. A tag on a commit outside every remote branch, for example after a team deleted a release branch and kept its tag, therefore gives tags WARNING even in a fresh clone. `git fetch --tags` and another push of the tag change nothing. To end this for all tags, let Git keep a copy of the server's tags beside its remote branches, with your own remote name:
+
+```sh
+git config --add remote.origin.fetch '+refs/tags/*:refs/remotes/origin/tags/*'
+git fetch origin
+```
+
+The alert stays ended after `git fetch --prune`. **A tag whose commit is missing from the server still warns**, until `git push origin TAG` publishes it. The comparison looks at commits, not at names: a tag that you never pushed passes if a cached branch or tag of the server contains its commit. `j receipt --tag NAME` checks one tag by name.
+
+For one tag without changing the settings, ask the server for it:
+
+```sh
+git fetch origin refs/tags/TAG:refs/remotes/origin/tags/TAG
+```
+
+This fails if the server does not have the tag. The next `git fetch --prune` removes the copy and the alert returns, so use the setting to end it for good. Do not write the name of a single tag in the setting: every `git fetch` would fail once that tag is deleted on the server.
+
+The setting has other effects:
+
+- `git branch -r` and `git log` also show the copies, as `origin/tags/TAG`. They are not branches.
+- `git fetch` downloads every tag of the server with its history, and creates the local tags that you lack. That can be much more than a shallow or single-branch clone holds.
+- After a tag is deleted on the server, its copy stays until `git fetch --prune`. If you delete it from this clone with `git push origin --delete TAG`, the copy goes at once. Your local tag remains in both cases, and warns again.
+- `git fetch` reports an error if the server also has a branch named `tags`, or one such as `tags/TAG` with the name of a tag. Use another folder in the setting then, such as `refs/remotes/origin/server-tags/*`.
+- A plain `git push` sends nothing more, except in a [mirror clone](#clones-that-write-outside-refsremotes), where it would send the copies to the server. Replace the settings of such a clone first.
+
+To undo it, remove the setting and the copies:
+
+```sh
+git config --unset-all --fixed-value remote.origin.fetch '+refs/tags/*:refs/remotes/origin/tags/*'
+git fetch --prune origin
+```
+
+### Branches that follow a pull or merge request
+
+A tool or a manual setting can give a local branch an upstream that is not a branch on the server, such as `refs/pull/7/head` on GitHub or `refs/merge-requests/7/head` on GitLab. Git does not fetch such refs by default, so there is no cached copy to compare with. Departure then says `upstream is not a branch on the server, it may be a pull or merge request`, and other_branches counts the branch as `whose upstream is not a branch on the server`. Both are UNKNOWN.
+
+**Do not push such a branch to silence the alert.** That publishes the work of its author as a new branch of the project. A plain `git push` there usually stops, but its message suggests `git push origin HEAD`, which does the same.
+
+Let Git fetch the pull requests beside the remote branches instead, with your own remote name:
+
+```sh
+git config --add remote.origin.fetch '+refs/pull/*/head:refs/remotes/origin/pr/*'
+git fetch origin
+```
+
+On GitLab, use `+refs/merge-requests/*/head:refs/remotes/origin/mr/*`. Run both commands: after the first alone, departure can say that the cached upstream is gone. The branch is then compared like any other. `behind` or `diverged` means that the pull request changed since you checked it out, and `ahead` that you added commits of your own. Agree with the author on where those go.
+
+The setting fetches every pull request that the server keeps, which can be a lot in a large project, and `git branch -r` lists each of them. `git fetch --prune` removes those that the server no longer has. `git fetch` reports an error if the server has a branch named `pr`, or one such as `pr/7` with the number of a pull request. In a [mirror clone](#clones-that-write-outside-refsremotes), replace the settings first. To compare a single pull request without the setting, until the next `git fetch --prune`:
+
+```sh
+git fetch origin refs/pull/7/head:refs/remotes/origin/pr/7
+```
+
+When the review is over, delete the branch from another one, here `main`:
+
+```sh
+git switch main
+git branch -d pr-7
+```
+
+With the setting, `-d` refuses if the branch has commits that the cached pull request lacks. `git log origin/pr/7..pr-7` lists them. They are yours, or older ones that the author replaced. Without the setting, `-d` also refuses a pull request that is not merged here. Use `-D` only once you know that you need none of its commits.
 
 ### Several push addresses
 
@@ -256,7 +320,15 @@ git -C PATH push origin ID:refs/heads/NAME
 
 The second command prints nothing for the commit concerned, and the third publishes it. Do this soon if no branch of the submodule holds the commit, because Git can delete it once its log entry expires.
 
-The warning can also come from an old branch, for example when the server squashed the submodule work and deleted its branch. If you no longer need your local branch, delete it instead: `git branch -d BRANCH`, or `-D` after you checked that nothing on it is missing elsewhere.
+The warning can also come from an old branch, for example when the server squashed the submodule work and deleted its branch. Pushing the commit would then put an obsolete branch back on that server. If you no longer need your local branch, compare the commit with the main branch of the submodule first, here `main`, then delete your branch in the main project:
+
+```sh
+git -C PATH fetch origin
+git -C PATH diff origin/main ID
+git branch -d BRANCH
+```
+
+In the second command, lines with `+` exist only in your commit, or were changed on the server since. If one is work that you still need, push the commit instead. `git branch -d` does not look inside the submodule, so it does not replace this check. It compares the branch only with its cached upstream, or with the current branch if there is none. If it refuses, look at `git log origin/main..BRANCH` before you use `-D`.
 
 A commit that the submodule here does not have adds no line: it may be a teammate's, and nothing here could publish it. Only submodules that the current index declares and that are checked out are compared, and only the last commit of each branch. [Embedded repositories](#embedded-git-repositories) and [links that leave the repository](#links-that-leave-the-repository) are still checked for the current branch only, so run departure on each branch for those. Receipt and sweep do not look at other branches.
 
@@ -409,7 +481,7 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `outside_links` | WARNING, UNKNOWN | The current commit has a symbolic link that [leads outside the repository](#links-that-leave-the-repository), or this could not be checked. Both rows can appear. Absent otherwise. |
 | `branches` | UNKNOWN | Branches could not be listed. Replaces the next two checks. |
 | `current_branch` | PASS, WARNING, UNKNOWN | Current branch compared with its cached upstream, or with the cached branches of every configured remote. |
-| `other_branches` | PASS, WARNING, UNKNOWN | Counts of the other local branches: total, ahead or divergent, behind, without cached upstream, whose cached upstream is gone, [left out by the fetch settings](#branches-that-a-clone-does-not-cache), on a cached remote branch, matching only this same repository. The last four appear only when they are not zero. |
+| `other_branches` | PASS, WARNING, UNKNOWN | Counts of the other local branches: total, ahead or divergent, behind, without cached upstream, whose cached upstream is gone, whose upstream is [not a branch on the server](#branches-that-follow-a-pull-or-merge-request), [left out by the fetch settings](#branches-that-a-clone-does-not-cache), on a cached remote branch, matching only this same repository. The last five appear only when they are not zero. |
 | `upstream_remote` | SKIPPED, UNKNOWN | The current branch relies on a remote whose fetch address or a push address is a local path, or the address cannot be read or compared with this repository. Absent otherwise. |
 | `push_addresses` | SKIPPED | The current branch matches the cached upstream of a remote with [several push addresses](#several-push-addresses). Absent otherwise. |
 | `other_remotes` | SKIPPED | How many other branches without an alert rely only on a remote with such a local path, or on an unreadable address. Absent otherwise. |

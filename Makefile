@@ -92,6 +92,7 @@ TEST_SCRIPTS = \
 	tests/named_departure.py \
 	tests/nested_damage.py \
 	tests/departure_transition.py \
+	tests/departure_advice.py \
 	tests/departure_drift.py \
 	tests/ignored_directory.py \
 	tests/shallow.py \
