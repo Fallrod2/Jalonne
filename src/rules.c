@@ -252,6 +252,14 @@ static bool quoted(const struct rule *rule)
            rule->path[rule->len - 1] == first;
 }
 
+/* A shell reads {a,b} as two names. Here it is one literal name that no file has. */
+static bool brace_list(const struct rule *rule)
+{
+    const char *s = rule->kind == FORBID ? strchr(rule->path, '{') : NULL;
+    s = s ? strchr(s, ',') : NULL;
+    return s && strchr(s, '}');
+}
+
 /* Every ancestor of a required file must be a permitted directory. */
 static bool conflicts(const struct rule *required, const struct rule *other)
 {
@@ -294,6 +302,8 @@ static const char *add_rule(struct rules *rules, char *line, size_t *earlier)
     const char *error = operand_error(item);
     if (error)
         return error;
+    if (brace_list(item))
+        return "brace list in forbid rule, write one rule per name or suffix";
     for (size_t i = 0; i < rules->count; i++) {
         const struct rule *other = &rules->entries[i];
         *earlier = other->line;

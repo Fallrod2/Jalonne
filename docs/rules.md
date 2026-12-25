@@ -19,7 +19,7 @@ Try the [synthetic C checklist](../examples/c.rules) with `./j spec validate exa
 
 ## Format and limits
 
-Use a regular file up to 65,536 bytes. The final path component cannot be a symlink. Empty lines and lines beginning with # are ignored. Use LF or CRLF. One UTF-8 byte order mark (U+FEFF), which some editors add at the start of a file, is skipped. Anywhere else it is an ordinary character. Start with the exact version header and add 1 to 64 rules. Separate each keyword and its operand with one space. Paths are literal (with [one exception](#unseen-characters) for `forbid`), case-sensitive, repository-relative and at most 4,095 bytes. Spaces inside names are allowed. Do not quote names: quotes are matched as part of the name, and a `forbid` operand wrapped in matching single or double quotes is invalid because it would pass while the unquoted file is committed. A file really named that way cannot be listed; forbid its parent directory or a `*.` suffix instead. Leading or trailing spaces, control bytes, backslashes, glob characters, empty components and dot segments are invalid.
+Use a regular file up to 65,536 bytes. The final path component cannot be a symlink. Empty lines and lines beginning with # are ignored. Use LF or CRLF. One UTF-8 byte order mark (U+FEFF), which some editors add at the start of a file, is skipped. Anywhere else it is an ordinary character. Start with the exact version header and add 1 to 64 rules. Separate each keyword and its operand with one space. Paths are literal (with [one exception](#unseen-characters) for `forbid`), case-sensitive, repository-relative and at most 4,095 bytes. Spaces inside names are allowed. Do not quote names: quotes are matched as part of the name, and a `forbid` operand wrapped in matching single or double quotes is invalid because it would pass while the unquoted file is committed. A file really named that way cannot be listed; forbid its parent directory or a `*.` suffix instead. Leading or trailing spaces, control bytes, backslashes, glob characters, empty components and dot segments are invalid. So is a [brace list](#finding-a-mistake) such as `*.{o,a}` in a `forbid` rule.
 
 - `require` checks for a regular file. Symlinks and directories fail.
 - `executable` also requires the tracked Git mode 100755. It never runs the file. A [note](#scripts-with-windows-line-ends) can follow a passing rule.
@@ -59,9 +59,14 @@ A refused path or pattern has one of these reasons. The message never repeats yo
 | `trailing slash in path` | `forbid build`, not `forbid build/`. |
 | `backslash in path` | `src/build`, not `src\build`. |
 | `unsupported wildcard, only forbid *.SUFFIX is accepted` | One line per file. Only `forbid *.o` and similar suffixes are patterns. |
+| `brace list in forbid rule, write one rule per name or suffix` | `forbid *.o` and `forbid *.a` on two lines, not `forbid *.{o,a}`. |
 | `empty, . or .. component in path` | `Makefile`, not `./Makefile`, and one slash between names. |
 | `path longer than 4095 bytes` | A shorter path. |
 | `missing operand` | A path after the keyword. |
+
+A comma or a space does not separate names either, and is not refused because real names can contain both. `forbid x.o, y.a`, `forbid x.o y.a` and `forbid *.o,a` each look for one name or suffix that contains the comma or the space, so they pass when `x.o` is committed. Write one rule per line.
+
+A brace list is a `{` followed later by a comma and a `}`. It is refused because the rule would look for that literal name and always pass. Names such as `{{name}}`, `a{b}` and `*.c,v` stay valid. Exclude a file really named `{a,b}` through its parent directory or a `*.` suffix. `require` and `executable` accept such a name and report `FAIL` unless a file has it.
 
 A `forbid` rule can also be refused for the [unseen characters](#unseen-characters), quotes and trailing comments described above.
 
