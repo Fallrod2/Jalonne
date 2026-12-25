@@ -432,3 +432,54 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
                     "nb sp", persian.replace("\u200c", ""), "\u2764"):
         assert forbidden(operand) == "PASS", ascii(operand)
     print("ok unseen characters in exclusions are refused or compared by appearance")
+
+    # A byte order mark before #! hides it from the system. No script is started.
+    cwd = tmp / "marks"
+    cwd.mkdir()
+    run("git", "init", "-b", "main")
+    run("git", "config", "core.autocrlf", "false")
+    returned = "first line ends with a carriage return; the script may not start on Linux or macOS"
+    marked = "a UTF-8 byte order mark comes before #!; the script may not start on Linux or macOS"
+    both = ("a UTF-8 byte order mark comes before #! and the first line ends with a carriage "
+            "return; the script may not start on Linux or macOS")
+    line, crlf = b"#!/usr/bin/env python3\n", b"#!/usr/bin/env python3\r\n"
+    scripts = {
+        "marked": (bom + line + b"print()\n", marked), "both": (bom + crlf, both),
+        "later-returns": (bom + line + b"print()\r\n", marked), "no-end": (bom + b"#!", marked),
+        "no-newline": (bom + b"#!/bin/sh\r", marked), "shortest-both": (bom + b"#!\r\n", both),
+        "returned": (crlf, returned), "plain": (line, None),
+        "three-bytes": (bom, None), "no-shebang": (bom + b"print()\n", None),
+        "no-shebang-crlf": (bom + b"print()\r\n", None), "hash-only": (bom + b"#\r\n", None),
+        "late-shebang": (bom + b"\n" + line, None), "two-marks": (bom * 2 + line, None),
+        "one-byte-mark": (bom[:1] + line, None), "two-byte-mark": (bom[:2] + line, None),
+        "two-byte-mark-crlf": (bom[:2] + crlf, None), "cut-at-start": (bom[1:] + crlf, None),
+        "mark-alone-cut": (bom[:2], None),
+    }
+    for name, (data, _) in scripts.items():
+        (cwd / name).write_bytes(data)
+        (cwd / name).chmod(0o755)
+    (cwd / "required").write_bytes(bom + crlf)
+    run("git", "add", ".")
+    run("git", *identity, "commit", "-m", "marks")
+    run("git", "clone", "--bare", ".", tmp / "marks.git")
+    run("git", "remote", "add", "origin", tmp / "marks.git")
+    spec.write_text("jarvis-spec 1\n" + "".join(f"executable {name}\n" for name in scripts) +
+                    "require required\n")
+    wanted = {name: hint for name, (_, hint) in scripts.items()}
+    wanted["required"] = None
+    for command in (("spec", "check", spec), ("receipt", "--spec", spec)):
+        report = json.loads(run(binary, *command, "--json"))
+        rows = [c for c in report["checks"] if c["id"] in ("required_file", "executable_file")]
+        assert report["exit_code"] == 0 and {c["status"] for c in rows} == {"PASS"}, report
+        assert {c["detail"]: c.get("hint") for c in rows} == wanted, (command, rows)
+        # In text, each hint is on the line after its rule.
+        lines = run(binary, *command).decode().splitlines()
+        found = {}
+        for row, after in zip(lines, lines[1:] + [""]):
+            words = row.split()
+            if len(words) > 2 and words[1] in ("required_file", "executable_file"):
+                assert words[0] == "PASS" and words[-1] not in found, row
+                found[words[-1]] = (after[len("  hint: "):]
+                                    if after.startswith("  hint: ") else None)
+        assert found == wanted, (command, found)
+    print("ok a byte order mark before #! is named, with a carriage return or alone")
