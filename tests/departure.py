@@ -1348,6 +1348,34 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
         check(1, cwd=side, worktrees="WARNING")
         assert asked(side) == 1
 
+    # A clone converted to the .bare layout keeps its index until the guide's steps.
+    git("clone", root / "apart.git", root / "converted")
+    repo = root / "converted"
+    (repo / ".git").rename(repo / ".bare")
+    (repo / ".git").write_text("gitdir: ./.bare\n")
+    git("config", "core.bare", "true")
+
+    def bare_hint(cwd=repo / "side"):
+        return b"The (bare) entry can still hold edits" in sp.run(
+            [binary, "departure"], env=env, cwd=cwd, capture_output=True, timeout=15).stdout
+
+    # Alone and chosen by GIT_WORK_TREE, it is the current checkout under another name.
+    env.update(GIT_DIR=str(repo / ".bare"), GIT_WORK_TREE=str(repo))
+    assert check(1, worktrees="PASS")["worktrees"] == "current only"
+    assert not bare_hint(repo)
+    del env["GIT_DIR"], env["GIT_WORK_TREE"]
+    git("worktree", "add", "--track", "-b", "side", "side", "origin/main")
+    (repo / "draft").write_text("private-marker\n")
+    git("--git-dir=.bare", "--work-tree=.", "add", "draft")
+
+    check(1, cwd=repo / "side", worktrees="WARNING")
+    assert bare_hint()
+    assert b"A  draft\n" in git("--git-dir=.bare", "--work-tree=.", "status", "--short")
+    assert git("--git-dir=.bare", "show", ":draft") == b"private-marker\n"
+    (repo / ".bare/index").rename(repo / ".bare/index.old")
+    check(0, cwd=repo / "side", worktrees="PASS")
+    assert not bare_hint()
+
     # Squash-merged branches deleted on the server, then one that was never pushed.
     repo = root
     team = root / "team.git"

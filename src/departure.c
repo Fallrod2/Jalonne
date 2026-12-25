@@ -1701,14 +1701,17 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         return;
     }
     int total = 0, bare = 0, here = 0, prunable = 0;
-    bool windows = false, marked = false, linked_here = false;
+    bool windows = false, marked = false, linked_here = false, indexed = false;
     const char *root = NULL;
     for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1) {
         const char *field = o->data + i;
         if (root && !strcmp(field, "bare")) {
             marked = true;
             /* Chosen by GIT_WORK_TREE, it is the current checkout, already in here. */
-            bare += strcmp(root, s.root) && !has_index(common);
+            if (strcmp(root, s.root)) {
+                indexed = has_index(common);
+                bare += !indexed;
+            }
         }
         if (!strncmp(field, "worktree ", 9)) {
             total++;
@@ -1740,6 +1743,9 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
               windows ? "a worktree may belong to Windows Git, it must be checked there" :
               stale ? "other entries look stale, check git worktree list before git worktree prune" :
               more ? "inspect other worktrees with git worktree list" : "current only");
+    if (indexed && more && linked >= 0 && linked < total)
+        hint(r, WARNING, "The (bare) entry can still hold edits. "
+                         "See its index in the departure guide");
 
     struct session after = {0};
     /* Unknown counts are already reported. Still compare the root and HEAD. */
