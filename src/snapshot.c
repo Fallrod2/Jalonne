@@ -1303,7 +1303,7 @@ bool repository_possible(void)
 /* HEAD, objects and refs, as Git looks for them. Only HEAD is read. */
 static bool git_layout(const char *dir)
 {
-    char path[4096 + sizeof "/objects"], head[41];
+    char path[4096 + sizeof "/.git" + sizeof "/objects"], head[41];
     struct stat st;
     snprintf(path, sizeof path, "%s/objects", dir);
     if (stat(path, &st) || !S_ISDIR(st.st_mode))
