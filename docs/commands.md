@@ -82,6 +82,8 @@ If the object check says `server uses another Git object format; this clone cann
 
 A live receipt never prompts for a password, passphrase or new SSH host key. If `remote_commit` says `remote unavailable`, the hint suggests `git ls-remote` with your remote, for example `git ls-remote origin`. Git then prints the cause, such as a refused key, an expired token, a wrong address or a server under maintenance. Its message can contain the address, so receipt never shows it. If that command works after a question, [make your credentials available first](privacy.md#credentials-for-a-live-receipt). A live receipt can also make Git [save or erase credentials in your helper](privacy.md#credentials-for-a-live-receipt), as any Git network command does.
 
+A live receipt queries these transports only: a local path or `file://`, SSH (`ssh://` or `host:path`) and `https://`. For another address that plain Git accepts, `http://` or `git://`, `remote_commit` is UNKNOWN (exit 2) with `http:// and git:// are not queried`. The server was not contacted, so this says nothing about your push, and `git ls-remote` can work there. If the server also has an `https://` or SSH address, use it with `git remote set-url origin ADDRESS`, then run receipt again. An old `http://` address that leads to `https://` often needs only that change. Without such an address, receipt cannot check this server. The address that counts is the one after Git's `insteadOf` rules, so an `http://` address that they turn into `https://` is queried.
+
 If Git's certificate checks are off for an HTTPS remote, `https_identity` is a WARNING (exit 1), even when `revision` says synchronized: the answer may come from another server. It is UNKNOWN (exit 2) when the settings that apply are unclear. [Trust your school's certificate](configuration.md#https-certificates) instead of turning the check off. With the check on, and for SSH, local and offline receipts, no line is added.
 
 When a Git call itself fails, the UNKNOWN check says so: Git check timed out, see JALONNE_GIT_TIMEOUT (the [Git time limit](#git-time-limit)), Git output limit exceeded, Git could not start or Git process was killed. Git 2.45 or newer required means that Git refused a required option. Git cannot start, run j doctor means that even `git version` failed for another reason, such as a broken user configuration. Raw Git diagnostics are never shown.
@@ -111,6 +113,16 @@ This also applies to a branch started with `git switch -c NAME origin/main`, whi
 After `ref not advertised`, the hint can say that the branch may have been merged and deleted. The server had it before: your clone still holds its cached ref, or a local branch names it as upstream beside other cached branches of that remote. Teams often delete a branch once a pull request is merged, and pushing it again brings it back. Run `git fetch origin`, look for your work in `origin/main` and check that branch instead with `j receipt --branch main` from an updated `main`. Push the old branch only if work is missing. Receipt cannot tell a merge from another deletion.
 
 Replace `origin`, `main` and `submission` with your remote, branch and tag. Run `git fetch origin` before you read `origin/main`. If a push is rejected, the server has commits that you lack: fetch and review them. Do not force the push, because that can delete a teammate's work. Do not move a published tag either. If it lacks a correction, follow the resubmission rules of your course.
+
+### A course remote beside your own
+
+You may have cloned the course repository, renamed that remote to `upstream` and added your own repository as `origin`. After `git push origin main` without `-u`, your `main` still tracks the course's branch, so receipt compares with `upstream` and says `ahead`. A plain `git push` would then send your work to the course repository, if you may write there.
+
+When receipt chose the remote itself and a cached branch of another configured remote contains your HEAD, the `ahead` hint therefore says that another remote already has these commits. It does not know which remote is right. Read your assignment, compare the addresses with `git remote -v` and name the submission remote:
+
+    j receipt --remote origin --branch main
+
+If that is where you submit, `git push -u origin main` makes it the default for later pushes and receipts. The hint relies on what your clone last saw, without asking the other server. It does not change the target, the statuses or the exit code. A remote that is this same repository does not count.
 
 ### Different fetch and push addresses
 

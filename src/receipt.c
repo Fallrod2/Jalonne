@@ -541,6 +541,16 @@ static bool receivable(struct report *r, const char *root, const char *url)
     return gitfile;
 }
 
+/* Whether url needs a transport that the allowlist for live queries always refuses,
+ * although plain Git accepts it. HTTPS can still carry a helper prefix. */
+static bool unencrypted(const char *url)
+{
+    if (!strncmp(url, "https::", 7))
+        url += 7;
+    return !strncmp(url, "http://", 7) || !strncmp(url, "http::", 6) ||
+           !strncmp(url, "git://", 6);
+}
+
 /* Whether settings of the repository could make an HTTPS query save cookies to
  * a file. A form for one server wins over any general override, so read them. */
 static bool saves_cookies(struct output *o)
@@ -1002,11 +1012,48 @@ static bool pushes_to(struct output *o, struct destination *dst)
            setting(o, dst->branch + 11, "merge", merge) && !strcmp(merge, dst->ref);
 }
 
+/* Whether a cached ref of another configured remote contains the commit. The refs of
+ * a remote that is this same repository are copies of local branches and prove
+ * nothing. Anything unreadable counts as no. root is the top level. */
+static bool held_elsewhere(struct output *o, const char *remote, const char *local,
+                           const char *root)
+{
+    char contains[80], own[WIDTH + 16];
+    struct remotes remotes = {0};
+    bool held = false, known = remote_refspecs(&remotes, -1, ".");
+    snprintf(contains, sizeof contains, "--contains=%s", local);
+    snprintf(own, sizeof own, "refs/remotes/%s/", remote);
+    for (size_t i = 0; known && !held && i < remotes.spec_count; i++) {
+        const struct refspec *spec = &remotes.specs[i];
+        size_t length = strcspn(spec->ref, "*");
+        char prefix[WIDTH];
+        /* A pattern that ends with a slash lists every ref below it. */
+        if (!strcmp(spec->name, remote) || !refspec_caches(spec->source, spec->ref) ||
+            strncmp(spec->ref, "refs/remotes/", 13) || length >= sizeof prefix ||
+            (spec->ref[length] && (spec->ref[length + 1] || spec->ref[length - 1] != '/')))
+            continue;
+        memcpy(prefix, spec->ref, length);
+        prefix[length] = 0;
+        if (GIT(o, "for-each-ref", contains, "--format=%(refname)", prefix))
+            continue;
+        char *save = NULL;
+        for (char *ref = strtok_r(o->data, "\n", &save); ref && !held;
+             ref = strtok_r(NULL, "\n", &save)) {
+            int place = strncmp(ref, own, strlen(own)) ?
+                        cached_ref_place(&remotes, -1, ".", root, spec->name, ref) : -1;
+            held = place == 0 || place == 1;
+        }
+    }
+    remotes_free(&remotes);
+    return held;
+}
+
 /* Name the next safe action for each relation of HEAD to a branch or tag. Never
  * suggest a forced push, moving a published tag, or a push to the target while
- * HEAD is elsewhere: it would send the wrong commits or none. */
+ * HEAD is elsewhere: it would send the wrong commits or none. root is the top level
+ * when the remote was chosen by default, else NULL. */
 static const char *next_step(struct output *o, struct destination *dst,
-                             enum relation relation)
+                             enum relation relation, const char *local, const char *root)
 {
     static const char merge_first[] = "another branch is checked out; merge its commits "
                                       "into the target first, or check it with --branch";
@@ -1035,11 +1082,15 @@ static const char *next_step(struct output *o, struct destination *dst,
     bool detached = !*dst->branch;
     if (!tag && strcmp(dst->branch, dst->ref) && (detached || !pushes_to(o, dst)))
         return elsewhere[relation][detached];
+    /* The default can be the repository of the course, where answers do not belong. */
+    if (!tag && relation == AHEAD && root && held_elsewhere(o, dst->remote, local, root))
+        return "another remote already has these commits, as last seen; choose the "
+               "submission remote with --remote NAME before you push";
     return steps[relation][tag];
 }
 
 static void compare(struct report *r, struct output *o, char *local, char *live,
-                    struct destination *dst)
+                    struct destination *dst, const char *root)
 {
     if (!strcmp(local, live)) {
         check(r, "revision", PASS, "synchronized");
@@ -1047,7 +1098,7 @@ static void compare(struct report *r, struct output *o, char *local, char *live,
         return;
     }
     enum relation relation = relate(o, local, live);
-    r->hint = next_step(o, dst, relation);
+    r->hint = next_step(o, dst, relation, local, root);
     if (relation == BEHIND) {
         check(r, "revision", FAIL, "behind");
         check(r, "unpushed", PASS, "none");
@@ -1287,7 +1338,11 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
                       "local path, may not be the submission server");
             if (offline)
                 check(r, "remote_commit", UNKNOWN, "offline by request");
-            else if (strstr(fetch, "://") && !ssh_url(fetch) &&
+            else if (unencrypted(fetch)) {
+                r->hint = "if the server also has an https:// or SSH address, "
+                          "give it to this remote, then run receipt again";
+                check(r, "remote_commit", UNKNOWN, "http:// and git:// are not queried");
+            } else if (strstr(fetch, "://") && !ssh_url(fetch) &&
                      strncmp(fetch, "file://", 7) && saves_cookies(o))
                 check(r, "remote_commit", UNKNOWN,
                       "repository cookie settings; remote not queried");
@@ -1346,12 +1401,12 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
             check(r, "expected_commit", PASS, "matches advertised commit");
     }
     if (has_head && commit)
-        compare(r, o, local, live, &initial);
+        compare(r, o, local, live, &initial, opt->remote ? NULL : root);
     else {
         bool different = known && has_head && strcmp(local, live);
         if (different && !typed) /* Another type of object already failed. */
             r->hint = foreign ? "clone the server's repository and bring your work there" :
-                                next_step(o, &initial, UNCLEAR);
+                                next_step(o, &initial, UNCLEAR, local, NULL);
         else if (different)
             r->hint = "check the ref name; it does not lead to a commit";
         check(r, "revision", different ? FAIL : SKIPPED,

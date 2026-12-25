@@ -224,6 +224,93 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
             assert ask.encode() not in run(repo, BIN, "receipt", code=2)
         env["PATH"] = normal
 
+    # Plain Git accepts http:// and git://, so its diagnosis would not help. The shim
+    # records each query and answers none, so nothing here reaches a network.
+    log = root / "queries"
+    shim.write_text("#!/bin/sh\nfor a in \"$@\"; do\n"
+                    f"[ \"$a\" = ls-remote ] && {{ echo query >> '{log}'; exit 128; }}\ndone\n"
+                    f"exec '{real}' \"$@\"\n")
+    env["PATH"] = f"{shim.parent}:{normal}"
+    git(repo, "remote", "add", "plain", server)
+
+    def transport(address, detail, *args):
+        git(repo, "config", "remote.plain.url", address)
+        log.write_text("")
+        text = hint("remote_commit", "UNKNOWN", detail, "--remote", "plain", *args, code=2)
+        for form in ((), ("--json",)):
+            out = run(repo, BIN, "receipt", "--remote", "plain", *args, *form, code=2)
+            assert b"PRIVATE" not in out and b"example" not in out, out
+        return text, bool(log.read_text())
+
+    skipped = "http:// and git:// are not queried"
+    for address in ("http://old.example.invalid/PRIVATE", "git://old.example.invalid/PRIVATE",
+                    "http::http://old.example.invalid/PRIVATE",
+                    "https::http://old.example.invalid/PRIVATE"):
+        text, queried = transport(address, skipped)
+        assert not queried and "https:// or SSH address" in text and "ls-remote" not in text
+        assert transport(address, "offline by request", "--offline") == (None, False)
+    # Only the address that Git would use counts.
+    for key, address, detail in (
+            ("url.https://new.example.invalid/.insteadOf", "http://old.example.invalid/PRIVATE",
+             "remote unavailable"),
+            ("url.http://old.example.invalid/.insteadOf", "https://new.example.invalid/PRIVATE",
+             skipped)):
+        source = address.removesuffix("PRIVATE")
+        git(repo, "config", key, source)
+        text, queried = transport(address, detail)
+        assert queried == (detail != skipped) and (text == ask) == queried, (key, text)
+        git(repo, "config", "--unset", key)
+    for address in ("https://new.example.invalid/PRIVATE", "ssh://new.example.invalid/PRIVATE",
+                    "new.example.invalid:PRIVATE", "http:PRIVATE"):
+        assert transport(address, "remote unavailable") == (ask, True), address
+    git(repo, "remote", "remove", "plain")
+    env["PATH"] = normal
+
+    # A clone of the course repository, whose main still tracks it after a push elsewhere.
+    course, mine, work = root / "course.git", root / "mine.git", root / "assignment"
+    git(root, "clone", "--bare", server, course)
+    git(root, "init", "--bare", "-b", "main", mine)
+    git(root, "clone", "-o", "course", course, work)
+    git(work, "commit", "--allow-empty", "-m", "answer")
+
+    def ahead(*args):
+        text = hint("revision", "FAIL", "ahead", *args, cwd=work)
+        assert "course" not in text and "mine" not in text, text
+        if text.startswith("another remote already has these commits"):
+            assert "--remote NAME before you push" in text, text
+            return True
+        assert text.startswith(usual), text
+        return False
+
+    assert not ahead()  # One remote.
+    git(work, "remote", "add", "mine", mine)
+    assert not ahead()  # Nothing is cached for the other one.
+    git(work, "push", "mine", "HEAD~1:refs/heads/main")
+    assert not ahead()  # Its cached branch lacks HEAD.
+    git(work, "push", "mine", "main")
+    assert ahead() and ahead("--branch", "main")
+    assert not ahead("--remote", "course")
+    assert hint("revision", "PASS", "synchronized", "--remote", "mine", code=0, cwd=work) is None
+    git(work, "tag", "submitted", "HEAD~1")
+    git(work, "push", "course", "submitted")
+    text = hint("revision", "FAIL", "ahead", "--tag", "submitted", cwd=work)
+    assert "resubmission rules" in text, text
+    git(work, "commit", "--allow-empty", "-m", "more")
+    assert not ahead()
+    git(work, "push", "mine", "main:refs/heads/deep/draft")
+    assert ahead()  # Any branch of that remote.
+    # Cached refs without a configured remote are leftovers.
+    git(work, "config", "--rename-section", "remote.mine", "saved.mine")
+    assert not ahead()
+    git(work, "config", "--rename-section", "saved.mine", "remote.mine")
+    assert ahead()
+    # A remote that is this repository only holds copies of the local branches.
+    git(work, "config", "remote.mine.url", work)
+    git(work, "fetch", "mine")
+    assert not ahead()
+    git(work, "remote", "remove", "mine")
+    assert not ahead()
+
     # Git cannot transfer anything between the two object formats.
     foreign = ("server uses another Git object format; "
                "this clone cannot fetch or push there")
