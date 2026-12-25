@@ -310,6 +310,7 @@ struct evidence {
     bool unjudged; /* Refs that do not count may come from another repository. */
     bool several; /* The match of the current branch covers several push addresses. */
     bool malformed; /* Git gave a commit list that is not made of whole lines. */
+    bool unconfirmed; /* A second look for listed commits did not finish. */
 };
 
 /* Too many excluded refs leave the evidence unknown. */
@@ -429,15 +430,113 @@ static size_t cached_options(const struct evidence *e, bool hosted, char **args,
     return n;
 }
 
+struct tag {
+    const char *id;
+    bool outside, cached; /* Listed, and then found on a counted ref after all. */
+};
+
+/* Tips of tags or branches sorted by ID, plus the rev-list line being read. */
+struct tag_scan {
+    struct tag *items;
+    size_t count, length;
+    bool confirming;
+    char id[65];
+};
+
+static int compare_tags(const void *a, const void *b)
+{
+    return strcmp(((const struct tag *)a)->id, ((const struct tag *)b)->id);
+}
+
+/* Mark every tip on a listed commit. Other commits need no memory. */
+static int scan_outside(void *context, const char *data, size_t len)
+{
+    struct tag_scan *scan = context;
+    for (size_t i = 0; i < len; i++) {
+        if (data[i] != '\n') {
+            if (scan->length == sizeof scan->id - 1)
+                return -1;
+            scan->id[scan->length++] = data[i];
+            continue;
+        }
+        scan->id[scan->length] = 0;
+        scan->length = 0;
+        if (!valid_oid(scan->id))
+            return -1;
+        size_t low = 0, high = scan->count;
+        while (low < high) {
+            size_t middle = low + (high - low) / 2;
+            if (strcmp(scan->items[middle].id, scan->id) < 0)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+        for (; low < scan->count && !strcmp(scan->items[low].id, scan->id); low++)
+            *(scan->confirming ? &scan->items[low].cached : &scan->items[low].outside) = true;
+    }
+    return 0;
+}
+
+/* Git walks by commit date, so rev-list A --not B can list commits that B contains when
+ * a clock was wrong. Look for the listed tips again from the n options in refs. This
+ * walk excludes at most the parents of the only tip, and so nothing between a ref and
+ * that tip. On any failure the tips stay outside, and later ones are not looked for. */
+static void confirm_outside(struct evidence *e, struct tag_scan *scan, const char *path,
+                            int dirfd, char *const *refs, size_t n)
+{
+    const char *only = NULL;
+    bool several = false;
+    for (size_t i = 0; i < scan->count; i++) {
+        scan->items[i].cached = false;
+        if (!scan->items[i].outside)
+            continue;
+        several |= only && strcmp(only, scan->items[i].id);
+        only = scan->items[i].id;
+    }
+    if (!only || !n || e->unconfirmed)
+        return;
+    char *args[GLOBS * (EXCLUDES + 1) + 8] = {"-C", dirfd >= 0 ? "." : (char *)path, "rev-list"};
+    char parents[65 + sizeof "^@"];
+    size_t k = 3;
+    for (size_t i = 0; i < n; i++)
+        args[k++] = refs[i];
+    if (!several) {
+        snprintf(parents, sizeof parents, "%s^@", only);
+        args[k++] = "--not";
+        args[k++] = parents;
+    }
+    args[k] = "--";
+    struct output *reply = malloc(sizeof *reply);
+    scan->confirming = true;
+    scan->length = 0;
+    e->unconfirmed = !reply || git_stream(reply, dirfd, args, scan_outside, scan) ||
+                     reply->warned || scan->length;
+    scan->confirming = false;
+    free(reply);
+    for (size_t i = 0; e->unconfirmed && i < scan->count; i++)
+        scan->items[i].cached = false;
+}
+
+/* Whether the refs selected by these options contain a commit that Git listed. */
+static bool confirmed_cached(struct evidence *e, const char *path, int dirfd, const char *id,
+                             char *const *refs, size_t n)
+{
+    struct tag tip = {.id = id, .outside = true};
+    struct tag_scan scan = {.items = &tip, .count = 1};
+    confirm_outside(e, &scan, path, dirfd, refs, n);
+    return tip.cached;
+}
+
 /* Commits of local branches, or at most one of head if it is not NULL, that no
  * cached remote branch contains. NULL when that cannot be established. A tip
  * absent from the list is published, so stay in path: from the root, Git could
  * discover and list another repository. hosted leaves out the remotes that are a
  * path. warned tells that Git skipped something, such as a branch it cannot read,
- * which would then look published, or that its reply is malformed. */
+ * which would then look published, or that its reply is malformed. A tip in tips, or
+ * head without tips, that is on a counted ref after all is taken out of the list. */
 static struct output *unpublished_commits(struct evidence *e, const char *path,
                                           int dirfd, bool hosted, const char *head,
-                                          bool *warned)
+                                          struct tag_scan *tips, bool *warned)
 {
     struct output *list = e->known ? malloc(sizeof *list) : NULL;
     char *args[GLOBS * (EXCLUDES + 1) + 8];
@@ -453,17 +552,60 @@ static struct output *unpublished_commits(struct evidence *e, const char *path,
         args[n++] = "-1";
     args[n++] = head ? (char *)head : "--branches";
     args[n++] = "--not";
+    char **refs = args + n;
     n = cached_options(e, hosted, args, n);
+    size_t count = (size_t)(args + n - refs);
     args[n++] = "--";
     args[n] = NULL;
     bool answered = !(dirfd < 0 ? git_run(list, args) : git_run_at(list, dirfd, args));
     bool malformed = answered && !whole_ids(list);
     e->malformed |= malformed;
     *warned = answered && (list->warned || malformed);
-    if (answered && !*warned)
+    if (!answered || *warned) {
+        free(list);
+        return NULL;
+    }
+    if (!tips) {
+        if (head && list->len && confirmed_cached(e, path, dirfd, head, refs, count))
+            list->data[list->len = 0] = 0;
         return list;
-    free(list);
-    return NULL;
+    }
+    for (size_t i = 0; i < tips->count; i++)
+        tips->items[i].outside = false;
+    tips->length = 0;
+    if (scan_outside(tips, list->data, list->len))
+        return list;
+    confirm_outside(e, tips, path, dirfd, refs, count);
+    for (size_t i = 0; i < tips->count; i++) {
+        char *line = tips->items[i].outside && tips->items[i].cached ?
+                     strstr(list->data, tips->items[i].id) : NULL;
+        if (line) /* No ID has this letter. */
+            memset(line, 'x', strlen(tips->items[i].id));
+    }
+    return list;
+}
+
+/* Collect the tips from the branch list, before it is split. text receives their
+ * storage. Without memory there are none, and then no listed tip is confirmed. */
+static void branch_tips(struct tag_scan *tips, char **text, const char *list, size_t lines)
+{
+    *text = strdup(list);
+    tips->items = malloc((lines + 1) * sizeof *tips->items);
+    if (!*text || !tips->items)
+        return;
+    for (char *p = *text, *next; p && tips->count <= lines; p = next) {
+        if ((next = strchr(p, '\n')))
+            *next++ = 0;
+        for (int field = 0; p && field < 3; field++)
+            p = (p = strchr(p, '\t')) ? p + 1 : NULL;
+        char *end = p ? strchr(p, '\t') : NULL;
+        if (!end)
+            continue;
+        *end = 0;
+        if (valid_oid(p))
+            tips->items[tips->count++] = (struct tag){.id = p};
+    }
+    qsort(tips->items, tips->count, sizeof *tips->items, compare_tags);
 }
 
 #define NEVER_CACHED "remote configured, but no cached remote branch for the current branch"
@@ -626,10 +768,11 @@ static const char *detached(struct output *o, const struct session *s, const cha
     if (!evidence->read)
         read_evidence(evidence, path, s->root, dirfd);
     bool warned;
-    struct output *list = unpublished_commits(evidence, path, dirfd, false, s->head, &warned);
+    struct output *list = unpublished_commits(evidence, path, dirfd, false, s->head, NULL,
+                                              &warned);
     *published = list && !list->len;
     /* A remote that was not compared or not counted could hold the commit. */
-    bool certain = list && !evidence->unjudged && listed &&
+    bool certain = list && !evidence->unjudged && !evidence->unconfirmed && listed &&
                    evidence->count < GLOBS;
     free(list);
     if (*published)
@@ -643,9 +786,10 @@ static const char *detached(struct output *o, const struct session *s, const cha
         certain = !DEPARTURE_GIT(o, dirfd, path, "rev-list", "-1", (char *)s->head, "--not",
                                  kinds[i], "--");
         *unsaved = certain && i;
-        if (certain && !o->len)
+        if (certain && (!o->len || confirmed_cached(evidence, path, dirfd, s->head,
+                                                    &kinds[i], 1)))
             return found[i];
-        certain = certain && !o->warned;
+        certain = certain && !o->warned && !evidence->unconfirmed;
     }
     *unsaved = certain;
     return certain ? "detached HEAD, commits on no branch" :
@@ -673,6 +817,9 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     for (const char *p = o->data; (p = strchr(p, '\n')); p++)
         lines++;
     struct ref_names names = {.items = malloc((lines + 1) * sizeof *names.items)};
+    struct tag_scan tips = {0};
+    char *tip_text;
+    branch_tips(&tips, &tip_text, o->data, lines);
     const char *current = NULL, *seen = NULL;
     struct cached_refs cached = {0};
     enum state status = UNKNOWN;
@@ -724,7 +871,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         if (!equal && !older) {
             if (!unpublished && complete && evidence->read && !failed) {
                 failed = !(unpublished = unpublished_commits(evidence, path, dirfd, false,
-                                                             NULL, &warned));
+                                                             NULL, &tips, &warned));
                 /* Before another Git call replaces it. */
                 if (failed && evidence->known)
                     cause = git_problem(evidence->malformed ? "unexpected Git reply" : NULL);
@@ -746,7 +893,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                 doubt = cause;
             review |= published && evidence->nearby;
             if (review && complete && !compared) {
-                unhosted = unpublished_commits(evidence, path, dirfd, true, NULL, &warned);
+                unhosted = unpublished_commits(evidence, path, dirfd, true, NULL, &tips,
+                                               &warned);
                 unjudged |= warned;
                 compared = true;
                 if (!unhosted)
@@ -904,6 +1052,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         check(r, "other_remotes", SKIPPED, unhosted_cause ? unhosted_cause : summary);
     }
 done:
+    free(tips.items);
+    free(tip_text);
     free(unpublished);
     free(unhosted);
     free(reply);
@@ -945,7 +1095,7 @@ static enum submodule_refs recorded_commit(struct output *o, int dirfd, char *id
                                            struct evidence *e)
 {
     bool warned = false;
-    struct output *list = unpublished_commits(e, ".", dirfd, false, id, &warned);
+    struct output *list = unpublished_commits(e, ".", dirfd, false, id, NULL, &warned);
     bool answered = list, found = list && !list->len;
     free(list);
     if (found)
@@ -964,7 +1114,7 @@ static enum submodule_refs recorded_commit(struct output *o, int dirfd, char *id
         return e->count && !e->unjudged && cut_by_remote(o, dirfd, id) ?
                SUBMODULE_REFS_FOUND : SUBMODULE_REFS_SHALLOW;
     /* A remote that was not compared or not counted could hold the commit. */
-    if (e->unjudged || e->count == GLOBS)
+    if (e->unjudged || e->unconfirmed || e->count == GLOBS)
         return SUBMODULE_REFS_UNKNOWN;
     char *args[GLOBS * (EXCLUDES + 1) + 4] = {"rev-list", "-1"};
     size_t n = cached_options(e, false, args, 2);
@@ -1052,56 +1202,10 @@ static void operation(struct report *r, struct output *o, int dirfd)
     check(r, "operation", operation_pending(&op) ? WARNING : PASS, detail);
 }
 
-struct tag {
-    const char *id;
-    bool outside;
-};
-
-/* Tagged commits sorted by ID, plus the rev-list line being read. */
-struct tag_scan {
-    struct tag *items;
-    size_t count, length;
-    char id[65];
-};
-
-static int compare_tags(const void *a, const void *b)
-{
-    return strcmp(((const struct tag *)a)->id, ((const struct tag *)b)->id);
-}
-
-/* Mark every tag on a listed commit. Other commits need no memory. */
-static int scan_outside(void *context, const char *data, size_t len)
-{
-    struct tag_scan *scan = context;
-    for (size_t i = 0; i < len; i++) {
-        if (data[i] != '\n') {
-            if (scan->length == sizeof scan->id - 1)
-                return -1;
-            scan->id[scan->length++] = data[i];
-            continue;
-        }
-        scan->id[scan->length] = 0;
-        scan->length = 0;
-        if (!valid_oid(scan->id))
-            return -1;
-        size_t low = 0, high = scan->count;
-        while (low < high) {
-            size_t middle = low + (high - low) / 2;
-            if (strcmp(scan->items[middle].id, scan->id) < 0)
-                low = middle + 1;
-            else
-                high = middle;
-        }
-        for (; low < scan->count && !strcmp(scan->items[low].id, scan->id); low++)
-            scan->items[low].outside = true;
-    }
-    return 0;
-}
-
 /* Mark the tags outside refs/remotes, less the refs of a remote that is this same
  * repository. strict also leaves out those of a remote that cannot be compared. */
 static bool find_outside(struct tag_scan *scan, struct output *reply,
-                         const struct evidence *e, const char *path, int dirfd, bool strict)
+                         struct evidence *e, const char *path, int dirfd, bool strict)
 {
     char *args[EXCLUDES + 8] = {"-C", dirfd >= 0 ? "." : (char *)path, "rev-list",
                                 "--tags", "--not"};
@@ -1114,15 +1218,17 @@ static bool find_outside(struct tag_scan *scan, struct output *reply,
     args[n + 1] = "--";
     for (size_t i = 0; i < scan->count; i++)
         scan->items[i].outside = false;
-    return !git_stream(reply, dirfd, args, scan_outside, scan) && !reply->warned &&
-           !scan->length;
+    if (git_stream(reply, dirfd, args, scan_outside, scan) || reply->warned || scan->length)
+        return false;
+    confirm_outside(e, scan, path, dirfd, args + 5, n - 4);
+    return true;
 }
 
 static int count_outside(const struct tag_scan *scan)
 {
     int count = 0;
     for (size_t i = 0; i < scan->count; i++)
-        count += scan->items[i].outside;
+        count += scan->items[i].outside && !scan->items[i].cached;
     return count;
 }
 
