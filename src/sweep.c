@@ -209,13 +209,14 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     obs->embedded = inspected_embedded(&first, o, worktree.fd, saved->root, &obs->local_modules);
     obs->refs = *s->head ? submodule_refs(&first, o, worktree.fd, saved->root, s->head, NULL) :
                            SUBMODULE_REFS_FOUND; /* Nothing is recorded yet. */
+    obs->letters = s->staged < 0 ? 0 : inspected_letters(&first, worktree.fd, saved->root);
     bool blocked = inspected_operation(&first, &obs->operation, o, worktree.fd) ||
         s->staged < 0 || !obs->tracked || obs->local < 0 || obs->embedded < 0 ||
-        obs->local_modules < 0 || obs->refs < 0;
+        obs->local_modules < 0 || obs->refs < 0 || obs->letters < 0;
     /* A match with this same repository does not show that a copy exists. */
     bool review = obs->changed || obs->ahead || obs->behind || obs->local > 1 || s->staged ||
         s->modified || s->untracked || obs->embedded || obs->local_modules || obs->refs ||
-        operation_pending(&obs->operation);
+        obs->letters || operation_pending(&obs->operation);
     /* A row that can still be clean gets the slower look for commits at the end. */
     obs->submodules = inspected_submodules(&first, o, worktree.fd, saved->root,
                                            blocked || review);
@@ -241,6 +242,10 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         obs->changes = changes_cause(s);
         if (failed && !saved_root_selected(o, worktree.fd, saved->root))
             mixed = unsure_cause(o);
+        goto done;
+    }
+    if ((obs->letters = inspected_letters(&last, worktree.fd, saved->root))) {
+        result = obs->letters < 0 ? 2 : 1;
         goto done;
     }
     /* Never report a clean result across a branch or commit transition. The check of
@@ -309,7 +314,7 @@ static const char *reason(const struct observation *obs)
     if (!first && obs->embedded >= 0 && obs->refs < 0)
         first = obs->refs == SUBMODULE_REFS_UNKNOWN ? &query_failed.why : &uncompared;
     if (!first && (!obs->operation.kind || obs->local < 0 || obs->embedded < 0 ||
-                   obs->submodules < 0))
+                   obs->submodules < 0 || obs->letters < 0))
         first = &query_failed.why;
     return first ? first->code : CODE_OTHER;
 }
@@ -317,6 +322,10 @@ static const char *reason(const struct observation *obs)
 size_t sweep_alerts(const struct observation *obs, struct sweep_alert found[SWEEP_ALERTS])
 {
     static const struct sweep_alert
+        renamed = {"file or folder renamed by letter case only", "",
+                   "letter case renamed", "renamed", false},
+        unnamed = {"letter case of tracked names unknown", "",
+                   "letter case unknown", "names", false},
         unfetched = {"embedded repositories unknown (.gitmodules not fetched)", "",
                      "modules not fetched", "submodule", false},
         no_index = {"embedded repositories unknown", "", "index unavailable", "embedded", false},
@@ -338,6 +347,8 @@ size_t sweep_alerts(const struct observation *obs, struct sweep_alert found[SWEE
         state = {"operation unknown", "", "operation unknown", "operation", true},
         autostash = {"autostash pending", "", "autostash pending", "autostash", true};
     size_t n = 0;
+    if (obs->letters)
+        found[n++] = obs->letters < 0 ? unnamed : renamed;
     if (obs->embedded)
         found[n++] = obs->embedded == MODULES_NOT_FETCHED ? unfetched :
                      obs->embedded < 0 ? no_index : embedded;
@@ -403,6 +414,8 @@ static void row(const struct history *h, const struct observation *obs,
         printf(",\"submodule_uncached\":%s", !obs->available || obs->refs < 0 ||
                obs->refs == SUBMODULE_REFS_ELSEWHERE ? "null" :
                obs->refs == SUBMODULE_REFS_UNCACHED ? "true" : "false");
+        if (obs->letters) /* Absent otherwise, as on every volume that tells case apart. */
+            printf(",\"letter_case_renamed\":%s", obs->letters < 0 ? "null" : "true");
         submodules_json(obs->available ? obs->submodules : SUBMODULES_UNKNOWN);
         if (code == 2)
             printf(",\"reason\":\"%s\"}", reason(obs));
