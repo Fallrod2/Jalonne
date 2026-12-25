@@ -64,7 +64,7 @@ If Git cannot inspect the current repository, the text view shows `Git worktree 
 - outside_links is a WARNING (exit 1) when the advertised commit holds a symbolic link with an absolute target, or one that climbs above the repository root. Git records only the text of a link, so whoever clones your work does not get those files. Replace the link with the files themselves, commit and push. Links that stay inside the repository add no line. If a link cannot be read from local objects, the check is UNKNOWN (exit 2). In a partial clone, its hint names a [command that fetches the text](departure.md#objects-that-a-partial-clone-has-not-fetched). See [how links are judged](departure.md#links-that-leave-the-repository).
 - --json selects a single schema 1 object. Plain text never uses terminal color or interactive prompts.
 
-With `--tag NAME`, a tag of the same name in your clone is compared with the advertised one. If they lead to different commits, `local_tag` is a WARNING (exit 1). This happens after a rejected tag push, or when someone moved the tag on the server and your copy is stale. Decide which commit you intend to submit before moving either tag. All other checks still describe the advertised tag.
+With `--tag NAME`, a tag of the same name in your clone is compared with the advertised one. If they lead to different commits, `local_tag` is a WARNING (exit 1). This happens after a rejected tag push, or when someone moved the tag on the server and your copy is stale. Decide which commit you intend to submit, then follow [the steps for the local tag](#when-your-local-tag-differs-from-the-servers). All other checks still describe the advertised tag.
 
 Without `--tag`, receipt looks for local tags that lead to HEAD. If there is one, `head_tag` is SKIPPED and says that no tag was checked. A plain `git push` does not send tags, so a tag that you made for a submission can be missing from the server while every check of the branch passes. If your submission uses a tag, run `j receipt --tag NAME`. The line does not change the exit code, because a tag can be private, and it does not say whether the server has the tag.
 
@@ -88,7 +88,7 @@ SKIPPED never means passed. Exit 1 covers this case as well as plain warnings, s
 
 Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure or warning. Exit 2 takes precedence for incomplete evidence or output failure. Usage errors return 64 and print to stderr. Option values starting with two hyphens are rejected to prevent a missing argument from consuming --offline. Only `--require=PATH` accepts them. Inspect all checks even when the exit code is 2.
 
-If a teammate has pushed or a tag has moved since your last fetch, the object check is UNKNOWN because the advertised commit is not in your clone. Fetch the exact ref from the target line, for example `git fetch origin refs/tags/submission`, then run receipt again. A plain `git fetch` can miss a moved tag. Fetching a tag this way leaves your local tag unchanged. Receipt itself never fetches.
+If a teammate has pushed or a tag has moved since your last fetch, the object check is UNKNOWN because the advertised commit is not in your clone. Fetch the exact ref from the target line, for example `git fetch origin refs/tags/submission`, then run receipt again. A plain `git fetch` can miss a moved tag. Fetching a tag this way leaves your local tag unchanged, so `local_tag` [stays](#when-your-local-tag-differs-from-the-servers). Receipt itself never fetches.
 
 If the object check says `server uses another Git object format; this clone cannot fetch or push there`, your repository uses SHA-256 and the server SHA-1, or the reverse. This happens after `git init --object-format=sha256` or with that default format. No fetch or push can work between them. Clone the server's repository into a new folder, copy your files there without the old `.git`, commit and push from that clone. Keep the old folder until receipt passes, because its history stays only there. An empty server advertises no commit ID, so receipt cannot detect the difference there.
 
@@ -183,6 +183,21 @@ A tag stays on its commit when you commit a last fix, so pushing it can publish 
 If the tag's commit is the one to submit, push the tag: `git push origin refs/tags/submission`. The full name also works when a branch has the same name. If you want to submit HEAD and never pushed the tag to any server, delete your local tag with `git tag -d submission`, create it again on HEAD, then push it. Once a tag is published, leave it where it is and follow the resubmission rules of your course.
 
 An annotated tag is compared by the commit it leads to. If that lookup fails, the usual hint stays, which does not say that the tag is on HEAD.
+
+### When your local tag differs from the server's
+
+A `local_tag` WARNING says that your clone and the server have different commits under the same tag name. A teammate may have moved the tag on the server, or your own tag may be newer and was never sent. Compare them. The server's commit is on the `remote_commit` line:
+
+    git fetch origin refs/tags/submission
+    git log -1 --oneline FETCH_HEAD
+    git log -1 --oneline refs/tags/submission
+
+Decide with your team which one is the submission. Do not force the tag on the server: that would put the old commit back and drop a teammate's correction. If the server's tag is the one to submit, replace only your local copy. Your old tag is lost unless you keep it first, for example on a branch:
+
+    git branch old-submission refs/tags/submission
+    git fetch origin '+refs/tags/submission:refs/tags/submission'
+
+Then run receipt again. `git fetch --tags` refuses this replacement with `would clobber existing tag`. A branch keeps the commit, not the text of an annotated tag: before the replacement, note the ID that `git rev-parse refs/tags/submission` prints to find that too. If your local tag is the right one, follow the resubmission rules of your course instead.
 
 ### A project that shares no history with the server
 

@@ -37,7 +37,7 @@ def hint(row, status, detail, *args, code=1, cwd=None):
     assert after == f"  hint: {text}" if text else not after.startswith("  hint:"), after
     for check in report["checks"]:
         words = check.get("hint", "").lower()
-        assert not re.search(r"\b(?:force|move)", words), words
+        assert not re.search(r"(?<!do not )\bforce|\bmove", words), words
         assert str(root) not in words and "origin" not in words, words
     return text
 

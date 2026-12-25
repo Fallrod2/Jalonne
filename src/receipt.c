@@ -1184,8 +1184,16 @@ static void local_tag(struct report *r, struct output *o, const char *ref, const
         return;
     if (rc)
         check(r, "local_tag", UNKNOWN, why("local tag unreadable"));
-    else if (strcmp(local, live))
+    else if (strcmp(local, live)) {
+        /* The local tag can be newer and never sent, so do not call it out of date. No
+         * fetch works between two object formats. */
+        if (strlen(local) == strlen(live))
+            r->hint = "compare both commits and do not force the tag on the server; if the "
+                      "server's tag is the one to submit, note the commit of your local tag, "
+                      "then replace only that copy with git fetch REMOTE "
+                      "'+refs/tags/NAME:refs/tags/NAME'";
         check(r, "local_tag", WARNING, "local tag is not the advertised revision");
+    }
 }
 
 /* CUT is as unclear, and only because the clone is shallow. */

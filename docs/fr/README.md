@@ -257,7 +257,7 @@ La plupart de ces lignes n’apparaissent que s’il y a quelque chose à signal
 | `server_head` | `receipt` sur une branche : `SKIPPED` | Ton push est arrivé, mais un clone ordinaire donnera un dossier vide. Vérifie le nom de la branche dans les consignes et demande au responsable du serveur laquelle il relève. |
 | `lfs_content` | `receipt` : `SKIPPED` | Un fichier demandé n’est qu’un pointeur Git LFS, ou ce point n’a pas pu être vérifié. [Vérifie le contenu dans un nouveau clone](../commands.md#git-lfs-and-other-filters). |
 | `local_branch` | `receipt` sur une branche : `WARNING` ou `UNKNOWN` | Une autre branche locale liée à la cible a des commits absents du serveur, ou la comparaison est impossible, même si `revision` affiche `synchronized`. Cherche-la avec `git branch -vv`, puis intègre ou envoie son travail s’il fait partie du rendu. |
-| `local_tag` | `receipt --tag` : `WARNING` ou `UNKNOWN` | Le tag local diffère de celui du serveur ou est illisible. Décide quel commit tu veux rendre avant de toucher à un tag. Ne déplace pas un tag publié. |
+| `local_tag` | `receipt --tag` : `WARNING` ou `UNKNOWN` | Le tag local diffère de celui du serveur ou est illisible. [Compare les deux commits](#quand-ton-tag-local-diffère-de-celui-du-serveur) avant de toucher à un tag. Ne force pas le tag du serveur. |
 | `https_identity` | `receipt` : `WARNING` ou `UNKNOWN` | La vérification du certificat HTTPS est désactivée ou son réglage est ambigu. [Fais confiance au certificat de ton école](../configuration.md#https-certificates) au lieu de désactiver la vérification. |
 | `outside_links` | `receipt`, `departure` : `WARNING` ou `UNKNOWN` | Un lien symbolique enregistré sort du dépôt, ou les liens n’ont pas tous pu être vérifiés. [Remplace le lien par les fichiers](../departure.md#links-that-leave-the-repository), puis fais un commit et un push. |
 | `embedded_repos` | `receipt`, `departure` : `WARNING` ou `UNKNOWN` | Un dépôt Git imbriqué est enregistré sans ses fichiers, ou ce point n’a pas pu être vérifié. Suis le [guide des dépôts imbriqués](../departure.md#embedded-git-repositories). |
@@ -404,6 +404,25 @@ git log -1 --oneline HEAD
 ```
 
 Si le commit du tag est bien celui à rendre, envoie le tag avec `git push origin refs/tags/rendu-final`. Ce nom complet marche aussi quand une branche porte le même nom. Si tu veux rendre HEAD et que tu n’as jamais envoyé ce tag à un serveur, supprime le tag local avec `git tag -d rendu-final`, recrée-le sur HEAD, puis envoie-le. Une fois le tag publié, n’y touche plus et applique les règles de nouveau rendu des consignes.
+
+### Quand ton tag local diffère de celui du serveur
+
+La ligne `local_tag` en `WARNING` signifie que ton clone et le serveur ont des commits différents sous le même nom de tag. Un camarade a pu déplacer le tag du serveur, ou ton tag est plus récent et n’a jamais été envoyé. Compare-les :
+
+```sh
+git fetch origin refs/tags/rendu-final
+git log -1 --oneline FETCH_HEAD
+git log -1 --oneline refs/tags/rendu-final
+```
+
+Décide avec ton équipe lequel est le rendu. Ne force pas le tag sur le serveur : tu remettrais l’ancien commit et retirerais la correction d’un camarade. Si le tag du serveur est le bon, remplace seulement ta copie locale. L’ancien tag local est perdu si tu ne le gardes pas avant, par exemple sur une branche :
+
+```sh
+git branch ancien-rendu refs/tags/rendu-final
+git fetch origin '+refs/tags/rendu-final:refs/tags/rendu-final'
+```
+
+Relance ensuite le reçu. `git fetch --tags` refuse ce remplacement avec `would clobber existing tag`. La branche garde le commit, mais pas le texte d’un tag annoté : avant le remplacement, note aussi l’identifiant affiché par `git rev-parse refs/tags/rendu-final`. Si c’est ton tag local qui est le bon, applique les règles de nouveau rendu des consignes.
 
 ### Un projet sans historique commun avec le serveur
 
