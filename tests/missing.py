@@ -20,6 +20,7 @@ LISTING = "add --show-paths to list the matching names"
 REMOTE_LISTING = ("run j spec check FILE --show-paths to list the matching names; "
                   "add --commit with the remote_commit ID if it is not HEAD")
 MATCH = "this revision has a match in different letter case"
+ENDING = "write *.SUFFIX to cover every file with this ending"
 LINK_ABOVE = "this revision has a symbolic link at a parent of this path, not a folder"
 MODULE_ABOVE = "this revision has a submodule at a parent of this path, not a folder"
 DEEPER = "this revision has this path only in a subfolder; paths start at the repository root"
@@ -426,6 +427,42 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         f"exec '{shutil.which('git')}' \"$@\"\n")
     lost = [(c[0], "UNKNOWN", c[2], None) for c in wanted]
     assert rows(*local, code=2, extra=dict(PATH=path)) == lost
+    # A rule that names only a suffix is a literal path. A file, not a folder or a
+    # submodule, has to end with it. The hints above take priority.
+    repo = tmp / "endings"
+    git("init", "-q", "-b", "main", repo, cwd=tmp)
+    for name in ("main.o", "lib.tar.gz", "kept.d/a", ".LOG", "x.log", "x.obj", "prod.env", "lib/.env",
+                 "caf\u00e9.\u00e9x"):
+        put(name)
+    (repo / "run.lnk").symlink_to("main.o")
+    git("add", ".")
+    git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},dep.mod")
+    git("commit", "-qm", "endings")
+    git("clone", "-q", "--bare", repo, tmp / "endings.git", cwd=tmp)
+    git("remote", "add", "origin", tmp / "endings.git")
+    end, clear = ("PASS", ENDING), ("PASS", None)
+    wanted = exclusions({
+        ".o": end, ".tar.gz": end, ".lnk": end, ".\u00e9x": end,
+        ".obj": end, ".Obj": clear, ".log": ("PASS", MATCH), ".env": ("PASS", "this revision has this name in "
+                                                  "a subfolder; paths start at the repository "
+                                                  "root"),
+        ".d": clear, ".mod": clear, ".a": clear, "o": clear, ".tar": clear,
+        "lib/.o": clear, "x/.gz": clear,
+    }, 0)
+    # The receipt also warns about the gitlink without .gitmodules, hence exit 1.
+    assert rows("receipt", "--spec", spec, code=1) == wanted
+    assert rows("receipt", "--spec", spec, "--tag", "absent", code=1) == [
+        (c[0], "SKIPPED", c[2], None) for c in wanted]
+    (wrapper / "git").write_text(
+        "#!/bin/sh\n"
+        f"case \" $* \" in *' -r -t '*) '{shutil.which('git')}' \"$@\"; exit 1 ;; esac\n"
+        f"exec '{shutil.which('git')}' \"$@\"\n")
+    assert rows(*local, code=2, extra=dict(PATH=path)) == [
+        (c[0], "UNKNOWN", c[2], None) for c in wanted]
+    print("ok an exclusion that names only a suffix")
+
+    repo = tmp / "exclusions"
+    git("remote", "-v")
     git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},mod")
     git("commit", "-qm", "submodule")
     exclusions({"mod/File": ("UNKNOWN", None), "Build": ("FAIL", LISTING), "build": near}, 2)

@@ -208,6 +208,16 @@ static bool matches_deeper(const struct rule *rule, const char *name, size_t len
     return false;
 }
 
+/* Whether a name ends with an operand such as .o, which covers only that exact path. */
+static bool has_ending(const struct rule *rule, const char *name, size_t len)
+{
+    if (*rule->path != '.' || strchr(rule->path, '/'))
+        return false;
+    if (rule->loose)
+        return looks_like(rule->path, rule->len, name, len, true, false);
+    return len >= rule->len && !memcmp(name + len - rule->len, rule->path, rule->len);
+}
+
 enum likeness { EXACT, ANY_CASE, ANY_ACCENT, LIKENESSES };
 
 /* Compare a literal path with the first len bytes of a name, which end a component. */
@@ -319,13 +329,44 @@ static bool quoted(const struct rule *rule)
            rule->path[rule->len - 1] == first;
 }
 
-/* A shell reads {a,b} as two names. Here it is one literal name that no file has. */
+/* The length of one end of a brace range: an integer, or else one letter if allowed. */
+static size_t range_end(const char *s, bool letter)
+{
+    size_t sign = *s == '-' || *s == '+', digits = strspn(s + sign, "0123456789");
+    if (digits)
+        return sign + digits;
+    return letter && ((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z'));
+}
+
+/* Whether the text holds {1..3} or {a..c}, with an optional step. */
+static bool brace_range(const char *s)
+{
+    for (s = strchr(s, '{'); s; s = strchr(s + 1, '{')) {
+        const char *p = s + 1;
+        bool number = range_end(p, false);
+        size_t n = range_end(p, true);
+        if (!n || strncmp(p + n, "..", 2))
+            continue;
+        p += n + 2;
+        n = range_end(p, !number);
+        if (!n || (range_end(p, false) != 0) != number)
+            continue;
+        p += n;
+        if (!strncmp(p, "..", 2) && (n = range_end(p + 2, false)))
+            p += n + 2;
+        if (*p == '}')
+            return true;
+    }
+    return false;
+}
+
+/* A shell reads {a,b} or {1..3} as several names. Here it is one literal name. */
 static bool brace_list(const struct rule *rule)
 {
     bool pattern = rule->kind == FORBID || rule->kind == ALLOW;
     const char *s = pattern ? strchr(rule->path, '{') : NULL;
     s = s ? strchr(s, ',') : NULL;
-    return s && strchr(s, '}');
+    return (s && strchr(s, '}')) || (pattern && brace_range(rule->path));
 }
 
 /* Every ancestor of a required file must be a permitted directory. */
@@ -583,7 +624,8 @@ struct finding {
     struct near_name near; /* For a requirement. */
     bool other_case;       /* An exclusion has an entry in different letter case, */
     bool other_accents;    /* or with accented letters stored in another form, */
-    bool deeper;           /* or the same name in a subfolder. */
+    bool deeper;           /* or the same name in a subfolder, */
+    bool ending;           /* or a file name that ends with its .SUFFIX. */
     const char *observed;  /* The entry at the exact path of a requirement. */
     size_t shown, total;   /* Matches of an exclusion. */
     char *names[SHOWN_PATHS]; /* Owned. Only for --show-paths. */
@@ -647,6 +689,7 @@ static int inspect_entry(void *context, const char *record, const char *name, si
     bool executable = !strncmp(record, "100755 ", 7);
     bool regular = executable || !strncmp(record, "100644 ", 7);
     bool link = !strncmp(record, "160000 ", 7);
+    bool folder = !strncmp(record, "040000 ", 7);
     state->gitlink |= link;
     for (size_t i = 0; i < state->count; i++) {
         struct finding *f = &state->found[i];
@@ -668,13 +711,13 @@ static int inspect_entry(void *context, const char *record, const char *name, si
             f->other_case = f->other_case || matches_any_case(rule, name, len);
             f->other_accents = f->other_accents || matches_any_accent(rule, name, len);
             f->deeper = f->deeper || matches_deeper(rule, name, len);
+            f->ending = f->ending || (!folder && !link && has_ending(rule, name, len));
             continue;
         }
         f->result = FAIL;
         if (keep_match(f, state->show_paths, name, len))
             return -1;
     }
-    bool folder = !strncmp(record, "040000 ", 7);
     return state->closed && !folder ? inspect_unlisted(state, name, len, link) : 0;
 }
 
@@ -803,7 +846,8 @@ int rules_check(const struct rules *rules, struct report *r, struct output *o,
                       f->other_accents ? "this revision has a match with its accented letters "
                                          "stored in another form" :
                       f->deeper ? "this revision has this name in a subfolder; "
-                                  "paths start at the repository root" : NULL;
+                                  "paths start at the repository root" :
+                      f->ending ? "write *.SUFFIX to cover every file with this ending" : NULL;
         check_at(r, ids[f->rule->kind], complete ? f->result : UNKNOWN, f->rule->path,
                  local ? f->rule->line : 0);
         r->extra = NULL;
