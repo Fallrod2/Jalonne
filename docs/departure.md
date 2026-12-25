@@ -141,7 +141,7 @@ git fetch --prune origin
 
 A tool or a manual setting can give a local branch an upstream that is not a branch on the server, such as `refs/pull/7/head` on GitHub or `refs/merge-requests/7/head` on GitLab. Git does not fetch such refs by default, so there is no cached copy to compare with. Departure then says `upstream is not a branch on the server, it may be a pull or merge request`, and other_branches counts the branch as `whose upstream is not a branch on the server`. Both are UNKNOWN.
 
-**Do not push such a branch to silence the alert.** That publishes the work of its author as a new branch of the project. A plain `git push` there usually stops, but its message suggests `git push origin HEAD`, which does the same.
+**Do not push such a branch to silence the alert.** That publishes the work of its author as a new branch of the project. A plain `git push` there usually stops, but its message suggests `git push origin HEAD`, which does the same. [Receipt](commands.md#next-step-after-a-failed-comparison) says it too when you ask for such a branch and the server does not have it.
 
 Departure cannot recognize a pull request branch that has no upstream, as after `git fetch origin pull/7/head:NAME`, or one that follows a branch at the address of a fork. It then says `remote configured, but no cached remote branch for the current branch`, or counts the branch as `without cached upstream`. The same advice applies.
 
@@ -434,6 +434,18 @@ Departure, receipt, sweep, pause, resume and the dashboard use the same words wh
 
 The dashboard and the interactive sweep shorten the cause when the terminal is narrow. If an edited file has the skip-worktree flag, they count it but suggest `git ls-files -v :/`, because a plain `git status` can omit it.
 
+## When a clone has no index
+
+If the checkout at the end of `git clone` fails, for example because a Git LFS download failed, Git keeps the repository but writes no index. It then counts every file of HEAD as a staged deletion, although you staged nothing. Departure and receipt keep that count and add a hint under staged: `Do not commit, it would delete every file: Git has no index here, as after a failed checkout`. When the changes could not be counted, for example because of a filter, the hint follows that cause instead.
+
+1. Do not commit. The commit would record the deletion of the whole project.
+2. If you already created or edited files in this folder, copy them to another place. The next command replaces files that have the same name as one in HEAD.
+3. Run `git restore --source=HEAD --staged --worktree :/`. It writes the files and the index. The shorter command that Git suggests after the failed clone, `git restore --source=HEAD :/`, writes no index, so the alert would stay.
+
+If the command fails too, the cause is still there: repair the filter or the download that Git names, then run it again. A project that holds a name that Windows does not allow may fail in the same way there. This was not checked on Windows.
+
+A clone or a linked worktree made with `--no-checkout` has no index either and gets the same hint. A project where you staged the deletion of every file has an index and gets no hint. Neither does a branch without a commit, or a command run with `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE` set. After `git add` in such a clone, an index exists, so the hint disappears but the other files still count as deleted: the same three steps apply.
+
 ## When Git does not finish
 
 When the Git call of a check times out, is killed or cannot start, the detail says so: `Git check timed out, see JALONNE_GIT_TIMEOUT`, `Git process was killed` or `Git could not start`. After a timeout, raise the [Git time limit](commands.md#git-time-limit). Comparing branches and tags with cached remote branches walks the history, so it can take longer than the scan for changes. If that comparison fails, the cause follows the counts of other_branches. The same holds when Git does not finish looking for a gone upstream: the remaining branches then count as `without cached upstream`. A snapshot detail speaks of a change only when Git could read the worktree both times. A list of commits from Git that is cut short leaves the branches it covers UNKNOWN. A cut list of settings, remotes or ignored files does the same to the checks that need it, even if Git reports success.
@@ -461,6 +473,8 @@ A url that starts with `./`, as after `git submodule add ./DIR`, is a WARNING to
 ## Links that leave the repository
 
 Git records a symbolic link as text, without the files it leads to. After `ln -s ~/libs/libft libft` and `git add libft`, the project still builds here, but a clone on another machine gets a link to nothing. When the current commit holds a link whose target is an absolute path, or climbs above the repository root, the report adds outside_links WARNING. A path that leaves the repository and comes back, such as `../project/file`, counts too, because it depends on the folder name. No path or target is printed. Find mode 120000 with `git ls-tree -r --full-tree HEAD`, then replace the link with the files themselves or with a declared submodule. A deliberate link to a system path such as `/usr/share` also warns.
+
+A Windows path counts on every system: a target that starts with a drive letter, a colon and a slash or backslash (`C:/Users/me/data.txt`, `C:\Users\me\data.txt`), one that starts with a backslash (`\\server\share\data.txt`), or one that climbs above the root with backslashes (`..\..\data.txt`). On Linux and macOS such characters are allowed in names. A link into a folder of your project that is really named `C:`, or that starts with a backslash, therefore gets a wrong warning: you can ignore it. These forms were tested as recorded text on Linux. The exact text that Git for Windows records for a link was not checked. A backslash path that stays inside the project adds no line, although Linux and macOS cannot follow it.
 
 Only the commit counts, not the index or the worktree: a new link appears under staged or untracked until you commit it. Jalonne reads the text of the links from local objects and never opens a target. Links that stay inside add no line, even if their target does not exist. An empty target adds none either. As in a checkout, the text ends at its first NUL byte.
 
@@ -534,7 +548,7 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `project` | FAIL, UNKNOWN | Why `--project` could not select a project. Absent when the selection works. |
 | `repository` | UNKNOWN | Git is missing or older than 2.45, cannot start, [did not finish](workspace.md#when-git-does-not-finish), the worktree is unavailable, its commit cannot be read, or it was replaced during the check. Absent otherwise. When a `.git` entry is there and Git refuses to open it, for example because another user owns the checkout, the hint points to [`j doctor`](doctor.md). The plain output of `j receipt` and `j spec check` and the `j pause` error do the same. |
 | `directory` | WARNING, UNKNOWN | The surrounding repository [ignores the current directory](#ignored-directory) or every file in it, or this could not be checked. Absent otherwise. |
-| `staged` | PASS, WARNING, UNKNOWN | Number of staged paths, or why they could not be counted. |
+| `staged` | PASS, WARNING, UNKNOWN | Number of staged paths, or why they could not be counted. A hint says when the clone [has no index](#when-a-clone-has-no-index). |
 | `modified` | PASS, WARNING, UNKNOWN | Number of paths with unstaged changes, or why they could not be counted. |
 | `untracked` | PASS, WARNING, UNKNOWN | Number of untracked paths, or why they could not be counted. |
 | `conflicts` | PASS, FAIL, UNKNOWN | Whether the index has unresolved conflicts. |

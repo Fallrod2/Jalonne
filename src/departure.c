@@ -52,6 +52,17 @@ static void changes(struct report *r, const char *id, int count, const char *rea
     check(r, id, count ? WARNING : PASS, detail);
 }
 
+/* Follows the staged row. A Git process failure is its own cause and gets no other advice. */
+static void no_index_hint(struct report *r, const struct session *s)
+{
+    if (!s->head[0] || (s->staged < 0 ? s->scan <= 0 : !s->staged) || !index_missing(s->root))
+        return;
+    enum state state = s->staged < 0 ? UNKNOWN : WARNING;
+    hint(r, state, "Do not commit, it would delete every file: Git has no index here, "
+                   "as after a failed checkout");
+    hint(r, state, "Save any file of your own elsewhere, then run " RESTORE_ALL);
+}
+
 /* Git output is capped at 1 MiB, so its list always holds fewer names. */
 enum { MAX_ENTRIES = 100000, MAX_DEPTH = 64 };
 
@@ -2223,6 +2234,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
                          damaged ? "not scanned, current commit unreadable" :
                          s.staged < 0 ? scan_cause(&s)->why.text : NULL;
     changes(r, "staged", s.staged, reason);
+    if (!snapshot)
+        no_index_hint(r, &s);
     changes(r, "modified", s.modified, reason);
     changes(r, "untracked", s.untracked, reason);
     char pointers[80];

@@ -717,6 +717,8 @@ static const struct seed batch_seeds[] = {
     SEED(B " blob 8\nMakefile\n"),
     SEED(B " blob 6\na/../b\n"),
     SEED(B " blob 0\n\n"),
+    SEED(B " blob 6\na\\..\\b\n"),
+    SEED(B " blob 5\na/C:/\n"),
 };
 
 static bool fuzz_batch(struct input *in, bool mutated)
@@ -741,7 +743,8 @@ static bool fuzz_batch(struct input *in, bool mutated)
     /* A usable answer is one whole record for the requested object. */
     REQUIRE_THAT(in->len > 46 && !memcmp(in->data, B " blob ", 46) &&
                  in->data[in->len - 1] == '\n');
-    REQUIRE_THAT(!found || CONTAINS(in, "..") || CONTAINS(in, "\n/"));
+    REQUIRE_THAT(!found || CONTAINS(in, "..") || CONTAINS(in, "\n/") || CONTAINS(in, "\n\\") ||
+                 CONTAINS(in, ":/") || CONTAINS(in, ":\\"));
     return true;
 }
 
