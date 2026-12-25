@@ -31,6 +31,10 @@
 - A passing `forbid` rule such as `.o` says to write `*.o` when a committed name ends with it. A range such as `tp{1..2}` in a `forbid` or `allow` rule makes the checklist invalid (exit 64), like a brace list ([#699](https://github.com/Fallrod2/Jalonne/issues/699)).
 - JSON stays valid when a name or note has bytes that would encode a character above U+10FFFF. Each byte appears as `\u00NN`, like other invalid bytes ([#706](https://github.com/Fallrod2/Jalonne/issues/706)).
 - Departure reports the tags as UNKNOWN when Git answers with something that is not an object ID ([#709](https://github.com/Fallrod2/Jalonne/issues/709)).
+- Receipt no longer advises pushing a branch again when a teammate may have renamed it on the server ([#700](https://github.com/Fallrod2/Jalonne/issues/700)).
+- Receipt warns before a push or merge that would bring back commits that someone may have removed from the server ([#701](https://github.com/Fallrod2/Jalonne/issues/701)).
+- The `local_tag` warning names the next step in a new optional `hint` ([#702](https://github.com/Fallrod2/Jalonne/issues/702)).
+- The guides warn that `git pull --rebase` can drop published commits after a forced push, and show how to recover them ([#703](https://github.com/Fallrod2/Jalonne/issues/703)).
 
 ## [0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) — 2026-12-25
 
