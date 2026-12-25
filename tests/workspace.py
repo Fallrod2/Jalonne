@@ -518,6 +518,42 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
             school.chmod(0o700)
     print("ok workspace snapshots, privacy, concurrent saves and unsafe state")
 
+
+def absent_project_advice():
+    """Resume says how to clear an entry whose folder was deleted, after the disk and the move."""
+    global home, env
+    with tempfile.TemporaryDirectory(prefix="jarvis-absent-") as directory:
+        home = Path(directory).resolve()
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C",
+                   GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        for name, note in (("noted", ["PRIVATE_NOTE"]), ("plain", [])):
+            git(home, "init", "-q", "-b", "main", "--template=", home / name)
+            run(home / name, BIN, "pause", *note)
+            (home / name).rename(home / f"gone-{name}")
+        disk = "Next     Reconnect the disk if the project is on one. If the project moved, run\n"
+        noted = (disk + "         j pause there with the note, then forget the old entry.\n"
+                 "         If you deleted the project and no longer need the note,\n"
+                 "         run j forget 2.\nNote     PRIVATE_NOTE\n")
+        plain = (disk + "         j pause there, then forget the old entry.\n"
+                 "         If you deleted the project, run j forget 1.\n")
+        # The number is the position of the entry, however it was selected.
+        for selector, expected in ((["2"], noted), (["--project", "noted"], noted),
+                                   (["1"], plain), ([], plain)):
+            text = run(home, BIN, "resume", *selector, code=1).decode()
+            assert text.endswith(expected), text
+        assert "forget" not in json.dumps(report("resume", "2", code=1))
+        # Each step ends one alert, and the last one ends the exit code of sweep.
+        assert len(report("sweep", code=2)["projects"]) == 2
+        run(home, BIN, "forget", "2")
+        row, = report("sweep", code=2)["projects"]
+        assert row["saved"]["root"] == str(home / "plain"), row
+        run(home, BIN, "forget", "1")
+        assert report("sweep")["projects"] == []
+    print("ok resume says how to clear a deleted project")
+
+
+absent_project_advice()
+
 # An absent state directory and an empty history give the same list, not the same object.
 with tempfile.TemporaryDirectory(prefix="jarvis-presence-") as directory:
     home = Path(directory).resolve()

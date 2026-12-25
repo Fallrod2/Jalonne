@@ -46,6 +46,8 @@ struct history {
 struct save_effect {
     bool evicted, note_cleared;
     bool nothing_kept; /* keep_note found no entry for this root. */
+    char dropped[4096]; /* If evicted, the name of the dropped entry as session_name() gives
+                         * it, also distinct from the saved root. Never its note. */
 };
 
 /* What a successful forget removed, observed under the writer lock. */

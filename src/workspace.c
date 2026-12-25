@@ -449,7 +449,7 @@ static bool renamed_by_case(const char *root)
 }
 
 /* Say what is at the saved path now. Only a completed lookup proves absence. */
-static void path_advice(const struct session *s, enum saved_worktree_state state,
+static void path_advice(const struct session *s, size_t number, enum saved_worktree_state state,
                         bool suggest_doctor)
 {
     struct stat st;
@@ -476,6 +476,9 @@ static void path_advice(const struct session *s, enum saved_worktree_state state
         printf("Next     Reconnect the disk if the project is on one. If the project moved, run\n"
                "         j pause there%s, then forget the old entry.\n",
                *s->note ? " with the note" : "");
+        /* Last, because a missing folder can be on a disconnected disk. */
+        printf("         If you deleted the project%s run j forget %zu.\n",
+               *s->note ? " and no longer need the note,\n        " : ",", number);
     } else
         puts("         The saved path cannot be checked, so it may still exist.\n"
              "Next     Check access to the folders above it. This saved entry is kept.");
@@ -586,7 +589,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
             printf("\nWarning  %s\n", *now.root && !unfinished && state == SAVED_WORKTREE_ERROR ?
                    "Current branch or commit unreadable. Try git fsck there." : cause);
             if (!*now.root && !unfinished)
-                path_advice(s, state, !problem);
+                path_advice(s, number, state, !problem);
         }
         if (*s->note) {
             fputs("Note     ", stdout);
@@ -811,8 +814,13 @@ static int pause_project(const char *note, bool json, bool keep_note)
         if (effect.nothing_kept)
             puts("Warning  No earlier note was found for this path. If the project moved,\n"
                  "         find its old entry with j recent before you forget it.");
-        if (effect.evicted)
-            puts("Warning  Project limit reached. Dropped the oldest entry and any note it had.");
+        if (effect.evicted) {
+            fputs("Warning  Project limit reached. Dropped the oldest entry and any note it had:\n"
+                  "         ", stdout);
+            write_string(effect.dropped, false);
+            puts("\n         j sweep no longer checks it. Run j departure in that folder.\n"
+                 "         To make room, run j forget on a project you have finished.");
+        }
         if (ignored > 0)
             puts("Warning  Git ignores this directory. Only the repository around it was paused.\n"
                  "         Run j departure here for the next step.");

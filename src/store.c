@@ -712,6 +712,17 @@ const char *session_name(const struct history *h, size_t i)
     return distinct_suffix(roots, h->count, i);
 }
 
+/* As session_name for the oldest entry of a full history. The new root counts too, or
+ * the dropped project could have the same name as the one just paused. */
+static const char *dropped_name(const struct history *h, const char *new_root)
+{
+    const char *roots[SESSION_LIMIT + 1];
+    for (size_t i = 0; i < SESSION_LIMIT; i++)
+        roots[i] = h->items[i].root;
+    roots[SESSION_LIMIT] = new_root;
+    return distinct_suffix(roots, SESSION_LIMIT + 1, SESSION_LIMIT - 1);
+}
+
 static int update(int dir, struct session *s, size_t number, bool keep_note, const char *project,
                   struct save_effect *effect, struct removal *removed)
 {
@@ -753,9 +764,10 @@ static int update(int dir, struct session *s, size_t number, bool keep_note, con
             effect->nothing_kept = keep_note && i == h->count;
             effect->note_cleared = i < h->count && *h->items[i].note && !*s->note;
             effect->evicted = i == SESSION_LIMIT;
-            if (effect->evicted)
+            if (effect->evicted) {
+                strcpy(effect->dropped, dropped_name(h, s->root));
                 i--;
-            else if (i == h->count)
+            } else if (i == h->count)
                 h->count++;
             memmove(h->items + 1, h->items, i * sizeof *s);
             h->items[0] = *s;
