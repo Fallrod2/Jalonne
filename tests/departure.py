@@ -1359,7 +1359,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     # A clone limited to some branches caches no other one, even after a push.
     hidden = "file://" + str(server)
     left_out = "this clone keeps no cached copy of this branch, its fetch settings leave it out"
-    add = "run git remote set-branches --add REMOTE BRANCH, then git fetch REMOTE"
+    add = ("run git remote set-branches --add REMOTE BRANCH, then git fetch REMOTE. "
+           "BRANCH is the name on the server")
     configure = ("run git config remote.REMOTE.fetch '+refs/heads/*:refs/remotes/REMOTE/*', "
                  "then git fetch REMOTE")
 
@@ -1437,6 +1438,20 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     details(2, current_branch=left_out)
     advice(configure)
     git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    git("fetch", "origin")
+    details(0, current_branch="matches cached upstream")
+    advice()
+
+    # The branch can have another name on the server. Git fetches only that one.
+    repo = root
+    git("clone", "--single-branch", hidden, root / "renamed")
+    repo = root / "renamed"
+    git("switch", "-c", "narrow-local")
+    commit("renamed")
+    git("push", "-u", "origin", "narrow-local:handin")
+    details(2, current_branch=left_out)
+    advice(add)
+    git("remote", "set-branches", "--add", "origin", "handin")
     git("fetch", "origin")
     details(0, current_branch="matches cached upstream")
     advice()

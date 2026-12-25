@@ -2018,7 +2018,7 @@ const char *fetch_gap_hint(enum fetch_gap gap)
 {
     return gap == GAP_BRANCH ?
                "Once the branch is pushed, run git remote set-branches --add REMOTE BRANCH, "
-               "then git fetch REMOTE" :
+               "then git fetch REMOTE. BRANCH is the name on the server" :
            gap == GAP_REMOTE ?
                "Once the branch is pushed, run git config remote.REMOTE.fetch "
                "'+refs/heads/*:refs/remotes/REMOTE/*', then git fetch REMOTE" :

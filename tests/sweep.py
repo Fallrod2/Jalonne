@@ -450,7 +450,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         assert b"COUNT-server" not in out and b"secret-note" not in out, out
 
     limited(b"upstream unknown (upstream left out by the fetch settings)",
-            b"git remote set-branches --add REMOTE BRANCH")
+            b"git remote set-branches --add REMOTE BRANCH, then git fetch REMOTE. "
+            b"BRANCH is the name on the server.")
     run(narrow, "git", "config", "--unset-all", "remote.origin.fetch")
     limited(b"upstream unknown (remote without fetch settings)",
             b"git config remote.REMOTE.fetch")
