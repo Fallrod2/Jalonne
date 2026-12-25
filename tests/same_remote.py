@@ -202,6 +202,63 @@ with tempfile.TemporaryDirectory(prefix="jalonne-same-remote-") as directory:
     git("update-ref", "-d", "refs/remotes/school/dev")
     print("ok other branches are checked as well")
 
+    # Another remote can write the cached ref as well. Each address is judged alone,
+    # so neither its form nor its place in the list matters.
+    hosted = "https://example.invalid/private-marker"
+    git("branch", "--set-upstream-to=origin/main", "main")
+    git("config", "remote.origin.url", hosted)
+    git("update-ref", "-d", "refs/remotes/school/main")
+    tip = git("rev-parse", "dev").decode().strip()
+    git("branch", "-D", "dev")
+    (repo / ".git" / "info" / "exclude").write_text("me\nC:/\nsub/\n")
+    (repo / "me").symlink_to(repo)
+    (repo / "C:").mkdir()
+    (repo / "C:" / "x").symlink_to(repo)
+    for name in ("backup", "zme"):
+        git("config", f"remote.{name}.fetch", "+refs/heads/*:refs/remotes/origin/*")
+        for address in (".", "./", "me", "me/", "./C:/x", "../private-marker", repo.as_uri()):
+            git("config", f"remote.{name}.url", address)
+            git("fetch", name)
+            current("own", 1)
+            sweep(1, True, True)
+        for address in ("..", "sub"):
+            git("config", f"remote.{name}.url", address)
+            current("folder", 0)
+            sweep(0, True, False)
+        # Git takes the text before such a colon for a host.
+        for address in ("C:/x", "C:x", "file:me", "file:/me", "host.invalid:me"):
+            git("config", f"remote.{name}.url", address)
+            current("hosted", 0)
+            sweep(0, False, False)
+        # Without an address, nobody knows where the commits came from.
+        git("config", "--unset", f"remote.{name}.url")
+        rows = departure(2)
+        assert rows["current_branch"][0] == "PASS", rows
+        assert rows["upstream_remote"][0] == "UNKNOWN", rows
+        row, = json.loads(run(root, binary, "sweep", "--json", code=2))["projects"]
+        assert row["status"] == "UNKNOWN" and row["upstream_same_repository"] is None, row
+        git("config", "--remove-section", f"remote.{name}")
+    # This repository outweighs a remote that cannot be judged, on either side of it
+    # and when the branch tracks that remote. Both commands agree.
+    for unreadable, own in (("old", "zme"), ("zme", "old")):
+        for name in (unreadable, own):
+            git("config", f"remote.{name}.fetch", "+refs/heads/*:refs/remotes/origin/*")
+        git("config", f"remote.{own}.url", str(repo))
+        for tracked in ("origin", unreadable):
+            git("config", "branch.main.remote", tracked)
+            current("own", 1)
+            sweep(1, True, True)
+        git("config", "branch.main.remote", "origin")
+        for name in (unreadable, own):
+            git("config", "--remove-section", f"remote.{name}")
+    print("ok this repository outweighs a remote without an address")
+
+    git("branch", "dev", tip)
+    git("branch", "--set-upstream-to=origin/dev", "dev")
+    git("update-ref", "refs/remotes/school/main", "main")
+    git("branch", "--set-upstream-to=school/main", "main")
+    print("ok slash-free and missing addresses of other remotes are judged one by one")
+
     # The number of Git processes follows the remotes, not the branches.
     wrapper, log = root / "bin" / "git", root / "calls"
     wrapper.parent.mkdir()
@@ -215,6 +272,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-same-remote-") as directory:
         rows = departure(code)
         env["PATH"] = saved
         return log.read_text().count("\n"), rows
+
+    # An address elsewhere asks for no closer look.
+    before = calls(hosted, 0)[0]
+    git("remote", "add", "extra", "host.invalid:extra.git")
+    git("config", "remote.extra.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    assert before == calls(hosted, 0)[0] > 0
+    git("config", "--remove-section", "remote.extra")
+    print("ok hosted remotes need no more Git processes")
 
     # A Git failure during the comparison is no evidence of another copy.
     plain = wrapper.read_text()

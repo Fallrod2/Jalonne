@@ -30,7 +30,7 @@ enum { MAX_PROJECTS = 8192, MAX_BYTES = 4 * 1024 * 1024, PATH_CAP = 4096,
 #define SYSTEM_ERROR "Directory read failed with a system or I/O error. Check the disk and retry." KEPT
 #define INSIDE_ROOT "Jalonne state is inside the root. Choose a narrower root, such as your projects folder." KEPT
 #define BAD_INDEX "Unsafe index permissions or type: projects.v1 must be your own regular file, " \
-    "mode 0600, not linked. Fix or remove it in the Jalonne state directory."
+    "mode 0600, not linked. Fix or remove it in " STATE_PLACE "."
 #define DAMAGED "Invalid projects.v1. Run j scan --clear, then scan again."
 #define INDEX_IO "Cannot read or remove projects.v1. Check the disk and state directory, then retry."
 #define WRITE_FAILED "Cannot write projects.v1. Check free space, file size limits and the state directory."

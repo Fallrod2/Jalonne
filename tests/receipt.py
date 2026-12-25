@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unicodedata
 
+from fixture_files import contents, empty_template
+
 BIN = Path(sys.argv[1]).resolve()
 MARKER = "FAKE_PRIVATE_MARKER"
 if not __debug__:
@@ -29,8 +31,7 @@ def git(cwd, *args):
 
 
 def snapshot():
-    return {p.relative_to(tmp): os.readlink(p) if p.is_symlink() else p.read_bytes()
-            for p in tmp.rglob("*") if p.is_symlink() or p.is_file()}
+    return contents(tmp, links=True)
 
 
 def receipt(code, *args, cwd=None, **expected):
@@ -39,7 +40,7 @@ def receipt(code, *args, cwd=None, **expected):
     after = snapshot()
     if after != before:
         changed = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
-        remote_files = sum(p.parts[0] == "remote.git" for p in changed)
+        remote_files = sum(p.split("/")[0] == "remote.git" for p in changed)
         raise AssertionError(f"changed files in bare remote {remote_files}, elsewhere {len(changed) - remote_files}")
     assert MARKER.encode() not in proc.stdout + proc.stderr, "remote data leaked"
     assert proc.returncode == code, (args, proc.returncode)
@@ -64,6 +65,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
                LC_ALL="C", GIT_CEILING_DIRECTORIES=str(tmp.parent),
                GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
                GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid")
+    env["GIT_TEMPLATE_DIR"] = empty_template(tmp)
     repo, remote, peer = tmp/"work", tmp/"remote.git", tmp/"other"
     for opts in ((), ("--help",), ("receipt", "--help")):
         help_result = run(tmp, BIN, *opts)
@@ -1145,7 +1147,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     (flags / "nested").mkdir()
     edited = flags / "*.c"
     git(flags, "update-index", "--assume-unchanged", "*.c")
-    receipt(2, cwd=flags, worktree="index flags may hide edits")
+    receipt(2, cwd=flags, worktree="index flags may hide edits, check git ls-files -v :/")
     edited.write_text("/* changed */\n")
     for cwd in (flags, flags / "nested"):
         checks = receipt(2, cwd=cwd, worktree="UNKNOWN")
@@ -1159,7 +1161,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     for cwd in (flags, flags / "nested"):
         receipt(1, cwd=cwd, staged="PASS", unstaged="WARNING")
     edited.unlink()
-    receipt(2, cwd=flags, worktree="index flags may hide edits")
+    receipt(2, cwd=flags, worktree="index flags may hide edits, check git ls-files -v :/")
     git(flags, "update-index", "--no-skip-worktree", "*.c")
     git(flags, "restore", "*.c")
     (flags / "outside").mkdir()
@@ -1185,7 +1187,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     receipt(1, cwd=flags, staged="WARNING", unstaged="PASS", untracked="PASS")
     (flags / "outside").mkdir()
     (flags / "outside/file").write_text("draft\n")
-    receipt(2, cwd=flags, worktree="files outside the sparse checkout")
+    receipt(2, cwd=flags, worktree="files outside the sparse checkout, run git status")
 
     # A submodule pointer belongs to the superproject, even with ignore = all.
     # Its files do not, and none of its filters or hooks can run.

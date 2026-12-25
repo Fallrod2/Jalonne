@@ -213,10 +213,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-conflicts-") as directory:
                     report("dashboard")["current"], report("resume", code=2)["current"]):
         assert current["staged"] == -1 and current["conflicts"] == 3, current
     assert "3 conflicts, changes unknown" in run(repo, binary, "sweep", code=2)
-    assert "3 conflicts   scan unavailable" in run(repo, binary, "--plain")
+    assert "3 conflicts   changes unknown (Git filters)" in run(repo, binary, "--plain")
     assert "3 conflicts  changes unknown" in run(repo, binary, "resume", code=2)
     assert "3 conflicts" in screen(38)
-    assert "3 conflicts   Status unavailable" in screen(80, b"s")
+    assert "3 conflicts   changes unknown (Git filters)" in screen(80, b"s")
     saved_context("3 conflicts changes unknown")
     assert repository_files() == before and not (repo / "MUST_NOT_RUN").exists()
     # The same conflicts and counts are available when no path selects the filter.
@@ -231,7 +231,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-conflicts-") as directory:
     git("update-index", "--assume-unchanged", "nested/keep")
     receipt = checks("receipt", 2)
     assert receipt["conflicts"] == ("FAIL", "unmerged entries"), receipt
-    assert receipt["worktree"] == ("UNKNOWN", "index flags may hide edits"), receipt
+    assert receipt["worktree"] == ("UNKNOWN", "index flags may hide edits, check git ls-files -v :/"), receipt
     for current in (report("sweep", code=2)["projects"][0]["current"],
                     report("dashboard")["current"], report("resume", code=2)["current"]):
         assert current["staged"] == -1 and current["conflicts"] == 3, current
@@ -262,7 +262,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-conflicts-") as directory:
     for env["STATUS"] in ("failed", "incomplete"):
         receipt = checks("receipt", 2)
         assert receipt["conflicts"] == ("FAIL", "unmerged entries"), receipt
-        assert receipt["worktree"] == ("UNKNOWN", "status unavailable"), receipt
+        assert receipt["worktree"] == ("UNKNOWN", "Git scan failed, check git status"), receipt
         for current in (report("sweep", code=2)["projects"][0]["current"],
                         report("dashboard")["current"], report("resume", code=2)["current"]):
             assert current["staged"] == -1 and current["conflicts"] == 3, current

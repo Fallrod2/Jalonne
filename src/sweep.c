@@ -3,7 +3,6 @@
 #include "alternates.h"
 #include "codes.h"
 #include "snapshot.h"
-#include "workspace.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,11 +22,6 @@ static const struct cause
     unchecked = {CODE_QUERY_FAILED, "cannot recheck worktree"},
     moved = {CODE_CHANGED, "repository changed or unavailable during inspection"},
     head_moved = {CODE_CHANGED, "HEAD changed during inspection"},
-    filtered = {CODE_GIT_FILTERS, "Git filters, run j doctor"},
-    flagged = {CODE_INDEX_FLAGS, "index flags may hide edits"},
-    sparse = {CODE_SPARSE_FILES, "files outside the sparse checkout"},
-    edited = {CODE_CHANGED, "files changed during inspection"},
-    scan_failed = {CODE_CHANGES_UNKNOWN, "Git scan failed"},
     loose = {CODE_SUBMODULE, NULL}, /* The row already names this evidence. */
     unborn = {CODE_SUBMODULE_COMMIT, NULL},
     no_commit = {CODE_NO_COMMIT, "no local commit"},
@@ -39,13 +33,11 @@ static const struct cause
     query_failed = {CODE_QUERY_FAILED, "Git query failed"},
     not_established = {CODE_OTHER, NULL};
 
-/* NULL when the changes were counted. See scan_changes for the values. */
+/* NULL when the changes were counted. */
 static const struct cause *changes_cause(const struct session *s)
 {
-    if (s->staged >= 0)
-        return NULL;
-    return s->scan == 1 ? &filtered : s->scan == 2 ? &flagged : s->scan == 3 ? &sparse :
-           s->scan ? &scan_failed : &edited;
+    const struct scan_cause *cause = scan_cause(s);
+    return cause ? &cause->why : NULL;
 }
 
 /* Only this exit status proves absence. Any other failure proves nothing. */
@@ -117,6 +109,7 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     const struct session *s = &obs->now;
     obs->changes = changes_cause(s);
     obs->changed = strcmp(s->branch, saved->branch) || strcmp(s->head, saved->head);
+    obs->commit = saved_commit_at_fd(o, worktree.fd, saved->head, s->head);
     /* Without every store, equal tips do not show that the history is readable. */
     bool stores = first.known ?
         alternates_available_at(o, worktree.fd, first.cdup, first.objects) :
@@ -236,8 +229,9 @@ static void row(const struct session *s, const struct observation *obs,
             current_json(&obs->now);
         else
             fputs("null", stdout);
-        printf(",\"changed\":%s,\"cached_upstream\":",
-               !obs->available ? "null" : obs->changed ? "true" : "false");
+        printf(",\"changed\":%s", !obs->available ? "null" : obs->changed ? "true" : "false");
+        saved_commit_json(obs->commit);
+        fputs(",\"cached_upstream\":", stdout);
         if (obs->tracked)
             printf("{\"ahead\":%u,\"behind\":%u}", obs->ahead, obs->behind);
         else
@@ -251,12 +245,7 @@ static void row(const struct session *s, const struct observation *obs,
                obs->embedded ? "true" : "false");
         printf(",\"local_submodules\":%s", !obs->available || obs->local_modules < 0 ? "null" :
                obs->local_modules ? "true" : "false");
-        /* The search stops at the first kind of problem, so the other is unknown. */
-        bool loose = obs->submodules == SUBMODULE_UNUSABLE;
-        bool known = obs->available && obs->submodules >= 0;
-        printf(",\"submodule_files\":%s", !known ? "null" : loose ? "true" : "false");
-        printf(",\"submodule_no_commit\":%s", !known || loose ? "null" :
-               obs->submodules ? "true" : "false");
+        submodules_json(obs->available ? obs->submodules : SUBMODULES_UNKNOWN);
         if (code == 2)
             printf(",\"reason\":\"%s\"}", reason(obs));
         else
@@ -271,6 +260,10 @@ static void row(const struct session *s, const struct observation *obs,
     }
     if (obs->changed)
         fputs("   revision changed", stdout);
+    if (obs->commit > SAVED_COMMIT_CONTAINED)
+        fputs(obs->commit == SAVED_COMMIT_UNREFERENCED ? "   saved commit in no branch or tag" :
+              obs->commit == SAVED_COMMIT_MISSING ? "   saved commit not in this checkout" :
+              "   saved commit unknown", stdout);
     char conflicts[32];
     conflict_label(&obs->now, ", ", conflicts);
     if (obs->now.staged < 0)
@@ -287,7 +280,7 @@ static void row(const struct session *s, const struct observation *obs,
     if (obs->submodules)
         fputs(obs->submodules < 0 ? "   submodule folders unknown" :
               obs->submodules == SUBMODULE_NO_COMMIT ? "   " NO_SUBMODULE_COMMIT :
-              "   files in a submodule folder without a usable .git", stdout);
+              "   " LOOSE_SUBMODULE_FILES, stdout);
     if (obs->tracked)
         printf("   %u ahead, %u behind%s", obs->ahead, obs->behind,
                obs->local < 0 ? "   upstream address unknown" :
@@ -345,12 +338,15 @@ int sweep(int argc, char **argv)
     else
         puts("JALONNE   /   PAUSED PROJECTS   /   cached upstreams may be stale");
     int result = 0;
-    bool changed = false;
+    bool absent = false, changed = false, comparable = false, commits[SAVED_COMMIT_UNKNOWN + 1] = {false};
     for (size_t i = 0; i < h->count; i++) {
         struct observation obs = {0};
         int code = sweep_inspect(&h->items[i], &obs, o);
         row(&h->items[i], &obs, i + 1, code, json);
+        absent |= obs.worktree == &unavailable;
         changed |= obs.available && obs.changed;
+        comparable |= obs.changed && obs.commit != SAVED_COMMIT_MISSING;
+        commits[obs.commit] = true;
         if (code > result)
             result = code;
     }
@@ -360,9 +356,21 @@ int sweep(int argc, char **argv)
     else if (!h->count)
         puts("Nothing to inspect. Use j pause in each project you want to review.");
     else {
+        if (comparable)
+            puts("Revision changed: j resume N --changes lists committed paths (N is the row number).");
+        if (commits[SAVED_COMMIT_UNREFERENCED])
+            puts("Saved commit in no branch or tag: an amend or a rebase also causes this.\n"
+                 "Review it with j resume N before you record a new pause.");
+        if (commits[SAVED_COMMIT_UNKNOWN])
+            puts("Saved commit unknown: Git could not tell whether a branch or tag still contains it.");
+        if (commits[SAVED_COMMIT_MISSING])
+            puts("Saved commit not in this checkout: look for the earlier checkout or a backup\n"
+                 "before you record a new pause.");
         if (changed)
-            puts("Revision changed: j resume N --changes lists committed paths (N is the row number).\n"
-                 "j pause --keep-note from that checkout records the new revision and keeps the note.");
+            puts("j pause --keep-note from that checkout keeps the note but replaces the saved branch\n"
+                 "and commit. Return to the saved branch first if the note belongs there.");
+        if (absent)
+            puts("Worktree unavailable: j resume N says what is at the saved path and what to do next.");
         puts("Cached upstream only. Push destination may differ.\n"
              "Run j departure inside a project for other branches, stashes and worktrees.\n"
              "Local tags are not inspected, even when CLEAN. j departure checks them.");

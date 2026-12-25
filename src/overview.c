@@ -3,6 +3,7 @@
 #include "terminal.h"
 #include "workspace.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -129,7 +130,7 @@ static const char *reason(const struct observation *o)
     if (o->now.conflicts > 0)
         return "Merge conflicts";
     if (o->now.staged < 0)
-        return "Status unavailable";
+        return scan_cause(&o->now)->brief;
     if (!o->tracked)
         return "No cached counts";
     if (o->local < 0)
@@ -155,6 +156,9 @@ static const char *reason(const struct observation *o)
         return "Behind cache";
     if (o->local > 1)
         return "Same repository";
+    if (o->commit > SAVED_COMMIT_CONTAINED)
+        return o->commit == SAVED_COMMIT_UNREFERENCED ? "Commit in no branch" :
+               o->commit == SAVED_COMMIT_MISSING ? "Commit not here" : "Commit unknown";
     return o->changed ? "Revision changed" : "Matches cache";
 }
 
@@ -193,7 +197,8 @@ static int table(const struct history *h, const struct review *r, const struct s
         printf("  %-7s", sweep_status(r->codes[i]));
         if (why) {
             paint(v, NORMAL);
-            printf("  %s", reason(o));
+            const char *text = reason(o);
+            printf("  %c%s", toupper((unsigned char)*text), text + 1);
         }
         paint(v, NORMAL);
         putchar('\n');
@@ -253,9 +258,11 @@ static void details(const struct history *h, const struct review *r, const struc
     }
     char conflicts[32];
     conflict_label(s, v->width < 56 ? "  " : "   ", conflicts);
-    if (s->staged < 0)
-        snprintf(text, sizeof text, "%sStatus unavailable", conflicts);
-    else if (!s->staged && !s->modified && !s->untracked && !o->embedded &&
+    if (s->staged < 0) {
+        char cause[48];
+        scan_text(s, v->width - 13 - (int)strlen(conflicts), cause);
+        snprintf(text, sizeof text, "%s%s", conflicts, cause);
+    } else if (!s->staged && !s->modified && !s->untracked && !o->embedded &&
              !o->submodules && (!o->operation.kind || operation_pending(&o->operation)))
         operation_text(&o->operation, v->width - 13, text);
     else if (v->width < 56)
@@ -277,14 +284,21 @@ static void details(const struct history *h, const struct review *r, const struc
     line(v, "CACHED", text);
     if (o->changed && !strcmp(saved->head, s->head))
         strcpy(text, "Branch changed");
+    else if (o->commit > SAVED_COMMIT_CONTAINED) /* 25 columns at most. */
+        strcpy(text, o->commit == SAVED_COMMIT_UNREFERENCED ? "Saved in no branch or tag" :
+                     o->commit == SAVED_COMMIT_MISSING ? "Saved commit not here" :
+                                                         "Saved commit unknown");
     else if (o->changed)
         snprintf(text, sizeof text, "%.9s -> %.9s", *saved->head ? saved->head : "unborn",
                  *s->head ? s->head : "unborn");
     else
         snprintf(text, sizeof text, "%.9s  unchanged", *s->head ? s->head : "unborn");
     line(v, "REVISION", text);
-    line(v, "IN REPO", s->conflicts > 0 ? "git status" : s->staged < 0 ? "j doctor" :
+    const struct scan_cause *cause = scan_cause(s);
+    line(v, "IN REPO", s->conflicts > 0 ? "git status" :
+         cause ? v->width < 54 ? cause->narrow : cause->next :
          !o->operation.kind || operation_pending(&o->operation) ? "j departure" :
+         s->hidden ? "git ls-files -v :/" :
          s->staged || s->modified || s->untracked ? "git status --short" :
          !o->tracked ? "j doctor" : o->embedded || o->submodules || o->local_modules ?
              "j departure" :
@@ -377,9 +391,9 @@ int overview(const struct history *h, struct screen *v)
         } else if (!r->note && key == 'f') {
             r->alerts = !r->alerts;
             filter(h, r, r->count ? r->index[r->cursor] : v->selected);
-        } else if (!r->note && key == 'j' && r->cursor + 1 < r->count)
+        } else if (!r->note && (key == 'j' || key == KEY_DOWN) && r->cursor + 1 < r->count)
             r->cursor++;
-        else if (!r->note && key == 'k' && r->cursor)
+        else if (!r->note && (key == 'k' || key == KEY_UP) && r->cursor)
             r->cursor--;
     }
     if (r->count)
@@ -473,23 +487,23 @@ int browse_changes(const struct history *h, struct screen *v)
             }
         }
     }
-    size_t first = 0;
+    size_t first = 0, room = 0;
     int key;
     for (;;) {
         dimensions(v);
         size_t capacity = v->width >= 38 && v->rows >= 14 ? v->rows - 8 : 0;
-        if (capacity)
+        /* Start on a whole page after a resize. Arrows may stop between two. */
+        if (capacity && capacity != room) {
             first -= first % capacity;
+            room = capacity;
+        }
         draw_paths(v, h, &paths, rows, first, capacity, error);
         key = terminal_key();
         if (key == 'q' || key < 0 || key == 27 || key == '\n')
             break;
         if (error || !capacity)
             continue;
-        if (key == 'j' && first + capacity < paths.count)
-            first += capacity;
-        else if (key == 'k' && first)
-            first -= capacity;
+        first = scroll(first, key, capacity, paths.count);
     }
     free(rows);
     free(paths.data);

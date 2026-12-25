@@ -14,7 +14,7 @@ If you cloned the repository before the move, check `git remote -v` privately. O
 
 ## Install from source
 
-Use a C17 compiler and GNU Make on Linux or macOS. The Makefile uses GNU syntax. Run `make --version` and check for “GNU Make”. If your platform installs GNU Make as `gmake`, check `gmake --version` and use `gmake` for the documented make commands. Tests require Python 3.9+. CI also tests with [musl, Git 2.45 and Python 3.9](ci.md#minimum-versions). Verify the chosen commit with the maintainer, then run these commands from its checkout.
+Use a C17 compiler and GNU Make on Linux or macOS. The Makefile uses GNU syntax. Run `make --version` and check for “GNU Make”. If your platform installs GNU Make as `gmake`, check `gmake --version` and use `gmake` for the documented make commands. Tests require Python 3.9+. CI [runs the tests](ci.md#minimum-versions) with musl, Git 2.45 and Python 3.9 in one x86-64 container. That job does not test packaging, and ARM64 with musl is not covered. Verify the chosen commit with the maintainer, then run these commands from its checkout.
 
     make
     make test
@@ -75,14 +75,14 @@ Use a reviewed copy of scripts/install.py from the trusted source, an unrenamed 
 
     python3 scripts/install.py "$ARCHIVE" --sha256 "$DIGEST"
 
-The installer verifies the archive before processing it and only writes the executable. It uses `~/.local/bin/j` by default. Choose a trusted, symlink-free directory with `--prefix DIR`. On macOS, use a physical path such as the output of `pwd -P` inside the chosen prefix. Standard aliases like /tmp can be symbolic links. Check the existing executable before using `--replace` for an update or rollback. The installer does not run the downloaded program. A checksum distributed alongside an archive detects accidental corruption but cannot authenticate the publisher. Never execute an installer from an unverified download.
+The installer verifies the archive before processing it and only writes the executable. It uses `~/.local/bin/j` by default. Choose another trusted directory with `--prefix DIR`. A symbolic link above the `bin` directory, such as a system `/home` link to `/var/home` or `/tmp` on macOS, is followed under the same [rule as above saved state](decisions/002-session-storage.md#symlinks-above-the-state-directory): root or you own it, only root can change the directory holding it, its target exists and contains no `..`, and no more than 8 links are followed. The `bin` directory and `j` must not be links. A refusal names the link and, when possible, the physical `--prefix` to use if you trust where it leads. The installer keeps the checked `bin` directory open and writes only there. If the path leads elsewhere before `j` is put in place, it stops, leaves any existing `j` unchanged and says so. If that happens at the last moment, it reports that `j` went to the checked directory. Directories it created may remain. Check the existing executable before using `--replace` for an update or rollback. The installer does not run the downloaded program. A checksum distributed alongside an archive detects accidental corruption but cannot authenticate the publisher. Never execute an installer from an unverified download.
 
 ## Minimum platform versions
 
 These limits apply to the native downloads of 0.6.0. The v0.5.0 archives predate them and record no minimum. Source and Homebrew builds use the toolchain of the building host.
 
 - macOS: 13.0 or newer on Apple Silicon. Testing and staging for Intel Macs are paused, so this release has no Intel archive and source builds there are not tested. `scripts/dist.py` pins `MACOSX_DEPLOYMENT_TARGET`, and staging checks it with `otool -l`. Tests run on macOS 15 only, so startup on macOS 13 and 14 has not been verified.
-- Linux: glibc 2.34 or newer on x86_64 and arm64. Staging checks the required symbol versions with `readelf -V` and fails above this ceiling. There is no musl archive. Build from source on older or musl systems.
+- Linux: glibc 2.34 or newer on x86_64 and arm64. CI and staging check the required symbol versions with `readelf -V` and fail above this ceiling. There is no musl archive. Build from source on older or musl systems.
 
 A local `make dist` also targets macOS 13.0 but does not enforce the glibc ceiling. Check it with `python3 -B scripts/release.py floor linux PATH_TO_J`. The installer does not check these minimums, so run `j --version` after installing. Git 2.45 or newer is still required.
 

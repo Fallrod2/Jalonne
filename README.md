@@ -62,7 +62,7 @@ The [comparison](docs/workspace.md#compare-committed-paths) stays offline and om
 
 ### Check a local commit
 
-Check the last commit against a [reviewed checklist](docs/rules.md#check-a-local-commit) before you push. Try this offline in a trusted Git checkout of Jalonne after running `make`.
+Check the last commit against a [reviewed checklist](docs/rules.md#check-a-local-commit) before you push. A pass covers [only the listed rules](docs/rules.md#what-a-pass-does-not-tell). Try this offline in a trusted Git checkout of Jalonne after running `make`.
 
 ```sh
 ./j spec check examples/jalonne.rules

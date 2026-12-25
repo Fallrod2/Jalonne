@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "snapshot.h"
+#include "codes.h"
 #include "modules.h"
 #include "receipt.h"
 #include <dirent.h>
@@ -339,19 +340,24 @@ bool valid_oid(const char *s)
     return (n == 40 || n == 64) && strspn(s, "0123456789abcdef") == n;
 }
 
+/* Use the pinned directory when dirfd is valid, or path otherwise. */
+#define SCAN_GIT(out, dirfd, path, ...) \
+    ((dirfd) >= 0 ? GIT_AT((out), (dirfd), __VA_ARGS__) : \
+                    GIT((out), "-C", (char *)(path), __VA_ARGS__))
+
 bool resolve_commit(struct output *o, const char *id, char dest[65])
 {
-    return resolve_commit_at(o, ".", id, dest);
+    return resolve_commit_at_fd(o, -1, id, dest);
 }
 
-bool resolve_commit_at(struct output *o, const char *path, const char *id, char dest[65])
+bool resolve_commit_at_fd(struct output *o, int dirfd, const char *id, char dest[65])
 {
     char ref[80];
     if (id && !valid_oid(id))
         return false;
     int n = snprintf(ref, sizeof ref, "%s^{commit}", id ? id : "HEAD");
     return n > 0 && (size_t)n < sizeof ref &&
-           !GIT(o, "-C", (char *)path, "rev-parse", "--verify", ref) &&
+           !SCAN_GIT(o, dirfd, ".", "rev-parse", "--verify", ref) &&
            !read_line(o, dest, 65) && valid_oid(dest) && (!id || !strcmp(dest, id));
 }
 
@@ -427,9 +433,6 @@ static int scan_status(void *context, const char *data, size_t len)
     return 0;
 }
 
-#define SCAN_GIT(out, dirfd, path, ...) \
-    ((dirfd) >= 0 ? GIT_AT((out), (dirfd), __VA_ARGS__) : \
-                    GIT((out), "-C", (char *)(path), __VA_ARGS__))
 /* For one command only, Git then ignores skip-worktree on files that exist. */
 #define CHECK_PRESENT_FILES "-c", "core.sparseCheckout=true", \
                             "-c", "sparse.expectFilesOutsideOfPatterns=false"
@@ -440,6 +443,7 @@ struct flag_scan {
     int directory;
     bool absent, assumed;
     bool outside; /* A collapsed directory of a sparse index exists on disk. */
+    bool present; /* A skip-worktree file exists on disk. */
     unsigned position;
     char tag;
     size_t length;
@@ -454,8 +458,10 @@ static void scan_skipped(struct flag_scan *scan)
     if (scan->length >= sizeof scan->path ||
         fstatat(scan->directory, scan->path, &st, AT_SYMLINK_NOFOLLOW))
         scan->absent = true;
+    else if (scan->path[scan->length - 1] == '/')
+        scan->outside = true;
     else
-        scan->outside |= scan->path[scan->length - 1] == '/';
+        scan->present = true;
 }
 
 static int scan_flags(void *context, const char *data, size_t len)
@@ -720,7 +726,9 @@ static int read_status(struct session *s, struct output *o, const char *path, in
     struct index_scan index = {.flags = {.directory = dirfd}, .links = in ? in->links : NULL};
     struct flag_scan flags = index.flags;
     if (dirfd < 0)
-        flags.directory = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        /* With links, the listing below names every path from the top. */
+        flags.directory = open(index.links ? s->root : path,
+                               O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (flags.directory < 0)
         return -1;
     index.flags.directory = flags.directory;
@@ -778,6 +786,10 @@ static int read_status(struct session *s, struct output *o, const char *path, in
     s->modified = scan.modified;
     s->untracked = scan.untracked;
     s->conflicts = scan.conflicts;
+    /* Only with sparse checkout does a plain git status compare such a file. */
+    s->hidden = flags.present && scan.modified &&
+        (SCAN_GIT(o, dirfd, path, "config", "--type=bool", "--get", "core.sparseCheckout") ||
+         strcmp(o->data, "true\n"));
     return 0;
 }
 
@@ -786,6 +798,7 @@ static int scan_worktree(struct session *s, struct output *o, const char *path, 
 {
     struct idle_filters idle = {0};
     s->staged = s->modified = s->untracked = s->conflicts = -1;
+    s->hidden = false;
     if (!scan_enabled)
         return s->scan = -1;
     int filters = SCAN_GIT(o, dirfd, path, FILTER_KEYS);
@@ -804,12 +817,49 @@ int scan_changes(struct session *s, struct output *o, const char *path, const ch
     return scan_worktree(s, o, path, -1, root, NULL);
 }
 
+const struct scan_cause *scan_cause(const struct session *s)
+{
+    static const struct scan_cause
+        filtered = {{CODE_GIT_FILTERS,
+                     "Git filters block the scan, run git status if you trust the filter"},
+                    "Git filters", "git status   /   if you trust the filter",
+                    "git status  (if trusted)"},
+        flagged = {{CODE_INDEX_FLAGS, "index flags may hide edits, check git ls-files -v :/"},
+                   "index flags", "git ls-files -v :/", "git ls-files -v :/"},
+        sparse = {{CODE_SPARSE_FILES, "files outside the sparse checkout, run git status"},
+                  "sparse files", "git status", "git status"},
+        stalled = {{CODE_CHANGES_UNKNOWN, "Git scan timed out, see JALONNE_GIT_TIMEOUT"},
+                   "Git timed out", "git status   /   see JALONNE_GIT_TIMEOUT", "git status"},
+        failed = {{CODE_CHANGES_UNKNOWN, "Git scan failed, check git status"},
+                  "scan failed", "git status", "git status"},
+        edited = {{CODE_CHANGED, "files changed during inspection"},
+                  "files changed", "git status", "git status"};
+    if (s->staged >= 0)
+        return NULL;
+    switch (s->scan) {
+    case 0: return &edited; /* A later scan gave other counts. */
+    case 1: return &filtered;
+    case 2: return &flagged;
+    case 3: return &sparse;
+    case -2: return &stalled;
+    default: return &failed;
+    }
+}
+
+void scan_text(const struct session *s, int room, char text[48])
+{
+    const struct scan_cause *cause = scan_cause(s);
+    const char *brief = cause ? cause->brief : "";
+    if (snprintf(text, 48, "changes unknown (%s)", brief) > room &&
+        snprintf(text, 48, "unknown, %s", brief) > room)
+        snprintf(text, 48, "%s", brief);
+}
+
 /* After HEAD^{commit} fails, distinguish an ID (0) from an unborn branch (1)
  * and an inconclusive query (-1). A missing object can still have an ID. */
 static int head_status(struct output *o, int dirfd, const char *path)
 {
-    int rc = path ? GIT(o, "-C", (char *)path, "rev-parse", "--verify", "--quiet", "HEAD") :
-                    GIT_AT(o, dirfd, "rev-parse", "--verify", "--quiet", "HEAD");
+    int rc = SCAN_GIT(o, dirfd, path, "rev-parse", "--verify", "--quiet", "HEAD");
     if (rc)
         return rc == 1 ? 1 : -1;
     char id[65];
@@ -992,35 +1042,6 @@ int worktree_root(struct output *o, const char *path, char *root, size_t size)
     return -1;
 }
 
-int snapshot_at(struct session *s, struct output *o, const char *path)
-{
-    memset(s, 0, sizeof *s);
-    char *dir = (char *)path;
-    if (worktree_root(o, path, s->root, sizeof s->root))
-        return -1;
-    if (*path == '/' && strcmp(path, s->root))
-        return -1;
-    int rc = GIT(o, "-C", dir, "symbolic-ref", "--quiet", "HEAD");
-    if (rc == 0) {
-        if (read_line(o, s->branch, sizeof s->branch) ||
-            strncmp(s->branch, "refs/heads/", 11) || !s->branch[11])
-            return -1;
-        memmove(s->branch, s->branch + 11, strlen(s->branch + 11) + 1);
-    } else if (rc != 1)
-        return -1;
-    rc = GIT(o, "-C", dir, "rev-parse", "--verify", "--quiet", "HEAD^{commit}");
-    if (rc == 0) {
-        if (read_line(o, s->head, sizeof s->head) ||
-            !valid_oid(s->head))
-            return -1;
-    } else if (rc != 1 || !*s->branch || head_status(o, -1, path) != 1)
-        return -1;
-    if (scan_changes(s, o, path, s->root))
-        index_conflicts(s, o, -1, path);
-    s->saved = (long long)time(NULL);
-    return s->saved < 0 ? -1 : 0;
-}
-
 /* dir is the absolute Git directory that Git selected from dirfd. */
 static bool own_marker(int dirfd, const char *dir)
 {
@@ -1041,13 +1062,10 @@ bool saved_root_selected(struct output *o, int dirfd, const char *root)
     return !read_line(o, dir, sizeof dir) && own_marker(dirfd, dir);
 }
 
-int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *root)
+/* Read the branch and commit of a worktree whose root is already verified. */
+static int read_revision(struct session *s, struct output *o, const char *path, int dirfd)
 {
-    memset(s, 0, sizeof *s);
-    if (!saved_root_selected(o, dirfd, root))
-        return -1;
-    strcpy(s->root, root);
-    int rc = GIT_AT(o, dirfd, "symbolic-ref", "--quiet", "HEAD");
+    int rc = SCAN_GIT(o, dirfd, path, "symbolic-ref", "--quiet", "HEAD");
     if (rc == 0) {
         if (read_line(o, s->branch, sizeof s->branch) ||
             strncmp(s->branch, "refs/heads/", 11) || !s->branch[11])
@@ -1055,7 +1073,7 @@ int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *r
         memmove(s->branch, s->branch + 11, strlen(s->branch + 11) + 1);
     } else if (rc != 1)
         return -1;
-    rc = GIT_AT(o, dirfd, "rev-parse", "--verify", "--quiet", "HEAD^{commit}");
+    rc = SCAN_GIT(o, dirfd, path, "rev-parse", "--verify", "--quiet", "HEAD^{commit}");
     if (rc == 0) {
         if (read_line(o, s->head, sizeof s->head) || !valid_oid(s->head))
             return -1;
@@ -1063,7 +1081,7 @@ int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *r
         /* A missing object can return 1, a corrupt loose object 128. */
         if (rc != 1 && rc != 128)
             return -1;
-        int head = head_status(o, dirfd, NULL);
+        int head = head_status(o, dirfd, path);
         if (head == 0)
             return SNAPSHOT_COMMIT_UNREADABLE;
         if (rc != 1 || !*s->branch || head != 1)
@@ -1071,6 +1089,15 @@ int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *r
     }
     s->staged = s->modified = s->untracked = s->conflicts = -1;
     return 0;
+}
+
+int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *root)
+{
+    memset(s, 0, sizeof *s);
+    if (!saved_root_selected(o, dirfd, root))
+        return -1;
+    strcpy(s->root, root);
+    return read_revision(s, o, ".", dirfd);
 }
 
 /* Accept only one complete line per question. Any other reply, such as an extra line
@@ -1137,6 +1164,16 @@ int inspect_revision(struct session *s, struct output *o, int dirfd, const char 
     return 0;
 }
 
+/* Finish a snapshot whose root, branch and commit are known. */
+static int read_changes(struct session *s, struct output *o, const char *path, int dirfd,
+                        struct inspection *in)
+{
+    if (scan_worktree(s, o, path, dirfd, s->root, in))
+        index_conflicts(s, o, dirfd, path);
+    s->saved = (long long)time(NULL);
+    return s->saved < 0 ? -1 : 0;
+}
+
 static int observe_at_fd(struct session *s, struct output *o, int dirfd, const char *root,
                          struct inspection *in)
 {
@@ -1145,17 +1182,28 @@ static int observe_at_fd(struct session *s, struct output *o, int dirfd, const c
         return -1;
     /* The separate queries also tell an unreadable commit from other failures. */
     int rc = known ? 0 : revision_at_fd(s, o, dirfd, root);
-    if (rc)
-        return rc;
-    if (scan_worktree(s, o, ".", dirfd, root, in))
-        index_conflicts(s, o, dirfd, NULL);
-    s->saved = (long long)time(NULL);
-    return s->saved < 0 ? -1 : 0;
+    return rc ? rc : read_changes(s, o, ".", dirfd, in);
 }
 
 int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root)
 {
     return observe_at_fd(s, o, dirfd, root, NULL);
+}
+
+static int snapshot_in(struct session *s, struct output *o, const char *path,
+                       struct inspection *in)
+{
+    memset(s, 0, sizeof *s);
+    if (worktree_root(o, path, s->root, sizeof s->root) ||
+        (*path == '/' && strcmp(path, s->root)))
+        return -1;
+    int rc = read_revision(s, o, path, -1);
+    return rc ? rc : read_changes(s, o, path, -1, in);
+}
+
+int snapshot_at(struct session *s, struct output *o, const char *path)
+{
+    return snapshot_in(s, o, path, NULL);
 }
 
 int snapshot(struct session *s, struct output *o)
@@ -1166,6 +1214,12 @@ int snapshot(struct session *s, struct output *o)
 bool repository_possible(void)
 {
     return getenv("GIT_DIR") || search_upwards(".", NULL);
+}
+
+bool folder_gone(void)
+{
+    char path[4096];
+    return !getcwd(path, sizeof path) && errno == ENOENT;
 }
 
 bool worktree_absent(struct output *o)
@@ -1186,6 +1240,17 @@ bool git_unsupported(struct output *o)
         return false;
     int rc = GIT(o, "version");
     return rc == 127 || rc == 129;
+}
+
+const char *git_unfinished(struct output *o)
+{
+    switch (git_last_failure()) {
+    case GIT_TIMEOUT: return "Git timed out, see JALONNE_GIT_TIMEOUT";
+    case GIT_KILLED: return "Git was killed before it finished";
+    case GIT_NOT_STARTED:
+        return git_unsupported(o) ? NULL : "Git could not start, retry or run j doctor";
+    default: return NULL;
+    }
 }
 
 const char *git_probe_failure(int rc)
@@ -1349,14 +1414,12 @@ static size_t listed_url(const char *line, size_t n, bool *push)
     return 0;
 }
 
-int remote_is_local(struct output *o, const struct output *list, int dirfd,
-                    const char *root, const char *remote)
+/* The answer of remote_place. o is scratch space. */
+static int remote_is_local(struct output *o, const struct output *list, int dirfd,
+                           const char *root, const char *remote)
 {
     char url[4096], tried[4096] = "";
     int result = -1;
-    /* The remote named "." is the inspected repository itself. */
-    if (!strcmp(remote, "."))
-        return 2;
     size_t length = strlen(remote);
     const char *next;
     for (const char *p = list->data; length && *p; p = next) {
@@ -1394,37 +1457,107 @@ int combined_place(int a, int b)
     return ((a < 0 || b < 0) == (a < b)) ? a : b;
 }
 
-bool other_path_remote(const struct output *list, const char *remote)
+/* Whether git remote -v lists a path or file:// URL for any remote but this one. A
+ * missing or unreadable address may be one, wherever it is listed. */
+static bool other_path_remote(const struct output *list, const char *remote)
 {
+    char url[4096];
     size_t length = strlen(remote);
     const char *next;
     for (const char *p = list->data; *p; p = next) {
         size_t n = strcspn(p, "\n");
         next = p + n + (p[n] == '\n');
         const char *tab = memchr(p, '\t', n);
-        if (tab && ((size_t)(tab - p) != length || memcmp(p, remote, length)) &&
-            local_url(tab + 1))
+        if (!tab || ((size_t)(tab - p) == length && !memcmp(p, remote, length)))
+            continue;
+        bool push;
+        size_t size = listed_url(tab + 1, n - (size_t)(tab - p) - 1, &push);
+        /* Only this address counts, never the lines after it. */
+        snprintf(url, sizeof url, "%.*s", (int)(size < sizeof url ? size : sizeof url - 1),
+                 tab + 1);
+        if (!size || local_url(url))
             return true;
     }
     return false;
 }
 
-bool next_refspec(struct output *config, size_t *at, char **name, char **spec, char **ref)
+/* This resolves url.*.insteadOf. The addresses are never printed. Unlike remote
+ * get-url, it accepts remotes from any configuration file and does not repeat the
+ * name of a remote without a URL. */
+static bool read_remotes(struct remotes *b, int dirfd, const char *path)
 {
-    while (*at < config->len) {
-        char *entry = config->data + *at;
-        *at += strlen(entry) + 1;
+    if (!b->listed) {
+        b->listed = true;
+        b->list = malloc(sizeof *b->list);
+        b->scratch = malloc(sizeof *b->scratch);
+        b->unlisted = !b->list || !b->scratch ||
+                      UPSTREAM_GIT(b->list, dirfd, path, "remote", "-v") ||
+                      memchr(b->list->data, 0, b->list->len);
+    }
+    return !b->unlisted;
+}
+
+int remote_place(struct remotes *b, int dirfd, const char *path, const char *root,
+                 const char *remote)
+{
+    /* The remote named "." is the inspected repository itself. */
+    if (!strcmp(remote, "."))
+        return 2;
+    if (!read_remotes(b, dirfd, path))
+        return -2;
+    for (size_t i = 0; i < b->count; i++)
+        if (!strcmp(b->items[i].name, remote))
+            return b->items[i].place;
+    struct remote_item *items = realloc(b->items, (b->count + 1) * sizeof *items);
+    if (items)
+        b->items = items;
+    char *name = items ? strdup(remote) : NULL;
+    if (!name)
+        return -2;
+    int place = remote_is_local(b->scratch, b->list, dirfd, root, remote);
+    items[b->count++] = (struct remote_item){name, place};
+    return place;
+}
+
+bool remote_refspecs(struct remotes *b, int dirfd, const char *path)
+{
+    if (b->specs_read)
+        return b->specs_known;
+    b->specs_read = true;
+    b->config = malloc(sizeof *b->config);
+    int rc = !b->config ? -1 : UPSTREAM_GIT(b->config, dirfd, path, "config", "-z",
+                                            "--get-regexp", "^remote\\..*\\.fetch$");
+    if (rc)
+        return b->specs_known = rc == 1; /* Git exits 1 when there is none. */
+    size_t entries = 1;
+    for (size_t i = 0; i < b->config->len; i++)
+        entries += !b->config->data[i];
+    b->specs = malloc(entries * sizeof *b->specs);
+    if (!b->specs)
+        return false;
+    for (size_t at = 0; at < b->config->len;) {
+        char *entry = b->config->data + at;
+        at += strlen(entry) + 1;
         char *value = strchr(entry, '\n');
         char *colon = value ? strchr(value, ':') : NULL;
         if (!colon || value[1] == '^')
             continue;
         value[-(int)(sizeof ".fetch" - 1)] = 0;
-        *name = entry + sizeof "remote." - 1;
-        *spec = value + 1;
-        *ref = colon + 1;
-        return true;
+        b->specs[b->spec_count++] =
+            (struct refspec){entry + sizeof "remote." - 1, value + 1, colon + 1};
     }
-    return false;
+    return b->specs_known = true;
+}
+
+void remotes_free(struct remotes *b)
+{
+    for (size_t i = 0; i < b->count; i++)
+        free(b->items[i].name);
+    free(b->items);
+    free(b->specs);
+    free(b->list);
+    free(b->scratch);
+    free(b->config);
 }
 
 bool refspec_caches(const char *spec, const char *ref)
@@ -1440,7 +1573,8 @@ bool refspec_caches(const char *spec, const char *ref)
                    !strncmp(ref, "remotes/", 8));
 }
 
-bool refspec_covers(const char *target, const char *ref)
+/* Whether a refspec target, possibly a pattern, covers this full ref name. */
+static bool refspec_covers(const char *target, const char *ref)
 {
     if (strncmp(target, "refs/", 5))
         ref += 5;
@@ -1452,24 +1586,30 @@ bool refspec_covers(const char *target, const char *ref)
            !strcmp(ref + n - after, star + 1);
 }
 
-/* Look only when another remote is a path, so most projects need no more Git. */
-static int other_writers(struct output *o, const struct output *list, int dirfd,
-                         const char *path, const char *root, const char *remote,
-                         const char *ref)
+/* Git also keeps the symbolic HEAD of a remote below its name. */
+static bool writes_ref(const struct refspec *spec, const char *ref)
 {
-    if (!other_path_remote(list, remote))
-        return 0;
-    struct output *config = malloc(sizeof *config);
-    int place = !config || UPSTREAM_GIT(config, dirfd, path, "config", "-z", "--get-regexp",
-                                        "^remote\\..*\\.fetch$") ? -2 : 0;
-    char *name, *spec, *target;
-    for (size_t i = 0; !place || place == 1;) {
-        if (!next_refspec(config, &i, &name, &spec, &target))
-            break;
-        if (strcmp(name, remote) && refspec_caches(spec, target) && refspec_covers(target, ref))
-            place = combined_place(place, remote_is_local(o, list, dirfd, root, name));
-    }
-    free(config);
+    size_t n = strlen(spec->name);
+    return refspec_caches(spec->source, spec->ref) &&
+           (refspec_covers(spec->ref, ref) ||
+            (!strncmp(ref, "refs/remotes/", 13) && !strncmp(ref + 13, spec->name, n) &&
+             !strcmp(ref + 13 + n, "/HEAD")));
+}
+
+int cached_ref_place(struct remotes *b, int dirfd, const char *path, const char *root,
+                     const char *remote, const char *ref)
+{
+    int place = remote_place(b, dirfd, path, root, remote);
+    /* Look only when another remote is a path, so most projects need no more Git. */
+    if (place > 1 || b->unlisted || !other_path_remote(b->list, remote))
+        return place;
+    if (!remote_refspecs(b, dirfd, path))
+        return combined_place(place, -2);
+    /* Read past a remote that cannot be judged: a later one can be this repository. */
+    for (size_t i = 0; place < 2 && i < b->spec_count; i++)
+        if (strcmp(b->specs[i].name, remote) && writes_ref(&b->specs[i], ref))
+            place = combined_place(place, remote_place(b, dirfd, path, root,
+                                                       b->specs[i].name));
     return place;
 }
 
@@ -1487,19 +1627,11 @@ int upstream_is_local(struct output *o, int dirfd, const char *path, const char 
     if (!upstream)
         return -1;
     *upstream++ = 0;
-    /* This resolves url.*.insteadOf. The addresses are never printed. Unlike
-     * remote get-url, it accepts remotes from any configuration file and does not
-     * repeat the name of a remote without a URL. */
-    if (!strcmp(remote, "."))
-        return 2;
-    struct output *list = malloc(sizeof *list);
-    int local = !list || UPSTREAM_GIT(list, dirfd, path, "remote", "-v") ||
-                memchr(list->data, 0, list->len) ? -2 :
-                remote_is_local(o, list, dirfd, root, remote);
-    if ((!local || local == 1) && !strncmp(upstream, "refs/remotes/", 13))
-        local = combined_place(local, other_writers(o, list, dirfd, path, root, remote,
-                                                    upstream));
-    free(list);
+    struct remotes remotes = {0};
+    int local = strncmp(upstream, "refs/remotes/", 13) ?
+                remote_place(&remotes, dirfd, path, root, remote) :
+                cached_ref_place(&remotes, dirfd, path, root, remote, upstream);
+    remotes_free(&remotes);
     return local;
 }
 
@@ -1739,7 +1871,8 @@ static int examine_folder(struct folder_scan *f, char *path, struct stat *folder
 {
     /* Git reports the link itself as deleted or changed when a part of its path
      * is missing, a symbolic link or a file. */
-    for (char *end = path; end;) {
+    char *end = path;
+    do {
         end = strchr(end, '/');
         if (end)
             *end = 0;
@@ -1752,7 +1885,7 @@ static int examine_folder(struct folder_scan *f, char *path, struct stat *folder
         }
         if (!S_ISDIR(folder->st_mode))
             return FOLDER_CLEAR;
-    }
+    } while (end);
     struct stat st;
     char *marker = f->markers[f->pending];
     size_t length = strlen(path);
@@ -1974,6 +2107,51 @@ void inspection_close(struct inspection *in)
 {
     free(in->links);
     in->links = NULL;
+}
+
+/* Whether anything already read or .gitmodules says that there are submodules. */
+static bool submodules_likely(const struct link_scan *links, int dirfd, const char *root)
+{
+    if (links && (links->used || *links->modules))
+        return true;
+    struct stat st;
+    int fd = dirfd >= 0 ? dirfd : open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    bool found = fd >= 0 && !fstatat(fd, ".gitmodules", &st, AT_SYMLINK_NOFOLLOW);
+    if (fd >= 0 && fd != dirfd)
+        close(fd);
+    return found;
+}
+
+int snapshot_folders(struct session *s, struct output *o, int dirfd, const char *root)
+{
+    struct inspection in = {.links = malloc(sizeof *in.links)};
+    if (in.links)
+        reset_links(in.links);
+    int rc = dirfd >= 0 ? observe_at_fd(s, o, dirfd, root, &in) : snapshot_in(s, o, ".", &in);
+    s->submodules = !rc && (in.listed || submodules_likely(in.links, dirfd, s->root)) ?
+        inspected_submodules(&in, o, dirfd, s->root, true) : SUBMODULES_UNCHECKED;
+    inspection_close(&in);
+    return rc;
+}
+
+const char *submodule_warning(const struct session *s, int room)
+{
+    const char *text = NO_SUBMODULE_COMMIT, *brief = "submodule without commit";
+    switch (s->submodules) {
+    case SUBMODULES_USABLE:
+    case SUBMODULES_UNCHECKED:
+        return NULL;
+    case SUBMODULES_UNKNOWN:
+        text = "submodule folders unavailable";
+        brief = "submodule folders unknown";
+        break;
+    case SUBMODULE_NO_COMMIT:
+        break;
+    default:
+        text = LOOSE_SUBMODULE_FILES;
+        brief = "submodule folder unusable";
+    }
+    return (int)strlen(text) > room ? brief : text;
 }
 
 bool inspection_same(const struct inspection *a, const struct inspection *b)

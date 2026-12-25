@@ -81,7 +81,7 @@ static bool line(struct output *o, char *dest, size_t size)
 static const char *why(const char *otherwise)
 {
     switch (git_last_failure()) {
-    case GIT_TIMEOUT: return "Git check timed out";
+    case GIT_TIMEOUT: return "Git check timed out, see JALONNE_GIT_TIMEOUT";
     case GIT_OUTPUT_LIMIT: return "Git output limit exceeded";
     case GIT_NOT_STARTED: return "Git could not start";
     case GIT_KILLED: return "Git process was killed";
@@ -108,10 +108,8 @@ static bool worktree(struct report *r, struct output *o, struct session *s, cons
 {
     int rc = scan_changes(s, o, ".", root);
     /* Name the cause before the next Git call replaces it. */
-    const char *cause = rc == 1 ? "external filters configured" :
-                        rc == 2 ? "index flags may hide edits" :
-                        rc == 3 ? "files outside the sparse checkout" :
-                                  why("status unavailable");
+    const char *cause = !rc ? NULL : rc == -1 ? why(scan_cause(s)->why.text) :
+                                                scan_cause(s)->why.text;
     if (rc)
         index_conflicts(s, o, -1, ".");
     if (s->conflicts >= 0)
@@ -127,6 +125,19 @@ static bool worktree(struct report *r, struct output *o, struct session *s, cons
     check(r, "untracked", s->untracked ? WARNING : PASS,
           s->untracked ? "files present" : "none");
     return true;
+}
+
+/* A finished resolution can look clean while Git still holds other edits. Silent
+ * without such work, unlike departure, so that other reports stay as they are. */
+static void unfinished(struct report *r, struct output *o)
+{
+    struct operation op;
+    char detail[80];
+    int rc = pending_operation(&op, o, -1);
+    if (!rc && !operation_pending(&op))
+        return;
+    operation_text(&op, sizeof detail, detail);
+    check(r, "operation", rc ? UNKNOWN : WARNING, detail);
 }
 
 /* Like Git, take the last value of a single-valued key. Git keeps every
@@ -593,16 +604,41 @@ static bool miscased(struct output *o, const char *ref)
     return variants == 1;
 }
 
+/* Whether a missing remote branch was probably there before: its cached ref is left,
+ * or a branch still names it as upstream. The clone of an empty server names one
+ * too, but has no cached branch of that remote. */
+static bool known_before(struct output *o, const char *remote, const char *ref,
+                         const char *branch)
+{
+    char cached[2 * WIDTH + 16];
+    const char *const names[] = {branch, ref};
+    snprintf(cached, sizeof cached, "refs/remotes/%s/%s", remote, ref + 11);
+    if (!GIT(o, "show-ref", "--exists", cached))
+        return true;
+    for (size_t i = 0; i < 2; i++) {
+        char source[WIDTH] = "", merge[WIDTH] = "", *name = (char *)names[i] + 11;
+        if (!*names[i] || !setting(o, name, "remote", source) || strcmp(source, remote) ||
+            !setting(o, name, "merge", merge) || strcmp(merge, ref))
+            continue;
+        snprintf(cached, sizeof cached, "refs/remotes/%s/", remote);
+        return !GIT(o, "for-each-ref", "--count=1", "--format=cached", cached) && o->len;
+    }
+    return false;
+}
+
 /* Report that the remote has no such ref. Pushing a branch sends no tag.
  * branch is the full ref in HEAD: under a wrong name, pushing it is no help. */
-static void unadvertised(struct report *r, struct output *o, const char *ref,
-                         const char *branch, bool tag)
+static void unadvertised(struct report *r, struct output *o, const char *remote,
+                         const char *ref, const char *branch, bool tag)
 {
     if (!strcmp(branch, ref) && miscased(o, ref)) {
         check(r, "remote_commit", FAIL, "ref not advertised; " CASE_DIFFERS);
         return;
     }
     r->hint = tag ? "check the tag name, push that tag by name, then run receipt again" :
+              known_before(o, remote, ref, branch) ?
+                    "the branch may have been merged and deleted; check the main branch, "
+                    "and push it again only if its work is missing there" :
                     "check the branch name, push that branch, then run receipt again";
     check(r, "remote_commit", FAIL, "ref not advertised");
 }
@@ -624,11 +660,17 @@ static bool advertised(struct report *r, struct output *o, char *remote, bool ss
                    GIT(o, "ls-remote", "--exit-code", "--upload-pack=git-upload-pack",
                        "--", remote, ref, peeled, head);
     if (rc) {
-        *absent = rc == 2;
-        if (*absent)
-            unadvertised(r, o, ref, branch, tag_ref);
-        else
+        *absent = rc == 2 && git_answered();
+        if (*absent) {
+            unadvertised(r, o, remote, ref, branch, tag_ref);
+        } else if (rc == 2) { /* A page or an empty reply holds no ref either. */
+            r->hint = "check the address with git remote -v, then run receipt again";
+            check(r, "remote_commit", UNKNOWN, "no proof that a Git server answered");
+        } else {
+            if (git_last_failure() == GIT_COMPLETED)
+                r->hint = "run git ls-remote with this remote to see why, then run receipt again";
             check(r, "remote_commit", UNKNOWN, why("remote unavailable"));
+        }
         return false;
     }
     char base[65] = "", tag[65] = "";
@@ -682,7 +724,7 @@ static bool advertised(struct report *r, struct output *o, char *remote, bool ss
     }
     if (valid && !tag_ref && !bases && !strays) {
         *absent = true; /* Only HEAD, or refs that share its name, matched. */
-        unadvertised(r, o, ref, branch, false);
+        unadvertised(r, o, remote, ref, branch, false);
         return false;
     }
     if (!valid || bases != 1 || tags > 1 ||
@@ -942,10 +984,43 @@ static void head_tag(struct report *r, struct output *o, const char *local)
               "local tag on HEAD not checked; run j receipt --tag NAME");
 }
 
-/* Name the next safe action for each relation of HEAD to a branch or tag. Never
- * suggest a forced push or moving a published tag. */
-static const char *next_step(enum relation relation, bool tag)
+/* Whether a push refspec, or push.default=upstream, sends the current branch to a
+ * target of another name. Unreadable settings count as no. */
+static bool pushes_to(struct output *o, struct destination *dst)
 {
+    char key[WIDTH + 32], mode[WIDTH] = "", remote[WIDTH] = "", merge[WIDTH] = "";
+    snprintf(key, sizeof key, "remote.%s.push", dst->remote);
+    int rc = GIT(o, "config", "--null", "--get-all", key);
+    for (size_t pos = 0; !rc && pos < o->len; pos += strlen(o->data + pos) + 1)
+        /* A refspec for another source redirects from neither name. */
+        if (redirects(o->data + pos, dst->branch, dst->branch) &&
+            !redirects(o->data + pos, dst->branch, dst->ref))
+            return true;
+    return rc == 1 && setting(o, NULL, "push.default", mode) &&
+           (!strcmp(mode, "upstream") || !strcmp(mode, "tracking")) &&
+           setting(o, dst->branch + 11, "remote", remote) && !strcmp(remote, dst->remote) &&
+           setting(o, dst->branch + 11, "merge", merge) && !strcmp(merge, dst->ref);
+}
+
+/* Name the next safe action for each relation of HEAD to a branch or tag. Never
+ * suggest a forced push, moving a published tag, or a push to the target while
+ * HEAD is elsewhere: it would send the wrong commits or none. */
+static const char *next_step(struct output *o, struct destination *dst,
+                             enum relation relation)
+{
+    static const char merge_first[] = "another branch is checked out; merge its commits "
+                                      "into the target first, or check it with --branch";
+    static const char switch_first[] = "another branch is checked out; switch to the branch "
+                                       "you submit, then run receipt again";
+    static const char keep_first[] = "HEAD is on no branch; finish any rebase, or put its "
+                                     "commits on a branch before you leave them";
+    static const char *const elsewhere[][2] = {
+        [BEHIND] = {switch_first, "HEAD is on no branch; finish any rebase, then switch to "
+                                  "the branch you submit"},
+        [AHEAD] = {merge_first, keep_first},
+        [DIVERGENT] = {merge_first, keep_first},
+        [UNCLEAR] = {switch_first, keep_first},
+    };
     static const char *const steps[][2] = {
         [BEHIND] = {"review the server's commits, then update your branch",
                     "the tag has later commits than HEAD; review them first"},
@@ -956,10 +1031,15 @@ static const char *next_step(enum relation relation, bool tag)
         [UNCLEAR] = {"fetch missing history and review the server's commits before you push",
                      "fetch missing history and review the tagged commit first"},
     };
+    bool tag = !strncmp(dst->ref, "refs/tags/", sizeof "refs/tags/" - 1);
+    bool detached = !*dst->branch;
+    if (!tag && strcmp(dst->branch, dst->ref) && (detached || !pushes_to(o, dst)))
+        return elsewhere[relation][detached];
     return steps[relation][tag];
 }
 
-static void compare(struct report *r, struct output *o, char *local, char *live, bool tag)
+static void compare(struct report *r, struct output *o, char *local, char *live,
+                    struct destination *dst)
 {
     if (!strcmp(local, live)) {
         check(r, "revision", PASS, "synchronized");
@@ -967,7 +1047,7 @@ static void compare(struct report *r, struct output *o, char *local, char *live,
         return;
     }
     enum relation relation = relate(o, local, live);
-    r->hint = next_step(relation, tag);
+    r->hint = next_step(o, dst, relation);
     if (relation == BEHIND) {
         check(r, "revision", FAIL, "behind");
         check(r, "unpushed", PASS, "none");
@@ -998,6 +1078,23 @@ static enum state accented(struct output *o, char *live, char *path)
         return UNKNOWN;
     return !strncmp(o->data, "100644 blob ", 12) ||
            !strncmp(o->data, "100755 blob ", 12) ? PASS : FAIL;
+}
+
+/* The required paths that Git did not list, and what the whole tree has instead. */
+struct absent_paths {
+    const char *const *paths;
+    struct near_name *near;
+    size_t count;
+};
+
+static int compare_entry(void *context, const char *record, const char *name, size_t len)
+{
+    const struct absent_paths *absent = context;
+    (void)len;
+    for (size_t i = 0; i < absent->count; i++)
+        if (absent->paths[i])
+            compare_name(&absent->near[i], record, name, absent->paths[i]);
+    return 0;
 }
 
 /* Keep each argv within the adapter limit while preserving caller order.
@@ -1053,8 +1150,12 @@ static void required(struct report *r, struct output *o, char *live, struct opti
         }
     }
     if (any && !stalled) { /* A reason is not worth another time limit. */
-        bool listed = !GIT(o, "ls-tree", "-r", "-t", "-z", "--full-tree", live);
-        missing_hints(listed ? o : NULL, strlen(live), missing, hints, opt->count);
+        struct near_name near[MAX_PATHS] = {{0}};
+        struct absent_paths absent = {missing, near, opt->count};
+        bool listed = tree_walk(o, live, compare_entry, &absent);
+        for (size_t i = 0; listed && i < opt->count; i++)
+            hints[i] = near[i].hint;
+        missing_hints(missing, hints, opt->count);
     }
     for (size_t i = 0; i < opt->count; i++) {
         r->hint = kinds[i] ? kinds[i] : hints[i];
@@ -1146,8 +1247,9 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     if (worktree_root(o, ".", root, sizeof root)) {
         /* Plain output only, so that JSON members stay as they are. */
         const char *detail = why("Git worktree unavailable");
-        if (!r->json && repository_refused(o, -1))
-            r->hint = REFUSED_HINT;
+        if (!r->json)
+            r->hint = folder_gone() ? GONE_HINT :
+                      repository_refused(o, -1) ? REFUSED_HINT : NULL;
         check(r, "repository", UNKNOWN, detail);
         return;
     }
@@ -1169,12 +1271,14 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : head_problem(o));
     struct session initial_worktree;
     bool worktree_known = worktree(r, o, &initial_worktree, root);
+    unfinished(r, o);
     check(r, "submodules", SKIPPED, "not inspected");
     if (folders)
         check(r, "submodule_files", UNKNOWN, unread);
     check(r, "ignored_files", SKIPPED, "not inspected");
     bool known = false, typed = false, commit = false, queried = false;
     bool absent = false; /* The remote answered without the requested ref. */
+    bool foreign = false; /* Its IDs have another length, so another object format. */
     bool resolved = target(o, opt, &initial);
     if (!resolved) {
         check(r, "target", UNKNOWN, why(initial.problem));
@@ -1203,18 +1307,24 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
                           unverified < 0 ? "certificate check settings unclear" :
                           "certificate checks off; server identity not verified");
                 git_set_ssh_command(*ssh ? ssh : NULL);
+                git_watch_packets(https_url(fetch));
                 known = advertised(r, o, remote, ssh_url(fetch), initial.branch, ref, live,
                                    tag_object, &absent);
+                git_watch_packets(false);
                 git_set_ssh_command(NULL);
             }
         }
     }
     if (known) {
+        foreign = has_head && strlen(live) != strlen(local);
         typed = !GIT(o, "cat-file", "-t", live) && line(o, type, sizeof type);
         commit = typed && !strcmp(type, "commit");
         if (typed && !commit) {
             check(r, "object", FAIL, "target does not resolve to a commit");
-        } else if (!commit)
+        } else if (foreign)
+            check(r, "object", UNKNOWN, "server uses another Git object format; "
+                  "this clone cannot fetch or push there");
+        else if (!commit)
             check(r, "object", UNKNOWN, why("target object unavailable locally; "
                   "fetch the target ref shown above and run receipt again"));
     }
@@ -1240,11 +1350,12 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
             check(r, "expected_commit", PASS, "matches advertised commit");
     }
     if (has_head && commit)
-        compare(r, o, local, live, opt->tag);
+        compare(r, o, local, live, &initial);
     else {
         bool different = known && has_head && strcmp(local, live);
         if (different && !typed) /* Another type of object already failed. */
-            r->hint = next_step(UNCLEAR, opt->tag);
+            r->hint = foreign ? "clone the server's repository and bring your work there" :
+                                next_step(o, &initial, UNCLEAR);
         else if (different)
             r->hint = "check the ref name; it does not lead to a commit";
         check(r, "revision", different ? FAIL : SKIPPED,

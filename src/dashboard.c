@@ -29,7 +29,7 @@ static int refresh(struct board *b)
         return -1;
     b->taken = (long long)time(NULL);
     b->history_error = history_load(&b->history) ? state_failure_code() : NULL;
-    b->repo = !snapshot(&b->here, o);
+    b->repo = !snapshot_folders(&b->here, o, -1, NULL);
     /* Never present the project around a damaged submodule as the current one. */
     if (b->repo && inside_unusable_submodule(o, b->here.root) > 0) {
         b->repo = false;
@@ -55,6 +55,7 @@ static void json_board(const struct board *b)
     else
         fputs("null", stdout);
     operation_json(&b->operation);
+    submodules_json(b->repo ? b->here.submodules : SUBMODULES_UNKNOWN);
     fputs(",\"cached_upstream\":", stdout);
     if (b->tracking)
         printf("{\"ahead\":%u,\"behind\":%u}", b->ahead, b->behind);
@@ -85,13 +86,59 @@ static bool unsettled(const struct operation *op)
     return !op->kind || operation_pending(op);
 }
 
+/* Below this width the compact view puts names and counts on separate lines.
+ * Interactive frames have a fixed height and refuse such a width. */
+static bool stacked(const struct screen *v)
+{
+    return !v->interactive && v->width < 38;
+}
+
+/* Print items separated by wide gaps, starting at this column. The compact view
+ * moves what does not fit to another line instead of clipping it. */
+static void items(const struct screen *v, const char *text, int column)
+{
+    if (v->interactive) {
+        field(text, v->width - column - 1, false);
+        return;
+    }
+    int indent = stacked(v) ? 2 : 12, gap = 0;
+    while (*text) {
+        const char *end = strstr(text, "  ");
+        int size = (int)(end ? (size_t)(end - text) : strlen(text));
+        if (column > indent && column + gap + size >= v->width) {
+            printf("\n%*s", indent, "");
+            column = indent;
+            gap = 0;
+        }
+        printf("%*s%.*s", gap, "", size, text);
+        column += gap + size;
+        text += size;
+        gap = (int)strspn(text, " ");
+        text += gap;
+    }
+}
+
+/* The line for submodule folders. The smallest terminal has room for one warning, so
+ * an unsettled operation comes first there. */
+static const char *folder_line(const struct board *b, const struct screen *v)
+{
+    return !b->repo || (v->interactive && v->rows < 15 && unsettled(&b->operation)) ? NULL :
+           submodule_warning(&b->here, v->width - (stacked(v) ? 3 : 13));
+}
+
 static void current(const struct board *b, const struct screen *v)
 {
     const struct session *s = &b->here;
     label(v, "NOW");
     if (b->failed) {
         puts("Git worktree unavailable");
-        puts(v->width < 64 ? "            Git inspection failed." :
+        if (folder_gone())
+            puts(v->width < 64 ? "            Folder deleted/replaced.\n"
+                                 "            Enter the project again." :
+                                 "            The current folder was deleted or replaced.\n"
+                                 "            Enter the project folder again.");
+        else
+            puts(v->width < 64 ? "            Git inspection failed." :
              *s->root ? "            Inspection failed. Cannot read branch or commit." :
                         "            Inspection failed. Check Git and repository access.");
         return;
@@ -102,50 +149,60 @@ static void current(const struct board *b, const struct screen *v)
                               "            Open a trusted clone.");
         return;
     }
-    int room = v->width - 13;
+    bool stack = stacked(v);
+    int indent = stack ? 2 : 12, room = v->width - indent - 1;
+    if (stack)
+        fputs("\n  ", stdout);
     paint(v, TITLE);
-    project_field(&b->history, s->root, room / 2 - 2, false);
+    project_field(&b->history, s->root, stack ? room : room / 2 - 2, false);
     paint(v, MUTED);
-    fputs("  /  ", stdout);
+    fputs(stack ? "\n  " : "  /  ", stdout);
     paint(v, NORMAL);
-    field(*s->branch ? s->branch : "detached", room / 2 - 4, false);
-    printf("\n            %.9s   ", *s->head ? s->head : "unborn");
+    field(*s->branch ? s->branch : "detached", stack ? room : room / 2 - 4, false);
+    printf("\n%*s%.9s%s", indent, "", *s->head ? s->head : "unborn", stack ? "\n  " : "   ");
+    int column = stack ? indent : 24;
     char conflicts[32], changes[128];
     conflict_label(s, v->width >= 72 ? "   " : "  ", conflicts);
     if (s->staged < 0) {
         paint(v, REVIEW);
-        if (*conflicts) {
-            snprintf(changes, sizeof changes, "%sscan unavailable", conflicts);
-            field(changes, v->width - 25, false);
-        } else
-            fputs(v->width >= 42 ? "scan unavailable" : "unknown", stdout);
+        char cause[48];
+        scan_text(s, v->width - column - 1 - (int)strlen(conflicts), cause);
+        snprintf(changes, sizeof changes, "%s%s", conflicts, cause);
+        items(v, changes, column);
     } else if (s->staged || s->modified || s->untracked) {
         paint(v, REVIEW);
         /* A conflict count needs room taken from the long labels. */
         snprintf(changes, sizeof changes, v->width >= (*conflicts ? 72 : 60) ?
                  "%s%d staged   %d modified   %d new" : "%sS%d  M%d  ?%d",
                  conflicts, s->staged, s->modified, s->untracked);
-        field(changes, v->width - 25, false);
+        items(v, changes, column);
     } else {
-        paint(v, unsettled(&b->operation) ? NORMAL : GOOD);
+        paint(v, unsettled(&b->operation) || b->here.submodules ? NORMAL : GOOD);
         fputs(v->width >= 39 ? "clean worktree" : "clean", stdout);
     }
     paint(v, NORMAL);
     putchar('\n');
     if (unsettled(&b->operation)) {
         char text[80];
-        operation_text(&b->operation, v->width - 13, text);
-        fputs("            ", stdout);
+        operation_text(&b->operation, room, text);
+        printf("%*s", indent, "");
         paint(v, b->operation.kind ? REVIEW : UNKNOWN_STYLE);
-        field(text, v->width - 13, false);
+        field(text, room, false);
         paint(v, NORMAL);
         putchar('\n');
+    }
+    const char *folders = folder_line(b, v);
+    if (folders) {
+        printf("%*s", indent, "");
+        paint(v, b->here.submodules < 0 ? UNKNOWN_STYLE : REVIEW);
+        puts(folders);
+        paint(v, NORMAL);
     }
     label(v, "CACHED");
     if (b->tracking) {
         char counts[64];
         snprintf(counts, sizeof counts, "%u ahead   %u behind", b->ahead, b->behind);
-        field(counts, v->width - 13, false);
+        items(v, counts, 12);
         putchar('\n');
     } else
         puts("No upstream evidence");
@@ -178,18 +235,28 @@ static int projects(const struct board *b, const struct screen *v)
         puts(v->width >= 42 ? "            j pause \"Finish edge cases\"" : "            j pause \"Next step\"");
         return 0;
     }
-    int capacity = v->interactive ? v->rows - 13 : 5;
+    bool crowded = b->repo && unsettled(&b->operation) && folder_line(b, v);
+    int capacity = v->interactive ? v->rows - 13 - crowded : 5;
     if (capacity < 1)
         capacity = 1;
     size_t from = v->selected / capacity * capacity;
     size_t to = from + (size_t)capacity;
     if (to > count)
         to = count;
-    int room = v->width - (v->width >= 62 ? 36 : 21);
+    bool stack = stacked(v);
+    int name = (v->width - (v->width >= 62 ? 36 : 21)) / 2;
     paint(v, MUTED);
     /* Head the status column: these counts were recorded by j pause. */
-    int gap = 1 + 2 * (room / 2) - printf("%zu-%zu of %zu", from + 1, to, count);
-    printf("%*sat pause\n", gap > 2 ? gap : 2, "");
+    char heading[80];
+    int used = snprintf(heading, sizeof heading, "%zu-%zu of %zu", from + 1, to, count);
+    if (stack) {
+        strcat(heading, "  at pause");
+        items(v, heading, 12);
+        putchar('\n');
+    } else {
+        int gap = 1 + 2 * name - used;
+        printf("%s%*sat pause\n", heading, gap > 2 ? gap : 2, "");
+    }
     paint(v, NORMAL);
     for (size_t i = from; i < to; i++) {
         const struct session *s = &b->history.items[i];
@@ -199,10 +266,10 @@ static int projects(const struct board *b, const struct screen *v)
         paint(v, active ? SELECTED : MUTED);
         printf("  %s %2zu   ", active ? ">" : " ", i + 1);
         paint(v, active ? SELECTED : TITLE);
-        project_field(&b->history, s->root, room / 2, true);
-        fputs("  ", stdout);
+        project_field(&b->history, s->root, stack ? v->width - 10 : name, !stack);
+        fputs(stack ? "\n  " : "  ", stdout);
         paint(v, NORMAL);
-        field(*s->branch ? s->branch : "detached", room / 2, true);
+        field(*s->branch ? s->branch : "detached", stack ? v->width - 12 : name, true);
         paint(v, s->staged == 0 && !s->modified && !s->untracked ? GOOD : REVIEW);
         printf("  %-7s", status(s));
         paint(v, MUTED);
@@ -243,9 +310,10 @@ static void draw(const struct board *b, const struct screen *v)
     }
     rule(v);
     current(b, v);
-    /* An operation line takes the place of this blank one, so that the smallest
+    /* The first warning takes the place of this blank line, so that the smallest
      * terminal still fits and the selected row does not move. */
-    if (!v->interactive || !b->repo || !unsettled(&b->operation))
+    bool pending = b->repo && unsettled(&b->operation), folders = folder_line(b, v);
+    if (!v->interactive || (!pending && !folders))
         putchar('\n');
     int marker = projects(b, v);
     putchar('\n');
@@ -258,10 +326,14 @@ static void draw(const struct board *b, const struct screen *v)
         puts(b->history.count ? "j resume 1" : "cd to your project");
     else if (b->here.conflicts > 0 || operation_pending(&b->operation))
         puts("git status");
-    else if (b->here.staged < 0)
-        puts(v->width >= 43 ? "Review Git filters and status" : "j doctor");
-    else if (!b->operation.kind)
+    else if (b->here.submodules > 0)
         puts("j departure");
+    else if (b->here.staged < 0)
+        puts(v->width > 53 ? scan_cause(&b->here)->next : scan_cause(&b->here)->narrow);
+    else if (!b->operation.kind || b->here.submodules == SUBMODULES_UNKNOWN)
+        puts("j departure");
+    else if (b->here.hidden)
+        puts("git ls-files -v :/");
     else if (b->here.staged || b->here.modified || b->here.untracked)
         puts("git status --short");
     else if (b->tracking && (b->ahead || b->behind))
@@ -290,7 +362,7 @@ static void draw(const struct board *b, const struct screen *v)
                  "  d depart  r reload  q quit");
         /* Five lines precede the section, and a readable worktree adds one. */
         if (marker)
-            place_cursor(5 + b->repo + marker, 3);
+            place_cursor(5 + b->repo + (pending && folders) + marker, 3);
         else
             place_cursor(1, 1);
     }
@@ -313,8 +385,9 @@ struct page {
     struct session now;
     struct operation operation;
     enum saved_worktree_state state;
+    enum saved_commit commit;
     char *text;
-    size_t first, next, previous;
+    size_t first, room, total;  /* Rows, as last drawn. */
 };
 
 static void add_check(struct report *r, enum state state, const char *id, const char *detail)
@@ -385,12 +458,15 @@ static int load_detail(struct page *p, const struct session *s)
     struct output *o = malloc(sizeof *o);
     if (!o)
         return -1;
-    p->state = session_now(s, &p->now, o, &p->operation);
+    p->state = session_now(s, &p->now, o, &p->operation, &p->commit);
     free(o);
     size_t length;
     FILE *out = open_memstream(&p->text, &length);
     if (!out)
         return -1;
+    const char *fact, *advice;
+    if (saved_commit_text(p->commit, &fact, &advice))
+        fprintf(out, "Warning  %s %s\n", fact, advice);
     char date[32];
     local_date(s->saved, date);
     fprintf(out, "Paused   %s   ", date);
@@ -398,6 +474,12 @@ static int load_detail(struct page *p, const struct session *s)
     if (p->state == SAVED_WORKTREE_AVAILABLE) {
         fputs("Current  ", out);
         write_counts(out, &p->now);
+        const struct scan_cause *cause = scan_cause(&p->now);
+        if (cause)
+            fprintf(out, "Warning  %s\n", cause->why.text);
+        const char *folders = submodule_warning(&p->now, 80);
+        if (folders)
+            fprintf(out, "Warning  %s\n", folders);
     }
     if (*s->note) {
         fputs("Note     ", out);
@@ -534,14 +616,16 @@ static void draw_page(struct page *p, const struct board *b, bool departing,
     size_t total = rows(p->text, v->width - 1, 0, 0);
     if (p->first >= total)
         p->first = total ? total - 1 : 0;
-    p->first -= p->first % room;
+    /* Start on a whole page after a resize. Arrows may stop between two. */
+    if (room != p->room || total != p->total)
+        p->first -= p->first % room;
+    p->room = room;
+    p->total = total;
     rows(p->text, v->width - 1, p->first, room);
     bool more = total - p->first > room;
-    p->next = more ? p->first + room : p->first;
-    p->previous = p->first ? p->first - room : 0;
     if (total > room)
         printf("  %s  %zu-%zu of %zu   j/k page", more ? "MORE" : "END ",
-               p->first + 1, more ? p->next : total, total);
+               p->first + 1, more ? p->first + room : total, total);
     puts("\n  Enter back    q quit");
     place_cursor(1, 1);
 }
@@ -573,7 +657,8 @@ static int browse(struct board *b, struct screen *v)
         do {
             key = terminal_key();
         } while (key >= 0 && view != LIST && key != 'q' && key != 27 &&
-                 key != '\n' && key != 'w' && key != 'r' && key != 'j' && key != 'k');
+                 key != '\n' && key != 'w' && key != 'r' && key != 'j' && key != 'k' &&
+                 key != KEY_UP && key != KEY_DOWN);
         if (key == 'q' || key < 0)
             break;
         bool changes = key == 'c' && b->history.count;
@@ -612,13 +697,13 @@ static int browse(struct board *b, struct screen *v)
                 view = DETAIL;
         } else if (view != LIST) {
             if (!small && key != 'w')
-                page.first = key == 'j' ? page.next : page.previous;
+                page.first = scroll(page.first, key, page.room, page.total);
             continue;
         } else if (key == 'd' && !small && (b->repo || *b->here.root))
             view = DEPARTURE;
-        else if (key == 'j' && v->selected + 1 < b->history.count)
+        else if ((key == 'j' || key == KEY_DOWN) && v->selected + 1 < b->history.count)
             v->selected++;
-        else if (key == 'k' && v->selected)
+        else if ((key == 'k' || key == KEY_UP) && v->selected)
             v->selected--;
         if (view != LIST) {
             free(page.text);
@@ -655,7 +740,8 @@ int dashboard(int argc, char **argv)
             puts("j dashboard [--plain | --json | --interactive]\n"
                  "Read local Git state and saved projects. Use j -i to browse.\n"
                  "Keys: j/k move, Enter open, c committed paths, s sweep (f filter alerts),\n"
-                 "d departure check, r reload, q quit.");
+                 "d departure check, r reload, q quit.\n"
+                 "In opened views, j/k turn a page and arrows move one row.");
             return 0;
         }
     }

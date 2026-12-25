@@ -197,7 +197,7 @@ exec {shlex.quote(shutil.which("git"))} "$@"
         return ([rows[key] for key in ("staged", "modified", "untracked")],
                 [current[key] for key in ("staged", "modified", "untracked")])
 
-    flagged = ([("UNKNOWN", "index flags may hide edits, check git ls-files -v")] * 3, [-1] * 3)
+    flagged = ([("UNKNOWN", "index flags may hide edits, check git ls-files -v :/")] * 3, [-1] * 3)
     unknown = ([("UNKNOWN", "Git scan failed, check git status")] * 3, [-1] * 3)
     clone = tmp / "clone"
     git("clone", src.as_uri(), clone)
@@ -276,7 +276,7 @@ exec "$REAL_GIT" "$@"
     for command, body, check, expected in (
             ("version", "kill -9 $$", "git", "Git process was killed"),
             ("ls-remote", "kill -9 $$", "remote_commit", "Git process was killed"),
-            ("ls-remote", "exec sleep 30", "remote_commit", "Git check timed out"),
+            ("ls-remote", "exec sleep 30", "remote_commit", "Git check timed out, see JALONNE_GIT_TIMEOUT"),
             ("ls-remote", "exit 128", "remote_commit", "remote unavailable"),
             ("ls-files", "kill -9 $$", "worktree", "Git process was killed"),
             ("status", "kill -9 $$", "worktree", "Git process was killed"),
@@ -287,7 +287,7 @@ exec "$REAL_GIT" "$@"
             ("for-each-ref", "kill -9 $$", "head_tag", "Git process was killed"),
             ("for-each-ref", "exit 128", "head_tag", "local tags unreadable"),
             # Git answered, so a malformed stream is not a process failure.
-            ("status", "printf '??xa\\0'; exit 0", "worktree", "status unavailable")):
+            ("status", "printf '??xa\\0'; exit 0", "worktree", "Git scan failed, check git status")):
         helper.write_text(f'#!/bin/sh\nfor a; do [ "$a" = {command} ] && {{ {body}; }}; done\n'
                           f'exec "{real}" "$@"\n')
         assert detail(partial, check) == expected, (command, body)

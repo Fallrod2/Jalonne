@@ -60,6 +60,13 @@ jobs:
         run: make -j3 test
       - name: Check packaging and installation
         run: python3 -B tests/distribution.py
+      - name: Check the glibc requirement of a packaged executable
+        if: runner.os == 'Linux'
+        run: |
+          python3 -B scripts/dist.py --output "$RUNNER_TEMP/packaged"
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf "$RUNNER_TEMP"/packaged/jalonne-"$(cat VERSION)"-linux-*.tar.gz -C "$RUNNER_TEMP/unpacked"
+          python3 -B scripts/release.py floor linux "$RUNNER_TEMP"/unpacked/jalonne-*/j
 
   quality:
     runs-on: ubuntu-24.04

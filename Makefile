@@ -44,6 +44,7 @@ TEST_SCRIPTS = \
 	tests/check_reference.py \
 	tests/receipt.py \
 	tests/receipt_next_step.py \
+	tests/receipt_operation.py \
 	tests/lfs_pointer.py \
 	tests/outside_links.py \
 	tests/idle_filters.py \
@@ -56,6 +57,7 @@ TEST_SCRIPTS = \
 	tests/error_codes.py \
 	tests/json_errors.py \
 	tests/git_required.py \
+	tests/git_unfinished.py \
 	tests/named_sessions.py \
 	tests/forget_project.py \
 	tests/git_settings.py \
@@ -67,11 +69,15 @@ TEST_SCRIPTS = \
 	tests/submodule_folder.py \
 	tests/dashboard.py \
 	tests/dashboard_changes.py \
+	tests/compact_view.py \
 	tests/terminal.py \
+	tests/terminal_scroll.py \
 	tests/overview.py \
 	tests/departure.py \
 	tests/departure_unknown.py \
+	tests/terminal_escape.py \
 	tests/ownership.py \
+	tests/deleted_folder.py \
 	tests/named_departure.py \
 	tests/nested_damage.py \
 	tests/departure_transition.py \
@@ -82,6 +88,7 @@ TEST_SCRIPTS = \
 	tests/same_remote.py \
 	tests/same_remote_tags.py \
 	tests/conflicts.py \
+	tests/scan_advice.py \
 	tests/alternates.py \
 	tests/rules.py \
 	tests/local_check.py \
@@ -96,6 +103,7 @@ TEST_SCRIPTS = \
 	tests/signals.py \
 	tests/ssh_command.py \
 	tests/https_certificate.py \
+	tests/https_replies.py \
 	tests/broken_pipe.py \
 	tests/projects.py \
 	tests/stored_formats.py \
@@ -106,6 +114,8 @@ TEST_SCRIPTS = \
 	tests/state_links.py \
 	tests/doctor.py \
 	tests/shell.py \
+	tests/saved_commit.py \
+	tests/saved_path.py \
 	tests/sweep.py \
 	tests/sweep_drift.py \
 	tests/sweep_processes.py \

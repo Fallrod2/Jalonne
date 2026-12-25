@@ -22,6 +22,13 @@ void git_set_cancel(int (*requested)(void));
 /* Replace the built-in SSH command for ls-remote only. The caller keeps the
  * string alive and clears it with NULL. It must already be non-interactive. */
 void git_set_ssh_command(const char *command);
+/* Watch for Git protocol packets during ls-remote only, until called with false.
+ * Over HTTPS, Git can exit as if a ref were missing when a web page answered. The
+ * packets themselves are dropped. While watching, git_answered is false for a
+ * latest call without proof, also when GIT_TRACE_PACKET already names a file or a
+ * descriptor, because Git accepts only one destination. */
+void git_watch_packets(bool wanted);
+bool git_answered(void);
 /* Time allowed to each later Git call, as whole seconds from 1 to 600. NULL or
  * empty keeps the current limit, ten seconds by default. -1 if invalid. */
 int git_set_limit(const char *seconds);

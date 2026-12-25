@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "alternates.h"
 #include "codes.h"
 #include "report.h"
 #include "snapshot.h"
@@ -8,33 +9,78 @@
 #include <wchar.h>
 #include <wctype.h>
 
-static bool read_line(const struct output *o, char *dest, size_t size)
-{
-    if (o->len < 2 || o->len > size || o->data[o->len - 1] != '\n' ||
-        memchr(o->data, 0, o->len) || memchr(o->data, '\n', o->len - 1))
-        return false;
-    memcpy(dest, o->data, o->len - 1);
-    dest[o->len - 1] = 0;
-    return true;
-}
-
-static bool resolve_commit_at_fd(struct output *o, int dirfd, const char *id,
-                                 char dest[65])
-{
-    char ref[80];
-    if (id && !valid_oid(id))
-        return false;
-    int n = snprintf(ref, sizeof ref, "%s^{commit}", id ? id : "HEAD");
-    return n > 0 && (size_t)n < sizeof ref &&
-           !GIT_AT(o, dirfd, "rev-parse", "--verify", ref) &&
-           read_line(o, dest, 65) && valid_oid(dest) && (!id || !strcmp(dest, id));
-}
-
 /* A moved checkout must not silently resolve to a parent repository. */
 static bool current_head(struct output *o, int dirfd, const char *root, char head[65])
 {
     return saved_root_selected(o, dirfd, root) &&
            resolve_commit_at_fd(o, dirfd, NULL, head);
+}
+
+enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *saved,
+                                     const char *head)
+{
+    if (!*saved)
+        return SAVED_COMMIT_NONE;
+    if (!strcmp(saved, head))
+        return SAVED_COMMIT_CONTAINED;
+    char id[65], tip[65];
+    if (!valid_oid(saved) || (*head && !valid_oid(head)))
+        return SAVED_COMMIT_UNKNOWN;
+    strcpy(id, saved);
+    strcpy(tip, head);
+    /* An empty reply proves that something listed after --not contains the commit. */
+    int rc = *tip ? GIT_AT(o, dirfd, "rev-list", "--max-count=1", id, "--not", tip,
+                           "--branches", "--remotes", "--tags", "--") :
+                    GIT_AT(o, dirfd, "rev-list", "--max-count=1", id, "--not",
+                           "--branches", "--remotes", "--tags", "--");
+    if (rc < 0 || o->warned)
+        return SAVED_COMMIT_UNKNOWN;
+    if (rc) /* Only this status proves absence, and only with every store open. */
+        return GIT_AT(o, dirfd, "cat-file", "-e", id) == 1 && !o->warned &&
+               alternates_available(o, dirfd) ? SAVED_COMMIT_MISSING : SAVED_COMMIT_UNKNOWN;
+    if (!o->len)
+        return SAVED_COMMIT_CONTAINED;
+    size_t n = strlen(id);
+    if (o->len != n + 1 || memcmp(o->data, id, n) || o->data[n] != '\n' ||
+        GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository") || strcmp(o->data, "false\n"))
+        return SAVED_COMMIT_UNKNOWN;
+    /* That walk goes by commit date, so wrong clocks can hide a path. This one cannot. */
+    if (GIT_AT(o, dirfd, "for-each-ref", "--count=1", "--format=%(objectname)", "--contains", id,
+               "refs/heads", "refs/remotes", "refs/tags") || o->warned)
+        return SAVED_COMMIT_UNKNOWN;
+    return o->len ? SAVED_COMMIT_CONTAINED : SAVED_COMMIT_UNREFERENCED;
+}
+
+void saved_commit_json(enum saved_commit commit)
+{
+    static const char *const names[] = {
+        "null", "\"contained\"", "\"unreferenced\"", "\"missing\"", "\"unknown\""
+    };
+    printf(",\"saved_commit\":%s", names[commit]);
+}
+
+#define COMMIT_MISSING "The saved commit is not available in this checkout."
+#define COMMIT_MISSING_ADVICE \
+    "Look for the earlier checkout or a backup before you record a new pause."
+
+bool saved_commit_text(enum saved_commit commit, const char **fact, const char **advice)
+{
+    switch (commit) {
+    case SAVED_COMMIT_UNREFERENCED:
+        *fact = "No branch or tag in this checkout contains the saved commit.";
+        *advice = "An amend or a rebase also causes this. Review it before you record a new pause.";
+        return true;
+    case SAVED_COMMIT_MISSING:
+        *fact = COMMIT_MISSING;
+        *advice = COMMIT_MISSING_ADVICE;
+        return true;
+    case SAVED_COMMIT_UNKNOWN:
+        *fact = "Cannot tell whether a branch or tag still contains the saved commit.";
+        *advice = "Check it before you record a new pause.";
+        return true;
+    default:
+        return false;
+    }
 }
 
 /* With rename detection off, each record is one status byte, NUL, path, NUL.
@@ -125,6 +171,18 @@ static const char *fail(struct changed_paths *paths, const char *code, const cha
     return message;
 }
 
+/* The same, unless Git did not finish. Ask before another Git call. */
+static const char *fail_git(struct changed_paths *paths, struct output *o, const char *code,
+                            const char *message)
+{
+    static char text[80];
+    const char *cause = git_unfinished(o);
+    if (!cause)
+        return fail(paths, code, message);
+    snprintf(text, sizeof text, "%s.", cause);
+    return fail(paths, CODE_QUERY_FAILED, text);
+}
+
 static const char *compare(struct output *o, const struct session *s,
                            const struct saved_worktree *worktree,
                            struct changed_paths *paths)
@@ -132,18 +190,28 @@ static const char *compare(struct output *o, const struct session *s,
     char *from = paths->from, *to = paths->to, after[65];
     if (!*s->head)
         return fail(paths, CODE_NO_COMMIT, "No commit was saved at pause.");
-    if (!current_head(o, worktree->fd, s->root, to))
-        return fail(paths, CODE_WORKTREE_UNAVAILABLE, git_unsupported(o) ?
-                    GIT_REQUIRED_SENTENCE : "Saved worktree or current commit unavailable.");
-    if (!resolve_commit_at_fd(o, worktree->fd, s->head, from))
-        return fail(paths, CODE_OTHER, "Saved commit unavailable locally.");
+    if (!current_head(o, worktree->fd, s->root, to)) {
+        const char *cause = fail_git(paths, o, CODE_WORKTREE_UNAVAILABLE, NULL);
+        return cause ? cause : git_unsupported(o) ? GIT_REQUIRED_SENTENCE :
+               "Saved worktree or current commit unavailable.";
+    }
+    if (!resolve_commit_at_fd(o, worktree->fd, s->head, from)) {
+        /* Name an unfinished Git before another call hides it. */
+        const char *cause = fail_git(paths, o, CODE_QUERY_FAILED, NULL);
+        return cause ? cause :
+               saved_commit_at_fd(o, worktree->fd, s->head, to) == SAVED_COMMIT_MISSING ?
+               fail(paths, CODE_SAVED_COMMIT_MISSING, COMMIT_MISSING " " COMMIT_MISSING_ADVICE) :
+               fail(paths, CODE_QUERY_FAILED, "Cannot read the saved commit.");
+    }
 
     int rc = GIT_AT(o, worktree->fd, KEEP_SPARSE_INDEX, "diff-tree", "-r", "--name-status", "-z",
                     "--no-renames", "--no-ext-diff", "--no-textconv", "--no-relative",
                     "--ignore-submodules=none", "--no-color", "--no-commit-id", "--exit-code",
                     from, to, "--");
     if (rc < 0 || !complete(o, rc, &paths->count))
-        return fail(paths, CODE_QUERY_FAILED, "Cannot obtain a complete local comparison.");
+        return fail_git(paths, o, CODE_QUERY_FAILED, git_last_failure() == GIT_OUTPUT_LIMIT ?
+                        "The list of changed paths exceeds the 1 MiB limit." :
+                        "Cannot obtain a complete local comparison.");
     size_t len = o->len;
     char *data = malloc(len ? len : 1);
     if (!data)
@@ -152,8 +220,8 @@ static const char *compare(struct output *o, const struct session *s,
     bool known = current_head(o, worktree->fd, s->root, after);
     if (!known || strcmp(to, after)) {
         free(data);
-        return fail(paths, known ? CODE_CHANGED : CODE_QUERY_FAILED,
-                    "Worktree or HEAD changed during comparison. Retry the same selection.");
+        return fail_git(paths, o, known ? CODE_CHANGED : CODE_QUERY_FAILED,
+                        "Worktree or HEAD changed during comparison. Retry the same selection.");
     }
     paths->data = data;
     return NULL;

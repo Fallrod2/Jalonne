@@ -1,5 +1,6 @@
 #define _XOPEN_SOURCE 700
 #include "screen.h"
+#include "terminal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,10 +22,14 @@ void paint(const struct screen *v, enum style style)
         printf("\033[%sm", codes[style]);
 }
 
+/* No screen limits a file or a pipe, and nobody can widen it later. */
+static bool whole;
+
 void dimensions(struct screen *v)
 {
     struct winsize size = {0};
-    if (isatty(STDOUT_FILENO))
+    whole = !isatty(STDOUT_FILENO);
+    if (!whole)
         ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
     v->width = size.ws_col ? size.ws_col : 80;
     v->rows = size.ws_row ? size.ws_row : 24;
@@ -96,11 +101,11 @@ size_t glyph(const char *p, int *cells, bool *unsafe)
 /* Clip user-controlled text by terminal cell width, never inside a character. */
 void field(const char *p, int width, bool pad)
 {
-    while (*p && width > 0) {
+    while (*p && (whole || width > 0)) {
         int cells;
         bool unsafe;
         size_t n = glyph(p, &cells, &unsafe);
-        if (cells > width || (cells == width && p[n])) {
+        if (!whole && (cells > width || (cells == width && p[n]))) {
             putchar('~');
             width--;
             break;
@@ -284,7 +289,7 @@ void project_field(const struct history *h, const char *root, int width, bool pa
     for (size_t i = 0; i < count; i++)
         suffixes[i] = distinct_suffix(paths, count, i);
     const char *suffix = suffixes[0];
-    if (suffix == name || text_width(suffix) <= width) {
+    if (whole || suffix == name || text_width(suffix) <= width) {
         field(suffix, width, pad);
         free(paths);
         return;
@@ -317,4 +322,21 @@ void label(const struct screen *v, const char *text)
     paint(v, ACCENT);
     printf("  %-10s", text);
     paint(v, NORMAL);
+}
+
+size_t scroll(size_t first, int key, size_t room, size_t total)
+{
+    bool more = total - first > room;
+    switch (key) {
+    case 'j':
+        return more ? first + room : first;
+    case 'k':
+        return first > room ? first - room : 0;
+    case KEY_DOWN:
+        return first + more;
+    case KEY_UP:
+        return first - (first > 0);
+    default:
+        return first;
+    }
 }

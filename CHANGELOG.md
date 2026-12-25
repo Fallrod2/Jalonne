@@ -4,7 +4,7 @@
 
 ### What you will notice
 
-- **Safer hand-ins.** `j receipt` warns when your local tag differs from the server, when a local branch has commits the server lacks (#239, #304), when a folder or submodule was recorded without its files (#240, #305) and when a link leads outside the project (#329).
+- **Safer hand-ins.** `j receipt` warns when your local tag differs from the server, when a local branch has commits the server lacks (#239, #304), when a folder or submodule was recorded without its files (#240, #305) and when a link leads outside the project (#329). Resume and sweep say when no branch or tag holds the commit you paused on any more (#407).
 - **Fewer false clean answers.** Departure, sweep and receipt report damaged, unreadable or misplaced Git data as UNKNOWN instead of describing another project (#231, #297, #306).
 - **One project, from anywhere.** Use `j departure --project NAME` and `j forget --project NAME` from any folder. In the dashboard, press **c** to see what changed in commits since a pause.
 - **Less waiting and guessing.** Sweep starts about half as many Git processes (#268), and an unused Git LFS setup no longer makes checks incomplete (#139).
@@ -37,6 +37,7 @@ More evidence is checked, so other commands can also move from 0 to 1 (a new war
 - `j pause` saves nothing and returns 2 when inherited Git variables point at another repository, or after 10 seconds of waiting for another writer.
 - Git and SSH are found through absolute PATH entries only.
 - A live receipt ignores the `uploadpack` setting of a local remote. It does not query an HTTPS remote when the repository's settings would save cookies.
+- A ref missing from an HTTPS reply is a failure only when a Git server answered. Otherwise it is UNKNOWN and returns 2.
 - A `JALONNE_GIT_TIMEOUT` that is not a whole number from 1 to 600 returns 64.
 - There is no native archive for Intel Macs in this release. [Build from source](docs/distribution.md#install-from-source) instead.
 
@@ -84,6 +85,11 @@ In scripts:
 - Use your own `ssh` command from the environment or global Git configuration in live receipts, without prompts. Repository settings, relative paths and options that start programs are refused and reported in `ssh_command`.
 - Always run the standard upload-pack for a local remote in a live receipt, and do not query an HTTPS remote when the repository's settings would save cookies.
 - Say when a receipt check timed out or Git was killed, and run Git wrappers under their own name for saved projects.
+- Warn in receipt when a Git operation is unfinished or edits are held in an autostash (#423).
+- Stop taking a web page or an empty HTTPS reply as proof that a branch is missing. Receipt then reports UNKNOWN (#427).
+- Name different Git object formats in receipt (#428), and suggest `git ls-remote` when the remote is unavailable (#430).
+- Document how a live receipt can change credentials saved in a helper (#429).
+- Say in receipt and departure when a missing branch may have been merged and deleted, and stop suggesting a push that cannot help when receipt checks another branch than the one checked out (#408, #409).
 
 ### Before you leave: `j departure` and `j sweep`
 
@@ -127,6 +133,8 @@ In scripts:
 - Recheck the departure snapshot before reporting success so a persistent branch, commit or worktree-count transition leaves evidence incomplete.
 - Pin sweep and interactive review to each opened worktree so a path replacement cannot produce a clean result.
 - Show no current data in sweep for a worktree that changed during its inspection (#276).
+- Say in departure when the commits of a detached HEAD are on no branch, and how to keep them (#412).
+- Keep a branch comparison in departure UNKNOWN when Git warns that it skipped something, and use one rule in departure and sweep for remotes that share a cached ref (#441, #442).
 
 ### Pausing and coming back: `j pause`, `j resume` and `j forget`
 
@@ -152,6 +160,10 @@ In scripts:
 - Refuse in `j resume --path`, as in `j go`, a path with invalid UTF-8 or a character that is not printable or controls text direction. Both now also refuse U+061C, U+200E and U+200F (#211).
 - Accept in resume, sweep and `departure --project` a saved worktree whose `.git` is a symbolic link. Replacing the link or its target during the inspection makes the result unavailable or UNKNOWN (#276).
 - Pin resume, path lookup and committed-path comparison to the opened saved worktree so a path replacement cannot mix or disclose evidence from another checkout.
+- Say in resume and sweep when no branch or tag contains the commit saved at pause, or when it is missing from the checkout. JSON gains `saved_commit`, and `resume --changes` the code `saved_commit_missing` (#407, #435).
+- Say in resume and sweep that `j pause --keep-note` replaces the saved branch and commit (#436).
+- Say what is at an unavailable saved path and what to do next (#415).
+- Warn in pause, resume and the dashboard about submodule folders that Git cannot compare. Their JSON gains `submodule_files` and `submodule_no_commit` (#424).
 
 ### Saved data
 
@@ -186,6 +198,9 @@ In scripts:
 - Draw alerts and the selected row in the terminal's own text colors, so they stay readable on light backgrounds (#360).
 - Start each terminal style from a clean state, so project names use the default color instead of muted gray and dates are never bold. Plain, piped and `NO_COLOR` output is unchanged (#259).
 - Keep `j -i < /dev/tty` open on macOS (#266).
+- Move by one row with an arrow key or the mouse wheel in opened interactive views. `j` and `k` still turn a page (#432).
+- Keep names and change counts readable in the compact view on narrow terminals, and complete in files and pipes (#433).
+- Accept Escape pressed twice or held, and Ctrl-C right after Escape, in `j -i`, also during a sweep (#453).
 
 ### Checklists: `j spec`
 
@@ -198,6 +213,8 @@ In scripts:
 - Report `forbid` paths inside a submodule as UNKNOWN with exit 2, and add a SKIPPED `submodules` row to `spec check` when submodule contents were not inspected.
 - Add an UNKNOWN `tree_listing` row when the Git tree listing is incomplete, and name the 1 MiB limit when it is the cause.
 - Explain why `spec check` cannot resolve a commit: Git older than 2.45 or unusable, no repository, or an unavailable commit.
+- Check rules and forbidden paths in commits of any size. A listing above 1 MiB no longer leaves every rule UNKNOWN (#446).
+- Hint at required and forbidden names that differ only by the stored form of an accented letter (#444).
 
 ### Finding projects and shell integration
 
@@ -238,6 +255,11 @@ In scripts:
 - Refuse inline Git configuration overrides (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*` and `GIT_CONFIG_PARAMETERS`) before inspecting a saved worktree. Saved state, privacy behavior and JSON schemas are unchanged.
 - Write no Git objects when inspecting a repository with a sparse index. Counts are UNKNOWN when only a write could establish them.
 - Write no Git object from doctor in a repository with a sparse index and Git 2.45 (#324). CI now runs the tests with musl, Git 2.45 and Python 3.9 (#145).
+- Say when Git timed out, was killed or could not start in pause, resume, spec check and departure. JSON uses the code `query_failed` (#447).
+- Name the cause and a working next step in every command when local changes cannot be counted (#413).
+- Name the state file and its documented location when a message asks to back it up or repair it (#414).
+- Report UNKNOWN in `j doctor` when Git prints an error but continues, as with a damaged commit-graph (#454).
+- Say that the current folder was deleted or replaced instead of blaming the repository (#458).
 
 ### Scripts and JSON
 
@@ -271,6 +293,11 @@ In scripts:
 - Test rules on symlinks and submodules, and receipt when HEAD or the branch moves during the remote query.
 - Keep the documented coverage test running through the deliberate state file-size limit while checking Jalonne's own stderr (#220).
 - Keep background Git maintenance out of test fixtures (#293), and run the test scripts in parallel with `make -j test` (#294), also in CI.
+- Correct the French guide: merge a draft branch before the hand-in, check every push address, prepare credentials before a live receipt, and act on lines that leave exit 0 (#417, #418, #419, #420, #421).
+- Explain what a passing `j spec check` does not tell, and which minimum versions CI tests (#449, #450).
+- Keep packaged Linux executables within the documented glibc 2.34 limit, and check it in CI for every pull request (#459).
+- Let the archive installer follow trusted links above `bin`, so the default prefix works when `HOME` is below a system link. A refusal names the link (#333).
+- Keep the archive installer in the `bin` directory it checked. If the directory is replaced before `j` is put in place, the installer stops, leaves any existing `j` unchanged and says so (#393).
 
 ## [0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) — 2026-12-21
 

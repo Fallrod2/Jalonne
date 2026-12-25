@@ -2,6 +2,7 @@
 #include "workspace.h"
 #include "codes.h"
 #include "snapshot.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -168,6 +169,15 @@ void operation_json(const struct operation *op)
         fputs(",\"operation\":null", stdout);
 }
 
+void submodules_json(int folders)
+{
+    /* The search stops at the first kind of problem, so the other is unknown. */
+    bool known = folders >= SUBMODULES_USABLE, bare = folders == SUBMODULE_NO_COMMIT;
+    bool loose = known && !bare && folders != SUBMODULES_USABLE;
+    printf(",\"submodule_files\":%s", !known ? "null" : loose ? "true" : "false");
+    printf(",\"submodule_no_commit\":%s", !known || loose ? "null" : bare ? "true" : "false");
+}
+
 /* Silent only when no operation is known to be unfinished. */
 static void operation_warning(const struct operation *op)
 {
@@ -176,6 +186,16 @@ static void operation_warning(const struct operation *op)
     char text[80];
     operation_text(op, sizeof text, text);
     printf("Warning  %s\n", text);
+}
+
+static void scan_warning(const struct session *s)
+{
+    const struct scan_cause *cause = scan_cause(s);
+    if (cause)
+        printf("Warning  %s\n", cause->why.text);
+    const char *folders = submodule_warning(s, 80);
+    if (folders)
+        printf("Warning  %s, run j departure\n", folders);
 }
 
 void conflict_label(const struct session *s, const char *gap, char text[32])
@@ -270,17 +290,22 @@ static int error_result(bool json, int result, const char *code, const char *mes
 }
 
 enum saved_worktree_state session_now(const struct session *s, struct session *now,
-                                     struct output *o, struct operation *op)
+                                     struct output *o, struct operation *op,
+                                     enum saved_commit *commit)
 {
     struct saved_worktree worktree;
     enum saved_worktree_state state = saved_worktree_open(&worktree, s->root);
     *now->root = 0;
     if (op)
         *op = (struct operation){0};
+    if (commit)
+        *commit = SAVED_COMMIT_NONE;
     if (state == SAVED_WORKTREE_AVAILABLE) {
-        int inspected = (op ? snapshot_at_fd : revision_at_fd)(now, o, worktree.fd, s->root);
+        int inspected = (op ? snapshot_folders : revision_at_fd)(now, o, worktree.fd, s->root);
         if (op && !inspected)
             pending_operation(op, o, worktree.fd);
+        if (commit && !inspected)
+            *commit = saved_commit_at_fd(o, worktree.fd, s->head, now->head);
         enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
         state = after != SAVED_WORKTREE_AVAILABLE ? after :
                 inspected ? SAVED_WORKTREE_ERROR : SAVED_WORKTREE_AVAILABLE;
@@ -288,10 +313,36 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
             *now->root = 0;
             if (op)
                 *op = (struct operation){0};
+            if (commit)
+                *commit = SAVED_COMMIT_NONE;
         }
         saved_worktree_close(&worktree);
     }
     return state;
+}
+
+/* Say what is at the saved path now. Only a completed lookup proves absence. */
+static void path_advice(const struct session *s, enum saved_worktree_state state)
+{
+    struct stat st;
+    if (!lstat(s->root, &st)) {
+        if (state == SAVED_WORKTREE_ERROR) {
+            if (access(s->root, R_OK | X_OK)) /* Otherwise Git failed, which says nothing about .git. */
+                puts("         The path exists, but its folder cannot be opened.\n"
+                     "Next     Check your access to that folder. This saved entry is kept.");
+            return;
+        }
+        puts("         The path exists, but cannot be opened as the saved repository.\n"
+             "Next     Check its .git before you change anything there. This saved entry is kept.");
+    } else if (errno == ENOENT || errno == ENOTDIR) {
+        printf("         Nothing exists at the saved path. %s kept.\n",
+               *s->note ? "The saved note is" : "This saved entry is");
+        printf("Next     Reconnect the disk if the project is on one. If the project moved, run\n"
+               "         j pause there%s, then forget the old entry.\n",
+               *s->note ? " with the note" : "");
+    } else
+        puts("         The saved path cannot be checked, so it may still exist.\n"
+             "Next     Check access to the folders above it. This saved entry is kept.");
 }
 
 int show_session(const struct session *s, size_t number, bool json, bool path_only)
@@ -304,12 +355,17 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
     }
     struct session now = {0};
     struct operation op = {0};
+    enum saved_commit commit = SAVED_COMMIT_NONE;
     struct output *o = malloc(sizeof *o);
     if (!o)
         return error_result(json, 2, CODE_OTHER, "Out of memory.");
-    enum saved_worktree_state state = session_now(s, &now, o, path_only ? NULL : &op);
-    const char *cause = state == SAVED_WORKTREE_ERROR && !*now.root && git_unsupported(o) ?
-                        GIT_REQUIRED_SENTENCE : "Saved worktree unavailable.";
+    enum saved_worktree_state state = session_now(s, &now, o, path_only ? NULL : &op,
+                                                  path_only ? NULL : &commit);
+    const char *unfinished = state == SAVED_WORKTREE_ERROR ? git_unfinished(o) : NULL;
+    char cause[80];
+    snprintf(cause, sizeof cause, "%s%s", unfinished ? unfinished :
+             state == SAVED_WORKTREE_ERROR && !*now.root && git_unsupported(o) ?
+             GIT_REQUIRED_SENTENCE : "Saved worktree unavailable.", unfinished ? "." : "");
     free(o);
     bool available = state == SAVED_WORKTREE_AVAILABLE;
     int unavailable = state == SAVED_WORKTREE_UNAVAILABLE;
@@ -321,7 +377,8 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
             return error_result(false, 2, CODE_OTHER, "Unsafe terminal path.");
         puts(s->root);
         if (!available)
-            fputs("j: Cannot read the current branch or commit there. Try git fsck.\n", stderr);
+            fprintf(stderr, "j: %s\n", unfinished ? cause :
+                    "Cannot read the current branch or commit there. Try git fsck.");
         return 0;
     } else if (json) {
         fputs("{\"schema\":1,\"session\":", stdout);
@@ -332,7 +389,9 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
         else
             fputs("null", stdout);
         printf(",\"changed\":%s", !available ? "null" : changed ? "true" : "false");
+        saved_commit_json(commit);
         operation_json(&op);
+        submodules_json(available ? now.submodules : SUBMODULES_UNKNOWN);
         puts("}");
     } else {
         char date[32];
@@ -349,17 +408,32 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
             fputs("   ", stdout);
             counts(&now);
             putchar('\n');
+            scan_warning(&now);
             operation_warning(&op);
             if (changed) {
-                fputs("Warning  Branch or commit changed since pause.", stdout);
+                puts("Warning  Branch or commit changed since pause.");
+                const char *fact, *advice;
+                if (saved_commit_text(commit, &fact, &advice))
+                    printf("Warning  %s\n         %s\n", fact, advice);
                 /* A comparison needs a commit at both ends. */
-                if (*s->head && *now.head)
-                    printf("\nInspect  j resume %zu --changes", number);
-                puts("\nRecord   j pause --keep-note from that checkout (keeps the note)");
+                if (*s->head && *now.head && commit != SAVED_COMMIT_MISSING)
+                    printf("Inspect  j resume %zu --changes\n", number);
+                if (commit == SAVED_COMMIT_UNREFERENCED)
+                    printf("         git show %s   in that checkout\n", s->head);
+                if (!*s->branch && commit != SAVED_COMMIT_MISSING && strcmp(s->head, now.head))
+                    printf("First    Give the saved commit a branch: git branch NEW_NAME %s\n"
+                           "         The pause was on a detached HEAD.\n", s->head);
+                else if (*s->branch && strcmp(s->branch, now.branch))
+                    puts("First    Return to the saved branch if the note belongs there.");
+                puts("Record   j pause --keep-note from that checkout (keeps the note)\n"
+                     "         This replaces the saved branch and commit.");
             }
-        } else
-            printf("\nWarning  %s\n", *now.root ?
+        } else {
+            printf("\nWarning  %s\n", *now.root && !unfinished ?
                    "Current branch or commit unreadable. Try git fsck there." : cause);
+            if (!*now.root && !unfinished)
+                path_advice(s, state);
+        }
         if (*s->note) {
             fputs("Note     ", stdout);
             write_note(stdout, s->note);
@@ -507,30 +581,43 @@ static int pause_project(const char *note, bool json, bool keep_note)
         return error_result(json, 2, CODE_OTHER, "Out of memory.");
     const char *override = pause_override(o);
     if (override) {
-        char message[160];
-        snprintf(message, sizeof message, git_unsupported(o) ?
-                 "Cannot verify the %s override. " GIT_REQUIRED_SENTENCE
-                 " Saved context is unchanged." :
-                 "%s override does not match this worktree. Saved context is unchanged.",
-                 override);
+        char message[200];
+        const char *cause = git_unfinished(o);
+        if (cause)
+            snprintf(message, sizeof message, "Cannot verify the %s override. %s. "
+                     "Saved context is unchanged.", override, cause);
+        else
+            snprintf(message, sizeof message, git_unsupported(o) ?
+                     "Cannot verify the %s override. " GIT_REQUIRED_SENTENCE
+                     " Saved context is unchanged." :
+                     "%s override does not match this worktree. Saved context is unchanged.",
+                     override);
         free(o);
-        return error_result(json, 2, CODE_GIT_OVERRIDE, message);
+        return error_result(json, 2, cause ? CODE_QUERY_FAILED : CODE_GIT_OVERRIDE, message);
     }
-    int rc = snapshot(&s, o);
+    int rc = snapshot_folders(&s, o, -1, NULL);
+    const char *cause = rc ? git_unfinished(o) : NULL;
     struct operation op = {0};
     if (!rc)
         pending_operation(&op, o, -1);
     bool ignored = !rc && !json && directory_ignored(o, s.root) == 1;
     bool outer = !rc && inside_unusable_submodule(o, s.root) > 0;
-    bool unsupported = rc && !*s.root && git_unsupported(o);
-    bool refused = rc && !*s.root && !unsupported && repository_refused(o, -1);
+    bool unsupported = rc && !cause && !*s.root && git_unsupported(o);
+    bool gone = rc && !cause && !*s.root && folder_gone();
+    bool refused = rc && !cause && !*s.root && !gone && !unsupported && repository_refused(o, -1);
     free(o);
     if (outer)
         return error_result(json, 2, CODE_SUBMODULE, "This submodule folder has no usable .git. "
                             "Saved context is unchanged.");
+    if (cause) {
+        char message[120];
+        snprintf(message, sizeof message, "%s. Saved context is unchanged.", cause);
+        return error_result(json, 2, CODE_QUERY_FAILED, message);
+    }
     if (rc)
         return error_result(json, 2, CODE_WORKTREE_UNAVAILABLE, *s.root ?
             "Cannot read the current branch or commit. Saved context is unchanged." :
+            gone ? GONE_SENTENCE " Saved context is unchanged." :
             unsupported ? GIT_REQUIRED_SENTENCE " Saved context is unchanged." :
             refused ? REFUSED_SENTENCE " Saved context is unchanged." :
             "Run j pause in a trusted Git worktree.");
@@ -547,6 +634,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
         printf(",\"note_cleared\":%s,\"project_dropped\":%s",
                effect.note_cleared ? "true" : "false", effect.evicted ? "true" : "false");
         operation_json(&op);
+        submodules_json(s.submodules);
         puts("}");
     } else {
         fputs("Paused   ", stdout);
@@ -556,6 +644,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
         fputs("\n         ", stdout);
         counts(&s);
         puts("\nContext saved locally. Files stay here. Run j resume to return.");
+        scan_warning(&s);
         operation_warning(&op);
         if (effect.note_cleared)
             puts("Warning  Previous note cleared. Use --keep-note to retain a note.");
@@ -679,7 +768,7 @@ int workspace(int argc, char **argv)
             printf("Also erased %zu leftover session %s from interrupted saves.\n",
                    removed.leftovers, removed.leftovers == 1 ? "file" : "files");
         if (rc == HISTORY_LEFTOVERS)
-            puts("Warning  Left unsafe entries with temporary names in the state directory. "
+            puts("Warning  Left unsafe entries named .sessions.* in " STATE_PLACE ". "
                  "They may hold saved notes. Inspect and remove them yourself.");
         return removed.count || removed.unreadable || removed.leftovers ? changed_history() : 0;
     }

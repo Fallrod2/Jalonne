@@ -37,6 +37,10 @@ def report(*args, code=0):
     return result
 
 
+UNSAFE = ("Unsafe index permissions or type: projects.v1 must be your own regular file, "
+          "mode 0600, not linked. Fix or remove it in $XDG_STATE_HOME/jarvis, or ~/.local/state/jarvis by default.")
+
+
 def fails(*args, message, error_code="other", program=None, **extra):
     """Exit 2, one fixed diagnostic without private paths and the usual JSON."""
     proc = sp.run([program or binary, *args, "--json"], env={**env, **extra}, cwd=home,
@@ -335,8 +339,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
     assert report("scan", duplicate)["projects"] == [str(duplicate)]
     db.chmod(0o644)
     for args in (("find",), ("scan", duplicate)):
-        fails(*args, message="Unsafe index permissions or type: projects.v1",
-              error_code="state_unsafe")
+        fails(*args, message=UNSAFE, error_code="state_unsafe")
     assert b"projects.v1" in sp.run([binary, "scan", "--clear"], env=env, cwd=home,
                                    capture_output=True, timeout=10).stderr
     run("scan", "--clear", code=2)
@@ -348,8 +351,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
     assert not db.exists()
     db.symlink_to(home / "test")
     for args in (("scan", duplicate), ("find",)):
-        fails(*args, message="Unsafe index permissions or type: projects.v1",
-              error_code="state_unsafe")
+        fails(*args, message=UNSAFE, error_code="state_unsafe")
     assert b"projects.v1" in sp.run([binary, "scan", "--clear"], env=env, cwd=home,
                                    capture_output=True, timeout=10).stderr
     run("scan", "--clear", code=2)

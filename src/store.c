@@ -154,8 +154,8 @@ const char *state_failure(void)
         return "No usable state location. Set HOME or XDG_STATE_HOME to a shorter "
                "absolute path without '..'.";
     if (failure == DAMAGED)
-        return "Saved history is damaged or incompatible. Back up the session file, "
-               "then use j forget --all to start over.";
+        return "Saved history is damaged or incompatible. Back up " FILE_NAME " in "
+               STATE_PLACE ". Then use j forget --all to start over.";
     if (failure == UNCONFIRMED)
         return "The change is visible but may not survive a power loss. Check j recent "
                "before retrying.";
@@ -176,7 +176,7 @@ const char *state_failure(void)
     case ENOTDIR:
     case EISDIR:
         return "Unsafe or unwritable state. Check ownership, file types, directory "
-               "mode 0700 and file mode 0600.";
+               "mode 0700 and file mode 0600 of " FILE_NAME " and .lock in " STATE_PLACE ".";
     default:
         return NULL;
     }
@@ -628,7 +628,9 @@ static bool session_temporary(const char *name)
     if (*p++ != '.' || *p < '1' || *p > '9')
         return false;
     size_t n = strspn(p, "0123456789");
-    return n <= 2 && !p[n] && strtol(p, NULL, 10) < TEMP_ATTEMPTS;
+    /* With _GNU_SOURCE, strtol() and atoi() would require glibc 2.38. */
+    int attempt = n == 2 ? (p[0] - '0') * 10 + p[1] - '0' : p[0] - '0';
+    return n <= 2 && !p[n] && attempt < TEMP_ATTEMPTS;
 }
 
 /* Call only under the writer lock. Session writers create temporaries while

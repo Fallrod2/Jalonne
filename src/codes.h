@@ -23,6 +23,7 @@
 #define CODE_SUBMODULE "submodule_unusable"
 #define CODE_SUBMODULE_COMMIT "submodule_no_commit"
 #define CODE_NO_COMMIT "no_commit"
+#define CODE_SAVED_COMMIT_MISSING "saved_commit_missing"
 #define CODE_COMMIT_UNREADABLE "commit_unreadable"
 #define CODE_DETACHED "detached_head"
 #define CODE_SHALLOW "shallow_history"
