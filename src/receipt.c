@@ -2108,7 +2108,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     if (letters < 0)
         check(r, "letter_case", UNKNOWN, UNREAD_LETTERS);
     else if (letters) {
-        r->hint = "find the new names with git -c core.ignoreCase=false status -uall; "
+        r->hint = "find the names on disk with git -c core.ignoreCase=false status -uall; "
+                  "if Git has the right name, as after a pull, rename yours back; if not, "
                   "for a file, git mv OLD NEW works after the rename; for a folder, "
                   "git mv OLD TMP, then git mv TMP NEW, with an unused TMP; commit and push";
         check(r, "letter_case", WARNING, RENAMED_LETTERS);

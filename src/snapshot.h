@@ -344,9 +344,10 @@ bool inspection_list(struct inspection *in, struct output *o, int dirfd, const c
  * volume does not ignore case, -1 if unknown. Then a failed scan already has the same
  * status, so only ask when the changes were counted. Runs no Git. */
 int inspected_letters(const struct inspection *in, int dirfd, const char *root);
-#define RENAMED_LETTERS "file or folder renamed by letter case only, Git keeps the old name"
+#define RENAMED_LETTERS "file or folder renamed by letter case only, here or in Git"
 #define UNREAD_LETTERS "cannot compare the letter case of tracked names on disk"
-#define LIST_LETTERS_HINT "Find the new names with git -c core.ignoreCase=false status -uall"
+#define BACK_LETTERS_HINT "If Git has the right name, as after a pull, rename yours back instead"
+#define LIST_LETTERS_HINT "Find the names on disk with git -c core.ignoreCase=false status -uall"
 #define FILE_LETTERS_HINT "File: git mv OLD NEW works after the rename. Commit and push"
 #define FOLDER_LETTERS_HINT "Folder: git mv OLD TMP, git mv TMP NEW, with an unused TMP. Commit and push"
 /* Whether a complete listing has no link, so that no change can be a submodule. */

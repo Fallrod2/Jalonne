@@ -2431,6 +2431,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "letter_case", UNKNOWN, UNREAD_LETTERS);
     else if (letters) {
         check(r, "letter_case", WARNING, RENAMED_LETTERS);
+        hint(r, WARNING, BACK_LETTERS_HINT);
         hint(r, WARNING, LIST_LETTERS_HINT);
         hint(r, WARNING, FILE_LETTERS_HINT);
         hint(r, WARNING, FOLDER_LETTERS_HINT);

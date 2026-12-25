@@ -275,9 +275,45 @@ def folded_volume(top, extra, native):
         v.ok()
 
     v.project("two committed names that share one entry keep their single alert", files={
-        "Makefile": "all:\n", "makefile": "other text\n", "Lib/a.c": "a\n", "lib/b.c": "b\n",
-        "Lib/Rules": "same\n", "lib/rules": "same\n"})
+        "Makefile": "all:\n", "makefile": "other text\n",
+        "src/Rules": "same\n", "src/rules": "same\n"})
     v.expect(None, 1, {"modified": "WARNING", "untracked": "PASS"})
+    v.ok()
+
+    v.project("a file moved into a renamed folder does not hide the rename")
+    v.rename("src", "Src")
+    v.git("mv", "Stack.h", "Src/Stack.h")
+    v.git("commit", "-q", "-m", "move")
+    v.git("push", "-q")
+    v.silent()
+    v.expect("WARNING", 1, {"modified": "PASS", "untracked": "PASS"})
+    v.settle(("src", "tmp-name"), ("tmp-name", "Src"),
+             tree={"Src/Queue.h": "text of src/Queue.h\n", "Src/Stack.h": "text of Stack.h\n"})
+    v.ok()
+
+    v.project("a folder kept by an ignored file when a pull renames it")
+    (v.repo / ".git" / "info").mkdir(exist_ok=True)
+    (v.repo / ".git" / "info" / "exclude").write_text("*.o\n")
+    (v.repo / "src" / "old.o").touch()
+    v.git("mv", "src", "tmp-name")
+    v.git("mv", "tmp-name", "Src")
+    v.git("commit", "-q", "-m", "a teammate renames the folder")
+    v.git("push", "-q")
+    v.git("reset", "-q", "--hard", "HEAD~1")
+    os.rename(v.repo / "Src", v.repo / "tmp-name")
+    os.rename(v.repo / "tmp-name", v.repo / "src")
+    v.expect(None, others={"modified": "PASS", "untracked": "PASS"})
+    v.git("merge", "-q", "--ff-only", "origin/main")
+    v.run(v.repo, binary, "pause")
+    if "src" not in os.listdir(v.repo):
+        v.fail("the merge renamed the folder on disk, so this case tests nothing")
+    v.expect("WARNING", 1)
+    text = v.run(v.repo, binary, "departure", code=1).stdout.decode()
+    if "If Git has the right name, as after a pull, rename yours back" not in text:
+        v.fail("departure does not say that Git may have the right name", text)
+    os.rename(v.repo / "src", v.repo / "tmp-name")
+    os.rename(v.repo / "tmp-name", v.repo / "Src")
+    v.expect(None, 0)
     v.ok()
 
     v.project("a deleted file and a folder replaced by a link are no rename")

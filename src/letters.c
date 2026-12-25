@@ -11,7 +11,7 @@
 
 /* COMPARED bounds the work for many accented names in one folder, SEARCHED the bytes read
  * for tracked names that share an entry. */
-enum { MAX_DEPTH = 64, MAX_ENTRIES = 100000, MAX_COMPARED = 10000000, MAX_PATH = 4096 };
+enum { MAX_DEPTH = 64, MAX_ENTRIES = 1000000, MAX_COMPARED = 10000000, MAX_PATH = 4096 };
 #define MAX_SEARCHED ((size_t)512 * 1024 * 1024)
 
 enum letter { LETTER_OTHER, LETTER_UPPER, LETTER_LOWER, LETTER_CASELESS };
@@ -277,9 +277,10 @@ static const struct entry *other_spelling(struct walk *w, const struct folder *f
     return found;
 }
 
-/* Compare the last name in w->path with the names in the last folder. present tells
- * whether it opens an entry there. */
-static enum letter_case check_name(struct walk *w, const char *name, bool *present)
+/* Compare the last name in w->path, of a folder or not, with the names in the last folder.
+ * present tells whether it opens an entry there. */
+static enum letter_case check_name(struct walk *w, const char *name, bool is_folder,
+                                   bool *present)
 {
     const struct folder *folder = &w->folders[w->depth - 1];
     char key[MAX_PATH];
@@ -296,8 +297,12 @@ static enum letter_case check_name(struct walk *w, const char *name, bool *prese
     *present = true;
     const struct entry *entry = other_spelling(w, folder, key, &st);
     enum letter_case found = entry ? compare_letters(name, entry->name) : LETTERS_UNKNOWN;
-    /* Two tracked names that share one entry were not renamed. Git compares it with both. */
-    if (found == LETTERS_SAME || (entry && also_tracked(w, folder->length, entry->name)))
+    /* Git never reports a folder that it tracks in two letter cases, although some of its
+     * files are then on disk below a name that Git does not have for them. */
+    if (found == LETTERS_SAME || is_folder)
+        return found;
+    /* Two tracked files that share one entry were not renamed. Git compares it with both. */
+    if (entry && also_tracked(w, folder->length, entry->name))
         return LETTERS_SAME;
     return w->searched + w->length > MAX_SEARCHED ? LETTERS_UNKNOWN : found;
 }
@@ -359,7 +364,7 @@ static void check_path(struct walk *w, const char *path, size_t size)
         if (slash)
             *slash = 0;
         bool present, renamed = parent->renamed;
-        enum letter_case found = check_name(w, name, &present);
+        enum letter_case found = check_name(w, name, slash != NULL, &present);
         if (found == LETTERS_UNKNOWN)
             w->result = found;
         renamed |= found == LETTERS_CHANGED;
