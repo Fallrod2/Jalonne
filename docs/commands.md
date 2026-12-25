@@ -126,6 +126,8 @@ When receipt chose the remote itself and a cached branch of another configured r
 
 If that is where you submit, `git push -u origin main` makes it the default for later pushes and receipts. The hint relies on what your clone last saw, without asking the other server. It does not change the target, the statuses or the exit code. A remote that is this same repository does not count.
 
+If a Git query about your other remotes fails or times out, receipt cannot tell whether one of them has these commits. The `ahead` hint is then `could not check your other remotes; check the submission remote with git remote -v before you push`. Compare the addresses, then run receipt again with `--remote NAME`.
+
 ### Different fetch and push addresses
 
 Receipt compares one address. It exits 2 with `multiple or different fetch and push URLs` when a push goes elsewhere, for example with a `pushInsteadOf` rule that turns HTTPS into SSH. Your work arrives at the push address, so add it as a second remote and check that one:

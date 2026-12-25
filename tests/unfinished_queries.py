@@ -70,6 +70,11 @@ def details(command, *fault, code=2, **options):
     return {row["id"]: (row["status"], row["detail"]) for row in rows}
 
 
+def hint(*fault):
+    rows = json.loads(run(["receipt", "--json"], *fault, code=1))["checks"]
+    return {row["id"]: row.get("hint") for row in rows}["revision"]
+
+
 def expect(command, row, query, nth=1, modes=("kill",), status="UNKNOWN", code=2, text="{}"):
     for mode in modes:
         found = details(command, query, mode, nth, code=code)
@@ -116,12 +121,29 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     (repo / "new").unlink()
     found = details(receipt, "ls-remote", "\"$REAL_GIT\" commit -q --allow-empty -m two")
     assert found["snapshot"] == ("UNKNOWN", "HEAD changed during inspection"), found
+    # With one remote there is nothing else to ask about.
+    PUSH = "push your latest commits to this branch, then run receipt again"
+    UNCHECKED = ("could not check your other remotes; check the submission remote with "
+                 "git remote -v before you push")
+    assert hint() == PUSH
     # Each remote needs a query for the push advice, but a stalled Git is asked once.
     for name in ("one", "two", "three"):
         git("remote", "add", name, f"https://example.invalid/{name}.git")
     expect(receipt, "revision", "for-each-ref --contains", 1, ("stall", "kill"),
            status="FAIL", code=1, text="ahead")
     assert calls.read_text().count("call") == 1
+    # A query that did not finish is not an answer, so no plain push is advised.
+    assert hint() == PUSH
+    for mode in (*ALL, "exit 128"):
+        assert hint("for-each-ref --contains", mode) == UNCHECKED, mode
+    assert hint("config|.fetch$", "kill") == UNCHECKED
+    # Another remote has the commit, but Git cannot say what that remote is.
+    git("update-ref", "refs/remotes/one/main", "HEAD")
+    assert hint().startswith("another remote already has these commits")
+    assert hint("remote -v", "kill") == UNCHECKED
+    # One failed query does not hide what a later one finds.
+    git("update-ref", "refs/remotes/two/main", "HEAD")
+    assert hint("for-each-ref --contains", "exit 128").startswith("another remote already")
     for name in ("one", "two", "three"):
         git("remote", "remove", name)
     # A comparison that did not finish says nothing about the history.
