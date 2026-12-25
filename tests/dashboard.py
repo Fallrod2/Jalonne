@@ -342,7 +342,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
     level = {"ahead": 0, "behind": 0}
     log.write_text("")
     assert cached()[0] == "0 ahead   0 behind"
-    assert len(log.read_text().splitlines()) == 2 * 9, "one more Git process in an ordinary clone"
+    assert len(log.read_text().splitlines()) == 2 * 7, "one more Git process in an ordinary clone"
     for rule, branch in (("^refs/heads/wip", "wip"), ("^refs/heads/draft/*", "draft/a")):
         run(clone, "git", "config", "--add", "remote.origin.fetch", rule)
         run(clone, "git", "switch", "-q", "-c", branch, "main")

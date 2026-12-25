@@ -1,6 +1,6 @@
 # Architecture
 
-The CLI parses arguments into borrowed pointers. It allocates a 1 MiB scratch buffer for Git output and frees it before exit. src/missing.c uses a second one, only after a required path failed. Replies are captured whole, except index flags, worktree status and the recursive tree listing, which are evaluated as they are read. The paths to check for a configured filter are collected in a buffer that grows up to 8 MiB. src/git.c owns subprocesses and file descriptors. src/receipt.c evaluates independent checks, copying evidence that must survive the next invocation. src/report.c emits text or JSON incrementally and accumulates the exit status.
+The CLI parses arguments into borrowed pointers. It allocates a 1 MiB scratch buffer for Git output and frees it before exit. src/missing.c uses a second one, only after a required path failed. Replies are captured whole, except index listings, worktree status, the commits of several branches or tags and the recursive tree listing, which are evaluated as they are read. The paths to check for a configured filter are collected in a buffer that grows up to 8 MiB. src/git.c owns subprocesses and file descriptors. src/receipt.c evaluates independent checks, copying evidence that must survive the next invocation. src/report.c emits text or JSON incrementally and accumulates the exit status.
 
 Use the Git CLI for transport and repository semantics. No database or daemon is needed. The local history uses one bounded file with a dedicated writer lock.
 
@@ -8,7 +8,7 @@ The report reflects successive observations. A second lookup of HEAD, branch and
 
 The command router in src/main.c keeps the receipt contract separate from workspace operations. src/snapshot.c shares the passive status parser across commands. src/changes.c compares pinned trees and holds at most 1 MiB of validated records while rechecking HEAD. src/workspace.c presents context and src/store.c owns [bounded local storage](decisions/002-session-storage.md).
 
-The dashboard uses a single current snapshot plus stored entries. The terminal layer owns keyboard mode and restoration. Departure combines the current snapshot with cached local branch evidence. Both operate offline. The rules module parses a bounded set of predicates and evaluates them over a single recursive Git tree listing, keeping one record at a time, of the advertised revision or a [pinned local commit](decisions/005-local-checklist.md).
+The dashboard uses a single current snapshot plus stored entries. The terminal layer owns keyboard mode and restoration. Departure combines the current snapshot with cached local branch evidence. Every snapshot first asks Git about the repository and HEAD in one `rev-parse`. A reply that is not exactly one line per question proves nothing, and the separate queries then decide. Both operate offline. The rules module parses a bounded set of predicates and evaluates them over a single recursive Git tree listing, keeping one record at a time, of the advertised revision or a [pinned local commit](decisions/005-local-checklist.md).
 
 ## Module boundaries
 

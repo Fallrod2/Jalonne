@@ -1197,6 +1197,14 @@ static bool owned_root(struct output *o, const char *path, const char *root,
     return same_file(&own, selected);
 }
 
+/* dir is the absolute Git directory that Git selected from path, and root its top level. */
+static bool own_root(struct output *o, const char *path, const char *root, const char *dir)
+{
+    struct stat selected;
+    return getenv("GIT_DIR") || (!stat(dir, &selected) && !search_upwards(path, &selected) &&
+                                 owned_root(o, path, root, &selected));
+}
+
 /* core.worktree or GIT_WORK_TREE can name a directory that does not contain
  * path. Git then reports that directory as clean and never looks at path.
  * A parent holding another repository can hide path too, by ignoring it. So can
@@ -1218,9 +1226,7 @@ int worktree_root(struct output *o, const char *path, char *root, size_t size)
         return -1;
     *dir++ = *end = 0;
     strcpy(root, top);
-    struct stat selected;
-    if (getenv("GIT_DIR") || (!stat(dir, &selected) && !search_upwards(path, &selected) &&
-                              owned_root(o, path, root, &selected)))
+    if (own_root(o, path, root, dir))
         return 0;
     /* Callers take a root left after a failure for a damaged repository here. */
     *root = 0;
@@ -1305,17 +1311,25 @@ int revision_again(const struct session *s, struct output *o, int dirfd)
 
 /* Accept only one complete line per question. Any other reply, such as an extra line
  * from a path with a newline, leaves the decision to the separate queries. */
-static bool parse_inspection(struct session *s, const struct output *o, int dirfd,
+static bool parse_inspection(struct session *s, struct output *o, int dirfd,
                              const char *root, bool tracking, struct inspection *in)
 {
-    enum { DIRECTORY, CDUP, OBJECTS, FORMAT, LOCAL, SHALLOW, COMMIT, BRANCH, UPSTREAM,
+    enum { DIRECTORY, CDUP, OBJECTS, FORMAT, LOCAL, COMMON, SHALLOW, COMMIT, BRANCH, UPSTREAM,
            FIELDS };
-    size_t n = strlen(root), count = tracking ? FIELDS : UPSTREAM;
-    if (o->warned || o->len <= n || o->len > sizeof in->text ||
-        memchr(o->data, 0, o->len) || memcmp(o->data, root, n) || o->data[n] != '\n')
+    static const char inside[] = "true\n";
+    size_t skip = sizeof inside - 1, count = tracking ? FIELDS : UPSTREAM;
+    if (o->warned || o->len <= skip || o->len > sizeof in->text ||
+        memchr(o->data, 0, o->len) || memcmp(o->data, inside, skip))
         return false;
     memcpy(in->text, o->data, o->len);
-    char *field[FIELDS], *p = in->text + n + 1, *end = in->text + o->len;
+    char *field[FIELDS], *top = in->text + skip, *end = in->text + o->len;
+    /* A saved root is known, so it can contain a newline. */
+    size_t left = o->len - skip, n = dirfd >= 0 ? strlen(root) : strcspn(o->data + skip, "\n");
+    if (*top != '/' || n >= left || top[n] != '\n' || n >= sizeof s->root ||
+        (dirfd >= 0 && memcmp(top, root, n)))
+        return false;
+    top[n] = 0;
+    char *p = top + n + 1;
     for (size_t i = 0; i < count; i++) {
         char *line = memchr(p, '\n', (size_t)(end - p));
         if (!line)
@@ -1326,21 +1340,25 @@ static bool parse_inspection(struct session *s, const struct output *o, int dirf
     }
     const char *branch = field[BRANCH];
     bool detached = !strcmp(branch, "HEAD");
-    if (p != end || !own_marker(dirfd, field[DIRECTORY]) || !*field[OBJECTS] ||
+    if (p != end || !*field[OBJECTS] || !*field[COMMON] ||
         !*field[LOCAL] || strlen(field[LOCAL]) >= sizeof s->root ||
         (strcmp(field[SHALLOW], "true") && strcmp(field[SHALLOW], "false")) ||
         !valid_oid(field[COMMIT]) ||
         (!detached && (strncmp(branch, "refs/heads/", 11) || !branch[11] ||
-                       strlen(branch) >= sizeof s->branch)))
+                       strlen(branch) >= sizeof s->branch)) ||
+        !(dirfd >= 0 ? own_marker(dirfd, field[DIRECTORY]) :
+                       own_root(o, ".", top, field[DIRECTORY])))
         return false;
-    strcpy(s->root, root);
+    strcpy(s->root, top);
     strcpy(s->branch, detached ? "" : branch + 11);
     strcpy(s->head, field[COMMIT]);
     s->staged = s->modified = s->untracked = s->conflicts = -1;
     in->cdup = field[CDUP];
     in->objects = field[OBJECTS];
     in->files = !strcmp(field[FORMAT], "files");
+    in->reftable = !strcmp(field[FORMAT], "reftable");
     in->directory = field[LOCAL];
+    in->common = field[COMMON];
     in->shallow = !strcmp(field[SHALLOW], "true");
     in->upstream = tracking && !strncmp(field[UPSTREAM], "refs/remotes/", 13) ?
                    field[UPSTREAM] : NULL;
@@ -1354,13 +1372,15 @@ int inspect_revision(struct session *s, struct output *o, int dirfd, const char 
     memset(s, 0, sizeof *s);
     in->known = false;
     /* Without an upstream, Git refuses the last name. Ask again without it. */
-    for (int tracking = 1; tracking >= 0; tracking--) {
-        int rc = GIT_AT(o, dirfd, "rev-parse", "--show-toplevel", "--absolute-git-dir",
-                        "--show-cdup", "--git-path", "objects", "--show-ref-format",
-                        "--git-dir", "--is-shallow-repository", "HEAD^{commit}",
-                        "--symbolic-full-name", "HEAD", tracking ? "@{upstream}" : NULL);
+    for (int tracking = dirfd >= 0; tracking >= 0; tracking--) {
+        int rc = SCAN_GIT(o, dirfd, ".", "rev-parse", "--is-inside-work-tree",
+                          "--show-toplevel", "--absolute-git-dir", "--show-cdup",
+                          "--git-path", "objects", "--show-ref-format", "--git-dir",
+                          "--git-common-dir", "--is-shallow-repository", "HEAD^{commit}",
+                          "--symbolic-full-name", "HEAD", tracking ? "@{upstream}" : NULL);
+        /* Git can die on one question and still answer the others. */
         if (rc < 0)
-            return -1;
+            return git_last_failure() == GIT_TIMEOUT ? -1 : 0;
         if (!rc)
             return parse_inspection(s, o, dirfd, root, tracking, in);
     }
@@ -1377,41 +1397,18 @@ static int read_changes(struct session *s, struct output *o, const char *path, i
     return s->saved < 0 ? -1 : 0;
 }
 
-static int observe_at_fd(struct session *s, struct output *o, int dirfd, const char *root,
-                         struct inspection *in)
+static int observe(struct session *s, struct output *o, int dirfd, const char *root,
+                   struct inspection *in)
 {
-    int known = in ? inspect_revision(s, o, dirfd, root, in) : 0;
+    int known = inspect_revision(s, o, dirfd, root, in);
     if (known < 0)
         return -1;
     /* The separate queries also tell an unreadable commit from other failures. */
-    int rc = known ? 0 : revision_at_fd(s, o, dirfd, root);
+    int rc = known ? 0 :
+             dirfd >= 0 ? revision_at_fd(s, o, dirfd, root) :
+             worktree_root(o, ".", s->root, sizeof s->root) ? -1 :
+             read_revision(s, o, ".", -1);
     return rc ? rc : read_changes(s, o, ".", dirfd, in);
-}
-
-int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root)
-{
-    return observe_at_fd(s, o, dirfd, root, NULL);
-}
-
-static int snapshot_in(struct session *s, struct output *o, const char *path,
-                       struct inspection *in)
-{
-    memset(s, 0, sizeof *s);
-    if (worktree_root(o, path, s->root, sizeof s->root) ||
-        (*path == '/' && strcmp(path, s->root)))
-        return -1;
-    int rc = read_revision(s, o, path, -1);
-    return rc ? rc : read_changes(s, o, path, -1, in);
-}
-
-int snapshot_at(struct session *s, struct output *o, const char *path)
-{
-    return snapshot_in(s, o, path, NULL);
-}
-
-int snapshot(struct session *s, struct output *o)
-{
-    return snapshot_at(s, o, ".");
 }
 
 bool repository_possible(void)
@@ -3481,12 +3478,13 @@ int inspect_at_fd(struct session *s, struct output *o, int dirfd, const char *ro
 {
     in->listed = false;
     in->links = malloc(sizeof *in->links); /* Without memory, list them separately. */
-    return observe_at_fd(s, o, dirfd, root, in);
+    return observe(s, o, dirfd, root, in);
 }
 
 bool inspection_list(struct inspection *in, struct output *o, int dirfd)
 {
-    in->links = malloc(sizeof *in->links);
+    if (!in->links)
+        in->links = malloc(sizeof *in->links);
     in->listed = in->links && !read_links(in->links, o, dirfd, ".");
     return in->listed;
 }
@@ -3520,7 +3518,7 @@ int snapshot_folders(struct session *s, struct output *o, int dirfd, const char 
     struct inspection in = {.links = malloc(sizeof *in.links)};
     if (in.links)
         reset_links(in.links);
-    int rc = dirfd >= 0 ? observe_at_fd(s, o, dirfd, root, &in) : snapshot_in(s, o, ".", &in);
+    int rc = observe(s, o, dirfd, root, &in);
     s->submodules = !rc && (in.listed || submodules_likely(in.links, dirfd, s->root)) ?
         inspected_submodules(&in, o, dirfd, s->root, true) : SUBMODULES_UNCHECKED;
     inspection_close(&in);

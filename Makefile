@@ -95,6 +95,7 @@ TEST_SCRIPTS = \
 	tests/departure_transition.py \
 	tests/departure_advice.py \
 	tests/departure_drift.py \
+	tests/departure_processes.py \
 	tests/ignored_directory.py \
 	tests/shallow.py \
 	tests/local_upstream.py \

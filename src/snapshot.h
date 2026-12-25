@@ -178,7 +178,6 @@ bool refspec_caches(const char *spec, const char *ref);
  * several_push_addresses for its remote, and gap its upstream_exclusion. */
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
                       const char *branch, int *several, enum fetch_gap *gap);
-int snapshot(struct session *s, struct output *o);
 /* Why Git opened a repository and puts the current directory in no worktree. */
 enum no_worktree {
     NO_WORKTREE_EXPECTED, /* A Git directory, a bare repository or a variable. */
@@ -189,7 +188,7 @@ enum no_worktree {
 };
 /* Call only after Git said that the current directory is not inside a worktree. */
 enum no_worktree classify_no_worktree(struct output *o);
-/* After snapshot fails, tell a directory without a worktree from one that Git
+/* After a snapshot fails, tell a directory without a worktree from one that Git
  * cannot inspect or whose checkout a setting hides. False for incomplete evidence. */
 bool worktree_absent(struct output *o);
 /* Call only after Git could not open a worktree. Runs a version probe with the flags
@@ -233,19 +232,15 @@ bool folder_gone(void);
 #define GONE_HINT "current folder deleted or replaced, enter the project folder again"
 #define GONE_SENTENCE \
     "The current folder was deleted or replaced. Enter the project folder again."
-/* Returns the same values as snapshot_at_fd below. */
-int snapshot_at(struct session *s, struct output *o, const char *path);
 /* True if Git, run from the pinned saved root, reports that root and uses its own
  * .git. A repository above a damaged one can name root as its core.worktree. */
 bool saved_root_selected(struct output *o, int dirfd, const char *root);
-/* Inspect the saved root through a directory descriptor pinned by the caller.
- * The first stops at the branch and commit: it leaves every count at -1.
- * Both return 0 on success, SNAPSHOT_COMMIT_UNREADABLE when HEAD names an ID
- * that Git cannot read as a commit, and -1 on other failures. */
+/* Read the branch and commit of the saved root through a directory descriptor pinned
+ * by the caller. Every count stays at -1. 0 on success, SNAPSHOT_COMMIT_UNREADABLE
+ * when HEAD names an ID that Git cannot read as a commit, -1 on other failures. */
 enum { SNAPSHOT_COMMIT_UNREADABLE = -2, SNAPSHOT_MOVED = -3 };
 struct inspection;
 int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
-int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
 /* Ask again for the branch and commit, usually in one short Git call. 0 if they are those
  * of s, so that everything read in between belongs to them unless HEAD left and came back.
  * SNAPSHOT_MOVED if not, else a failure as above. Uses dirfd unless it is negative. */
@@ -297,8 +292,8 @@ int modified_submodules(struct output *o, int dirfd, const char *path,
 int inside_unusable_submodule(struct output *o, const char *root);
 /* The same when the caller has no root. Also 0 outside any worktree. */
 int started_in_unusable_submodule(struct output *o);
-/* As snapshot_at_fd, or as snapshot when dirfd is negative. Also sets s->submodules to
- * what unusable_submodules finds, commits included, from the index listing of the scan.
+/* As inspect_at_fd, without its facts. Also sets s->submodules to what
+ * unusable_submodules finds, commits included, from the index listing of the scan.
  * If the scan gave no complete listing, a project that shows no sign of submodules
  * stays unchecked instead of costing another Git process. root is unused with a
  * negative dirfd. */
@@ -311,29 +306,32 @@ const char *submodule_warning(const struct session *s, int room);
 #define OUTER_PROJECT_ONLY \
     "submodule folder without a usable .git, Git only sees the outer project"
 
-/* Facts about one saved worktree that a single rev-parse returned, plus the index
+/* Facts about one worktree that a single rev-parse returned, plus the index
  * links listed by its scan. Each inspected_ function below uses them, or runs the
  * separate query when they are missing. The pointers lead into text. */
 struct inspection {
-    bool known, files, shallow;
+    bool known, files, reftable, shallow;
     bool listed; /* links is complete. */
-    const char *cdup, *objects, *directory;
-    const char *upstream; /* Full name of a remote-tracking ref, or NULL. */
+    const char *cdup, *objects, *directory, *common;
+    const char *upstream; /* Full name of a remote-tracking ref, or NULL. Only with dirfd. */
     size_t stable; /* Length of the part of text before the commit and names. */
     struct link_scan *links;
-    char text[5 * 4096];
+    char text[6 * 4096];
 };
 
 /* Set the root, branch and commit of s, with unknown counts. 1 on success, 0 if the
- * reply proves nothing and separate queries must decide, -1 if Git did not finish. */
+ * reply proves nothing and separate queries must decide, -1 after a timeout. A
+ * negative dirfd means the current directory, with any root and without its upstream. */
 int inspect_revision(struct session *s, struct output *o, int dirfd, const char *root,
                      struct inspection *in);
-/* As snapshot_at_fd. Call inspection_close afterwards, even on failure. */
+/* Then also count the changes. Returns the same values as revision_at_fd. The descriptor
+ * is that of a saved root, or negative for the current directory. Call inspection_close
+ * afterwards, even on failure. */
 int inspect_at_fd(struct session *s, struct output *o, int dirfd, const char *root,
                   struct inspection *in);
-/* For a caller without a scan: list the links of the index once, for the inspected_
- * functions and visit_submodules. in starts as {0}. False if the listing failed. Those
- * functions then make their own. */
+/* For a caller without the links of a scan: list those of the index once, for the
+ * inspected_ functions and visit_submodules. in starts as {0} or comes from a scan
+ * without a listing. False if the listing failed. Those functions then make their own. */
 bool inspection_list(struct inspection *in, struct output *o, int dirfd);
 /* Whether a complete listing has no link, so that no change can be a submodule. */
 bool inspection_no_links(const struct inspection *in);

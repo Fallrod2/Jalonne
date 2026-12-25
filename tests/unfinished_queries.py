@@ -20,9 +20,11 @@ CAUSES = {"stall": "Git check timed out, see JALONNE_GIT_TIMEOUT",
           "kill": "Git process was killed", "unstarted": "Git could not start"}
 STALLED, KILLED = CAUSES["stall"], CAUSES["kill"]
 
-# Pass every call to the real Git, except the Nth whose arguments hold every word.
+# Pass every call to the real Git, except the Nth whose arguments hold every word. With
+# SPLIT, also refuse the rev-parse that answers several questions, so that each is asked.
 SHIM = r'''#!/bin/sh
 all="$*" hit=1
+case "$SPLIT $all" in "yes "*--is-inside-work-tree*--symbolic-full-name*) exit 128 ;; esac
 set -f
 IFS='|'
 for word in $QUERY; do
@@ -210,6 +212,18 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
             assert (row["status"], row["reason"]) == ("UNKNOWN", "query_failed"), (query, row)
     run(["forget", "--all"], code=0)
     git("config", "--unset", "--fixed-value", "remote.origin.fetch", "^refs/heads/other")
+    # One reply answers for the repository and HEAD, before and after.
+    FACTS = f"{ROOT} --absolute-git-dir --show-cdup"
+    assert details(leave, FACTS)["repository"] == (
+        "UNKNOWN", "Git timed out, see JALONNE_GIT_TIMEOUT")
+    expect(leave, "snapshot", FACTS, 2, ("stall",))
+    # Without one, the separate queries decide. At the end, they cannot confirm what the
+    # first one said about the depth of the history.
+    for mode in ("kill", "unstarted", "exit 128"):
+        assert "repository" not in details(leave, FACTS, mode, 1, code=0)
+        assert details(leave, FACTS, mode, 2)["snapshot"] == (
+            "UNKNOWN", "cannot recheck worktree"), mode
+    env["SPLIT"] = "yes"
     for row, query, nth in (("branches", LIST, 1), ("objects", OBJECTS, 1),
                             ("snapshot", COMMIT, 2)):
         expect(leave, row, query, nth, ALL)
@@ -217,17 +231,24 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
             ("directory", "check-ignore", 1), ("staged", " status --porcelain", 1),
             ("history", "--is-shallow", 1),
             ("submodule_files", "--format=%(objectmode)", 1),
-            ("submodule_files", "--format=%(objectmode)", 2),
             ("outside_links", "ls-tree", 1), ("stash", "--exists refs/stash", 1),
             ("operation", "--show-ref-format --git-dir", 1), ("tags", "refs/tags", 1),
             ("worktrees", "worktree list", 1), ("snapshot", " status --porcelain", 2),
             ("snapshot", "--show-toplevel", 2), ("snapshot", "--show-toplevel", 3)):
         expect(leave, row, query, nth)
-    # A shared listing that did not finish answers nothing, so the next check asks again.
+    del env["SPLIT"]
+    # Without a scan, the index is listed for the submodules alone. If that did not
+    # finish, it answers nothing, so the next check asks again.
+    attributes = repo / ".git/info/attributes"
+    attributes.parent.mkdir(exist_ok=True)
+    attributes.write_text("a filter=used\n")
+    git("config", "filter.used.clean", "cat")
     for mode in ALL:
         found = details(leave, "--format=%(objectmode)", mode)
         assert found["submodule_files"] == ("UNKNOWN", CAUSES[mode]), found
         assert "embedded_repos" not in found and len(calls.read_text().splitlines()) == 2, found
+    git("config", "--unset", "filter.used.clean")
+    attributes.unlink()
     index = repo / ".git/index"
     intact = index.read_bytes()
     # A conflicted .gitmodules is not blamed on a query about something else.
@@ -385,6 +406,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     named = {"stall": "Git timed out, see JALONNE_GIT_TIMEOUT.",
              "kill": "Git was killed before it finished.",
              "unstarted": "Git could not start, retry or run j doctor."}
+    env["SPLIT"] = "yes"
     for query in ("symbolic-ref --quiet HEAD", ROOT, COMMIT):
         for mode in (ALL if query == COMMIT else ("kill",)):
             now, following, text = board(query, mode, code=2)
@@ -392,6 +414,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
             assert "fsck" not in text and following.startswith("j doctor"), text
             assert ("JALONNE_GIT_TIMEOUT" in following) == (mode == "stall"), following
         assert "            Git was killed." in narrow(query, "kill", 1, code=2)
+    del env["SPLIT"]
     git("branch", "-q", "--unset-upstream")
     assert board()[0] == "No upstream evidence"
     ref = repo / ".git/refs/heads/main"

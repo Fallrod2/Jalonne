@@ -176,7 +176,7 @@ static const struct input *filter_reply, *attribute_reply;
 static const struct input *links_reply, *raw_links_reply;
 /* Without a reply under test, every link leads to Makefile beside it. */
 static const struct input *batch_reply;
-/* The combined rev-parse reply and the staged index listing of a sweep. */
+/* The combined rev-parse reply and the staged index listing of a scan. */
 static const struct input *revision_reply, *entry_reply;
 
 void git_set_cancel(int (*requested)(void))
@@ -286,7 +286,9 @@ int git_run(struct output *o, char *const args[])
     else if (!strcmp(command, "check-attr"))
         raw = attribute_reply;
     else if (!strcmp(command, "rev-parse") && !strcmp(args[1], "--show-toplevel"))
-        raw = args[3] && revision_reply ? revision_reply : &nothing;
+        raw = &nothing;
+    else if (!strcmp(command, "rev-parse") && revision_reply && args[2] && args[3] && args[4])
+        raw = revision_reply; /* Every shorter question gets the replies below. */
     else if (!strcmp(command, "rev-parse"))
         text = !strcmp(args[1], "--is-inside-work-tree") ?
                    access(".git", F_OK) ? "true\n/example/demo\n.\n" :
@@ -863,7 +865,7 @@ static bool fuzz_links(struct input *in, bool mutated)
     return result != SUBMODULES_UNKNOWN;
 }
 
-/* One saved worktree at base, as a sweep first reads it. */
+/* One saved worktree at base, as every scan first reads it. */
 static bool fuzz_inspection(struct input *in, bool mutated)
 {
     static const struct seed entries = SEED(
@@ -875,7 +877,7 @@ static bool fuzz_inspection(struct input *in, bool mutated)
     bool listing = pick(2);
     struct input *revision = listing ? &fixed : in;
     int n = snprintf((char *)revision->data, INPUT_CAP,
-                     "%s\n%s/.git\n\n.git/objects\nfiles\n.git\nfalse\n" A
+                     "true\n%s\n%s/.git\n\n.git/objects\nfiles\n.git\n.git\nfalse\n" A
                      "\nrefs/heads/main\nrefs/remotes/origin/main\n", base, base);
     REQUIRE_THAT(n > 0 && n < INPUT_CAP);
     revision->len = (size_t)n;
@@ -903,8 +905,9 @@ static bool fuzz_inspection(struct input *in, bool mutated)
     size_t lines = 0;
     for (size_t i = 0; i < in->len; i++)
         lines += in->data[i] == '\n';
-    REQUIRE_THAT(lines == 10 && in->data[in->len - 1] == '\n' &&
-                 !memchr(in->data, 0, in->len) && !memcmp(in->data, base, strlen(base)));
+    REQUIRE_THAT(lines == 12 && in->data[in->len - 1] == '\n' &&
+                 !memchr(in->data, 0, in->len) && !memcmp(in->data, "true\n", 5) &&
+                 !memcmp(in->data + 5, base, strlen(base)));
     REQUIRE_THAT(valid_oid(session.head) && !strcmp(session.root, base));
     return true;
 }
