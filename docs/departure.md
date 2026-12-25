@@ -57,6 +57,18 @@ Run both: after the first command alone, departure says that the cached upstream
 
 The branch is then compared like any other. In a shallow clone the history check stays UNKNOWN until `git fetch --unshallow`, which on its own does not add the branch. An upstream that is an address instead of a named remote has no fetch settings, so this text does not appear for it. `git branch -vv` shows no upstream for a branch that is left out. `git config --get-regexp '^branch[.]'` lists the configured ones.
 
+### Branches that a negative refspec excludes
+
+A fetch setting that starts with `^` leaves branches out, for example `^refs/heads/wip` or `^refs/heads/draft/*`. `git push` still writes the cached copy of such a branch, but no fetch updates or prunes it any more. The copy stays the same after a teammate pushes to the branch, and even after the branch is deleted on the server, so a match with it proves nothing.
+
+Departure then says `this branch is left out by the fetch settings, its cached copy can be out of date`, and other_branches counts the branch as left out. Both checks are UNKNOWN and exit 2, even if another cached branch also has the commits. `git remote set-branches --add` does not help, because the exclusion stays. Find it, remove it and fetch with pruning, using your own remote and the value that the first command shows:
+
+    git config --get-all remote.origin.fetch
+    git config --unset-all --fixed-value remote.origin.fetch '^refs/heads/wip'
+    git fetch --prune origin
+
+To keep the exclusion, use `j receipt` to compare the branch with the server. The value must cover the full name of the branch on the server: Git ignores a short form such as `^wip`. An exclusion of another branch changes nothing.
+
 ### Several push addresses
 
 A remote can push to several addresses at once, for example a school server and a mirror added with `git remote set-url --add --push`. Git keeps one cached branch for all of them and moves it as soon as one address accepts. If the school server refuses, `git push` fails, but the branch still matches its cached upstream and `git status` shows no difference until the next fetch. When the current branch matches such an upstream, the report adds push_addresses:

@@ -567,7 +567,7 @@ static enum upstream_ref listed_upstream(const struct cached_refs *c, int common
 
 /* Say why the current branch has no usable cached upstream, from configuration
  * and cached refs only. They cannot show what a server holds. gap tells whether the
- * fetch settings leave its upstream out. */
+ * fetch settings leave its upstream out, and already does for a cached one. */
 static const char *unpushed(const char *path, int dirfd, const char *branch, char *upstream,
                             const char *remote, struct remotes *places, enum fetch_gap *gap)
 {
@@ -586,8 +586,10 @@ static const char *unpushed(const char *path, int dirfd, const char *branch, cha
         result = "no remote configured";
     if (rc)
         goto done;
-    if (!*upstream && (*gap = upstream_gap(places, dirfd, path, branch))) {
+    if (*gap || (!*upstream && (*gap = upstream_gap(places, dirfd, path, branch)))) {
         result = *gap == GAP_UNREAD ? unread :
+                 *gap == GAP_EXCLUDED ? "this branch is left out by the fetch settings, "
+                                        "its cached copy can be out of date" :
                  "this clone keeps no cached copy of this branch, its fetch settings leave it out";
         goto done;
     }
@@ -678,7 +680,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     enum state status = UNKNOWN;
     int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0, circular = 0;
     int folders = 0, unreadable = 0, gone = 0, unfetched = 0;
-    enum fetch_gap gap = GAP_NONE, other_gap = GAP_NONE;
+    enum fetch_gap gap = GAP_NONE;
+    bool other_gaps[GAP_COUNT] = {false};
     struct output *unpublished = NULL, *unhosted = NULL, *reply = NULL;
     bool failed = false, warned = false, compared = false, unjudged = false, cut = !complete;
     enum remote_note note = NO_NOTE;
@@ -706,6 +709,10 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         if (names.items)
             names.items[names.count++] = name;
         bool remote = !strncmp(sep + 1, "refs/remotes/", 13);
+        /* A cached ref that no fetch updates proves nothing, whatever it holds. Git
+         * versions differ on whether they report such an upstream. */
+        enum fetch_gap stale = upstream_exclusion(&evidence->places, dirfd, path, name);
+        remote = remote && !stale;
         bool equal = remote && !strcmp(track, "=");
         bool local = remote && (!strcmp(track, ">") || !strcmp(track, "<>"));
         bool older = remote && !strcmp(track, "<");
@@ -719,9 +726,9 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         unjudged |= *p != '*' && equal && place < -1;
         bool published = false;
         bool review = *p != '*' && equal && place; /* Safe only in a folder? */
-        if (!evidence->read && complete && ((!equal && !older) || review))
+        if (!evidence->read && complete && ((!equal && !older && !stale) || review))
             read_evidence(evidence, path, s->root, dirfd);
-        if (!equal && !older) {
+        if (!equal && !older && !stale) {
             if (!unpublished && complete && evidence->read && !failed) {
                 failed = !(unpublished = unpublished_commits(evidence, path, dirfd, false,
                                                              NULL, &warned));
@@ -769,7 +776,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
              * so it only changes the text. Git gives no relation to an absent ref.
              * There can be many such branches, so do not ask a stalled Git again. */
             enum upstream_ref ref = REF_FAILED;
-            if (!lost && sep[1] && !*track && strncmp(sep + 1, "refs/heads/", 11) &&
+            if (!lost && !stale && sep[1] && !*track && strncmp(sep + 1, "refs/heads/", 11) &&
                 (reply || (reply = malloc(sizeof *reply)))) {
                 if (!cached.read) {
                     read_cached(&cached, path, dirfd);
@@ -784,14 +791,14 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                 }
             }
             /* Git reports no upstream that the fetch settings leave out. */
-            enum fetch_gap left_out = lost || sep[1] ? GAP_NONE :
+            enum fetch_gap left_out = stale ? stale : lost || sep[1] ? GAP_NONE :
                                       upstream_gap(&evidence->places, dirfd, path, name);
             if (left_out == GAP_UNREAD)
                 lost = evidence->places.cause;
             gone += ref == REF_GONE;
             if (left_out > GAP_NONE) {
                 unfetched++;
-                other_gap = left_out;
+                other_gaps[left_out] = true;
             } else
                 missing += ref != REF_GONE;
             continue;
@@ -826,6 +833,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                                  "behind cached upstream";
             status = WARNING;
         } else {
+            gap = stale;
             current = cause ? cause : unpushed(path, dirfd, name, sep + 1, source,
                                                &evidence->places, &gap);
         }
@@ -888,8 +896,9 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
              (doubt && evidence->malformed) ? UNKNOWN :
              ahead || behind || circular ? WARNING : clear;
     check(r, "other_branches", status, summary);
-    if (other_gap > GAP_NONE && other_gap != gap)
-        hint(r, status, fetch_gap_hint(other_gap));
+    for (int i = GAP_NONE + 1; i < GAP_COUNT; i++)
+        if (other_gaps[i] && i != (int)gap)
+            hint(r, status, fetch_gap_hint(i));
     if (missing || gone || unfetched || ahead || behind || circular || !all_listed || unjudged)
         hint(r, status, "Review individual branches with git branch -vv");
     /* A path can be a network share, so this never changes the verdict. */

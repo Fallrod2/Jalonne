@@ -457,6 +457,17 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     run(narrow, "git", "config", "remote.origin.fetch", fetched)
     run(narrow, "git", "remote", "set-branches", "--add", "origin", "hidden-name")
     run(narrow, "git", "fetch", "-q", "origin")
+    # A push writes the cached copy of an excluded branch, but no fetch updates it.
+    run(narrow, "git", "remote", "set-branches", "origin", "*")
+    run(narrow, "git", "config", "--add", "remote.origin.fetch", "^refs/heads/hidden-*")
+    run(server, "git", "branch", "-D", "hidden-name")
+    run(narrow, "git", "fetch", "-q", "--prune", "origin")
+    limited(b"upstream unknown (upstream left out by a negative fetch refspec)",
+            b"git config --unset-all --fixed-value remote.REMOTE.fetch 'VALUE'")
+    run(narrow, "git", "config", "--unset-all", "--fixed-value", "remote.origin.fetch",
+        "^refs/heads/hidden-*")
+    run(narrow, "git", "push", "-q", "origin", "hidden-name")
+    run(narrow, "git", "config", "--add", "remote.origin.fetch", "^refs/heads/other")
     raw = run(tmp, binary, "sweep", "--json", code=2)  # The other project stays unknown.
     row = json.loads(raw)["projects"][0]
     assert row["status"] == "CLEAN" and row["cached_upstream"] == {"ahead": 0, "behind": 0}, row

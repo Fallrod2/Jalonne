@@ -161,8 +161,11 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-reason-") as directory:
     attributes.unlink()
     (repo / "filtered").unlink()
     git(repo, "branch", "--set-upstream-to=origin/main")
-    for word in ("status", "config"):
-        check("deleted", "changes_unknown", "changes unknown (Git scan failed, check git status)   0 ahead, 0 behind",
+    # The counts mean something only if the fetch settings were read.
+    for word, upstream in (("status", "0 ahead, 0 behind"),
+                           ("config", "upstream unknown (Git query failed)")):
+        check("deleted", "changes_unknown",
+              f"changes unknown (Git scan failed, check git status)   {upstream}",
               **wrapped, FAIL_IN="deleted", FAIL_ON=word)
 
     (repo / "tracked").touch()

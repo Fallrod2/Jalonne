@@ -178,6 +178,20 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     LIST, OBJECTS = "for-each-ref --format=%(HEAD)", "--show-cdup --git-path objects"
     COMMIT = "rev-parse --verify --quiet HEAD^{commit}"
     assert "snapshot" not in details(leave, code=0)
+    # A match counts only if the fetch settings show that a fetch updates the cache.
+    expect(leave, "current_branch", "config|.fetch$", 1, ALL)
+    git("config", "--add", "remote.origin.fetch", "^refs/heads/other")
+    assert details(leave, code=0)["current_branch"] == ("PASS", "matches cached upstream")
+    expect(leave, "current_branch", "config|(remote|merge)", 1, ALL)
+    run(["pause", "note"], code=0)
+    clean, = json.loads(run(["sweep", "--json"], code=0))["projects"]
+    assert clean["status"] == "CLEAN", clean
+    for query in ("config|.fetch$", "config|(remote|merge)"):
+        for mode in ALL:
+            row, = json.loads(run(["sweep", "--json"], query, mode))["projects"]
+            assert (row["status"], row["reason"]) == ("UNKNOWN", "query_failed"), (query, row)
+    run(["forget", "--all"], code=0)
+    git("config", "--unset", "--fixed-value", "remote.origin.fetch", "^refs/heads/other")
     for row, query, nth in (("branches", LIST, 1), ("objects", OBJECTS, 1),
                             ("snapshot", COMMIT, 2)):
         expect(leave, row, query, nth, ALL)

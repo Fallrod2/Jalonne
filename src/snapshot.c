@@ -1736,14 +1736,20 @@ bool remote_refspecs(struct remotes *b, int dirfd, const char *path)
     for (size_t at = 0; at < b->config->len;) {
         char *entry = b->config->data + at;
         at += strlen(entry) + 1;
-        char *value = strchr(entry, '\n'), *name = entry + sizeof "remote." - 1;
+        if (strncmp(entry, "remote.", 7))
+            return false;
+        char *value = strchr(entry, '\n'), *name = entry + 7;
         if (value)
             *value++ = 0;
         char *key = strrchr(name, '.'), *colon = value ? strchr(value, ':') : NULL;
+        if (!key)
+            return false;
         *key++ = 0;
         if (!strcmp(key, "mirror"))
             b->rules[b->rule_count++] = (struct remote_rule){name, value, RULE_MIRROR};
-        else if (colon && *value != '^')
+        else if (value && *value == '^')
+            b->rules[b->rule_count++] = (struct remote_rule){name, value + 1, RULE_EXCLUDE};
+        else if (colon)
             b->specs[b->spec_count++] = (struct refspec){name, value, colon + 1};
     }
     return b->specs_known = true;
@@ -1765,33 +1771,53 @@ bool push_mirrors(const struct remotes *b, const char *remote)
     return true;
 }
 
+/* Whether a refspec source of this size, possibly a pattern, covers a full ref name. */
+static bool source_covers(const char *source, size_t size, const char *ref)
+{
+    const char *star = memchr(source, '*', size);
+    size_t n = strlen(ref), before = star ? (size_t)(star - source) : size;
+    size_t after = star ? size - before - 1 : 0;
+    return star ? n >= before + after && !memcmp(ref, source, before) &&
+                  !memcmp(ref + n - after, star + 1, after) :
+                  n == size && !memcmp(ref, source, size);
+}
+
 enum fetch_gap fetch_gap(const struct remotes *b, const char *remote, const char *ref)
 {
     enum fetch_gap gap = GAP_REMOTE;
+    /* Git does not complete a short name here, so such a value excludes nothing. */
+    for (size_t i = 0; i < b->rule_count; i++)
+        if (b->rules[i].kind == RULE_EXCLUDE && !strcmp(b->rules[i].name, remote) &&
+            source_covers(b->rules[i].value, strlen(b->rules[i].value), ref))
+            return GAP_EXCLUDED;
     for (size_t i = 0; i < b->spec_count; i++) {
         const struct refspec *spec = &b->specs[i];
         if (strcmp(spec->name, remote))
             continue;
         gap = GAP_BRANCH;
         const char *source = spec->source + (*spec->source == '+');
-        const char *end = spec->ref - 1, *star = memchr(source, '*', (size_t)(end - source));
-        size_t n = strlen(ref), size = (size_t)(end - source);
-        size_t before = star ? (size_t)(star - source) : size;
-        size_t after = star ? size - before - 1 : 0;
-        if (star ? n >= before + after && !memcmp(ref, source, before) &&
-                   !memcmp(ref + n - after, star + 1, after) :
-                   /* Git completes a short name such as main or heads/main. */
-                   n >= size && !memcmp(ref + n - size, source, size) &&
-                   (n == size || n - size == 5 || n - size == 11))
+        size_t n = strlen(ref), size = (size_t)(spec->ref - 1 - source);
+        /* Git completes a short name such as main or heads/main. */
+        if (source_covers(source, size, ref) ||
+            (n > 11 && (source_covers(source, size, ref + 5) ||
+                        source_covers(source, size, ref + 11))))
             return GAP_NONE;
     }
     return gap;
 }
 
+static bool any_exclusion(const struct remotes *b)
+{
+    size_t i = 0;
+    while (i < b->rule_count && b->rules[i].kind != RULE_EXCLUDE)
+        i++;
+    return i < b->rule_count;
+}
+
 /* Whether every listed remote fetches all branches. */
 static bool all_fetched(const struct remotes *b)
 {
-    if (!b->listed || b->unlisted)
+    if (!b->listed || b->unlisted || any_exclusion(b))
         return false;
     const char *next;
     for (const char *p = b->list->data; *p; p = next) {
@@ -1887,21 +1913,32 @@ enum fetch_gap upstream_gap(struct remotes *b, int dirfd, const char *path,
     if (!read_tracked(b, dirfd, path))
         return GAP_UNREAD;
     const char *remote = NULL, *merge = NULL;
+    bool several = false;
     size_t first = find_setting(b, "branch.", branch);
     for (size_t i = first; i < b->tracked_count &&
                            !strcmp(b->tracked[i].name, b->tracked[first].name); i++) {
         if (!b->tracked[i].merge)
             remote = b->tracked[i].value; /* The last one counts. */
         else if (merge)
-            return GAP_NONE; /* Several upstreams. */
+            several = true;
         else
-            merge = b->tracked[i].value;
+            merge = b->tracked[i].value; /* Git compares with the first one. */
     }
     /* An upstream can also be an address, which has no fetch settings. */
     if (!remote || !merge || strncmp(merge, "refs/heads/", 11) ||
         find_setting(b, "remote.", remote) == b->tracked_count)
         return GAP_NONE;
-    return fetch_gap(b, remote, merge);
+    enum fetch_gap gap = fetch_gap(b, remote, merge);
+    return several && gap != GAP_EXCLUDED ? GAP_NONE : gap;
+}
+
+enum fetch_gap upstream_exclusion(struct remotes *b, int dirfd, const char *path,
+                                  const char *branch)
+{
+    if (!remote_refspecs(b, dirfd, path))
+        return GAP_UNREAD;
+    enum fetch_gap gap = any_exclusion(b) ? upstream_gap(b, dirfd, path, branch) : GAP_NONE;
+    return gap == GAP_EXCLUDED || gap == GAP_UNREAD ? gap : GAP_NONE;
 }
 
 const char *fetch_gap_hint(enum fetch_gap gap)
@@ -1911,7 +1948,11 @@ const char *fetch_gap_hint(enum fetch_gap gap)
                "then git fetch REMOTE" :
            gap == GAP_REMOTE ?
                "Once the branch is pushed, run git config remote.REMOTE.fetch "
-               "'+refs/heads/*:refs/remotes/REMOTE/*', then git fetch REMOTE" : NULL;
+               "'+refs/heads/*:refs/remotes/REMOTE/*', then git fetch REMOTE" :
+           gap == GAP_EXCLUDED ?
+               "A fetch setting that starts with ^ excludes the branch. Find its VALUE with "
+               "git config --get-all remote.REMOTE.fetch, run git config --unset-all "
+               "--fixed-value remote.REMOTE.fetch 'VALUE', then git fetch --prune REMOTE" : NULL;
 }
 
 void remotes_free(struct remotes *b)
@@ -1982,9 +2023,10 @@ int cached_ref_place(struct remotes *b, int dirfd, const char *path, const char 
 }
 
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
-                      const char *branch, int *several)
+                      const char *branch, int *several, enum fetch_gap *gap)
 {
     *several = -1;
+    *gap = GAP_NONE; /* A missing address already makes the upstream unknown. */
     char ref[sizeof ((struct session *)0)->branch + 11], remote[8192];
     int n = snprintf(ref, sizeof ref, "refs/heads/%s", branch);
     if (n < 0 || (size_t)n >= sizeof ref ||
@@ -2001,6 +2043,8 @@ int upstream_is_local(struct output *o, int dirfd, const char *path, const char 
                 remote_place(&remotes, dirfd, path, root, remote) :
                 cached_ref_place(&remotes, dirfd, path, root, remote, upstream);
     *several = several_push_addresses(&remotes, remote);
+    if (local > -2) /* Do not ask a stalled Git again. */
+        *gap = upstream_exclusion(&remotes, dirfd, path, branch);
     remotes_free(&remotes);
     return local;
 }
