@@ -159,7 +159,7 @@ def rescanned(frame, first):
     run(api, binary, "forget", "--project", "api")
     view = " ".join(frame(b"r").split())
     assert REMOVED in view and "first-api" not in view, view
-    frame(ESC)
+    marked(frame(ESC), "api")
 
 
 for steps, size in ((replaced, {}), (rescanned, {}), (moved, {}), (removed, dict(rows=14, columns=38)),
