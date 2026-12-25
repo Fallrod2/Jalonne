@@ -16,6 +16,10 @@
 - A live receipt no longer waits or opens a window when the ssh of a jump host asks a question. Live queries run without a terminal ([#682](https://github.com/Fallrod2/Jalonne/issues/682)).
 - The hint after `remote unavailable` says when `git ls-remote` works only because of an askpass program or an SSH command that receipt does not use ([#683](https://github.com/Fallrod2/Jalonne/issues/683)).
 - A server query that times out has a hint to check the network before raising the time limit ([#684](https://github.com/Fallrod2/Jalonne/issues/684)).
+- A brace list in a `forbid` rule, such as `forbid *.{o,a}`, makes the checklist invalid (exit 64). It was a literal name that never matched, so the rule always passed ([#677](https://github.com/Fallrod2/Jalonne/issues/677)).
+- A passing `forbid` rule has a hint when the commit has the name only in a subfolder ([#678](https://github.com/Fallrod2/Jalonne/issues/678)).
+- A failed `forbid` rule has a hint that says how to list the matching files, in `spec check` and in a receipt ([#679](https://github.com/Fallrod2/Jalonne/issues/679)).
+- The rules guide lists the instructions that a checklist cannot check, with a Git command for each ([#680](https://github.com/Fallrod2/Jalonne/issues/680)). The error for more than 64 rules names the limit and says to split the file.
 
 ## [0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) — 2026-12-25
 
