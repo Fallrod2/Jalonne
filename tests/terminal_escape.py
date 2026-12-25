@@ -47,6 +47,10 @@ def dashboard(cwd, env):
                 data += os.read(master, 8192)
             elif held:
                 os.write(master, keys)
+        # The last repeat can arrive after the frame. Read alone it is an Escape,
+        # but the next key would join it. Wait until it has been handled.
+        while held and select.select([master], [], [], 0.5)[0]:
+            os.read(master, 8192)
         return data
 
     def leave(keys):
