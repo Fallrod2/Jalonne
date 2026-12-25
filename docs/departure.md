@@ -104,16 +104,16 @@ The replacement above removes every fetch setting of that remote for all linked 
 
 An ordinary clone configures `remote.origin.fetch` as `+refs/heads/*:refs/remotes/origin/*`. If the leading `+` is missing, for example `refs/heads/*:refs/remotes/origin/*`, Git accepts fast-forward updates but rejects non-fast-forward updates on `git fetch`, leaving the cached remote branch at the old commit after a rewrite or force-push on the server. Because Jalonne reads only the local cache and does not flag a missing `+`, `j departure` can still exit `0` and `j sweep` can still report `CLEAN`.
 
-Check the configured values, with your own remote name:
+Check the configured values, using your own remote name.
 
     git config --get-all remote.origin.fetch
 
-Restore the leading `+` and fetch again. For the default single entry that fetches all branches:
+If the only entry is the default branch mapping with its leading `+` missing, restore it and fetch again.
 
     git config --replace-all remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
     git fetch origin
 
-`--replace-all` replaces every fetch setting of that remote across all linked worktrees, so if you keep additional fetch lines, update only the entries missing `+` instead. If the old value comes from another config file, `git config --show-origin --get-all remote.origin.fetch` shows which file to edit.
+`--replace-all` replaces every fetch setting of that remote in the repository configuration shared by linked worktrees. If you have custom entries, add `+` only to branch mappings into `refs/remotes/` that should follow rewrites. Leave exclusions such as `^refs/heads/private/*` and other destinations unchanged. If the old value comes from another config file, `git config --show-origin --get-all remote.origin.fetch` shows which file to edit.
 
 ### Several push addresses
 
