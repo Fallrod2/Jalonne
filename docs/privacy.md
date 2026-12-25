@@ -28,12 +28,15 @@ Departure and receipt read the text of the symbolic links in a commit from local
 
 ## Credentials for a live receipt
 
-A live receipt never asks a question. It turns off Git's password prompts and askpass programs, tells credential helpers not to interact and refuses an unknown SSH host key. If the server needs an answer, `remote_commit` is UNKNOWN with `remote unavailable` and the receipt exits 2, even though the server is up and `git push` works when you type a password. An unreachable server gives the same message.
+A live receipt never asks a question. It turns off Git's password prompts and askpass programs, tells credential helpers not to interact and refuses an unknown SSH host key. Git and everything it starts for this query also run without a terminal, and ssh may not open a window. If the server needs an answer, `remote_commit` is UNKNOWN with `remote unavailable` and the receipt exits 2, even though the server is up and `git push` works when you type a password. An unreachable server gives the same message.
 
 Credentials must therefore be available without a question:
 
 - For HTTPS, a [credential helper](https://git-scm.com/docs/gitcredentials) that already holds your password or token. Prefer one backed by your system's keychain, or `cache`, which keeps it in memory for a limited time. Avoid `store`, which writes it to disk in clear text.
 - For SSH, a key that needs no passphrase prompt, usually because it is loaded in your SSH agent, and a host key you have already accepted.
+- For a jump host (`ProxyJump`, or a `ProxyCommand` that runs ssh), the same is needed for each host on the way. The second ssh that contacts it cannot ask either, so receipt ends with `remote unavailable`.
+
+A helper of your own that reads `/dev/tty` fails at once during this query. It must answer without a question.
 
 To prepare, confirm the remote's address, then run this in the same checkout, with the remote your receipt uses:
 

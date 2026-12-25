@@ -209,7 +209,12 @@ static void child(int fd[2], int err[2], int dirfd, const char *executable,
         sigaction(SIGPIPE, &action, NULL) ||
         sigaction(SIGXFSZ, &action, NULL))
         _exit(125);
-    if (setpgid(0, 0) < 0)
+    /* Both calls make Git lead a new group, which collect() can kill as a whole.
+     * Only a live query can start ssh, and an ssh for a jump host never gets the
+     * options below. A new session leaves it no terminal to ask on. Local calls
+     * keep the cheaper group: Linux can give each new session its own scheduling
+     * group. */
+    if (remote ? setsid() < 0 : setpgid(0, 0) < 0)
         _exit(125);
     if (dirfd >= 0 && fchdir(dirfd) < 0)
         _exit(125);
@@ -243,6 +248,10 @@ static void child(int fd[2], int err[2], int dirfd, const char *executable,
         setenv("GIT_GRAFT_FILE", "/dev/null/none", 1) ||
         setenv("GIT_TERMINAL_PROMPT", "0", 1) ||
         setenv("GIT_ASKPASS", "/bin/false", 1) ||
+        /* Without a terminal, ssh would open a window instead. Before OpenSSH 8.4
+         * it ignores the first variable, and an unset second one means a default. */
+        (remote && (setenv("SSH_ASKPASS_REQUIRE", "never", 1) ||
+                    setenv("SSH_ASKPASS", "/bin/false", 1))) ||
         setenv("GIT_SSH_COMMAND", remote && ssh_command ? ssh_command :
                "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no", 1) ||
         /* Both commands are ssh. No setting may choose the option syntax of another

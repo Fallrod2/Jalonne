@@ -20,7 +20,9 @@ For every remote that is not reached through SSH, `ls-remote` receives `--upload
 
 ## Interrupts and cleanup
 
-The adapter previously could leave a Git child alive when the CLI received a termination signal. Closed standard streams could also cause descriptor reuse during redirection. The adapter now moves a conflicting pipe writer before redirecting the child's standard streams, and keeps Git in a separate process group.
+The adapter previously could leave a Git child alive when the CLI received a termination signal. Closed standard streams could also cause descriptor reuse during redirection. The adapter now moves a conflicting pipe writer before redirecting the child's standard streams, and keeps Git in a separate process group. For a live query that group leads a new session.
+
+ssh does not pass its options to the ssh that it starts for a jump host. In the session of j, that second ssh could open the terminal, was stopped as a background job and used up the whole time limit. The new session has no controlling terminal, and `SSH_ASKPASS_REQUIRE=never` with a program that always refuses closes the other way to ask. The session leader is also the group leader, so signals reach the same processes as before. Keys and a closed terminal only reach j, in both forms, and j stops the group. Ctrl-Z suspends j alone: Git can finish its reply, and stopping it too would leave a stopped process if j were then killed. Local calls start no ssh and keep `setpgid`, which costs less on Linux, where a new session can get its own scheduling group.
 
 During each invocation, short-lived handlers record INT, TERM, HUP and QUIT except when inherited as ignored. The collector checks cancellation at most every 100 ms while waiting on the pipes. On cancellation, timeout or overflow, the parent signals the [process group](https://man7.org/linux/man-pages/man2/kill.2.html) and direct child, then [waits for the child](https://man7.org/linux/man-pages/man2/wait.2.html). It temporarily restores default SIGCHLD behavior so even an invoking process that ignored SIGCHLD cannot cause automatic reaping during the operation.
 
