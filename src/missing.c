@@ -15,6 +15,9 @@ static const char accents[] =
 static const char ignored[] = "in the working tree, but ignored by Git and not in this revision";
 static const char uncommitted[] = "in the working tree, but not in this revision";
 
+static const char subfolder[] =
+    "this revision has this path only in a subfolder; paths start at the repository root";
+
 static char lower(char c)
 {
     return c >= 'A' && c <= 'Z' ? (char)(c + ('a' - 'A')) : c;
@@ -45,9 +48,35 @@ const char *entry_hint(const char *record)
     return NULL;
 }
 
+/* A regular file whose name ends with a slash and the whole path. */
+static bool in_subfolder(const char *record, const char *name, const char *path)
+{
+    size_t n = strlen(name), len = strlen(path);
+    return (!strncmp(record, "100644 ", 7) || !strncmp(record, "100755 ", 7)) && n > len &&
+           name[n - len - 1] == '/' && !strcmp(name + n - len, path);
+}
+
+/* Git lists nothing below a link or a submodule, so no file can be there. */
+static const char *parent_hint(const char *record, const char *name, const char *path)
+{
+    size_t n = strlen(name);
+    if (strncmp(name, path, n) || path[n] != '/')
+        return NULL;
+    if (!strncmp(record, "120000 ", 7))
+        return "this revision has a symbolic link at a parent of this path, not a folder";
+    if (!strncmp(record, "160000 ", 7))
+        return "this revision has a submodule at a parent of this path, not a folder";
+    return NULL;
+}
+
 void compare_name(struct near_name *near, const char *record, const char *name,
                   const char *path)
 {
+    const char *parent = parent_hint(record, name, path);
+    if (parent)
+        near->parent = parent;
+    if (in_subfolder(record, name, path))
+        near->deeper = subfolder;
     if (!strcmp(name, path)) {
         near->exact = true;
         near->hint = entry_hint(record);
