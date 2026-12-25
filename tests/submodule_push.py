@@ -439,7 +439,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
     git(mod, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     log.write_text("")
     assert row(checks(top, "departure", code=1, **slow)) == UNCACHED
-    assert len(log.read_text().splitlines()) == 5
+    assert len(log.read_text().splitlines()) == 6 # One more confirms the finding.
     for name in names:
         shutil.rmtree(top / name)
     git(top, "rm", "-q", "--cached", *names)
