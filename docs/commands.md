@@ -116,6 +116,16 @@ The branch column assumes that the target is the branch you have checked out. If
 
 This also applies to a branch started with `git switch -c NAME origin/main`, which has `main` as its upstream but which a plain `git push` refuses to send there. If a push refspec or `push.default=upstream` does send it to the target, the first table applies. A `--tag` target always uses the first table.
 
+After `ref not advertised`, receipt also looks up the name in your clone, because a push cannot repair a wrong name:
+
+| Your clone has | The hint |
+| --- | --- |
+| A tag with the name given to `--branch`, and no such branch | Names `--tag`. `git push origin submission` would send the tag and still leave the server without the branch. |
+| A branch with the name given to `--tag`, and no such tag | Names `--branch`. |
+| One tag that differs from the name given to `--tag` only by letter case, such as `Rendu` for `rendu` | Says so. Run `git tag` and compare with your instructions. If the tag needs the other spelling, create it on the commit you submit, then push it. |
+
+Receipt never checks the other ref for you, and these hints do not say whether the server has it. If your clone has both kinds, or the lookup fails, the usual hint stays. A remote that mirrors and a branch that was on the server before keep their own hints.
+
 After `ref not advertised`, the hint can say that the branch may have been merged and deleted. The server had it before: your clone still holds its cached ref, or a local branch names it as upstream beside other cached branches of that remote. Teams often delete a branch once a pull request is merged, and pushing it again brings it back. Run `git fetch origin`, look for your work in `origin/main` and check that branch instead with `j receipt --branch main` from an updated `main`. Push the old branch only if work is missing. Receipt cannot tell a merge from another deletion.
 
 Replace `origin`, `main` and `submission` with your remote, branch and tag. Run `git fetch origin` before you read `origin/main`. If a push is rejected, the server has commits that you lack: fetch and review them. Do not force the push, because that can delete a teammate's work. Do not move a published tag either. If it lacks a correction, follow the resubmission rules of your course.
