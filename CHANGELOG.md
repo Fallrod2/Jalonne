@@ -12,6 +12,7 @@
 - Departure, receipt and sweep ignore a `.DS_Store` file left by Finder in a submodule folder without a repository. They return their usual result instead of exit 2 when it is the only file there, and pause, resume and the dashboard no longer warn ([#624](https://github.com/Fallrod2/Jalonne/issues/624)).
 - Pause, resume, departure, sweep and the dashboard say that Git cannot start and name `j doctor` when `git version` itself fails, for example without the macOS command line tools or with a broken user configuration. Exit codes and JSON codes do not change ([#625](https://github.com/Fallrod2/Jalonne/issues/625)).
 - Departure recognizes the current linked worktree when Git recorded another spelling of its path. It can exit 0 instead of 1 in the only linked worktree of a bare repository ([#626](https://github.com/Fallrod2/Jalonne/issues/626)).
+- `j pause` and `j resume` no longer join the branch, commit and counts of two moments when another program switches or commits meanwhile. They look again once, then exit 2 if the branch or commit keeps changing; pause keeps the previous entry and note ([#641](https://github.com/Fallrod2/Jalonne/issues/641)).
 
 ## [0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) — 2026-12-25
 
