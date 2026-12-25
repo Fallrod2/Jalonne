@@ -49,6 +49,8 @@ struct ref_names {
     char **items;
     size_t count, visited;
     int top;
+    char *missing; /* Room of CAP bytes for the files that are not listed, if wanted. */
+    size_t missed;
     char name[4096];
 };
 
@@ -120,6 +122,18 @@ static bool listed(struct ref_names *b, const struct stat *entry)
 #endif
 }
 
+/* Keep the name of a file that is not listed. False if nobody wants it or no list could
+ * hold them all. */
+static bool keep_missing(struct ref_names *b)
+{
+    size_t size = strlen(b->name) + 1;
+    if (!b->missing || size > CAP - b->missed)
+        return false;
+    memcpy(b->missing + b->missed, b->name, size);
+    b->missed += size;
+    return true;
+}
+
 /* Git exits 0 after omitting loose refs it cannot read, sometimes without a
  * warning. Require every loose entry in its list. Only file names are read.
  * Below its root, never follow links: relative opens would bypass the kernel
@@ -131,7 +145,7 @@ static bool loose_listed(struct ref_names *b, int parent, const char *entry,
     if (fstatat(parent, entry, &st, depth ? AT_SYMLINK_NOFOLLOW : 0))
         return absent(parent, entry);
     if (!S_ISDIR(st.st_mode))
-        return depth && listed(b, &st);
+        return depth && (listed(b, &st) || keep_missing(b));
     if (depth > MAX_DEPTH)
         return false;
     DIR *stream = open_directory(parent, entry, depth ? O_NOFOLLOW : 0);
@@ -231,6 +245,75 @@ static bool refs_complete(struct ref_names *b, const char *root, int common, boo
         return true;
     qsort(b->items, b->count, sizeof *b->items, compare_names);
     return loose_listed(b, common, root, 0, 0);
+}
+
+/* Fill b with the names in a for-each-ref reply. Each follows these separators, and
+ * ends at the next one or with its line. The caller frees the text and b->items. */
+static char *read_names(struct ref_names *b, const struct output *o, const char *separators)
+{
+    size_t lines = 1;
+    for (const char *p = o->data; (p = strchr(p, '\n')); p++)
+        lines++;
+    char *text = strdup(o->data);
+    b->items = malloc(lines * sizeof *b->items);
+    b->count = 0;
+    for (char *p = text, *next; p && b->items && *p; p = next) {
+        size_t n = strcspn(p, "\n");
+        next = p + n + (p[n] == '\n');
+        p[n] = 0;
+        for (const char *s = separators; p && *s; s++)
+            p = (p = strchr(p, *s)) ? p + 1 : NULL;
+        if (!p)
+            continue; /* The caller refuses this reply. */
+        p[strcspn(p, " \t")] = 0;
+        b->items[b->count++] = p;
+    }
+    return text;
+}
+
+/* Whether a later list has every file that an earlier one missed and that is still here. */
+static bool missing_listed(struct ref_names *b, const char *root, int common)
+{
+    qsort(b->items, b->count, sizeof *b->items, compare_names);
+    b->top = openat(common, root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    bool found = b->top >= 0;
+    for (size_t i = 0; found && i < b->missed; i += strlen(b->missing + i) + 1) {
+        struct stat st;
+        strcpy(b->name, b->missing + i);
+        found = fstatat(b->top, b->name, &st, AT_SYMLINK_NOFOLLOW) ? absent(b->top, b->name) :
+                                                                    listed(b, &st);
+    }
+    if (b->top >= 0)
+        close(b->top);
+    return found;
+}
+
+/* List the refs below root in o, and tell whether none is missing. A ref created
+ * after Git read them looks like one that Git cannot read, so ask once more before
+ * that verdict. The caller then judges the later list, new refs included. */
+static int list_refs(struct output *o, const char *path, int dirfd, const char *format,
+                     const char *root, const char *separators, int common, bool reftable,
+                     bool *complete)
+{
+    int rc = DEPARTURE_GIT(o, dirfd, path, "for-each-ref", (char *)format, (char *)root);
+    *complete = false;
+    if (rc || o->warned)
+        return rc;
+    struct ref_names names = {.missing = malloc(CAP)};
+    char *text = read_names(&names, o, separators);
+    *complete = text && names.missing && refs_complete(&names, root, common, reftable);
+    if (*complete && names.missed) {
+        free(text);
+        free(names.items);
+        names.items = NULL;
+        rc = DEPARTURE_GIT(o, dirfd, path, "for-each-ref", (char *)format, (char *)root);
+        text = rc || o->warned ? NULL : read_names(&names, o, separators);
+        *complete = text && names.items && missing_listed(&names, root, common);
+    }
+    free(text);
+    free(names.items);
+    free(names.missing);
+    return rc;
 }
 
 /* Ask which repository dir belongs to, from root. Git sets GIT_DIR for hooks and
@@ -954,10 +1037,11 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                      int common, bool reftable, struct evidence *evidence)
 {
     /* Tab and LF cannot occur in ref names. Never print refs or remote URLs. */
-    if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref",
-                      "--format=%(HEAD)%09%(upstream)%09%(upstream:trackshort)%09"
-                      "%(objectname)%09%(refname:lstrip=2)%09%(upstream:remotename)",
-                      "refs/heads")) {
+    bool all_listed;
+    if (list_refs(o, path, dirfd,
+                  "--format=%(HEAD)%09%(upstream)%09%(upstream:trackshort)%09"
+                  "%(objectname)%09%(refname:lstrip=2)%09%(upstream:remotename)",
+                  "refs/heads", "\t\t\t\t", common, reftable, &all_listed)) {
         check(r, "branches", UNKNOWN, git_problem("cannot inspect cached tracking refs"));
         return NO_NOTE;
     }
@@ -1142,7 +1226,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     /* A cut history can hide a merge base, so only unequal tips are certain. */
     if (cut && status == WARNING)
         current = "differs from cached upstream, history may be incomplete";
-    bool all_listed = !o->warned && refs_complete(&names, "refs/heads", common, reftable);
+    all_listed = all_listed && names.items;
     /* Only a complete list shows that HEAD names no branch of its own. */
     size_t variants = 0;
     for (size_t i = 0; !current && all_listed && i < names.count; i++)
@@ -1709,21 +1793,21 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
                  bool damaged, int common, bool reftable, const char *root,
                  struct evidence *evidence)
 {
-    if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref",
-                      "--format=%(if)%(*objectname)%(then)%(*objecttype) %(*objectname)"
-                      "%(else)%(objecttype) %(objectname)%(end) %(refname:lstrip=2)",
-                      "refs/tags")) {
+    bool complete;
+    if (list_refs(o, path, dirfd,
+                  "--format=%(if)%(*objectname)%(then)%(*objecttype) %(*objectname)"
+                  "%(else)%(objecttype) %(objectname)%(end) %(refname:lstrip=2)",
+                  "refs/tags", "  ", common, reftable, &complete)) {
         check(r, "tags", UNKNOWN, git_problem("cannot list tags"));
         return;
     }
     size_t lines = 1;
     for (const char *p = o->data; (p = strchr(p, '\n')); p++)
         lines++;
-    struct ref_names names = {.items = malloc(lines * sizeof *names.items)};
     struct tag_scan scan = {.items = malloc(lines * sizeof *scan.items)};
     struct output *reply = malloc(sizeof *reply);
-    bool valid = names.items && scan.items && reply, unjudged = false;
-    int outside = 0;
+    bool valid = scan.items && reply, unjudged = false;
+    int outside = 0, total = 0;
     char *save = NULL;
     for (char *p = strtok_r(o->data, "\n", &save); p && valid;
          p = strtok_r(NULL, "\n", &save)) {
@@ -1732,8 +1816,8 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
         valid = name != NULL;
         if (!valid)
             break;
-        *id++ = *name++ = 0;
-        names.items[names.count++] = name;
+        *id++ = *name = 0;
+        total++;
         if (!strcmp(p, "commit"))
             scan.items[scan.count++] = (struct tag){.id = id};
     }
@@ -1752,11 +1836,9 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
     }
     const char *cause = valid && !unjudged ? NULL :
                         evidence->places.cause ? evidence->places.cause : git_problem(NULL);
-    int total = (int)names.count, other = total - (int)scan.count;
-    bool complete = !o->warned && refs_complete(&names, "refs/tags", common, reftable);
+    int other = total - (int)scan.count;
     free(reply);
     free(scan.items);
-    free(names.items);
     if (!valid) {
         check(r, "tags", UNKNOWN,
               cause ? cause : "cannot compare tags with cached remote branches");

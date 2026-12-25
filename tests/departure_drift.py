@@ -234,3 +234,60 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-drift-") as directory
     assert found["tags"][0] == "PASS" and found["tags"][1].startswith("1 total, 0 outside"), found
     assert {**found, "tags": before["tags"]} == before, found
     print("ok a fetch during the check changes no verdict")
+
+    # A ref created after Git listed the others is no damaged one.
+    git(mate, "tag", "private-late")
+    git(mate, "push", "origin", "private-late")
+    found = during(repo, 0, "refs/tags", "git fetch origin tag private-late")
+    assert found["tags"] == ("PASS", "2 total, 0 outside cached remote branches, "
+                             "0 without a commit"), found
+    assert lists("refs/tags") == 2
+    # It can hold the only copy of a commit, so it is judged too.
+    orphan = "$(git commit-tree HEAD^{tree} -p HEAD -m private-new)"
+    found = during(repo, 1, "refs/tags", f"git tag private-new {orphan}")
+    assert found["tags"] == ("WARNING", "3 total, 1 outside cached remote branches, "
+                             "0 without a commit"), found
+    git(repo, "tag", "-d", "private-new")
+    found = during(repo, 0, "refs/heads", "git branch --no-track private-dir/new")
+    assert found["other_branches"][0] == "PASS", found
+    assert found["other_branches"][1].startswith("2 total, "), found
+    assert lists("refs/heads") == 2
+    found = during(repo, 2, "refs/heads", f"git branch private-new {orphan}")
+    assert "1 without cached upstream" in found["other_branches"][1], found
+    assert "list incomplete" not in found["other_branches"][1], found
+    git(repo, "branch", "-D", "private-new")
+    print("ok a ref created during the check is judged like the others")
+
+    # No second list when the first is complete, and no third.
+    during(repo, 0, "refs/tags", ":")
+    assert lists("refs/tags") == lists("refs/heads") == 1
+    refs = repo / ".git/refs"
+    for kind, row in (("heads", "other_branches"), ("tags", "tags")):
+        damaged = refs / kind / "private-damaged"
+        for content in ("", "garbage\n"):
+            for action in (f"printf '{content}' > '{damaged}'", ":"):
+                found = during(repo, 2, f"refs/{kind}", action)
+                assert found[row][0] == "UNKNOWN", found
+                assert found[row][1].endswith(", list incomplete"), found
+                # Git warns about a ref that was damaged before, so the first list settles it.
+                assert lists(f"refs/{kind}") == (1 if action == ":" else 2), action
+                # A valid ref beside it changes nothing.
+                found = during(repo, 2, f"refs/{kind}",
+                               f"git update-ref refs/{kind}/private-valid HEAD")
+                assert found[row][1].endswith(", list incomplete"), found
+                git(repo, "update-ref", "-d", f"refs/{kind}/private-valid")
+            damaged.unlink()
+        damaged.symlink_to("private-nowhere")
+        found = during(repo, 2, f"refs/{kind}", ":")
+        assert found[row][1].endswith(", list incomplete"), found
+        damaged.unlink()
+        if os.geteuid():
+            damaged.mkdir()
+            (damaged / "ref").write_text(git(repo, "rev-parse", "HEAD") + "\n")
+            damaged.chmod(0)
+            found = during(repo, 2, f"refs/{kind}", ":")
+            damaged.chmod(0o700)
+            assert found[row][0] == "UNKNOWN", found
+            (damaged / "ref").unlink()
+            damaged.rmdir()
+    print("ok a damaged ref still makes the list incomplete")
