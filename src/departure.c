@@ -6,6 +6,7 @@
 #include "names.h"
 #include "receipt.h"
 #include "report.h"
+#include "shelf.h"
 #include "snapshot.h"
 #include <ctype.h>
 #include <dirent.h>
@@ -2337,6 +2338,15 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     else
         check(r, "stash", rc ? PASS : WARNING, rc ? "none" : "review git stash list");
     operation(r, o, &in, dirfd);
+    enum shelf shelf = shelved_patches(dirfd, s.root);
+    if (shelf) {
+        /* Restored patches stay there too, so this is no alert. */
+        check(r, "ide_shelf", SKIPPED, shelf == SHELF_PATCHES ?
+              "a JetBrains IDE has shelved changes that Git does not see" :
+              "cannot search all of .idea/shelf for changes shelved by a JetBrains IDE");
+        hint(r, SKIPPED, "Open the Shelf tab in the IDE. Unshelve or export what you still "
+                         "need before you leave");
+    }
     /* An alert already asks for a review and another run. */
     const char *late = tags(r, o, path, dirfd, damaged, common, reftable, s.root, &evidence) &&
                        first.clear && complete ?
