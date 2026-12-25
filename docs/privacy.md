@@ -105,6 +105,6 @@ A receipt reads the `.gitmodules` of the advertised commit in memory when that c
 
 A receipt with `--require` or `require` rules reads those files in memory when they are under 1 KiB in the advertised commit, to recognize a [Git LFS pointer](commands.md#git-lfs-and-other-filters). It reports only the path that you supplied, never the content, object ID or size in the pointer. It starts no Git LFS program and contacts no LFS server.
 
-Receipt and `j spec check` read the files of passing `executable` rules in memory when they are under 64 KiB in the checked commit, to recognize a [script with a Windows line end](rules.md#scripts-with-windows-line-ends) in its first line. They print fixed text only, never the content, and do not run the file.
+Receipt and `j spec check` read the files of passing `executable` rules in memory when they are under 64 KiB in the checked commit, to recognize a [script with a Windows line end or a byte order mark](rules.md#scripts-with-windows-line-ends) in its first line. They print fixed text only, never the content, and do not run the file.
 
 An expected commit ID is used for comparison in memory. It can appear in process listings and shell history. Keep any earlier receipt, target and observation time in your own private storage. Jalonne never saves receipts automatically.
