@@ -344,6 +344,8 @@ Après `ref not advertised`, l’indice peut dire que ton clone n’a pas de bra
 | La branche demandée, par exemple parce que `git init` a créé `master` et que les consignes demandent `main` | Vérifie les consignes, puis envoie ta branche actuelle sous le nom demandé : `git push origin master:main`, ou en général `git push origin LOCALE:DEMANDÉE`. Si un tag porte l’un de ces noms, écris les noms complets : `git push origin refs/heads/master:refs/heads/main`. Si HEAD n’est sur aucune branche, place-toi d’abord sur celle du rendu. |
 | Le tag demandé | Vérifie le nom, crée le tag sur le commit à rendre, par exemple avec `git tag rendu-final`, puis envoie-le avec `git push origin rendu-final`. |
 
+Si l’indice signale une branche dont seule la casse diffère, ou une copie venue d’un autre remote, place-toi d’abord sur cette branche avec `git switch`, sinon tu enverrais un autre travail. Donne aussi le nom seul, `--branch main` et non `--branch origin/main` : un push créerait une branche inutile sur le serveur.
+
 ### Avant le premier envoi d’un tag
 
 Un tag reste sur son commit quand tu ajoutes une dernière correction. L’envoyer peut donc publier l’ancien travail. Si le serveur n’a pas encore le tag et que ton tag local désigne un autre commit que HEAD, l’indice affiche `in this clone, that tag leads to another commit than HEAD`. Compare les deux commits :
@@ -363,9 +365,9 @@ L’école crée parfois le dépôt avec un premier commit. Si tu as commencé a
 git clone "$ADRESSE_DU_DEPOT" projet-nouveau
 ```
 
-Copie tes fichiers dans `projet-nouveau`, mais pas l’ancien dossier `.git`. Si un fichier existe des deux côtés, compare les deux versions avant de le remplacer. Ensuite, dans `projet-nouveau`, relis `git status`, fais un commit, envoie-le et relance le reçu. Garde l’ancien dossier jusque-là : il contient encore tes anciens commits.
+Dans `projet-nouveau`, place-toi sur la branche du rendu si le clone en a choisi une autre, par exemple avec `git switch rendu`. Copie tes fichiers dans `projet-nouveau`, mais pas l’ancien dossier `.git`. Si un fichier existe des deux côtés, compare les deux versions avant de le remplacer. Ensuite, dans `projet-nouveau`, relis `git status`, fais un commit, envoie-le et relance le reçu. Garde l’ancien dossier jusque-là : il contient encore tes anciens commits.
 
-Si tu es sur une autre branche, volontairement séparée, l’indice propose aussi de la vérifier avec `--branch`. Dans un clone superficiel (shallow), ou si Git ne peut pas répondre, l’indice habituel reste affiché.
+Si tu es sur une autre branche, volontairement séparée, l’indice propose aussi de la vérifier avec `--branch`, ou de passer sur la branche du rendu si tu vérifies un tag. Si HEAD n’est sur aucune branche, termine d’abord un éventuel rebase. Dans un clone superficiel (shallow), ou si Git ne peut pas répondre, l’indice habituel reste affiché.
 
 ### Plusieurs adresses d’envoi
 

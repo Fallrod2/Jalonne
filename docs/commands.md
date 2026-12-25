@@ -127,6 +127,9 @@ After `ref not advertised`, receipt also looks up the name in your clone, becaus
 | One tag that differs from the name given to `--tag` only by letter case, such as `Rendu` for `rendu` | Says so. Run `git tag` and compare with your instructions. If the tag needs the other spelling, create it on the commit you submit, then push it. |
 | No branch with the name given to `--branch`, for example because `git init` created `master` and the instructions ask for `main` | Says so. `git push origin main` would fail with `src refspec main does not match any`. Check the instructions, then push your current branch under the requested name: `git push origin master:main`, in general `git push origin LOCAL:REQUESTED`. |
 | No tag with the name given to `--tag` | Says so. Check the name, create the tag on the commit you submit, for example with `git tag submission`, then push it: `git push origin submission`. |
+| No branch with the name given to `--branch`, but one that differs only by letter case, while another branch is checked out | Asks you to check the instructions and switch to that branch first, so that you do not push other work. |
+| No branch with the name given to `--branch`, but a cached copy from another remote | Says so. Run `git switch NAME` to get that branch, review it, then run receipt again. Pushing your current branch under that name would send other commits. |
+| Nothing under a name such as `origin/main` or `refs/heads/main` | Asks for the name alone: `--branch main`. A push would create a stray branch called `origin/main` on the server. |
 
 The hint for a missing branch uses `git push REMOTE HEAD:refs/heads/NAME`, which does the same and still works when a tag has one of the two names. With such a tag, write both names in full: `git push origin refs/heads/master:refs/heads/main`. On a detached HEAD, the hint asks you to switch to the branch you submit first. `git branch -m master main` renames your local branch if you prefer the same name on both sides.
 
@@ -153,9 +156,9 @@ Your school may create the repository with a first commit. If you started with `
 
     git clone URL project-new
 
-Copy your files into `project-new`, but not the old `.git` folder. Look at files that exist on both sides before you replace them. Then, in `project-new`, review `git status`, commit, push and run receipt again. Keep the old folder until then: it still has your earlier commits.
+In `project-new`, switch to the branch you submit if the clone checked out another one, for example with `git switch submission`. Copy your files into `project-new`, but not the old `.git` folder. Look at files that exist on both sides before you replace them. Then, in `project-new`, review `git status`, commit, push and run receipt again. Keep the old folder until then: it still has your earlier commits.
 
-If another branch is checked out, such as one for a website, it can be separate on purpose. The hint then also proposes to check that branch itself with `--branch`. In a shallow clone, or when Git cannot answer, the usual hint stays, because the common commit may only be out of sight.
+If another branch is checked out, such as one for a website, it can be separate on purpose. The hint then also proposes to check that branch itself with `--branch` or, for a `--tag` target, to switch to the branch you submit. On a detached HEAD, finish any rebase first. In a shallow clone, or when Git cannot answer, the usual hint stays, because the common commit may only be out of sight.
 
 ### A course remote beside your own
 

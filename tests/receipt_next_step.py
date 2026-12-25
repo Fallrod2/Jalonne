@@ -130,6 +130,41 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
         wrong("--tag", "absent", push_tag)
         wrong("--branch", "absent", push_branch)
         env["PATH"] = usual_path
+    # A reply that lost its end does not prove that the ref is absent.
+    git(names, "branch", "lonely")
+    for option, cut_ref in (("--branch", "refs/heads/lone"), ("--tag", "refs/tags/lone")):
+        lookup.write_text("#!/bin/sh\nfor a; do [ \"$a\" = --ignore-case ] && "
+                          f"{{ printf {cut_ref}; exit 0; }}; done\n"
+                          f"exec '{shutil.which('git')}' \"$@\"\n")
+        env["PATH"] = f"{lookup.parent}{os.pathsep}{usual_path}"
+        wrong(option, "lonely", push_tag if option == "--tag" else push_branch)
+        env["PATH"] = usual_path
+    # Pushing HEAD under these names would publish other work or create a stray branch.
+    alone = ("that name starts with refs/ or the remote; if you meant the branch or tag after "
+             "it, run receipt again with that name alone")
+    wrong("--branch", "origin/main", alone)
+    wrong("--branch", "refs/heads/main", alone)
+    wrong("--tag", "refs/tags/submission", alone)
+    wrong("--branch", "HEAD", push_branch)
+    wrong("--branch", "Lonely", "a local branch has that name in different letter case; check "
+          "the instructions, then switch to that branch and run receipt again")
+    git(names, "switch", "lonely")
+    wrong("--branch", "Lonely", no_branch)
+    git(names, "switch", "main")
+    git(names, "update-ref", "refs/remotes/other/release", "HEAD")
+    wrong("--branch", "release", "this clone has that branch only as a copy from another "
+          "remote; run git switch NAME, review it, then run receipt again")
+    git(names, "update-ref", "refs/remotes/origin/release", "HEAD")
+    for query in ("*show-ref*", "*'refs/remotes/*/release'*"):
+        lookup.write_text(f"#!/bin/sh\ncase \"$*\" in {query}) kill -9 $$;; esac\n"
+                          f"exec '{shutil.which('git')}' \"$@\"\n")
+        env["PATH"] = f"{lookup.parent}{os.pathsep}{usual_path}"
+        text = hint("remote_commit", "FAIL", "ref not advertised", "--branch", "release",
+                    code=2 if "show-ref" in query else 1, cwd=names)
+        assert text == push_branch, (query, text)
+        env["PATH"] = usual_path
+        git(names, "update-ref", "-d", "refs/remotes/origin/release")
+    git(names, "update-ref", "-d", "refs/remotes/other/release")
     git(names, "tag", "topic")
     git(names, "config", "remote.other.mirror", "true")
     wrong("--branch", "topic", use_tag)  # No push is advised, so no mirror matters.
@@ -551,13 +586,16 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     git(apart, "remote", "add", "origin", school)
     git(apart, "fetch", "origin")
     no_history = "HEAD shares no history with the target; "
-    new_clone = ("clone the server's repository in a new folder, copy your files there without "
-                 "the old .git, then commit them")
+    new_clone = ("clone the server's repository in a new folder, copy your files to the right "
+                 "branch there without the old .git, then commit them")
     ordinary = "review and integrate the server's commits before you push"
     refused = sp.run(["git", "merge", "origin/main"], cwd=apart, env=env, capture_output=True)
     assert refused.returncode and b"refusing to merge unrelated histories" in refused.stderr
-    for args in ((), main_only, tag):
+    for args in ((), main_only):
         assert hint("revision", "FAIL", "divergent", *args, cwd=apart) == no_history + new_clone
+    switch = "switch to the branch you submit, or "  # HEAD can be separate on purpose.
+    text = hint("revision", "FAIL", "divergent", *tag, cwd=apart)
+    assert text == no_history + switch + new_clone, text
     git(apart, "config", "remote.origin.mirror", "true")
     text = hint("revision", "FAIL", "divergent", cwd=apart)
     assert text.startswith("git push mirrors all refs here") and text.endswith(new_clone), text
@@ -566,11 +604,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     text = hint("revision", "FAIL", "divergent", *main_only, cwd=apart)
     assert "check it with --branch, or " + new_clone in text, text
     git(apart, "switch", "--detach")
-    text = hint("revision", "FAIL", "divergent", *main_only, cwd=apart)
-    assert text == no_history + new_clone, text
+    for args in (main_only, tag):  # A rebase can rewrite the first commit.
+        text = hint("revision", "FAIL", "divergent", *args, cwd=apart)
+        assert text == ("HEAD is on no branch and shares no history with the target; finish any "
+                        "rebase, " + switch + new_clone), text
     git(apart, "switch", "main")
     # A failed query proves nothing. The two before it have --is-ancestor.
-    for action in ("exit 128", "kill -9 $$", "echo warning: fixture >&2; exit 1"):
+    for action in ("exit 128", "kill -9 $$", "echo warning: fixture >&2; exit 1",
+                   "echo 12ab; exit 1"):
         shim.write_text("#!/bin/sh\ncase \"$*\" in *--is-ancestor*) ;; "
                         f"*merge-base*) {action};; esac\nexec '{real}' \"$@\"\n")
         env["PATH"] = f"{shim.parent}{os.pathsep}{normal}"

@@ -762,6 +762,12 @@ static bool known_before(struct output *o, const char *remote, const char *ref,
     return false;
 }
 
+/* Whether no line of a list was cut. An empty list is complete. */
+static bool whole_lines(const struct output *o)
+{
+    return !o->len || (o->data[o->len - 1] == '\n' && !memchr(o->data, 0, o->len));
+}
+
 /* Before the first push of a tag, its commit can still be chosen freely. head is the
  * commit of HEAD, or NULL. NULL if the tag is there or its commit cannot be read. */
 static const char *off_head(struct output *o, const char *ref, const char *head)
@@ -775,21 +781,51 @@ static const char *off_head(struct output *o, const char *ref, const char *head)
            "to submit before you push the tag";
 }
 
+/* What to do when this clone has no branch of the requested name, before its commit is
+ * published under it. cased: a local branch has that name in another letter case. NULL
+ * if another copy of the branch cannot be excluded. */
+static const char *no_branch(struct output *o, const char *remote, const char *ref,
+                             const char *branch, bool cased)
+{
+    const char *name = ref + sizeof "refs/heads/" - 1;
+    char copies[WIDTH + 16], own[2 * WIDTH + 16];
+    if (!*branch)
+        return "this clone has no branch of that name, and HEAD is on no branch; check the "
+               "instructions, then switch to the branch you submit";
+    if (cased && !case_variant(branch, ref))
+        return "a local branch has that name in different letter case; check the "
+               "instructions, then switch to that branch and run receipt again";
+    snprintf(copies, sizeof copies, "refs/remotes/*/%s", name);
+    snprintf(own, sizeof own, "refs/remotes/%s/%s", remote, name);
+    if (!strcmp(name, "HEAD") ||
+        GIT(o, "for-each-ref", "--format=%(refname)", copies) || o->warned || !whole_lines(o))
+        return NULL;
+    char *save = NULL, *copy = strtok_r(o->data, "\n", &save);
+    if (!copy)
+        return "this clone has no branch of that name; check the instructions, then push your "
+               "current branch under it with git push REMOTE HEAD:refs/heads/NAME";
+    for (; copy; copy = strtok_r(NULL, "\n", &save))
+        if (!strcmp(copy, own)) /* The query for this copy failed before. */
+            return NULL;
+    return "this clone has that branch only as a copy from another remote; run git switch "
+           "NAME, review it, then run receipt again";
+}
+
 /* Why pushing the requested name cannot help: this clone has it only as the other
  * kind of ref, has the tag in another letter case or off HEAD, or has no such ref.
  * branch is the full ref in HEAD and head its commit, or NULL. NULL if the clone has
  * the ref itself, if there is no commit to push or if the refs cannot be read. */
-static const char *misnamed(struct output *o, const char *ref, const char *branch, bool tag,
-                            const char *head)
+static const char *misnamed(struct output *o, const char *remote, const char *ref,
+                            const char *branch, bool tag, const char *head)
 {
     const char *name = ref + (tag ? sizeof "refs/tags/" : sizeof "refs/heads/") - 1;
     char other[WIDTH + 16];
     snprintf(other, sizeof other, "%s%s", tag ? "refs/heads/" : "refs/tags/", name);
     /* A pattern also matches the refs below it, which the comparisons skip. */
     if (GIT(o, "for-each-ref", "--ignore-case", "--format=%(refname)", (char *)ref, other) ||
-        o->warned)
+        o->warned || !whole_lines(o))
         return NULL;
-    bool swapped = false;
+    bool swapped = false, cased = false;
     size_t variants = 0;
     char *save = NULL;
     for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
@@ -797,6 +833,7 @@ static const char *misnamed(struct output *o, const char *ref, const char *branc
             return tag ? off_head(o, ref, head) : NULL;
         swapped = swapped || !strcmp(p, other);
         variants += tag && case_variant(p, ref);
+        cased = cased || (!tag && case_variant(p, ref));
     }
     if (variants == 1)
         return swapped ?
@@ -805,15 +842,20 @@ static const char *misnamed(struct output *o, const char *ref, const char *branc
                "exact tag name" :
                "the local tag has different letter case; compare git tag with the "
                "instructions before you create or push a tag";
-    if (!swapped)
+    if (!swapped) {
+        size_t length = strlen(remote);
         /* Git lists the branch in HEAD once it has a commit, so its absence is unclear. */
-        return !head || !strcmp(branch, ref) ? NULL : tag ?
-               "this clone has no tag of that name; check the name, create the tag on the "
-               "commit to submit, then push it by name" : *branch ?
-               "this clone has no branch of that name; check the instructions, then push your "
-               "current branch under it with git push REMOTE HEAD:refs/heads/NAME" :
-               "this clone has no branch of that name, and HEAD is on no branch; check the "
-               "instructions, then switch to the branch you submit";
+        if (!head || !strcmp(branch, ref))
+            return NULL;
+        /* Git would create such a ref on the server, beside the one that counts. */
+        if (!strncmp(name, "refs/", 5) ||
+            (!tag && !strncmp(name, remote, length) && name[length] == '/'))
+            return "that name starts with refs/ or the remote; if you meant the branch or tag "
+                   "after it, run receipt again with that name alone";
+        return tag ? "this clone has no tag of that name; check the name, create the tag on "
+                     "the commit to submit, then push it by name" :
+                     no_branch(o, remote, ref, branch, cased);
+    }
     return tag ?
            "this clone has a branch of that name but no such tag; if you meant the branch, "
            "run receipt again with --branch NAME" :
@@ -873,7 +915,7 @@ static void unadvertised(struct report *r, struct output *o, const char *remote,
                     "check the branch name, push that branch, then run receipt again";
     /* A mirror and a branch that was there before have more urgent advice. */
     if (read && !mirror && (tag || !known_before(o, remote, ref, branch))) {
-        const char *reason = misnamed(o, ref, branch, tag, head);
+        const char *reason = misnamed(o, remote, ref, branch, tag, head);
         if (reason)
             r->hint = reason;
     }
@@ -1323,11 +1365,12 @@ static const char *fetch_step(const struct destination *dst)
  * them. The caller has seen complete history. A failed query proves nothing. */
 static bool unrelated(struct output *o, const char *local, const char *live)
 {
-    return GIT(o, "merge-base", (char *)local, (char *)live) == 1 && !o->warned && !why(NULL);
+    return GIT(o, "merge-base", (char *)local, (char *)live) == 1 && !o->len &&
+           !o->warned && !why(NULL);
 }
 
-#define NEW_CLONE "clone the server's repository in a new folder, copy your files there " \
-                  "without the old .git, then commit them"
+#define NEW_CLONE "clone the server's repository in a new folder, copy your files to " \
+                  "the right branch there without the old .git, then commit them"
 
 /* Name the next safe action for each relation of HEAD to a branch or tag. Never
  * suggest a forced push, moving a published tag, or a push to the target while
@@ -1385,8 +1428,12 @@ static const char *next_step(struct output *o, struct destination *dst,
     if (foreign && other && !detached) /* It can be separate on purpose. */
         return "another branch is checked out and shares no history with the target; check it "
                "with --branch, or " NEW_CLONE;
-    if (foreign && (other || tag))
-        return "HEAD shares no history with the target; " NEW_CLONE;
+    if (foreign && detached && (other || tag)) /* As in a rebase that rewrites the root. */
+        return "HEAD is on no branch and shares no history with the target; finish any rebase, "
+               "switch to the branch you submit, or " NEW_CLONE;
+    if (foreign && tag)
+        return "HEAD shares no history with the target; switch to the branch you submit, or "
+               NEW_CLONE;
     if (other)
         return elsewhere[relation][detached];
     if (tag || relation == BEHIND)
