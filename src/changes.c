@@ -79,7 +79,10 @@ enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *sa
                                              "--not", parents, "--", NULL},
                    search_commit, &search) || o->warned || search.at)
         return SAVED_COMMIT_UNKNOWN;
-    return search.found ? SAVED_COMMIT_CONTAINED : SAVED_COMMIT_UNREFERENCED;
+    if (search.found)
+        return SAVED_COMMIT_CONTAINED;
+    /* Git lists the other refs when it cannot read a folder of them. */
+    return refs_readable(o, dirfd) ? SAVED_COMMIT_UNREFERENCED : SAVED_COMMIT_UNKNOWN;
 }
 
 void saved_commit_json(enum saved_commit commit)

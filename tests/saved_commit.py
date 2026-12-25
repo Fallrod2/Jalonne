@@ -144,7 +144,7 @@ def unreferenced():
     assert "No branch or tag" in detail, detail
 
     # Every failed question leaves the answer open. Nothing reads as safe.
-    for word in ("rev-list", f"{saved}^@", "--is-shallow-repository"):
+    for word in ("rev-list", f"{saved}^@", "--is-shallow-repository", "--git-common-dir"):
         extra = {**wrapped, "FAIL_ON": word}
         report = json.loads(run(repo, binary, "resume", "--json", **extra))
         assert report["saved_commit"] == "unknown" and report["changed"] is True, (word, report)
@@ -220,6 +220,64 @@ def ordinary():
     report = json.loads(run(home, binary, "resume", "--json", code=1))
     assert report["saved_commit"] is None and report["changed"] is None, report
     print("ok a pull, a merge and a branch switch add no warning")
+
+
+def hidden():
+    """Git says nothing about a folder of refs that it cannot read."""
+    if not os.geteuid():
+        print("skip unreadable ref folders: root reads everything")
+        return
+    repo = fresh("frank")
+    saved = commit(repo, "frank.c")
+    git(repo, "update-ref", "refs/remotes/origin/team/x", saved)
+    pause(repo)
+    git(repo, "reset", "-q", "--hard", "HEAD^")
+    calm(repo)
+    refs = repo / ".git/refs"
+    for name in ("remotes/origin/team", "remotes/origin", "remotes", ""):
+        for mode in (0o000, 0o100, 0o400):
+            if not name and mode != 0o100: # Git does not open such a repository.
+                continue
+            (refs / name).chmod(mode)
+            try:
+                resumed, swept = reports(repo, "unknown")
+            finally:
+                (refs / name).chmod(0o700)
+            assert UNSURE in resumed and LOST not in resumed, (name, mode, resumed)
+            assert ROW_UNSURE in swept and ROW_LOST not in swept, (name, mode, swept)
+    # A readable ref is enough, whatever the unreadable folder holds.
+    git(repo, "tag", "kept", saved)
+    (refs / "remotes/origin").chmod(0)
+    try:
+        calm(repo)
+    finally:
+        (refs / "remotes/origin").chmod(0o700)
+    git(repo, "tag", "-d", "kept")
+    # A folder on a disk that is gone also hides refs, unlike the old form of a symbolic ref.
+    (refs / "remotes/origin/team").rename(home / "team")
+    (refs / "remotes/origin/team").symlink_to(home / "team")
+    calm(repo)
+    (home / "team").rename(home / "unplugged-team")
+    reports(repo, "unknown")
+    (refs / "remotes/origin/team").unlink()
+    (refs / "remotes/origin/HEAD").unlink(missing_ok=True)
+    (refs / "remotes/origin/HEAD").symlink_to("refs/remotes/origin/main")
+    reports(repo, "unreferenced")
+    (refs / "remotes/origin/HEAD").unlink()
+    git(repo, "pack-refs", "--all")
+    reports(repo, "unreferenced")
+
+    repo, tree = home / "grace", home / "grace-tree"
+    git(home, "init", "-q", "-b", "main", "--ref-format=reftable", repo)
+    commit(repo, "first.c")
+    git(repo, "worktree", "add", "-q", "--detach", tree)
+    saved = commit(tree, "grace.c")
+    pause(tree)
+    git(tree, "switch", "-q", "--detach", "main")
+    reports(tree, "unreferenced")
+    git(repo, "branch", "kept", saved)
+    calm(tree)
+    print("ok an unreadable folder of refs leaves the answer open")
 
 
 def missing():
@@ -324,5 +382,6 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-commit-") as directory:
     git(home, "clone", "-q", "--bare", seed, server)
     unreferenced()
     ordinary()
+    hidden()
     missing()
     replacing()
