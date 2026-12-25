@@ -49,6 +49,7 @@ TEST_SCRIPTS = \
 	tests/receipt_operation.py \
 	tests/lfs_pointer.py \
 	tests/script_line_end.py \
+	tests/checkout.py \
 	tests/outside_links.py \
 	tests/idle_filters.py \
 	tests/advertisement_validation.py \

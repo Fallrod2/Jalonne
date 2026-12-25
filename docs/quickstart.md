@@ -37,7 +37,7 @@ Run this block from the Jalonne root. It creates a private temporary directory a
     export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
     printf 'Temporary demo directory %s\n' "$HOME"
     git init -q -b main work
-    cd work
+    cd ./work
     touch Makefile
     git add Makefile
     git -c user.name=Demo -c user.email=demo@example.invalid commit -qm start
