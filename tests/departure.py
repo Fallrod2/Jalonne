@@ -1065,6 +1065,61 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     config("remote.backup.url", str(fork))
     details(0, other_branches=summary(1, elsewhere=1))
 
+    # Git sets GIT_DIR for hooks and aliases in a linked worktree. A folder remote is
+    # still another repository there, and this one still is not.
+    linked = root / "hooked"
+    git("worktree", "add", "-b", "hooked", linked)
+    git("branch", "--set-upstream-to=origin/main", "hooked")
+    config("alias.leave", f"!'{binary}' departure --json")
+    hook = repo / ".git" / "hooks" / "pre-push"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\necho $GIT_DIR >'{root}/hook-dir'\n"
+                    f"'{binary}' departure --json >'{root}/hook-report'\nexit 1\n")
+    hook.chmod(0o700)
+
+    def inherited(code, elsewhere):
+        """Rows from a shell, a Git alias and a hook must agree."""
+        def rows(data):
+            report = json.loads(data)
+            assert report["exit_code"] == code, report
+            return {c["id"]: (c["status"], c["detail"]) for c in report["checks"]
+                    if c["id"] in ("current_branch", "other_branches")}
+
+        def run(*args, want=code, **extra):
+            proc = sp.run(args, env={**env, **extra}, cwd=linked, capture_output=True,
+                          timeout=30)
+            assert proc.returncode == want, (args, proc)
+            return proc.stdout
+
+        shell = rows(run(binary, "departure", "--json"))
+        assert (", 1 on a cached remote branch" in shell["other_branches"][1]) == elsewhere, shell
+        assert rows(run("git", "leave")) == shell
+        run("git", "push", fork, "hooked", want=1)
+        assert (root / "hook-dir").read_text().strip() == str(git_dir), "GIT_DIR not inherited"
+        assert rows((root / "hook-report").read_text()) == shell
+        common = str(repo / ".git")
+        assert rows(run(binary, "departure", "--json", GIT_DIR=str(git_dir),
+                        GIT_COMMON_DIR=common)) == shell
+        return shell
+
+    git_dir = repo / ".git" / "worktrees" / "hooked"
+    inherited(1, True)
+    # The current branch can depend on the same lookup.
+    git("-C", linked, "reset", "--hard", "feature")
+    git("-C", linked, "branch", "--unset-upstream")
+    assert inherited(1, True)["current_branch"] == ("PASS", "commits on a cached remote branch")
+    inside = repo / "plain"
+    inside.mkdir()
+    for url in (".", str(repo), f"file://{repo}/.git", str(linked), str(inside)):
+        config("remote.backup.url", url)
+        assert inherited(2, False)["current_branch"][0] == "UNKNOWN"
+    inside.rmdir()
+    config("remote.backup.url", str(fork))
+    hook.unlink()
+    config("--unset", "alias.leave")
+    git("worktree", "remove", linked)
+    git("branch", "-D", "hooked")
+
     # Both addresses below lead back to our own Git directory.
     published = repo
     repo = root

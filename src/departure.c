@@ -232,6 +232,32 @@ static bool refs_complete(struct ref_names *b, const char *root, int common, boo
     return loose_listed(b, common, root, 0, 0);
 }
 
+/* Ask which repository dir belongs to, from root. Git sets GIT_DIR for hooks and
+ * aliases, and would then answer for the inspected repository whatever the folder.
+ * Clear only what selects a repository, and only here. False if that failed. */
+static bool folder_repository(struct output *o, int dirfd, const char *root, char *dir,
+                              int *rc)
+{
+    static const char *const names[] = {"GIT_DIR", "GIT_COMMON_DIR"};
+    enum { COUNT = sizeof names / sizeof *names };
+    char *saved[COUNT] = {NULL};
+    bool ready = true;
+    for (size_t i = 0; i < COUNT; i++) {
+        const char *value = getenv(names[i]);
+        if (value)
+            ready = (saved[i] = strdup(value)) && !unsetenv(names[i]) && ready;
+    }
+    if (ready)
+        *rc = DEPARTURE_GIT(o, dirfd, root, "-C", dir, "rev-parse", "--path-format=absolute",
+                            "--git-common-dir");
+    for (size_t i = 0; i < COUNT; i++) {
+        if (saved[i] && setenv(names[i], saved[i], 1))
+            ready = false;
+        free(saved[i]);
+    }
+    return ready;
+}
+
 /* A remote that is this very repository, or one of its worktrees, holds nothing
  * that another machine could fetch. An unreadable or encoded address counts as
  * this one. */
@@ -251,9 +277,9 @@ static bool same_repository(struct output *o, struct remotes *places, const char
         return true;
     /* A plain folder inside this repository is no other copy either. */
     char *dir = strdup(o->data + (file ? 7 : 0)), *found = NULL;
-    bool same = !dir;
-    if (dir && !DEPARTURE_GIT(o, dirfd, root, "-C", dir, "rev-parse",
-                              "--path-format=absolute", "--git-common-dir"))
+    int rc = 0;
+    bool same = !dir || !folder_repository(o, dirfd, root, dir, &rc);
+    if (!same && !rc)
         same = !(found = strdup(o->data)) ||
                DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--path-format=absolute",
                              "--git-common-dir") || !strcmp(o->data, found);
