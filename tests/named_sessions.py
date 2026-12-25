@@ -28,6 +28,48 @@ def report(*args, **kwargs):
     return obj
 
 
+def dropped_project(fill):
+    """A pause at the limit names the project it drops. fill holds 30 other repositories."""
+    env["XDG_STATE_HOME"] = str(home / "drop-state")
+    first, gone, new = (home / "drop" / name / "lib" for name in ("first", "gone", "new"))
+    odd = home / "drop/odd\x1b[31m"
+    for root in (first, gone, new, odd):
+        sp.run(["git", "init", "-q", "-b", "main", "--template=", root], env=env, check=True,
+               timeout=15)
+
+    def pause(root):
+        text = run("pause", "PRIVATE_NOTE", cwd=root).decode()
+        assert "PRIVATE_NOTE" not in text and "\x1b" not in text, text
+        return text
+
+    def warning(name):
+        return ("Warning  Project limit reached. Dropped the oldest entry and any note it had:\n"
+                f"         {name}\n"
+                "         j sweep no longer checks it. Run j departure in that folder.\n"
+                "         To make room, run j forget on a project you have finished.\n")
+
+    assert len(fill) == 30
+    for root in (first, gone, odd, *fill[:29]):
+        assert "Warning" not in pause(root)
+    gone.rename(gone.parent / "archived")
+    # The oldest entry goes, although the folder of the next one is missing.
+    assert pause(fill[29]).endswith(warning("first/lib"))
+    roots = [s["root"] for s in report("recent")["sessions"]]
+    assert len(roots) == 32 and roots[-1] == str(gone) and str(first) not in roots, roots
+    # No saved entry shares this folder name, but the project being paused does.
+    assert pause(new).endswith(warning("gone/lib"))
+    # Forget makes room, so the next pause drops nothing.
+    run("forget", "--project", fill[0])
+    assert "Warning" not in pause(first)
+    # Names are escaped for the terminal. JSON still has only the boolean.
+    before = (home / "drop-state/jarvis/sessions.v1").read_bytes()
+    assert pause(fill[0]).endswith(warning("odd\\u001b[31m"))
+    (home / "drop-state/jarvis/sessions.v1").write_bytes(before)
+    obj = report("pause", cwd=fill[0])
+    assert obj["project_dropped"] is True and "odd" not in json.dumps(obj), obj
+    env["XDG_STATE_HOME"] = str(home / "state")
+
+
 with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
     home = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C", GIT_ALLOW_PROTOCOL="file",
@@ -143,7 +185,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
         run("pause", "--", literal, cwd=one)
         assert report("resume")["session"]["note"] == literal
     assert report("pause", cwd=one)["session"]["note"] == ""
-    # Plain output names a loss without repeating the note or the dropped path.
+    # Plain output names a loss without repeating the note.
     cleared = b"Warning  Previous note cleared."
     dropped = b"Warning  Project limit reached."
     assert b"Warning" not in run("pause", "PRIVATE_FIRST", cwd=one)
@@ -303,4 +345,6 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
     assert run("forget", "1") == (f"Saved context removed for {home}/labs/api. "
                                   "Worktrees are unchanged.\n").encode()
     env["XDG_STATE_HOME"] = str(home / "state")
+    dropped_project(fill[1:31])
+    print("ok a pause at the limit names the project it drops")
     print("ok bounded note input, retained notes and exact saved-project selection")

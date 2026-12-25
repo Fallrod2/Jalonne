@@ -6,7 +6,7 @@ Run these commands from a trusted clone. A plain pause replaces the previous not
     j recent
     j resume 1
 
-Since 0.6.0, text output adds a `Warning` line when a pause clears a non-empty note or drops the oldest entry to stay within the [32-project limit](#resume-by-project). The line repeats neither the lost note nor the dropped path. `--json` reports the same losses as [`note_cleared` and `project_dropped`](#automation).
+Since 0.6.0, text output adds a `Warning` line when a pause clears a non-empty note or drops the oldest entry to stay within the [32-project limit](#resume-by-project). It never repeats the lost note. For a dropped project it prints the folder name, or a longer path suffix if another project has the same one, so that you can [check that project](#resume-by-project). `--json` reports the same losses as [`note_cleared` and `project_dropped`](#automation).
 
 Pause stores one entry per absolute worktree root. Each entry contains the local time of observation as Unix seconds, branch, revision, counts of staged, unstaged and untracked paths, and an optional note up to 1024 bytes. Renames count as delete and add. Pause saves nothing and returns 2 if Git is configured to use a [worktree elsewhere](departure.md) or one that belongs to another repository, or if the nearest `.git` is damaged. Pass a note beginning with a dash after `--`. Never include secrets. Arguments may be visible to local processes or saved in shell history.
 
@@ -86,6 +86,8 @@ Any other value, such as one pointing at another repository after the hook chang
 ## Resume by project
 
 Recent lists up to 32 entries in order of last pause, newest first. Saving a 33rd distinct project drops the oldest entry. The list omits notes. Numbers can change after another pause or deletion.
+
+The text output of that pause names the dropped project, as [`j forget`](#forget-one-saved-session) does. Run `j departure` in its folder, because `j sweep` no longer checks it. To make room, run `j forget` on a project you have finished. The oldest entry is dropped even if the folder of another entry is missing, because that folder can be on a disconnected disk.
 
 Use a name when the position changes. If you have paused both `team/api` and `labs/api`, the short name `api` is ambiguous. Use a longer suffix or the full saved path.
 

@@ -756,8 +756,13 @@ static int pause_project(const char *note, bool json, bool keep_note)
         if (effect.nothing_kept)
             puts("Warning  No earlier note was found for this path. If the project moved,\n"
                  "         find its old entry with j recent before you forget it.");
-        if (effect.evicted)
-            puts("Warning  Project limit reached. Dropped the oldest entry and any note it had.");
+        if (effect.evicted) {
+            fputs("Warning  Project limit reached. Dropped the oldest entry and any note it had:\n"
+                  "         ", stdout);
+            write_string(effect.dropped, false);
+            puts("\n         j sweep no longer checks it. Run j departure in that folder.\n"
+                 "         To make room, run j forget on a project you have finished.");
+        }
         if (ignored > 0)
             puts("Warning  Git ignores this directory. Only the repository around it was paused.\n"
                  "         Run j departure here for the next step.");
