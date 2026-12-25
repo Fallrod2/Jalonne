@@ -177,6 +177,85 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
         assert text.startswith("git push mirrors all refs here"), text
     git(names, "config", "--unset", "remote.origin.mirror")
 
+    # A branch that follows a pull request, or the address of a fork, can hold the work of
+    # somebody else. Its settings are never shown.
+    follows = ("in this clone, that branch follows another place, which may be a pull or "
+               "merge request; ")
+    review = follows + "push it only if the work is yours"
+    fork = "https://git.example.invalid/author/p.git"
+    git(names, "switch", "-c", "review")
+    git(names, "commit", "--allow-empty", "-m", "work of the author")
+
+    def follow(source=None, merge=None):
+        for key, value in (("remote", source), ("merge", merge)):
+            git(names, "config", "--replace-all", f"branch.review.{key}", value or "none")
+            if not value:
+                git(names, "config", "--unset", f"branch.review.{key}")
+
+    def reviewed(expected):
+        """Checked out or not, with and without a remote on the command line."""
+        for branch in ("review", "main"):
+            git(names, "switch", branch)
+            text = hint("remote_commit", "FAIL", "ref not advertised", "--remote", "origin",
+                        "--branch", "review", cwd=names)
+            assert text == expected, (branch, text)
+
+    reviewed(push_branch)
+    for source, merge, expected in (
+            ("origin", "refs/pull/7/head", review), ("origin", "refs/merge-requests/7/head", review),
+            (fork, "refs/heads/review", review), (fork, "refs/pull/7/head", review),
+            ("git@git.example.invalid:author/p.git", "refs/heads/main", review),
+            ("../author.git", "refs/heads/main", review), ("..", "refs/heads/main", review),
+            ("forks/author", "refs/heads/main", review),  # A folder, as no remote has that name.
+            (fork, None, review), (None, "refs/pull/7/head", review),
+            # An ordinary branch, also one that follows another branch, here or on a named remote.
+            ("origin", "refs/heads/main", push_branch),
+            ("other", "refs/heads/main", push_branch), (".", "refs/heads/main", push_branch),
+            ("origin", None, push_branch)):
+        follow(source, merge)
+        reviewed(expected)
+    git(names, "config", "remote.forks/author.url", fork)
+    follow("forks/author", "refs/heads/main")
+    reviewed(push_branch)
+    git(names, "config", "--remove-section", "remote.forks/author")
+    # Without an explicit remote, receipt still asks for a branch, and that name then fails.
+    follow("origin", "refs/pull/7/head")
+    git(names, "switch", "review")
+    assert hint("target", "UNKNOWN", "upstream is not a branch; use --branch or --tag", code=2,
+                cwd=names) is None
+    wrong("--branch", "review", review)
+    # A tag of that name is another target.
+    git(names, "tag", "review")
+    wrong("--tag", "review", push_tag)
+    git(names, "tag", "-d", "review")
+    # A mirror setting is named first, but the advice stays.
+    git(names, "config", "remote.other.mirror", "true")
+    text = hint("remote_commit", "FAIL", "ref not advertised", "--branch", "review", cwd=names)
+    assert text.startswith(follows + "only if the work is yours, run git push REMOTE BRANCH"), text
+    git(names, "config", "--unset", "remote.other.mirror")
+    git(names, "config", "remote.origin.mirror", "true")
+    text = hint("remote_commit", "FAIL", "ref not advertised", "--branch", "review", cwd=names)
+    assert text.startswith("git push mirrors all refs here") and (
+        follows + "only if the work is yours, run git config") in text, text
+    git(names, "config", "--unset", "remote.origin.mirror")
+    # Settings that cannot be read, or that name several refs, keep the usual hint. The
+    # address of the fork is never an argument of a command.
+    follow(fork, "refs/pull/7/head")
+    for query, expected in (("never", review), ("*branch.review.merge*", push_branch),
+                            ("*'--name-only --get-regexp'*", push_branch),
+                            ("*--verify*refs/heads/review*", push_branch)):
+        lookup.write_text(f"#!/bin/sh\ncase \"$*\" in {query}) exit 128;; *author/p.git*) "
+                          f"echo called >'{root / 'leaked'}';; esac\n"
+                          f"exec '{shutil.which('git')}' \"$@\"\n")
+        env["PATH"] = f"{lookup.parent}{os.pathsep}{usual_path}"
+        reviewed(expected)
+        env["PATH"] = usual_path
+    assert not (root / "leaked").exists()
+    git(names, "config", "--add", "branch.review.merge", "refs/pull/8/head")
+    reviewed(push_branch)
+    git(names, "switch", "main")
+    git(names, "branch", "-D", "review")
+
     # Until the first push, the tag can still be put on the commit to submit.
     git(names, "branch", "early")  # A branch of that name must not answer for the tag.
     off = ("in this clone, that tag leads to another commit than HEAD; check which commit "

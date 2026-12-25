@@ -360,7 +360,7 @@ Après `ref not advertised`, l’indice peut dire que ton clone n’a pas de bra
 | La branche demandée, par exemple parce que `git init` a créé `master` et que les consignes demandent `main` | Vérifie les consignes, puis envoie ta branche actuelle sous le nom demandé : `git push origin master:main`, ou en général `git push origin LOCALE:DEMANDÉE`. Si un tag porte l’un de ces noms, écris les noms complets : `git push origin refs/heads/master:refs/heads/main`. Si HEAD n’est sur aucune branche, place-toi d’abord sur celle du rendu. |
 | Le tag demandé | Vérifie le nom, crée le tag sur le commit à rendre, par exemple avec `git tag rendu-final`, puis envoie-le avec `git push origin rendu-final`. |
 
-Si l’indice signale une branche dont seule la casse diffère, ou une copie venue d’un autre remote, place-toi d’abord sur cette branche avec `git switch`, sinon tu enverrais un autre travail. Donne aussi le nom seul, `--branch main` et non `--branch origin/main` : un push créerait une branche inutile sur le serveur.
+Si l’indice signale une branche dont seule la casse diffère, ou une copie venue d’un autre remote, place-toi d’abord sur cette branche avec `git switch`, sinon tu enverrais un autre travail. Si l’indice dit que la branche suit un autre endroit (`that branch follows another place`), c’est peut-être la [pull request ou la merge request](../departure.md#branches-that-follow-a-pull-or-merge-request) de quelqu’un d’autre : ne l’envoie que si ce travail est le tien. Donne aussi le nom seul, `--branch main` et non `--branch origin/main` : un push créerait une branche inutile sur le serveur.
 
 ### Une branche renommée ou supprimée sur le serveur
 

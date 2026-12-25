@@ -140,7 +140,7 @@ git fetch --prune origin
 
 A tool or a manual setting can give a local branch an upstream that is not a branch on the server, such as `refs/pull/7/head` on GitHub or `refs/merge-requests/7/head` on GitLab. Git does not fetch such refs by default, so there is no cached copy to compare with. Departure then says `upstream is not a branch on the server, it may be a pull or merge request`, and other_branches counts the branch as `whose upstream is not a branch on the server`. Both are UNKNOWN.
 
-**Do not push such a branch to silence the alert.** That publishes the work of its author as a new branch of the project. A plain `git push` there usually stops, but its message suggests `git push origin HEAD`, which does the same.
+**Do not push such a branch to silence the alert.** That publishes the work of its author as a new branch of the project. A plain `git push` there usually stops, but its message suggests `git push origin HEAD`, which does the same. [Receipt](commands.md#next-step-after-a-failed-comparison) says it too when you ask for such a branch and the server does not have it.
 
 Departure cannot recognize a pull request branch that has no upstream, as after `git fetch origin pull/7/head:NAME`, or one that follows a branch at the address of a fork. It then says `remote configured, but no cached remote branch for the current branch`, or counts the branch as `without cached upstream`. The same advice applies.
 

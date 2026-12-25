@@ -974,6 +974,45 @@ static bool any_mirror(const struct remotes *b)
     return i < b->rule_count;
 }
 
+#define FOLLOWS "in this clone, that branch follows another place, which may be a pull or " \
+                "merge request; "
+
+/* Whether branch.NAME.remote is an address. Git takes any value for one unless a remote
+ * has that name. A plain word can be a removed remote, so it is none. -1 if unknown.
+ * An address can hold a password, so it stays out of the arguments. */
+static int addressed(struct output *o, const char *value)
+{
+    size_t length = strlen(value);
+    if (!strpbrk(value, ":/\\") && strcmp(value, ".."))
+        return 0;
+    int rc = GIT(o, "config", "--null", "--name-only", "--get-regexp", "^remote\\.");
+    if (rc)
+        return rc == 1 ? 1 : -1; /* Git exits 1 when there is none. */
+    if (!o->len || o->data[o->len - 1])
+        return -1;
+    for (size_t at = 0; at < o->len; at += strlen(o->data + at) + 1) {
+        const char *name = o->data + at + sizeof "remote." - 1, *key = strrchr(name, '.');
+        if (key && (size_t)(key - name) == length && !memcmp(name, value, length))
+            return 0;
+    }
+    return 1;
+}
+
+/* Whether ref is a local branch set to follow an address or something other than a
+ * branch, as tools do for a pull request. Pushing it would publish the work of its
+ * author under a new name. False if a setting cannot be read. */
+static bool follows_elsewhere(struct output *o, const char *ref)
+{
+    char *name = (char *)ref + sizeof "refs/heads/" - 1;
+    char merge[WIDTH] = "", source[WIDTH] = "";
+    if (!setting(o, name, "merge", merge) || !setting(o, name, "remote", source))
+        return false;
+    bool other = !strncmp(merge, "refs/", 5) && strncmp(merge, "refs/heads/", 11);
+    int address = addressed(o, source);
+    return address >= 0 && (other || address) &&
+           !GIT(o, "show-ref", "--verify", "--quiet", (char *)ref);
+}
+
 /* The server had this branch. No text sends the reader to the main branch, which can be
  * the missing one. */
 #define GONE "the branch may have been renamed, or merged and deleted; "
@@ -1035,6 +1074,10 @@ static void unadvertised(struct report *r, struct output *o, const char *remote,
         if (reason)
             r->hint = reason;
     }
+    if (read && !tag && follows_elsewhere(o, ref))
+        r->hint = mirror ? MIRRORS FOLLOWS "only if the work is yours, " MIRROR_OFF "BRANCH" :
+                  named ? FOLLOWS "only if the work is yours, " NAMED_PUSH :
+                          FOLLOWS "push it only if the work is yours";
     check(r, "remote_commit", FAIL, "ref not advertised");
 }
 
