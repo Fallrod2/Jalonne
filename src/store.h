@@ -11,6 +11,7 @@
 #define LOCK_WAIT_SECONDS 10
 #define HISTORY_BUSY 2
 #define HISTORY_LEFTOVERS 3
+#define HISTORY_AMBIGUOUS 4
 
 /* Where the state files are, in the words of the guide. Never the resolved path. */
 #define STATE_PLACE "$XDG_STATE_HOME/jarvis, or ~/.local/state/jarvis by default"
@@ -86,9 +87,11 @@ int history_load(struct history *h);
 int history_save(struct session *s, bool keep_note, struct save_effect *effect);
 int history_forget(size_t number, struct removal *removed);
 
-/* Return the unique one-based session number, or zero for no match or a tie. */
+/* Return the unique one-based session number, zero for no match, or a number
+ * above SESSION_LIMIT for several. */
 size_t history_project(const struct history *h, const char *query);
-/* 0 removed, 1 no unique match, -1 storage error, HISTORY_BUSY. Resolves under the lock. */
+/* 0 removed, 1 no match, HISTORY_AMBIGUOUS for several, -1 storage error,
+ * HISTORY_BUSY. Resolves under the lock. */
 int history_forget_project(const char *project, struct removal *removed);
 
 #endif

@@ -701,7 +701,7 @@ size_t history_project(const struct history *h, const char *query)
     size_t number = find_project(h, query, false);
     if (!number)
         number = find_project(h, query, true);
-    return number > SESSION_LIMIT ? 0 : number;
+    return number;
 }
 
 static int update(int dir, struct session *s, size_t number, bool keep_note, const char *project,
@@ -731,6 +731,8 @@ static int update(int dir, struct session *s, size_t number, bool keep_note, con
         number = history_project(h, project);
         if (!number)
             result = 1;
+        else if (number > SESSION_LIMIT)
+            result = HISTORY_AMBIGUOUS;
     }
     if (result == 0) {
         if (s) {

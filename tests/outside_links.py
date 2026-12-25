@@ -146,6 +146,18 @@ with tempfile.TemporaryDirectory(prefix="jalonne-links-") as directory:
         both(["UNKNOWN", "WARNING"], 2)
     print("ok targets are judged by their text")
 
+    # `git branch "$name" "$(git rev-parse HEAD)"` with an empty name creates such a ref.
+    # Git then warns that the ID is ambiguous, but still reads the commit.
+    for links, expected, code in (((), [], 0), (((b"link", b"../" + name),), ["WARNING"], 1)):
+        record(*links)
+        git(repo, "reset", "-q", "--hard")
+        head = git(repo, "rev-parse", "HEAD").decode()
+        for kind in ("branch", "tag"):
+            git(repo, kind, head)
+            both(expected, code)
+            git(repo, kind, "-d", head)
+    print("ok a ref named after the commit ID changes nothing")
+
     # Thousands of links need a few Git processes, not one each.
     shim = tmp / "bin"
     shim.mkdir()
@@ -181,6 +193,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-links-") as directory:
 
     # A damaged reply or listing is never clean.
     record((b"link", b"Makefile"))
+    warn = '"$REAL_GIT" "$@"; echo >&2 warning:'
     for match, reply in (("--batch", "exit 0"), ("--batch", "exit 1"),
                          ("--batch", f"echo {inside} blob 1; echo x"),
                          ("--batch", "echo $(cat) blob 9; printf Makefile"),
@@ -188,6 +201,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-links-") as directory:
                          ("--batch", "echo $(cat) blob 1; echo x; echo extra"),
                          ("--batch", "head -c 2000000 /dev/zero"),
                          ("ls-tree -r -z --full-tree", "exit 1"),
+                         ("ls-tree -r -z --full-tree", f"{warn} \"refname 'main' is ambiguous.\""),
+                         ("ls-tree -r -z --full-tree", f"{warn} 'unknown'"),
                          ("ls-tree -r -z --full-tree", "printf '120000 blob '"),
                          ("ls-tree -r -z --full-tree", f"printf '120000 blob {inside}\\tlink'"),
                          ("ls-tree -r -z --full-tree", f"printf '120000 blob {inside}\\t\\0'")):

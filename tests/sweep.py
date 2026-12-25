@@ -92,6 +92,25 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     run(unborn, "git", "commit", "-q", "--allow-empty", "-m", "first")
     resumed = run(unborn, binary, "resume")
     assert b"--keep-note" in resumed and b"--changes" not in resumed
+    listed = run(unborn, binary, "sweep", code=2)
+    assert b"revision changed" in listed and b"j pause --keep-note" in listed
+    assert b"--changes" not in listed
+    # An orphan branch has no commit now. One comparable project brings the step back.
+    run(unborn, binary, "pause")
+    run(unborn, "git", "switch", "-q", "--orphan", "fresh")
+    listed = run(unborn, binary, "sweep", code=2)
+    assert b"revision changed" in listed and b"j pause --keep-note" in listed
+    assert b"--changes" not in listed
+    grown = tmp/"grown"
+    run(tmp, "git", "init", "-q", "-b", "main", grown)
+    run(grown, "git", "commit", "-q", "--allow-empty", "-m", "first")
+    run(grown, binary, "pause")
+    assert b"--changes" not in run(tmp, binary, "sweep", code=2)
+    run(grown, "git", "commit", "-q", "--allow-empty", "-m", "second")
+    listed = run(tmp, binary, "sweep", code=2)
+    assert listed.count(b"revision changed") == 2
+    assert b"j resume N --changes" in listed and b"j pause --keep-note" in listed
+    run(tmp, binary, "resume", "1", "--changes")
     del env["XDG_STATE_HOME"]
     run(tmp, binary, "sweep", "--online", code=64)
     repo, peer, remote = tmp/"one", tmp/"two", tmp/"remote"
