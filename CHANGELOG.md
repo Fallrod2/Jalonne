@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
 - Keep checks complete when Git ignores an invalid trace2 target, as for other disabled traces (#574).
 - The dashboard and interactive sweep now suggest `git status --short -uall` so Git lists new files even when configured to hide them (#592).
+- After `j pause` without a note, the dashboard's NEXT line says `j resume N` alone instead of pointing to a note that does not exist (#602).
 
 ## [0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) — 2026-12-25
 

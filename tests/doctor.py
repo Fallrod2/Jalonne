@@ -559,6 +559,16 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         check(1, remotes="PASS", upstream="WARNING")
         local.write_bytes(ordinary)
         env["GIT_CONFIG_GLOBAL"] = os.devnull
+    # Duplicate merge values across global and local configs, separated by another branch.
+    config.write_text('[branch "private-marker-work"]\n\tmerge = refs/heads/private-marker-branch\n')
+    env["GIT_CONFIG_GLOBAL"] = str(config)
+    run("git", "config", "branch.private-marker-middle.remote", "origin")
+    run("git", "config", "branch.private-marker-middle.merge", "refs/heads/private-marker-middle")
+    details = check(1, order=full, remotes="WARNING", upstream="PASS")
+    assert "--remote" in details["remotes"] and "--branch" in details["remotes"]
+    run(binary, "receipt", code=2)
+    local.write_bytes(ordinary)
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
     # Settings that leave the target alone.
     for setting in ((f"{work}.pushRemote", "origin"), ("push.default", "simple"),
                     ("remote.origin.push", "refs/heads/private-marker-other:refs/heads/x"),
