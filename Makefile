@@ -137,6 +137,7 @@ TEST_SCRIPTS = \
 	tests/sweep_guards.py \
 	tests/sweep_failure.py \
 	tests/push_destination.py \
+	tests/quickstart_cdpath.py \
 	tests/saved_env.py \
 
 # Tests create UTF-8 paths and arguments even when the runner uses a legacy locale.
