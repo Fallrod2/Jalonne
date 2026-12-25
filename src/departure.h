@@ -29,9 +29,10 @@ enum submodule_refs submodule_refs(const struct inspection *in, struct output *o
  * other Git call, since detail can name the failure of the last one. */
 enum state submodule_refs_row(enum submodule_refs refs, const char **detail);
 const char *submodule_refs_hint(enum submodule_refs refs, bool left_out);
-/* Say in detail how many of the unstaged changes are submodules. False without one. */
-bool submodule_changes(struct output *o, int dirfd, const char *path, int modified,
-                       char detail[80]);
+/* Say in detail how many of the unstaged changes that the scan counted in s are
+ * submodules. False without one. */
+bool submodule_changes(struct output *o, int dirfd, const char *path,
+                       const struct session *s, char detail[80]);
 #define SUBMODULE_CHANGES_HINT \
     "Run git diff HEAD --ignore-submodules=none --submodule before a commit. Recording an older " \
     "commit undoes an update"

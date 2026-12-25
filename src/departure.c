@@ -1327,11 +1327,11 @@ enum state submodule_refs_row(enum submodule_refs refs, const char **detail)
            refs == SUBMODULE_REFS_ELSEWHERE ? SKIPPED : UNKNOWN;
 }
 
-bool submodule_changes(struct output *o, int dirfd, const char *path, int modified,
-                       char detail[80])
+bool submodule_changes(struct output *o, int dirfd, const char *path,
+                       const struct session *s, char detail[80])
 {
-    int count = modified > 0 ? modified_submodules(o, dirfd, path) : 0;
-    if (count < 0 || count > modified)
+    int count = s->modified > 0 ? modified_submodules(o, dirfd, path, s) : 0;
+    if (count < 0 || count > s->modified)
         strcpy(detail, "cannot tell how many modified entries are submodules");
     else
         snprintf(detail, 80, "%d of the modified entries %s", count,
@@ -1586,7 +1586,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     changes(r, "untracked", s.untracked, reason);
     char pointers[80];
     if (!inspection_no_links(&in) &&
-        submodule_changes(o, dirfd, path, s.modified, pointers)) {
+        submodule_changes(o, dirfd, path, &s, pointers)) {
         check(r, "submodule_changes", SKIPPED, pointers);
         hint(r, SKIPPED, SUBMODULE_CHANGES_HINT);
     }

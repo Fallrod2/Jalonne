@@ -262,8 +262,11 @@ int visit_submodules(const struct inspection *in, struct output *o, int dirfd,
                      const char *root, const char *commit, submodule_visitor visit,
                      void *context);
 /* How many unstaged changes are index links: another commit is checked out, or the
- * folder is gone. -1 if unknown. Starts nothing in a submodule. */
-int modified_submodules(struct output *o, int dirfd, const char *path);
+ * folder is gone. Uses the settings of the scan that filled s. -1 if unknown, also
+ * without a completed scan or if the configured filters changed since. Starts nothing
+ * in a submodule. */
+int modified_submodules(struct output *o, int dirfd, const char *path,
+                        const struct session *s);
 /* The SUBMODULE_HERE case alone. 1 if so, 0 if not, -1 if the links could not be
  * listed. No Git call when started at the top. */
 int inside_unusable_submodule(struct output *o, const char *root);
