@@ -281,6 +281,7 @@ struct evidence {
     size_t excluded, bytes;
     bool read, known, nearby; /* One of the counted remotes is a path. */
     bool unjudged; /* Some excluded refs may come from another repository. */
+    bool malformed; /* Git gave a commit list that is not made of whole lines. */
 };
 
 /* Too many excluded refs leave the evidence unknown. */
@@ -368,13 +369,27 @@ static void evidence_free(struct evidence *e)
     remotes_free(&e->places);
 }
 
+/* Whether a rev-list reply holds only complete lines, each with an object ID. A tip
+ * lost from a cut list would look published. */
+static bool whole_ids(const struct output *o)
+{
+    const char *p = o->data, *end = o->data + o->len;
+    while (p < end) {
+        size_t n = strspn(p, "0123456789abcdef");
+        if ((n != 40 && n != 64) || p[n] != '\n')
+            return false;
+        p += n + 1;
+    }
+    return true;
+}
+
 /* Commits of local branches, or at most one of head if it is not NULL, that no
  * cached remote branch contains. NULL when that cannot be established. A tip
  * absent from the list is published, so stay in path: from the root, Git could
  * discover and list another repository. hosted leaves out the remotes that are a
  * path. warned tells that Git skipped something, such as a branch it cannot read,
- * which would then look published. */
-static struct output *unpublished_commits(const struct evidence *e, const char *path,
+ * which would then look published, or that its reply is malformed. */
+static struct output *unpublished_commits(struct evidence *e, const char *path,
                                           int dirfd, bool hosted, const char *head,
                                           bool *warned)
 {
@@ -404,7 +419,9 @@ static struct output *unpublished_commits(const struct evidence *e, const char *
     args[n++] = "--";
     args[n] = NULL;
     bool answered = !(dirfd < 0 ? git_run(list, args) : git_run_at(list, dirfd, args));
-    *warned = answered && list->warned;
+    bool malformed = answered && !whole_ids(list);
+    e->malformed |= malformed;
+    *warned = answered && (list->warned || malformed);
     if (answered && !*warned)
         return list;
     free(list);
@@ -577,7 +594,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                                                              NULL, &warned));
                 /* Before another Git call replaces it. */
                 if (failed && evidence->known)
-                    cause = git_problem(NULL);
+                    cause = git_problem(evidence->malformed ? "unexpected Git reply" : NULL);
             }
             published = unpublished && !strstr(unpublished->data, tip);
         }
@@ -630,6 +647,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             current = "matches only this same repository, commits may exist nowhere else";
             status = WARNING;
             cut = false; /* The tips are equal. */
+        } else if (uncompared && failed && evidence->malformed) {
+            current = cause; /* The commits may be anywhere. */
         } else if (local) {
             current = !strcmp(track, ">") ? "ahead of cached upstream" :
                                             "diverged from cached upstream";
@@ -690,7 +709,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         n += snprintf(summary + n, sizeof summary - (size_t)n, ", %s", doubt);
     if (!all_listed && n > 0 && (size_t)n < sizeof summary)
         snprintf(summary + n, sizeof summary - (size_t)n, ", list incomplete");
-    status = missing || !all_listed || unjudged ? UNKNOWN :
+    status = missing || !all_listed || unjudged || (doubt && evidence->malformed) ? UNKNOWN :
              ahead || behind || circular ? WARNING : clear;
     check(r, "other_branches", status, summary);
     if (missing || ahead || behind || circular || !all_listed || unjudged)

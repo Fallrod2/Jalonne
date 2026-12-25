@@ -116,6 +116,35 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-unknown-") as directo
     git(repo, "branch", "-D", "private-same")
     print("ok a warning during a branch comparison leaves it UNKNOWN")
 
+    # A list that loses its end would also make a branch look published. Only an
+    # empty one says that a cached remote branch has every commit.
+    wrapper.write_text(plain.replace("os.execv(", (
+        "if '--branches' in sys.argv:\n"
+        "    import subprocess\n"
+        f"    reply = subprocess.run([{real_git!r}, *sys.argv[1:]], stdout=subprocess.PIPE)\n"
+        f"    Path({str(failed)!r}).touch()\n"
+        "    size = len(reply.stdout)\n"
+        "    os.write(1, reply.stdout[:size - 1 if os.environ.get('CUT_LINE') else size // 2])\n"
+        "    raise SystemExit(reply.returncode)\n"
+        "os.execv(")))
+    git(repo, "branch", "--no-track", "private-old", "HEAD~1")
+    departure(repo, 0, set())
+    assert failed.exists()
+    git(repo, "branch", "-D", "private-old")
+    for tracking in ("--no-track", "--track"):
+        git(repo, "switch", "-c", "private-cut", tracking, "origin/main")
+        git(repo, "commit", "--allow-empty", "-m", "private-only")
+        for cut in ({}, {"CUT_LINE": "1"}):
+            departure(repo, 2, {"current_branch", "other_branches"}, **cut)
+        git(repo, "switch", "main")
+        for cut in ({}, {"CUT_LINE": "1"}):
+            departure(repo, 2, {"other_branches"}, **cut)
+        git(repo, "branch", "-D", "private-cut")
+    failed.unlink()
+    wrapper.write_text(plain)
+    departure(repo, 0, set())
+    print("ok a commit list that is cut short leaves the branches UNKNOWN")
+
     shallow = root / "private-shallow"
     git(root, "clone", "--depth", "1", remote.as_uri(), shallow)
     assert git(shallow, "rev-parse", "--is-shallow-repository") == "true"

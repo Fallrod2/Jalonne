@@ -85,7 +85,7 @@ The dashboard and the interactive sweep shorten the cause when the terminal is n
 
 ## When Git does not finish
 
-When the Git call of a check times out, is killed or cannot start, the detail says so: `Git check timed out, see JALONNE_GIT_TIMEOUT`, `Git process was killed` or `Git could not start`. After a timeout, raise the [Git time limit](commands.md#git-time-limit). Comparing branches and tags with cached remote branches walks the history, so it can take longer than the scan for changes. If that comparison fails, the cause follows the counts of other_branches. A snapshot detail speaks of a change only when Git could read the worktree both times.
+When the Git call of a check times out, is killed or cannot start, the detail says so: `Git check timed out, see JALONNE_GIT_TIMEOUT`, `Git process was killed` or `Git could not start`. After a timeout, raise the [Git time limit](commands.md#git-time-limit). Comparing branches and tags with cached remote branches walks the history, so it can take longer than the scan for changes. If that comparison fails, the cause follows the counts of other_branches. A snapshot detail speaks of a change only when Git could read the worktree both times. A list of commits from Git that is cut short leaves the branches it covers UNKNOWN.
 
 ## When every text file looks modified under WSL
 
