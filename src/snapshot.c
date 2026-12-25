@@ -1228,6 +1228,24 @@ int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *r
     return read_revision(s, o, ".", dirfd);
 }
 
+int revision_again(const struct session *s, struct output *o, int dirfd)
+{
+    char same[sizeof s->head + sizeof s->branch + 16];
+    snprintf(same, sizeof same, "%s\n%s%s\n", s->head, *s->branch ? "refs/heads/" : "HEAD",
+             s->branch);
+    int rc = SCAN_GIT(o, dirfd, ".", "rev-parse", "HEAD^{commit}", "--symbolic-full-name", "HEAD");
+    if (rc < 0)
+        return -1;
+    const char *second = rc ? NULL : strchr(o->data, '\n');
+    if (second && second[1])
+        return strcmp(o->data, same) ? SNAPSHOT_MOVED : 0;
+    /* Git names no branch without a commit, or if a branch is called HEAD. */
+    struct session now = {0};
+    rc = read_revision(&now, o, ".", dirfd);
+    return rc ? rc : strcmp(now.branch, s->branch) || strcmp(now.head, s->head) ?
+        SNAPSHOT_MOVED : 0;
+}
+
 /* Accept only one complete line per question. Any other reply, such as an extra line
  * from a path with a newline, leaves the decision to the separate queries. */
 static bool parse_inspection(struct session *s, const struct output *o, int dirfd,

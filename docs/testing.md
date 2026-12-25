@@ -62,6 +62,8 @@ Project tests include duplicate names, unusual Unicode paths, control bytes, git
 
 For an optional Linux Memcheck pass, run `make -B CFLAGS="-O2 -g" j` then `python3 -B tests/memcheck.py ./j` with Valgrind and matching system debug symbols. Additional arguments after the binary are passed to Valgrind. The fixture uses a bare local remote and checks the exit code of every command, including an incomplete offline receipt.
 
+Run `python3 -B tests/pause_drift.py ./j` to switch branches or commit after each Git call of pause and resume. Every result must be the one from before or after that change, and a HEAD that keeps moving must give exit 2 with the saved entry and note intact.
+
 Run `python3 -B tests/changes.py ./j` to compare paused and current commits offline. It covers both Git object formats, detached HEAD, rename pairs, type changes, terminal controls and missing objects. The process suite checks malformed or oversized replies, HEAD movement and interruption during the comparison.
 
 Run `python3 -B tests/submodule_push.py ./j` for recorded submodule commits that are pushed, unpushed, on a detached HEAD, on another branch, in a shallow submodule, in one whose address changed, in one limited to one branch, without a usable remote or missing from the submodule, seen by departure, receipt and sweep. It also covers configured programs that must not start, inherited Git variables, timeouts, the limit on Git processes and the number of modified entries that are submodules. Run `python3 -B tests/submodule_settings.py ./j` to check that this number is counted with the settings of the scan, or not at all if they changed.

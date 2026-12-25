@@ -26,7 +26,8 @@ struct saved_worktree {
 enum saved_worktree_state {
     SAVED_WORKTREE_ERROR = -1,
     SAVED_WORKTREE_UNAVAILABLE,
-    SAVED_WORKTREE_AVAILABLE
+    SAVED_WORKTREE_AVAILABLE,
+    SAVED_WORKTREE_MOVING /* In place, but its HEAD keeps changing. From session_now. */
 };
 
 /* Unfinished Git work in one worktree. Fixed strings only, never refs or messages. */
@@ -241,10 +242,14 @@ bool saved_root_selected(struct output *o, int dirfd, const char *root);
  * The first stops at the branch and commit: it leaves every count at -1.
  * Both return 0 on success, SNAPSHOT_COMMIT_UNREADABLE when HEAD names an ID
  * that Git cannot read as a commit, and -1 on other failures. */
-enum { SNAPSHOT_COMMIT_UNREADABLE = -2 };
+enum { SNAPSHOT_COMMIT_UNREADABLE = -2, SNAPSHOT_MOVED = -3 };
 struct inspection;
 int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
 int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
+/* Ask again for the branch and commit, usually in one short Git call. 0 if they are those
+ * of s, so that everything read in between belongs to them unless HEAD left and came back.
+ * SNAPSHOT_MOVED if not, else a failure as above. Uses dirfd unless it is negative. */
+int revision_again(const struct session *s, struct output *o, int dirfd);
 /* Look for index links whose folder holds files although Git cannot open a
  * repository there. Git reports nothing about those files, and a command started
  * in such a folder can describe the outer repository instead. Git also reports

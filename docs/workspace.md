@@ -18,6 +18,12 @@ If the surrounding repository [ignores the current directory](departure.md#ignor
 
 If pause or resume cannot count the changes, the line shows `changes unknown` and a `Warning` line gives the [cause and next step](departure.md#when-changes-are-unknown). For resume, run the suggested command in that project. In JSON, [`changes_reason`](#automation) names the cause.
 
+## When the branch or commit changes during the command
+
+An editor or another terminal can switch branches or commit while pause or resume runs. Both commands compare the branch and commit again after counting the changes and looking for an unfinished operation. If they differ, the command inspects the project once more. If they changed again during that second attempt, it exits 2 with `Branch or commit changed during the check.` Pause then keeps the previous entry and its note, and `pause --json` gives the code [`changed_during_inspection`](specifications/codes.md). Resume still shows the saved entry and note, but no current branch, commit or counts: in JSON, current and changed are null. Run the command again when the other program has finished.
+
+So a branch, commit and counts are never joined from both sides of one lasting switch or commit. A branch or commit that changed and came back before the last look goes unnoticed. An edit saved during the count can be missing from it. A saved context opened with Enter in `j -i` uses the same check. The dashboard itself does not repeat its first look: press r to refresh it. [Sweep](sweep.md) looks again before it reports CLEAN, but a REVIEW or UNKNOWN row can show the earlier commit with later counts.
+
 ## When Git does not finish
 
 Pause, resume, `resume --path` and `resume --changes` name the cause and exit 2, except that `--path` still prints a root that Git confirmed and returns 0:
@@ -26,7 +32,7 @@ Pause, resume, `resume --path` and `resume --changes` name the cause and exit 2,
 - `Git was killed before it finished`: often a processor or memory limit of a shared machine. Try again.
 - `Git could not start, retry or run j doctor`: often a limit on the number of processes. Close some programs and try again.
 
-Pause then keeps the previous entry, and a saved project is not lost: do not forget its entry for this reason. `j spec check` and `j departure` use the same words. If the time runs out before the branch and commit are known, none of these commands waits for Git a second time. In `j -i`, a saved context opened with Enter names the same causes above the saved note.
+This includes the last look at the branch and commit, because nothing else shows that the counts belong to them. Pause then keeps the previous entry, and a saved project is not lost: do not forget its entry for this reason. `j spec check` and `j departure` use the same words. If the time runs out before the branch and commit are known, none of these commands waits for Git a second time. In `j -i`, a saved context opened with Enter names the same causes above the saved note.
 
 ## Unfinished Git operations
 
@@ -290,11 +296,11 @@ Check the exit code first, then read the [`error_code`](specifications/codes.md)
 
 | Command | Exit 1 | Exit 2 |
 | --- | --- | --- |
-| `pause` | Not used | No usable worktree, a refused Git variable, a note that cannot be read, or history that cannot be saved. |
+| `pause` | Not used | No usable worktree, a branch or commit that keeps changing, a refused Git variable, a note that cannot be read, or history that cannot be saved. |
 | `recent` | Not used | History cannot be read. |
 | `resume` | No such session, or an ambiguous name. | History cannot be read, or Git variables are refused. |
 | `resume --changes` | No such session, or an ambiguous name. | The same causes as `resume`, or the comparison is unavailable. |
 
-Plain `resume --json` has two other cases. If the saved worktree is unavailable, it prints the usual object with `current` and `changed` set to null and exits 1 or 2. If changes cannot be counted, it prints the usual object with counts of -1 and exits 2.
+Plain `resume --json` has two other cases. If the saved worktree is unavailable or its branch or commit [keeps changing](#when-the-branch-or-commit-changes-during-the-command), it prints the usual object with `current` and `changed` set to null and exits 1 or 2. If changes cannot be counted, it prints the usual object with counts of -1 and exits 2.
 
 Invalid arguments or an invalid note return 64. Stdout is then empty and the message goes to stderr. `forget` and `resume --path` have no JSON output.

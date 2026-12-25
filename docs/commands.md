@@ -197,6 +197,8 @@ Save context explicitly, list projects in newest-first order and compare a saved
 
 Use `j pause --stdin` with a pipe or redirected file, or `j pause --keep-note` to refresh counts and the revision while preserving the previous note for this worktree. Plain `j pause` still clears the note. Use `j resume --project api` to select a unique saved directory name, or `--project lab/api` to disambiguate. For a name beginning with a dash, use the unambiguous form `--project=-lab`. No match or multiple matches return 1. See [workspace input and matching](workspace.md#resume-by-project).
 
+Pause and resume compare the branch and commit again at the end. After a change they inspect the project once more, and exit 2 if it [keeps changing](workspace.md#when-the-branch-or-commit-changes-during-the-command). Pause then saves nothing.
+
 Pause works in a Git hook when the inherited variables [match the current worktree](workspace.md#pause-from-a-git-hook); otherwise it returns 2 and saves nothing.
 
 Pause and forget wait up to 10 seconds for another process that is updating history. After that they exit 2, leave saved entries and the lock untouched and report that another process is still updating saved history. Retry once that process has finished. See [waiting for another writer](workspace.md#waiting-for-another-writer).
@@ -256,7 +258,7 @@ Commands do not all report a failure in the same way. Check the exit code before
 | --- | --- | --- |
 | `j`, `j dashboard` | The usual object. `sessions` is null and `error_code` is present if history cannot be read. `repository_unreadable` is true if Git cannot inspect the repository. | 2 |
 | [`pause`, `recent`, `resume --changes`](workspace.md#json-errors) | `{"schema":1,"error":"...","error_code":"..."}` | 1 or 2 |
-| [`resume`](workspace.md#json-errors) | Error object for a missing or ambiguous session (1), unreadable history or refused Git variables (2). The usual resume object has null `current` and `changed` when the worktree is unavailable (1 or 2), or counts of -1 and a `changes_reason` when changes cannot be counted (2). | 1 or 2 |
+| [`resume`](workspace.md#json-errors) | Error object for a missing or ambiguous session (1), unreadable history or refused Git variables (2). The usual resume object has null `current` and `changed` when the worktree is unavailable (1 or 2) or its branch or commit keeps changing (2), or counts of -1 and a `changes_reason` when changes cannot be counted (2). | 1 or 2 |
 | [`scan`, `find`](projects.md#json-errors) | `{"schema":1,"error":"...","error_code":"..."}` | 2 |
 | [`sweep`](sweep.md) | The usual object with `projects` set to null and an `error_code` | 2 |
 | [`departure`](departure.md#check-reference), [`receipt`](specifications/receipt.md#check-reference), [`doctor`](doctor.md#automation), [`spec check`](specifications/local-check.md) | The usual object. Look for FAIL, WARNING and UNKNOWN in `checks`. | 1 or 2 |

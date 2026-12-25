@@ -332,6 +332,27 @@ static bool branch_gone(struct output *o, int dirfd, const char *name)
     return gone && refs_readable(o, dirfd);
 }
 
+#define HEAD_MOVED "Branch or commit changed during the check."
+
+/* As snapshot_folders, with the operation. HEAD must be the same before and after, or a
+ * switch or commit could join the branch, commit and counts of two moments. A new HEAD
+ * gets one more attempt, also when it made the first commit look unreadable. */
+static int settled_snapshot(struct session *s, struct output *o, int dirfd, const char *root,
+                            struct operation *op)
+{
+    int rc = SNAPSHOT_MOVED;
+    for (int i = 0; i < 2 && (rc == SNAPSHOT_MOVED || rc == SNAPSHOT_COMMIT_UNREADABLE); i++) {
+        rc = snapshot_folders(s, o, dirfd, root);
+        if (!rc) {
+            pending_operation(op, o, dirfd);
+            rc = revision_again(s, o, dirfd);
+        }
+    }
+    if (rc)
+        *op = (struct operation){0};
+    return rc;
+}
+
 enum saved_worktree_state session_now(const struct session *s, struct session *now,
                                      struct output *o, struct operation *op,
                                      enum saved_commit *commit, struct saved_names *names)
@@ -346,9 +367,8 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
     if (names)
         *names = (struct saved_names){0};
     if (state == SAVED_WORKTREE_AVAILABLE) {
-        int inspected = (op ? snapshot_folders : revision_at_fd)(now, o, worktree.fd, s->root);
-        if (op && !inspected)
-            pending_operation(op, o, worktree.fd);
+        int inspected = op ? settled_snapshot(now, o, worktree.fd, s->root, op) :
+                             revision_at_fd(now, o, worktree.fd, s->root);
         if (commit && !inspected)
             *commit = saved_commit_at_fd(o, worktree.fd, s->head, now->head);
         if (names && !inspected && *s->branch && strcmp(s->branch, now->branch))
@@ -359,6 +379,7 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
             names->commit_named = commit_named_at_fd(o, worktree.fd, s->head, NULL) > 0;
         enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
         state = after != SAVED_WORKTREE_AVAILABLE ? after :
+                inspected == SNAPSHOT_MOVED ? SAVED_WORKTREE_MOVING :
                 inspected ? SAVED_WORKTREE_ERROR : SAVED_WORKTREE_AVAILABLE;
         if (after != SAVED_WORKTREE_AVAILABLE) {
             *now->root = 0;
@@ -424,6 +445,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
                           git_start_problem(o) : NULL;
     char cause[80];
     snprintf(cause, sizeof cause, "%s%s", unfinished ? unfinished :
+             state == SAVED_WORKTREE_MOVING ? HEAD_MOVED " Try again." :
              problem ? problem : "Saved worktree unavailable.", unfinished ? "." : "");
     free(o);
     bool available = state == SAVED_WORKTREE_AVAILABLE;
@@ -502,7 +524,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
                          "         This replaces the saved branch and commit.");
             }
         } else {
-            printf("\nWarning  %s\n", *now.root && !unfinished ?
+            printf("\nWarning  %s\n", *now.root && !unfinished && state == SAVED_WORKTREE_ERROR ?
                    "Current branch or commit unreadable. Try git fsck there." : cause);
             if (!*now.root && !unfinished)
                 path_advice(s, state, !problem);
@@ -668,11 +690,9 @@ static int pause_project(const char *note, bool json, bool keep_note)
         free(o);
         return error_result(json, 2, cause ? CODE_QUERY_FAILED : CODE_GIT_OVERRIDE, message);
     }
-    int rc = snapshot_folders(&s, o, -1, NULL);
-    const char *cause = rc ? git_unfinished(o) : NULL;
     struct operation op = {0};
-    if (!rc)
-        pending_operation(&op, o, -1);
+    int rc = settled_snapshot(&s, o, -1, NULL, &op);
+    const char *cause = rc && rc != SNAPSHOT_MOVED ? git_unfinished(o) : NULL;
     int ignored = rc ? -1 : directory_ignored(o, s.root);
     bool outer = !rc && inside_unusable_submodule(o, s.root) > 0;
     const char *problem = rc && !cause && !*s.root ? git_start_problem(o) : NULL;
@@ -687,6 +707,9 @@ static int pause_project(const char *note, bool json, bool keep_note)
         snprintf(message, sizeof message, "%s. Saved context is unchanged.", cause);
         return error_result(json, 2, CODE_QUERY_FAILED, message);
     }
+    if (rc == SNAPSHOT_MOVED)
+        return error_result(json, 2, CODE_CHANGED,
+                            HEAD_MOVED " Saved context is unchanged. Try again.");
     if (problem && !gone) {
         char message[120];
         snprintf(message, sizeof message, "%s Saved context is unchanged.", problem);

@@ -66,6 +66,7 @@ TEST_SCRIPTS = \
 	tests/git_settings.py \
 	tests/changes.py \
 	tests/resume_drift.py \
+	tests/pause_drift.py \
 	tests/resume_inspection.py \
 	tests/unfinished.py \
 	tests/linked_git.py \

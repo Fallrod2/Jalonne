@@ -562,6 +562,7 @@ static int load_detail(struct page *p, const struct session *s)
         const char *problem = error && !unfinished && !*p->now.root ?
                               git_start_problem(o) : NULL;
         snprintf(p->cause, sizeof p->cause, "Warning  %s%s", unfinished ? unfinished :
+                 p->state == SAVED_WORKTREE_MOVING ? "Branch or commit changed during the check." :
                  *p->now.root ? "Current commit unreadable." :
                  problem ? problem : "Saved worktree unavailable.", unfinished ? "." : "");
     }
