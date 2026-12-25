@@ -201,7 +201,7 @@ When a teammate updates a submodule, a plain `git pull` changes the commit that 
 Before you commit, find out which side is newer:
 
 ```sh
-git diff HEAD --submodule --ignore-submodules=none
+git diff HEAD --ignore-submodules=none --submodule
 ```
 
 - Lines that start with `<`, and `(rewind)` after the commit IDs, mean that your checkout is older than the recorded commit. This is normal after a pull.

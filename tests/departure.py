@@ -706,6 +706,18 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     git("add", "module")
     check(1, staged="WARNING", modified="PASS")
 
+    # The printed command shows a rewind even when Git is told to ignore submodules.
+    for setting in ((".gitmodules", "submodule.module.ignore"), (".git/config", "diff.ignoreSubmodules")):
+        git("config", "-f", *setting, "all")
+        git("commit", "--allow-empty", "-am", "advance")
+        git("-C", "module", "checkout", "HEAD~")
+        check(1, modified="WARNING")
+        text = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True, timeout=15).stdout
+        command = shlex.split(re.search(rb"Run (git diff .+?) before a commit", text)[1].decode())
+        assert b"(rewind)" in git(*command[1:]), (setting, command)
+        git("-C", "module", "checkout", "-")
+        git("config", "-f", setting[0], "--unset", setting[1])
+
     # After git add, an embedded repository is only a link in the outer index.
     # Its quoted name checks that raw paths are compared and never printed.
     repo = root / "outer"
