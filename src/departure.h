@@ -6,8 +6,9 @@
 
 int departure(int argc, char **argv);
 /* Run every check. NULL selects the current worktree. The caller owns the
- * report and any surrounding text. */
-void departure_inspect(struct report *r, const char *project);
+ * report and any surrounding text. seen, unless NULL, receives the root of the
+ * worktree that the rows describe, or an empty root when none was found. */
+void departure_inspect(struct report *r, const char *project, struct session *seen);
 
 /* What the checkouts of the submodules tell about the commits that commit records for
  * them. One commit on no cached remote branch outweighs missing evidence, which

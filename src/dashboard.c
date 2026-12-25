@@ -467,7 +467,7 @@ struct page {
     struct report report;       /* First member, add_check receives it. */
     FILE *review, *rest;
     unsigned alerts, unknown;
-    struct session now;
+    struct session now;         /* Before departure, only the inspected root. */
     struct operation operation;
     enum saved_worktree_state state;
     enum saved_commit commit;
@@ -513,7 +513,7 @@ static int load_departure(struct page *p)
     p->rest = open_memstream(&rest, &unused);
     int failed = !p->review || !p->rest;
     if (!failed)
-        departure_inspect(&p->report, NULL);
+        departure_inspect(&p->report, NULL, &p->now);
     if (p->rest && finish(p->rest))
         failed = 1;
     if (!failed)
@@ -709,10 +709,14 @@ static int detail_header(const struct page *p, const struct history *h,
 }
 
 static int departure_header(const struct page *p, const struct history *h,
-                            const struct session *here, const struct screen *v)
+                            const struct screen *v)
 {
-    fputs("Current worktree: ", stdout);
-    project_field(h, here->root, v->width - 19, false);
+    /* The list can name another project if the folder changed since it was read. */
+    if (*p->now.root) {
+        fputs("Current worktree: ", stdout);
+        project_field(h, p->now.root, v->width - 19, false);
+    } else
+        fputs("Current worktree unavailable", stdout);
     puts("\nJalonne | Departure check");
     paint(v, p->unknown ? UNKNOWN_STYLE : p->alerts ? REVIEW : GOOD);
     printf("%u alert%s   %u unknown", p->alerts, p->alerts == 1 ? "" : "s", p->unknown);
@@ -728,7 +732,7 @@ static void draw_page(struct page *p, const struct board *b, bool departing,
     const struct history *h = &b->history;
     int used;
     if (departing)
-        used = departure_header(p, h, &b->here, v);
+        used = departure_header(p, h, v);
     else if (p->stale) /* Only its name: the list's entry is not current. */
         used = detail_header(p, h, &h->items[v->selected], v);
     else

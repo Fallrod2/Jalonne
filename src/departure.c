@@ -1530,7 +1530,8 @@ static bool windows_path(const char *path)
     return false;
 }
 
-static void inspect(struct report *r, struct output *o, const char *path, int dirfd)
+static void inspect(struct report *r, struct output *o, const char *path, int dirfd,
+                    struct session *seen)
 {
     struct session s = {0};
     int snapshot = dirfd >= 0 ? snapshot_at_fd(&s, o, dirfd, path) :
@@ -1538,6 +1539,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     /* Before another Git call replaces it. A stalled Git is not asked again. */
     const char *cause = snapshot ? git_unfinished(o) : NULL;
     const char *index = !snapshot && s.conflicts < 0 ? git_problem(NULL) : NULL;
+    if (seen)
+        strcpy(seen->root, s.root);
     if (cause && git_last_failure() == GIT_TIMEOUT) {
         check(r, "repository", UNKNOWN, cause);
         return;
@@ -1551,6 +1554,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     const char *unlisted = folders == SUBMODULES_UNKNOWN ?
                            git_problem("submodule folders unavailable") : NULL;
     if (folders == SUBMODULE_HERE) {
+        if (seen) /* Never present the project around it as the inspected one. */
+            *seen->root = 0;
         check(r, "repository", UNKNOWN, OUTER_PROJECT_ONLY);
         hint(r, UNKNOWN, "Copy this folder before any repair or git submodule update");
         inspection_close(&in);
@@ -1782,7 +1787,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
               git_problem("repository changed or unavailable during inspection"));
 }
 
-static void inspect_saved(struct report *r, struct output *o, const char *project)
+static void inspect_saved(struct report *r, struct output *o, const char *project,
+                          struct session *seen)
 {
     struct history *h = malloc(sizeof *h);
     if (!h || history_load(h)) {
@@ -1810,7 +1816,7 @@ static void inspect_saved(struct report *r, struct output *o, const char *projec
         } else {
             if (!r->json && !r->row)
                 puts("Run follow-up commands in the selected worktree. Check its push destination.");
-            inspect(r, o, root, worktree.fd);
+            inspect(r, o, root, worktree.fd, seen);
             if (saved_worktree_unchanged(&worktree, root) != SAVED_WORKTREE_AVAILABLE)
                 check(r, "repository", UNKNOWN, "saved worktree changed during inspection");
             saved_worktree_close(&worktree);
@@ -1819,17 +1825,19 @@ static void inspect_saved(struct report *r, struct output *o, const char *projec
     free(h);
 }
 
-void departure_inspect(struct report *r, const char *project)
+void departure_inspect(struct report *r, const char *project, struct session *seen)
 {
+    if (seen)
+        *seen->root = 0;
     check(r, "live_remote", SKIPPED, "offline, cached refs may be stale");
     check(r, "scope", SKIPPED, "ignored files and submodules excluded");
     struct output *o = malloc(sizeof *o);
     if (!o)
         check(r, "runtime", UNKNOWN, "out of memory");
     else if (project)
-        inspect_saved(r, o, project);
+        inspect_saved(r, o, project, seen);
     else
-        inspect(r, o, ".", -1);
+        inspect(r, o, ".", -1, seen);
     free(o);
 }
 
@@ -1864,7 +1872,7 @@ int departure(int argc, char **argv)
         begin(&r);
     else
         puts("Jalonne | Departure check");
-    departure_inspect(&r, project);
+    departure_inspect(&r, project, NULL);
     if (r.json)
         return end(&r);
     if (!project)
