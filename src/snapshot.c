@@ -421,6 +421,13 @@ bool valid_oid(const char *s)
     ((dirfd) >= 0 ? GIT_AT((out), (dirfd), __VA_ARGS__) : \
                     GIT((out), "-C", (char *)(path), __VA_ARGS__))
 
+/* Git ends every record with this byte, NUL with -z. Without it, the end of the reply
+ * is missing even if Git exited 0, and the last record can mean something else. */
+static bool ends_with(const struct output *o, char last)
+{
+    return !o->len || o->data[o->len - 1] == last;
+}
+
 bool resolve_commit(struct output *o, const char *id, char dest[65])
 {
     return resolve_commit_at_fd(o, -1, id, dest);
@@ -671,7 +678,7 @@ int configured_filters(struct output *o, int dirfd, const char *path, bool *no_e
         *no_exclusion = rc == 1; /* Git exits 1 when there is none. */
         return rc;
     }
-    bool excluded = false, valid = o->len && !o->data[o->len - 1];
+    bool excluded = false, valid = o->len && ends_with(o, 0);
     size_t used = 0;
     for (size_t at = 0; valid && at < o->len;) {
         /* A key, then a newline and the value if there is one. */
@@ -690,7 +697,7 @@ int configured_filters(struct output *o, int dirfd, const char *path, bool *no_e
     o->len = valid ? used : 0;
     o->data[o->len] = 0;
     *no_exclusion = valid && !excluded;
-    return valid && !used;
+    return valid ? !used : -1;
 }
 
 /* Parse filter.NAME.clean and filter.NAME.process keys, one per line. */
@@ -1623,6 +1630,7 @@ static bool compiled(const char *end)
 /* The last four bytes of the current path in an ls-files -z stream. */
 struct hidden_scan {
     char end[5];
+    bool open; /* The current path has no NUL yet. */
     bool found;
 };
 
@@ -1631,6 +1639,7 @@ static int scan_hidden(void *context, const char *data, size_t len)
 {
     struct hidden_scan *scan = context;
     for (size_t i = 0; i < len; i++) {
+        scan->open = data[i];
         if (data[i]) {
             memmove(scan->end, scan->end + 1, 3);
             scan->end[3] = data[i];
@@ -1716,7 +1725,7 @@ int directory_ignored(struct output *o, const char *root)
                    "--sparse", "--others", "--ignored", "--exclude-standard", "-z", NULL},
                    scan_hidden, &hidden) && !hidden.found)
         return -1;
-    return hidden.found ? DIRECTORY_REOPENED : o->warned ? -1 : 0;
+    return hidden.found ? DIRECTORY_REOPENED : hidden.open || o->warned ? -1 : 0;
 }
 
 static bool count_field(const char **cursor, const char *end, unsigned *value)
@@ -1952,6 +1961,7 @@ static bool read_remotes(struct remotes *b, int dirfd, const char *path)
         b->scratch = malloc(sizeof *b->scratch);
         b->unlisted = !b->list || !b->scratch ||
                       UPSTREAM_GIT(b->list, dirfd, path, "remote", "-v") ||
+                      !ends_with(b->list, '\n') ||
                       memchr(b->list->data, 0, b->list->len);
         if (b->unlisted)
             remotes_unfinished(b);
@@ -2003,6 +2013,8 @@ bool remote_refspecs(struct remotes *b, int dirfd, const char *path)
         remotes_unfinished(b);
         return b->specs_known = rc == 1; /* Git exits 1 when there is none. */
     }
+    if (!ends_with(b->config, 0))
+        return false;
     size_t entries = 1;
     for (size_t i = 0; i < b->config->len; i++)
         entries += !b->config->data[i];
@@ -2201,6 +2213,8 @@ static bool read_tracked(struct remotes *b, int dirfd, const char *path)
         remotes_unfinished(b);
         return b->tracked_known = rc == 1; /* Git exits 1 when there is none. */
     }
+    if (!ends_with(b->settings, 0))
+        return false;
     size_t entries = 1;
     for (size_t i = 0; i < b->settings->len; i++)
         entries += !b->settings->data[i];

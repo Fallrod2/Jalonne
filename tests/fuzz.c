@@ -799,7 +799,7 @@ static bool fuzz_filters(struct input *in, bool mutated)
     int rc = scan_changes(&session, out, ".", ".");
     free(out);
     filter_reply = attribute_reply = NULL;
-    REQUIRE_THAT(rc == 0 || (rc == 1 && session.staged == -1));
+    REQUIRE_THAT(rc == 0 || ((rc == 1 || rc == -1) && session.staged == -1));
     if (rc)
         return false;
     /* An accepted reply is complete and selects no configured filter. */

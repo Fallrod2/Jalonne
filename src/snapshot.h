@@ -367,8 +367,8 @@ bool operation_pending(const struct operation *op);
 void operation_text(const struct operation *op, int room, char text[80]);
 /* While disabled, snapshots leave staged, modified and untracked unknown. */
 void snapshot_set_scan(bool enabled);
-/* List the clean and process filter keys, one per line: 0 with a list, which is empty if
- * the reply is malformed, 1 without any, else the failure of Git. The same call sets
+/* List the clean and process filter keys, one per line: 0 with a list, 1 without any, -1
+ * for a malformed reply, else the failure of Git. The same call sets
  * no_exclusion if it shows that no remote has a negative fetch refspec. Uses dirfd
  * unless it is negative, else path. */
 int configured_filters(struct output *o, int dirfd, const char *path, bool *no_exclusion);

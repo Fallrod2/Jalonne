@@ -73,7 +73,7 @@ Run `git status` in the clone to see the error, which often names the file. Keep
 
 In a submodule folder that holds files but no `.git`, Git describes the outer project. Doctor then reports worktree UNKNOWN with `submodule folder without a usable .git, Git only sees the outer project`, omits the checks that would describe that project and exits 2. See [what to do first](departure.md#submodule-folders-without-a-usable-git). An empty folder, as left by a clone without `--recurse-submodules`, is part of the outer project and keeps its usual result. If the index cannot be read from a subdirectory, nothing tells whether it is such a folder: worktree is UNKNOWN and the other checks still run. Started at the top of the project, doctor does not look for these folders. Run `j departure` for that.
 
-Each Git probe accepts only complete LF-terminated records in its expected format. A truncated reply, missing terminator or malformed record makes the affected check UNKNOWN and the command exit 2. Doctor reports a generic detail instead of relaying the rejected Git output, which can contain private repository data.
+Each Git probe accepts only complete records in its expected format, each ended by a newline or, for settings and file names, by a NUL byte. A truncated reply, missing terminator or malformed record makes the affected check UNKNOWN and the command exit 2. Doctor reports a generic detail instead of relaying the rejected Git output, which can contain private repository data.
 
 ## Automation
 

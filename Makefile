@@ -42,6 +42,7 @@ unit: j-mock
 # tests/distribution.py, which fails if anything changes the checkout meanwhile.
 TEST_SCRIPTS = \
 	tests/check_reference.py \
+	tests/cut_replies.py \
 	tests/receipt.py \
 	tests/receipt_branch_remote.py \
 	tests/receipt_next_step.py \
