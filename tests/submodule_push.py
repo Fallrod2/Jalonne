@@ -279,6 +279,24 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
     every(0)
     git(mod, "update-ref", "-d", "refs/remotes/fork/main")
     (store / "config").write_bytes(config)
+    # A global fetch setting for a remote that the submodule does not have.
+    absent = root / "absent-remote"
+    absent.write_text('[remote "upstream"]\n'
+                      "\tfetch = +refs/pull/*/head:refs/remotes/upstream/pr/*\n")
+    env["GIT_CONFIG_GLOBAL"] = str(absent)
+    every(1, UNCACHED)
+    git(mod, "update-ref", "refs/remotes/upstream/pr/7", "HEAD")
+    every(2, FAILED)
+    # A counted branch decides, whatever that remote holds.
+    git(mod, "update-ref", "refs/remotes/origin/seven", "HEAD")
+    every(0)
+    git(mod, "update-ref", "-d", "refs/remotes/origin/seven")
+    git(mod, "update-ref", "-d", "refs/remotes/upstream/pr/7")
+    every(1, UNCACHED)
+    git(mod, "config", "remote.upstream.pushurl", "git@example.invalid:x")
+    every(2, FAILED)
+    (store / "config").write_bytes(config)
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
     print("ok submodules without usable cached branches")
 
     # A cut history can still show that a commit is there, never that it is not.
@@ -307,6 +325,13 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
     inner = clone / "libs/mod-marker"
     for command in ("departure", "receipt"):
         assert row(checks(clone, command, code=0)) is None
+    # The same with a global fetch setting for an absent remote, unless it left a ref.
+    env["GIT_CONFIG_GLOBAL"] = str(absent)
+    assert row(checks(clone, "departure", code=0)) is None
+    git(inner, "update-ref", "refs/remotes/upstream/pr/7", "HEAD")
+    assert row(checks(clone, "departure", code=2)) == SHALLOW
+    git(inner, "update-ref", "-d", "refs/remotes/upstream/pr/7")
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
     # Without a usable remote or a regular list, the file proves nothing.
     settings = Path(git(inner, "rev-parse", "--absolute-git-dir")) / "config"
     kept = settings.read_bytes()
