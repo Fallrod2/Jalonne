@@ -283,7 +283,7 @@ La ligne `current_branch` compare avec le cache Git, sans contacter de serveur. 
 | `no remote configured` | `UNKNOWN` | Git ne connaît aucune autre copie. Ajoute l’adresse avec `git remote add origin ADRESSE`, puis lance `git push -u origin BRANCHE`. |
 | `ahead of cached upstream` | `WARNING` | Tu as des commits à envoyer : `git push`. Si Git refuse parce que les noms des branches diffèrent, lance `git push -u origin BRANCHE`. |
 | `behind cached upstream` | `WARNING` | Le serveur avait des commits que tu n’as pas. Lance `git pull --ff-only`. |
-| `diverged from cached upstream` | `WARNING` | Chaque côté a des commits que l’autre n’a pas. Lance `git fetch`, relis ceux du serveur avec `git log 'HEAD..@{upstream}'`, intègre-les avec `git merge '@{upstream}'`, puis envoie la branche. Ne force pas le push. |
+| `diverged from cached upstream` | `WARNING` | Chaque côté a des commits que l’autre n’a pas. Lance `git fetch`, relis ceux du serveur avec `git log 'HEAD..@{upstream}'`, intègre-les avec `git merge '@{upstream}'`, puis envoie la branche. N’utilise ni `git pull --rebase` ni `git rebase` seul : ils [peuvent retirer tes commits](#des-commits-perdus-après-un-rebase) après un push forcé d’un camarade. Ne force pas le push. |
 | `cached upstream is gone` | `UNKNOWN` | La branche distante a disparu, souvent après une fusion. Ne la renvoie pas tout de suite : compare d’abord avec la branche principale, par exemple avec `git diff origin/main`. |
 | `detached HEAD, commits on no branch` ou `on a local tag but no branch` | `UNKNOWN` | Aucune branche ne contient ces commits. **Avant de changer de branche**, garde-les avec `git switch -c NOM`, puis envoie cette nouvelle branche si le travail doit quitter la machine. |
 | `detached HEAD, commits on a local branch` | `UNKNOWN` | Les commits sont sur une branche qui reste à envoyer. `git branch --contains HEAD` donne son nom. |
@@ -344,7 +344,7 @@ La ligne `revision` compare ton HEAD local au commit du serveur. Une ligne `hint
 | `ref not advertised` (ligne `remote_commit`) | Le serveur n’a aucune référence de ce nom. | Vérifie le nom, puis envoie la branche avec `git push origin main`. Si elle [n’existe pas dans ton clone](#quand-le-nom-demandé-nexiste-pas-dans-ton-clone), envoie ta branche sous ce nom. Si le serveur l’avait avant, elle a pu être [renommée ou supprimée](#une-branche-renommée-ou-supprimée-sur-le-serveur) : ne la renvoie pas tout de suite. | Vérifie le nom et [le commit du tag](#avant-le-premier-envoi-dun-tag), puis envoie le tag par son nom. Envoyer la branche ne suffit pas. |
 | `ahead` | Tu as des commits que le serveur n’a pas. | S’ils font partie du rendu, envoie la branche et relance le reçu. N’envoie pas des commits que [quelqu’un a retirés du serveur](#des-commits-retirés-du-serveur). | Le tag ne suit pas tes nouveaux commits. Envoyer la branche ne le déplace pas. |
 | `behind` | Le serveur a tous tes commits, et d’autres en plus. Tu n’as rien à envoyer. | Relis-les avec `git log HEAD..origin/main`, puis lance `git pull --ff-only`. | Le tag désigne un travail plus récent que ton HEAD. Relis-le avant de continuer. |
-| `divergent` | Chaque côté a des commits que l’autre n’a pas. | Relis les commits du serveur, intègre-les avec un merge ou un rebase de tes commits non envoyés, puis envoie la branche. Si Git répond `refusing to merge unrelated histories`, [repars d’un nouveau clone](#un-projet-sans-historique-commun-avec-le-serveur). | Compare les deux commits. Le tag ne contient pas ton HEAD. |
+| `divergent` | Chaque côté a des commits que l’autre n’a pas. | Relis les commits du serveur, intègre-les avec `git merge origin/main` ou `git rebase origin/main`, puis envoie la branche. `git pull --rebase` et `git rebase` seul [peuvent retirer des commits](#des-commits-perdus-après-un-rebase) que tu avais envoyés avant un push forcé. Si Git répond `refusing to merge unrelated histories`, [repars d’un nouveau clone](#un-projet-sans-historique-commun-avec-le-serveur). | Compare les deux commits. Le tag ne contient pas ton HEAD. |
 | `different` | Les commits diffèrent, mais ton clone n’a pas assez d’historique pour en dire plus. | Lance `git fetch origin main`, ou `git fetch --unshallow` dans un clone superficiel (shallow), puis relance le reçu. Indique bien la branche : `git fetch` seul peut [la laisser de côté](#branche-absente-du-cache). | Récupère le tag avec `git fetch origin refs/tags/rendu-final`, puis relance le reçu. |
 
 Lance `git fetch origin` avant de lire `origin/main`. Si un push est refusé, le serveur a des commits que tu n’as pas : récupère-les et relis-les. Ne force pas le push, car tu pourrais effacer le travail d’un camarade. Ne déplace pas non plus un tag déjà publié. S’il lui manque une correction, applique les règles de nouveau rendu des consignes.
@@ -393,6 +393,19 @@ git reset --keep origin/main
 N’envoie pas `avant-reset` tant qu’elle contient ce qui a été retiré. `git log origin/main..avant-reset` liste ses commits : récupère ceux dont tu as besoin avec `git cherry-pick COMMIT`.
 
 Si tu as ajouté un commit par-dessus, ou si l’historique du cache manque, l’indice habituel reste affiché. Relis `git log origin/main..HEAD` avant d’envoyer des commits que tu ne reconnais pas comme nouveaux.
+
+### Des commits perdus après un rebase
+
+Si le push forcé d’un camarade a retiré un commit que tu avais déjà envoyé, `git pull --rebase` et `git rebase` seul le croient publié et le laissent de côté sans message. Ton travail n’est alors sur aucune branche, alors que `j receipt` et `j departure` peuvent sortir avec le code 0. `git merge origin/main` et `git rebase origin/main` gardent ce commit. S’il a été [retiré exprès](#des-commits-retirés-du-serveur), mets-toi d’abord d’accord avec ton équipe.
+
+Pour le retrouver, cherche son identifiant dans le reflog de ton clone, puis donne-lui une branche :
+
+```sh
+git reflog
+git branch recup COMMIT
+```
+
+`git log origin/main..recup` montre ce qui manque sur le serveur. Intègre-le à ta branche avec `git merge recup`, puis envoie-la. Fais-le vite et dans le même clone : Git oublie ces commits après quelques semaines, et aucun autre clone n’a ton reflog.
 
 ### Avant le premier envoi d’un tag
 

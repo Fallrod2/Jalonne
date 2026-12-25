@@ -613,6 +613,40 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     assert git(alice, "cat-file", "-t", "before-reset:prog.o") == "blob"
     drop(shared, alice, bob)
 
+    # Both guides name the steps that keep a commit which a forced push removed.
+    rows = {}
+    for guide in ("docs/commands.md", "docs/fr/README.md"):
+        lines = (Path(__file__).resolve().parents[1] / guide).read_text("utf-8").splitlines()
+        row, = [line for line in lines if line.startswith("| `divergent` |")]
+        rows[guide] = re.findall(r"`(git [^`]*)`", row)
+        assert rows[guide] == ["git merge origin/main", "git rebase origin/main",
+                               "git pull --rebase", "git rebase"], rows
+        rescue, = [line.split() for line in lines
+                   if re.fullmatch(r" *git branch \w+ COMMIT", line)]
+    row, = [line for line in lines if line.startswith("| `diverged from cached upstream` |")]
+    assert "`git merge '@{upstream}'`" in row and "`git pull --rebase`" in row, row
+    shared, alice, bob = pair("overwritten")
+    add(alice, "a1.c")
+    lost = git(alice, "rev-parse", "HEAD")
+    git(alice, "push")
+    add(bob, "b1.c")
+    git(bob, "push", "--force")
+    git(alice, "fetch")
+    for step in (*rows[guide], "git merge @{upstream}"):
+        git(alice, "reset", "--hard", lost)
+        assert revision(alice, "divergent") == taken
+        git(alice, *step.split()[1:])
+        drops = step in rows[guide][2:]
+        assert (alice / "b1.c").exists() and (alice / "a1.c").exists() != drops, step
+        if drops:  # Nothing warns any more, so follow the way back.
+            assert hint("revision", "PASS", "synchronized", code=0, cwd=alice) is None
+            assert lost in git(alice, "reflog", "--no-abbrev")
+            git(alice, *[lost if word == "COMMIT" else word for word in rescue[1:]])
+            git(alice, "merge", "--no-edit", rescue[2])
+            assert (alice / "a1.c").exists() and (alice / "b1.c").exists(), step
+            git(alice, "branch", "-D", rescue[2])
+    drop(shared, alice, bob)
+
     # The clone of an empty server names an upstream that was never there.
     git(root, "init", "--bare", "-b", "main", root / "empty.git")
     git(root, "clone", root / "empty.git", root / "new")

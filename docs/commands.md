@@ -109,7 +109,7 @@ The `revision` words describe your local HEAD as seen against the commit on the 
 | `ref not advertised` (on `remote_commit`) | The server has no ref with that name. | Check the name, then push the branch: `git push origin main`. If the server had it before, it may have been [renamed or deleted](#a-branch-that-was-renamed-or-deleted-on-the-server): do not push it again yet. | Check the name and [the tag's commit](#before-the-first-push-of-a-tag), then push the tag by name: `git push origin submission`. Pushing the branch does not send it. |
 | `ahead` | You have commits that the server's commit lacks. | If they belong there, push the branch, then run receipt again. Do not push commits that [someone removed from the server](#commits-that-someone-removed-from-the-server). | The tag does not follow your new commits, and pushing the branch does not move it. This is normal if you kept working after a submission. |
 | `behind` | The server's commit has everything you have, and more. Nothing is left to push. | Review the new commits with `git log HEAD..origin/main`, then run `git pull --ff-only`. | The tag leads to later work than your HEAD. Review it before you continue. |
-| `divergent` | Both sides have commits that the other lacks. | Review the server's commits, integrate them with a merge or a rebase of your unpushed commits, then push. If Git says `refusing to merge unrelated histories`, [start from a new clone](#a-project-that-shares-no-history-with-the-server). | Compare both commits. The tag does not contain your HEAD. |
+| `divergent` | Both sides have commits that the other lacks. | Review the server's commits, integrate them with `git merge origin/main` or `git rebase origin/main`, then push. `git pull --rebase` and a bare `git rebase` [can drop commits](#commits-that-a-rebase-dropped) that you pushed before someone forced a push. If Git says `refusing to merge unrelated histories`, [start from a new clone](#a-project-that-shares-no-history-with-the-server). | Compare both commits. The tag does not contain your HEAD. |
 | `different` | The commits differ, but your clone lacks the history to say more. | Run `git fetch origin main`, or `git fetch --unshallow origin` in a shallow clone, then run receipt again. The hint names `git fetch --unshallow` when the server's commit is already here and only the cut history is missing. In a clone whose fetch settings [write over local branches](departure.md#clones-that-write-outside-refsremotes), use `git fetch --refmap= --unshallow origin main`, as the hint then says. Name the branch: a plain `git fetch` can leave it out in a [clone limited to one branch](departure.md#branches-that-a-clone-does-not-cache). With [another object format](#receipt), clone the server's repository instead. | Fetch the exact tag ref as described above, then run receipt again. |
 
 The branch column assumes that the target is the branch you have checked out. If another one is checked out, for example with `j receipt --branch main` on a feature branch, `git push origin main` sends your local `main`, not your work: Git answers `Everything up-to-date`, or sends other commits. The hint then says so instead:
@@ -172,6 +172,17 @@ If your team wants to keep the commits, push or merge as usual. If they must go,
 Do not push `before-reset` while it holds what was removed. `git log origin/main..before-reset` lists its commits: copy one that you still need with `git cherry-pick COMMIT`.
 
 The hint covers only a HEAD that the remote had. With a new commit of your own on top, receipt keeps the usual hint although older commits below it may have been removed: read `git log origin/main..HEAD` before you push commits that you do not recognize as new. The usual hint also stays when the reflog is missing or expired, when a query fails, and when your fetches no longer update the cached branch.
+
+### Commits that a rebase dropped
+
+If a teammate's forced push removed a commit that you had already pushed, `git pull --rebase` and a bare `git rebase` treat it as published and leave it out without a message. Your work is then on no branch, while receipt and departure can exit 0. `git merge origin/main` and `git rebase origin/main` keep the commit. If it was [removed on purpose](#commits-that-someone-removed-from-the-server), agree with your team first.
+
+To get such a commit back, find its ID in the reflog of your clone, then give it a branch:
+
+    git reflog
+    git branch rescued COMMIT
+
+`git log origin/main..rescued` shows what is missing on the server. Bring it into your branch with `git merge rescued`, then push. Do this soon and in the same clone: Git forgets such commits after some weeks, and no other clone has your reflog.
 
 ### Before the first push of a tag
 
