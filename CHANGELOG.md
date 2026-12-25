@@ -19,6 +19,7 @@
 - `j departure --json` has the advice of the plain report in an optional `hint`, as receipt and doctor do. Several lines are separated by a newline. Schema 1 stays, but a script that accepts only `id`, `status` and `detail` in a check must accept `hint` ([#630](https://github.com/Fallrod2/Jalonne/issues/630)).
 - Departure no longer passes another branch or a tag that is amended, rebased or moved during the check. It judges exactly the commits that it listed ([#642](https://github.com/Fallrod2/Jalonne/issues/642)).
 - Departure no longer reports `list incomplete` when a fetch or another command creates a tag or branch during the check ([#643](https://github.com/Fallrod2/Jalonne/issues/643)).
+- When Git times out, is killed or cannot start during the last checks of a clean project, `j sweep` names that cause instead of reporting a change or a failed scan. The JSON reason is `query_failed` and the row has no current observation. Status and exit code do not change ([#651](https://github.com/Fallrod2/Jalonne/issues/651)).
 
 ## [0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) — 2026-12-25
 
