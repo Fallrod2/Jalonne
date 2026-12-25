@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "rewrites.h"
 #include "departure.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -9,7 +10,7 @@
 #include <unistd.h>
 
 #define REMOTES "refs/remotes/"
-enum { PREFIX = sizeof REMOTES - 1, LINE = 8192 };
+enum { PREFIX = sizeof REMOTES - 1, LINE = 8192, MAX_DEPTH = 64, MAX_LOGS = 1000000 };
 
 static int run(struct output *o, int dirfd, char *const args[])
 {
@@ -157,8 +158,8 @@ static bool judge(struct rewrites *w, struct output *o, struct reflogs *logs, in
     char *const log[] = {"-C", dirfd >= 0 ? "." : (char *)path, "log", "-g",
                          "--no-show-signature", "--no-patch", "--format=%gD%x09%H%x09%gs",
                          "--glob=" REMOTES "*", "--", NULL};
-    /* Without originals or cached refs, there is nothing left to judge. */
-    bool read = !originals || !logs->count ||
+    /* Without cached refs, there is nothing left to judge. */
+    bool read = !logs->count ||
                 (!git_stream(o, dirfd, log, scan_reflogs, logs) && !o->warned && !logs->used);
     for (size_t i = 0; read && i < logs->count; i++) {
         struct cached *ref = &logs->items[i];
@@ -177,13 +178,73 @@ static bool judge(struct rewrites *w, struct output *o, struct reflogs *logs, in
     return read;
 }
 
+/* Whether the end of an open reflog file may come from a rewrite. Git then decides. Like
+ * judge_entry, read past the entries of a renamed remote. The line of a rewrite is far
+ * shorter than the limit. */
+static bool log_suspect(int fd, off_t size)
+{
+    char text[LINE + 1];
+    off_t start = size > LINE ? size - LINE : 0;
+    ssize_t n;
+    do
+        n = pread(fd, text, LINE, start);
+    while (n < 0 && errno == EINTR);
+    /* Another Git may be writing a line that has no end yet. */
+    while (n > 0 && text[n - 1] != '\n')
+        n--;
+    bool renamed = false;
+    while (n > 0) {
+        text[--n] = 0;
+        while (n > 0 && text[n - 1] != '\n')
+            n--;
+        if (strstr(text + n, "\tfilter-branch: "))
+            return true;
+        if (!strstr(text + n, "\tremote: renamed "))
+            return false;
+        renamed = true;
+    }
+    return renamed && start;
+}
+
+/* Whether a reflog file at or below name may end with a rewrite. What cannot be read
+ * gives no sign, like a missing reflog. Never follows links below the first folder. */
+static bool logs_suspect(int parent, const char *name, int depth, int *visited)
+{
+    struct stat st;
+    int fd = openat(parent, name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | (depth ? O_NOFOLLOW : 0));
+    if (fd < 0)
+        return false;
+    bool found = false;
+    DIR *dir = NULL;
+    if (!fstat(fd, &st) && S_ISREG(st.st_mode))
+        found = log_suspect(fd, st.st_size);
+    else if (depth < MAX_DEPTH)
+        dir = fdopendir(fd); /* Fails unless it is a folder. */
+    if (!dir) {
+        close(fd);
+        return found;
+    }
+    for (struct dirent *item; !found && ++*visited <= MAX_LOGS && (item = readdir(dir));)
+        if (*item->d_name != '.')
+            found = logs_suspect(fd, item->d_name, depth + 1, visited);
+    closedir(dir);
+    return found;
+}
+
+bool rewrites_possible(int common, bool reftable)
+{
+    struct stat st;
+    int visited = 0;
+    return common >= 0 && !reftable &&
+           (!fstatat(common, "refs/original/refs/remotes", &st, 0) ||
+            (errno != ENOENT && errno != ENOTDIR) ||
+            logs_suspect(common, "logs/refs/remotes", 0, &visited));
+}
+
 void rewrites_read(struct rewrites *w, bool listed, int dirfd, const char *path, int common,
                    bool reftable)
 {
-    struct stat st;
-    if (!listed && (common < 0 || reftable ||
-                    (fstatat(common, "refs/original/refs/remotes", &st, 0) &&
-                     (errno == ENOENT || errno == ENOTDIR))))
+    if (!listed && !rewrites_possible(common, reftable))
         return;
     struct output *o = malloc(sizeof *o);
     struct reflogs *logs = calloc(1, sizeof *logs);

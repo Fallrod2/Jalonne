@@ -3,6 +3,7 @@
 #include "codes.h"
 #include "departure.h"
 #include "overview.h"
+#include "rewrites.h"
 #include "snapshot.h"
 #include "terminal.h"
 #include "workspace.h"
@@ -47,6 +48,20 @@ static bool at_top(const char *root)
     struct stat here, top;
     return !stat(".", &here) && !stat(root, &top) &&
            here.st_dev == top.st_dev && here.st_ino == top.st_ino;
+}
+
+/* Whether git filter-branch wrote the cached upstream here. An unclear answer counts. */
+static bool upstream_rewritten(struct output *o)
+{
+    static const struct inspection unknown = {0};
+    if (GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}") || !o->len)
+        return true;
+    char *ref = strdup(o->data);
+    if (ref)
+        ref[strcspn(ref, "\n")] = 0;
+    bool rewritten = !ref || cached_ref_rewritten(&unknown, false, -1, ".", ref);
+    free(ref);
+    return rewritten;
 }
 
 static int refresh(struct board *b)
@@ -97,6 +112,10 @@ static int refresh(struct board *b)
                 failed_query(b, o);
                 b->uncounted = "Upstream unknown";
             }
+        }
+        if (b->here.rewrites && b->tracking && upstream_rewritten(o)) {
+            b->tracking = false;
+            b->gap = GAP_REWRITTEN;
         }
     }
     b->ignored = b->repo && !at_top(b->here.root) ? directory_ignored(o, b->here.root) : 0;
@@ -304,6 +323,8 @@ static bool current(const struct board *b, const struct screen *v)
         putchar('\n');
     } else if (b->gap == GAP_EXCLUDED)
         puts(v->width >= 53 ? "Upstream left out by the fetch settings" : "Upstream not fetched");
+    else if (b->gap == GAP_REWRITTEN)
+        puts(v->width >= 53 ? "Upstream may be only a local rewrite" : "Upstream rewritten");
     else if (b->uncounted) {
         char text[64];
         snprintf(text, sizeof text, "%s   %s", b->uncounted,

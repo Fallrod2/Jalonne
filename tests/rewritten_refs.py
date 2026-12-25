@@ -16,6 +16,7 @@ DIVERGED = ("WARNING", "diverged from cached upstream")
 ADVICE = "Do not pull or merge the old commits"
 REMOVE = "git rm -q --cached --ignore-unmatch secret.txt"
 OLD = "refs/original/refs/remotes/origin/"
+MINE = "refs/original/refs/heads/main"
 
 
 def run(cwd, *args, code=0):
@@ -54,6 +55,12 @@ def rewrite(repo, *refs, command=REMOVE):
     git(repo, "filter-branch", "-f", "--index-filter", command, "--tag-name-filter", "cat", "--",
         *(refs or ("--all",)))
     assert refs or git(repo, "for-each-ref", OLD)
+
+
+def cleanup(repo):
+    """The step that the manual of git filter-branch gives."""
+    for ref in git(repo, "for-each-ref", "--format=%(refname)", "refs/original").split():
+        git(repo, "update-ref", "-d", ref)
 
 
 def departure(repo, code):
@@ -201,8 +208,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-rewritten-") as directory:
     server, repo = project("guide")
     rewrite(repo)
     git(repo, "fetch", "-q", "origin")
-    assert not git(repo, "log", "--oneline", f"{OLD}main..origin/main")
-    live = receipt(repo, 1)[0]["remote_commit"][1]
+    live = git(repo, "rev-parse", "origin/main")
+    assert not git(repo, "log", "--oneline", f"{MINE}..{live}")
     push = ("push", "-q", f"--force-with-lease=main:{live}", "origin", "main")
     other = home / "late"
     git(home, "clone", "-q", server.as_uri(), other)
@@ -212,13 +219,111 @@ with tempfile.TemporaryDirectory(prefix="jalonne-rewritten-") as directory:
     git(other, "push", "-q", "--force", "origin", "HEAD^:main")
     git(repo, *push)
     clear(repo)
-    print("ok the guide replaces only the commit that receipt showed")
+    assert receipt(repo, 0)[0]["revision"] == ("PASS", "synchronized")
 
-    # HEAD only: the cached branch still names what the server has.
-    server, repo = project("head")
-    rewrite(repo, "main")
-    rows, text = departure(repo, 1)
-    assert rows["current_branch"] == DIVERGED and ADVICE not in text, text
+    # A teammate's commit that was fetched but not merged before the rewrite. A forced push
+    # would delete it, so the comparison of the guide must show it.
+    server, repo = project("unmerged")
+    old = git(repo, "rev-parse", "main")
+    other = home / "early"
+    git(home, "clone", "-q", server.as_uri(), other)
+    commit(other, "notes", "theirs")
+    git(other, "push", "-q", "origin", "main")
+    git(repo, "fetch", "-q")
+    rewrite(repo)
+    git(repo, "fetch", "-q")
+    live = git(repo, "rev-parse", "origin/main")
+    assert "notes" in git(repo, "log", "--oneline", f"{MINE}..{live}")
+    # Without refs/original, the reflog names the same commit.
+    cleanup(repo)
+    lines = git(repo, "reflog", "show", "--no-abbrev", "main").splitlines()
+    oldest = max(i for i, line in enumerate(lines) if "filter-branch: rewrite" in line)
+    assert lines[oldest + 1].split()[0] == old, lines
+    print("ok the guide replaces only a commit whose history was compared")
+
+    # HEAD only: the cached branch still names what the server has. A merge would bring the
+    # removed file back all the same.
+    for early in (True, False):
+        server, repo = project(f"head{early}", early=early)
+        rewrite(repo, "main")
+        rows, text = departure(repo, 1)
+        assert rows["current_branch"] == DIVERGED and ADVICE not in text, text
+        assert "0 behind" not in run(repo, binary, "--plain")
+        refuse_copies(receipt(repo, 1)[1])
+        refuse_copies(receipt(repo, 1, "--tag", "v1")[1])
+
+    # Two different rewrites: the server still has the commits from before the first one.
+    rewrite(repo, "main", command="git rm -q --cached --ignore-unmatch readme")
+    refuse_copies(receipt(repo, 1)[1])
+    # A server with a history of its own never had the old commits.
+    git(home, "init", "-q", "-b", "main", home / "own")
+    commit(home / "own", "course", "one")
+    git(repo, "remote", "add", "school", (home / "own").as_uri())
+    git(repo, "fetch", "-q", "school")
+    text = receipt(repo, 1, "--remote", "school")[1]
+    assert "HEAD shares no history" in text and "git filter-branch" not in text, text
+
+    # The documented cleanup, a second run and another place for the old refs leave only the
+    # reflog as evidence.
+    for name in ("cleaned", "again", "elsewhere"):
+        server, repo = project(name)
+        assert "0 ahead   0 behind" in run(repo, binary, "--plain")
+        if name == "elsewhere":
+            git(repo, "filter-branch", "--original", "refs/kept", "--index-filter", REMOVE,
+                "--tag-name-filter", "cat", "--", "--all")
+        else:
+            rewrite(repo)
+            if name == "cleaned":
+                cleanup(repo)
+            else:
+                run(repo, "git", "filter-branch", "-f", "--index-filter", REMOVE, "--", "--all")
+        assert not git(repo, "for-each-ref", "refs/original")
+        rows = alert(repo)
+        assert rows["tags"][0] == "UNKNOWN", rows
+        assert sweep(repo, 2)[0]["status"] == "UNKNOWN"
+        assert "Upstream may be only a local rewrite" in run(repo, binary, "--plain")
+        assert json.loads(run(repo, binary, "--json"))["cached_upstream"] is None
+        refuse_copies(receipt(repo, 1)[1])
+        refuse_copies(receipt(repo, 1, "--tag", "v1")[1])
+        git(repo, "checkout", "-q", "--detach")
+        assert departure(repo, 2)[0]["current_branch"] == ("UNKNOWN", "detached HEAD")
+        git(repo, "checkout", "-q", "main")
+        linked = home / f"{name}.linked"
+        git(repo, "worktree", "add", "-q", "-b", "extra", linked, "origin/main")
+        assert departure(linked, 2)[0]["current_branch"] == REWRITTEN
+        git(repo, "worktree", "remove", linked)
+        # The rename of the remote adds an entry that says nothing about the value.
+        git(repo, "remote", "rename", "origin", "school")
+        git(repo, "remote", "rename", "school", "origin")
+        alert(repo)
+        # The end of the alert is the same as with refs/original.
+        git(repo, "push", "-q", "--force", "origin", "main", "v1",
+            "refs/remotes/origin/side:refs/heads/side")
+        alert(repo)
+        for branch in ("main", "side"):
+            git(repo, "update-ref", "-d", f"refs/remotes/origin/{branch}")
+        git(repo, "fetch", "-q", "origin")
+        clear(repo)
+        assert sweep(repo, 0)[0]["status"] == "CLEAN"
+        assert "0 ahead   0 behind" in run(repo, binary, "--plain")
+
+    # A reflog that says nothing, or cannot be read, is like a missing one.
+    log = repo / ".git/logs/refs/remotes/origin/main"
+    entry = log.read_text()
+    ids, message = entry.rstrip("\n").split("\t")
+    for text in ("", "\n", "x", "\0\n", f"{ids}\t{'x' * 20000}\n", entry + "partial",
+                 entry + entry.replace(message, "filter-branch: rewrite")[:-1]):
+        log.write_text(text)
+        clear(repo)
+    log.unlink()
+    os.mkfifo(log)
+    # Git itself would wait for a writer, so only the dashboard shows that Jalonne does not.
+    assert "0 ahead   0 behind" in run(repo, binary, "--plain")
+    log.unlink()
+    # A partial line does not hide the rewrite before it.
+    log.write_text(entry.replace(message, "filter-branch: rewrite") + "partial")
+    alert(repo)
+    print("ok the reflog is enough once refs/original is gone")
 
     # Every way to store refs, and a linked worktree.
     for name, options in (("packed", ()), ("reftable", ("--ref-format=reftable",))):

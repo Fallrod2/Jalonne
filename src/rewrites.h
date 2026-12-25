@@ -20,10 +20,14 @@ struct rewrites {
     size_t count;
     bool all; /* The evidence is incomplete, so no cached ref counts. */
 };
+/* Whether the opened common directory has a file below refs/original for a cached ref, or
+ * a reflog of one that may end with a rewrite, as after refs/original was deleted. Runs
+ * no Git. Reftable has no such files, so then only refs/original counts, once listed. */
+bool rewrites_possible(int common, bool reftable);
 /* Judge what is true now: a fetch or push recorded after the rewrite makes a cached ref
- * count again. listed is the answer of rewrites_cut. Without it and without a file below
- * refs/original in the opened common directory, this needs no Git call, else two. Keeps
- * no other output. path and dirfd as for the snapshots. */
+ * count again. listed is the answer of rewrites_cut. Without it and without
+ * rewrites_possible, this needs no Git call, else two. Keeps no other output. path and
+ * dirfd as for the snapshots. */
 void rewrites_read(struct rewrites *w, bool listed, int dirfd, const char *path, int common,
                    bool reftable);
 bool rewrites_any(const struct rewrites *w);

@@ -1605,24 +1605,48 @@ static bool rewritten_to(struct output *o, char *cached, const char *commit)
            o->warned || !whole_lines(o) || strstr(o->data, commit);
 }
 
-/* Whether HEAD has commits that git filter-branch --all wrote here, while the target has
+/* Put the entry before the one that a line of git log -g names after its commit in text. */
+static void entry_before(const char *line, char *text, size_t size)
+{
+    const char *name = strchr(line, ' '), *at = name ? strstr(name, "@{") : NULL;
+    snprintf(text, size, "%.*s@{%lu}", at ? (int)(at - name) - 1 : 0, at ? name + 1 : "",
+             at ? strtoul(at + 2, NULL, 10) + 1 : 0);
+}
+
+/* Whether HEAD has commits that git filter-branch wrote here, while the target has
  * those from before. A merge would bring back what the rewrite removed. foreign: HEAD and
- * the target share no history. One Git call for most clones, two more after a rewrite,
- * and one more if foreign. */
+ * the target share no history. One Git call for most clones, at most four more after a
+ * rewrite, and one more if foreign. */
 static bool rewritten_here(struct output *o, const struct destination *dst, bool foreign,
                            const char *local, const char *live)
 {
-    char cached[2 * WIDTH + 32], contains[80], latest[65];
-    if (!strncmp(dst->ref, "refs/heads/", 11)) {
-        snprintf(cached, sizeof cached, "refs/remotes/%s/%s", dst->remote, dst->ref + 11);
-        if (!GIT(o, "log", "-g", "-1", "--no-show-signature", "--no-patch",
-                 "--grep-reflog=^filter-branch: rewrite", "--format=%H", cached, "--") &&
-            !o->warned && line(o, latest, sizeof latest) && valid_oid(latest) &&
-            !GIT(o, "merge-base", "--is-ancestor", latest, (char *)local) &&
-            GIT(o, "merge-base", "--is-ancestor", latest, (char *)live) == 1)
-            return true;
+    char cached[2 * WIDTH + 32], first[sizeof cached], contains[80], commit[65];
+    /* The reflog of HEAD also has a rewrite of the current branch only, and serves a tag.
+     * The brackets make a glob, so that a missing cached branch is no error. */
+    bool branch = !strncmp(dst->ref, "refs/heads/", 11) && dst->ref[11];
+    size_t length = branch ? strlen(dst->ref + 11) - 1 : 0;
+    snprintf(cached, sizeof cached, "--glob=refs/remotes/%s/%.*s[%c]", dst->remote,
+             (int)length, dst->ref + 11, branch ? dst->ref[11 + length] : '/');
+    if (!GIT(o, "log", "-g", "--no-show-signature", "--no-patch",
+             "--grep-reflog=^filter-branch: rewrite", "--format=%H %gD", cached, "HEAD", "--") &&
+        !o->warned && o->len && whole_lines(o)) {
+        o->data[o->len - 1] = 0;
+        const char *last = strrchr(o->data, '\n');
+        snprintf(commit, sizeof commit, "%.*s", (int)strcspn(o->data, " "), o->data);
+        entry_before(last ? last + 1 : o->data, cached, sizeof cached);
+        entry_before(o->data, first, sizeof first);
+        if (valid_oid(commit) && !GIT(o, "merge-base", "--is-ancestor", commit, (char *)local) &&
+            GIT(o, "merge-base", "--is-ancestor", commit, (char *)live) == 1) {
+            /* The target can also differ for another reason. It has old commits if it met
+             * the history before the latest or the first rewrite where HEAD does not. If
+             * those entries expired, assume so: the advice is the careful one. */
+            int rc = GIT(o, "merge-base", (char *)live, first, cached);
+            if (rc != 1 && (rc || !line(o, commit, sizeof commit) ||
+                            GIT(o, "merge-base", "--is-ancestor", commit, (char *)local)))
+                return true;
+        }
     }
-    /* Without that reflog entry, or for a tag, the commit from before is the evidence. */
+    /* Without that reflog entry, the commit from before is the evidence. */
     snprintf(contains, sizeof contains, "--contains=%s", live);
     snprintf(cached, sizeof cached, "refs/original/refs/remotes/%s/", dst->remote);
     return foreign && !GIT(o, "for-each-ref", contains, "--format=%(refname)", cached) &&
