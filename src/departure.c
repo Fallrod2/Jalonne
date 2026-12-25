@@ -1375,7 +1375,10 @@ static void inspect_saved(struct report *r, struct output *o, const char *projec
     }
     size_t number = history_project(h, project);
     if (!number)
-        check(r, "project", FAIL, "no unique saved project. Check j recent or use a longer path");
+        check(r, "project", FAIL, "no saved project has this name. Check j recent");
+    else if (number > SESSION_LIMIT)
+        check(r, "project", FAIL,
+              "several saved projects match. Use a longer path, such as --project team/api");
     else if (!saved_git_allowed()) {
         char detail[96];
         snprintf(detail, sizeof detail, "%s override prevents saved project checks",

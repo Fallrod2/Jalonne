@@ -11,6 +11,7 @@
 - Show the advice for an ignored directory in the dashboard departure view too, instead of printing it behind the view (#443).
 - Name `TERM` when `j -i` refuses to start in a terminal where it is missing, empty or `dumb`, and treat an empty `TERM` like a missing one (#434).
 - Judge symbolic links in departure and receipt also when a branch or tag is named after the full commit ID (#455).
+- Tell a `--project` name that matches no saved project from one that matches several, in resume, forget and departure. Exit codes and `no_unique_project` are unchanged (#416).
 
 ## [0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) — 2026-12-25
 
