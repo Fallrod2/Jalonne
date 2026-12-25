@@ -1217,7 +1217,10 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
               s.conflicts ? "unmerged entries" : "none");
 
     int local, embedded = embedded_repositories(o, dirfd, path, &local);
-    if (embedded < 0)
+    if (embedded == MODULES_NOT_FETCHED) {
+        check(r, "embedded_repos", UNKNOWN, ".gitmodules not fetched by this partial clone");
+        hint(r, UNKNOWN, "Fetch it with git show HEAD:.gitmodules");
+    } else if (embedded < 0)
         check(r, "embedded_repos", UNKNOWN, git_problem("index or .gitmodules unavailable"));
     else if (embedded) {
         check(r, "embedded_repos", WARNING, "embedded Git repository recorded without its files");
@@ -1246,7 +1249,11 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
 
     /* Without a readable commit, another check already says so. */
     unsigned links = damaged || !s.head[0] ? 0 : outside_links(o, dirfd, s.head);
-    if (links & LINKS_UNREAD)
+    if (links & LINKS_UNFETCHED) {
+        check(r, "outside_links", UNKNOWN, "symbolic links not fetched by this partial clone");
+        hint(r, UNKNOWN, "Fetch with git ls-tree -r --full-tree HEAD | awk '/^120000/{print $3}' | "
+                         "git cat-file --batch-check");
+    } else if (links & LINKS_UNREAD)
         check(r, "outside_links", UNKNOWN,
               git_problem("symbolic links of the current commit unreadable"));
     if (links & LINKS_OUTSIDE) {

@@ -246,3 +246,147 @@ with tempfile.TemporaryDirectory(prefix="jalonne-links-") as directory:
         assert b"WARNING  outside_links" in proc.stdout, (closed, proc.stdout)
         assert b"unreadable" not in proc.stdout, (closed, proc.stdout)
     print("ok object formats, empty repository and closed streams")
+
+    # A sparse partial clone lacks both a harmless link and .gitmodules. The report
+    # names the cause and a command that works. Nothing is fetched before it.
+    inner = "1" * 40
+    git(repo, "fetch", "-q")  # Another clone pushed.
+    git(repo, "reset", "-q", "--soft", "origin/main")
+    git(repo, "read-tree", base)
+    link = git(repo, "hash-object", "-w", "--stdin", data=b"src").decode()
+    modules = git(repo, "hash-object", "-w", "--stdin", data=b'[submodule "lib"]\n\tpath = lib\n'
+                  b"\turl = https://example.invalid/lib\n").decode()
+    git(repo, "update-index", "--index-info", data=(
+        f"120000 {link}\tweb/current\n100644 {modules}\t.gitmodules\n"
+        f"160000 {inner}\tlib\n").encode())
+    commit()
+
+    def sparse_clone(name):
+        cwd = tmp / name
+        git(tmp, "clone", "-q", "--filter=blob:none", "--no-checkout", server.as_uri(), str(cwd))
+        # A checkout before this would fetch the files of the root folder.
+        git(cwd, "sparse-checkout", "set", "--no-cone", "/src/")
+        git(cwd, "checkout", "-q", "main")
+        assert not git(cwd, "status", "--porcelain")
+        return cwd
+
+    def details(cwd, command, code, **extra):
+        proc = sp.run([binary, command, "--json"], cwd=cwd, env=env | extra,
+                      capture_output=True, timeout=30)
+        assert proc.returncode == code and not proc.stderr, proc
+        return {c["id"]: (c["status"], c["detail"], c.get("hint"))
+                for c in json.loads(proc.stdout)["checks"]
+                if c["id"] in ("outside_links", "embedded_repos")}
+
+    def sweep(cwd, code):
+        plain, raw = (sp.run([binary, "sweep", *args], cwd=cwd, env=env, capture_output=True,
+                             timeout=30) for args in ((), ("--json",)))
+        assert plain.returncode == raw.returncode == code, (plain, raw)
+        return plain.stdout.decode(), json.loads(raw.stdout)["projects"][0]
+
+    def shell(cwd, command):
+        sp.run(["sh", "-c", command], cwd=cwd, env=env, check=True, capture_output=True, timeout=30)
+
+    absent = {"outside_links": "symbolic links not fetched by this partial clone",
+              "embedded_repos": ".gitmodules not fetched by this partial clone"}
+    fetch_links = ("git ls-tree -r --full-tree HEAD | awk '/^120000/{print $3}' | "
+                   "git cat-file --batch-check")
+    fetch_modules = "git show HEAD:.gitmodules"
+    guide = (Path(__file__).resolve().parent.parent / "docs/departure.md").read_text()
+    thin = sparse_clone("thin")
+    before = git(thin, "--no-lazy-fetch", *missing)
+    assert f"?{link}".encode() in before and f"?{modules}".encode() in before
+    # Without this option, git fetch can read .gitmodules to look for submodules.
+    git(thin, "fetch", "-q", "--no-recurse-submodules")
+    for command in ("receipt", "departure"):
+        found = details(thin, command, 2)
+        assert {k: v[:2] for k, v in found.items()} == {
+            k: ("UNKNOWN", text) for k, text in absent.items()}, found
+        assert command == "departure" or all("remote_commit ID" in v[2] for v in found.values())
+    text = sp.run([binary, "departure"], cwd=thin, env=env, capture_output=True,
+                  timeout=30).stdout.decode()
+    for command in (fetch_links, fetch_modules):
+        assert command in text and command in guide, (command, text)
+    sp.run([binary, "pause"], cwd=thin, env=env, check=True, capture_output=True, timeout=30)
+    plain, row = sweep(thin, 2)
+    assert "embedded repositories unknown (.gitmodules not fetched)" in plain, plain
+    assert fetch_modules in plain, plain
+    assert row["embedded_repos"] is None and row["reason"] == "query_failed", row
+    assert git(thin, "--no-lazy-fetch", *missing) == before, "objects were fetched"
+
+    # Each command settles its own check, also from a subfolder.
+    shell(thin / "src", fetch_links)
+    for command in ("receipt", "departure"):
+        assert details(thin, command, 2).keys() == {"embedded_repos"}
+    shell(thin / "src", fetch_modules)
+    for command in ("receipt", "departure"):
+        assert details(thin, command, 0) == {}
+    plain, row = sweep(thin, 0)
+    assert "not fetched" not in plain and row["embedded_repos"] is False, plain
+
+    # Damage is not an object left out by the filter, even in a partial clone.
+    unread = {"departure": {"outside_links": "symbolic links of the current commit unreadable",
+                            "embedded_repos": "index or .gitmodules unavailable"},
+              "receipt": {"outside_links": "symbolic links of the target commit unreadable",
+                          "embedded_repos": ".gitmodules of the target commit unreadable"}}
+
+    def damaged(cwd, ids):
+        for command, expected in unread.items():
+            found = details(cwd, command, 2)
+            for check in ids:
+                assert found[check] == ("UNKNOWN", expected[check], None), (command, found)
+        if "embedded_repos" in ids:
+            assert "not fetched" not in sweep(cwd, 2)[0]
+
+    def loose(cwd, name):
+        return cwd / ".git/objects" / name[:2] / name[2:]
+
+    # The file of a promised object is here, but holds something else.
+    for content in (b"", b"damaged"):
+        for name in (link, modules):
+            path = loose(thin, name)
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(content)
+        packs = thin / ".git/objects/pack"
+        holding = [p for p in packs.glob("*.idx") if any(
+            name.encode() in git(thin, "show-index", data=p.read_bytes()) for name in (link, modules))]
+        for index in holding:  # Git would read the good copy in the pack.
+            for part in packs.glob(index.stem + ".*"):
+                part.unlink()
+        damaged(thin, unread["departure"])
+    for name in (link, modules):
+        loose(thin, name).unlink()
+    assert details(thin, "departure", 2)["outside_links"][1] == absent["outside_links"]
+
+    # An object made here and then lost was never promised by the server.
+    lost_link = git(thin, "hash-object", "-w", "--stdin", data=b"src/deep").decode()
+    git(thin, "update-index", "--add", "--cacheinfo", f"120000,{lost_link},web/mine")
+    commit(thin)
+    loose(thin, lost_link).unlink()
+    damaged(thin, ["outside_links"])
+    assert details(thin, "departure", 2)["embedded_repos"][1] == absent["embedded_repos"]
+    lost = git(thin, "hash-object", "-w", "--stdin", data=b"[core]\n").decode()
+    git(thin, "update-index", "--cacheinfo", f"100644,{lost},.gitmodules")
+    commit(thin)
+    loose(thin, lost).unlink()
+    damaged(thin, unread["departure"])
+    for command, expected in unread.items():  # A path from the top, not from here.
+        assert details(thin / "src", command, 2)["embedded_repos"][1] == expected["embedded_repos"]
+
+    # Without an answer about the server's promise, nothing is claimed.
+    git(repo, "push", "-qf", "origin", "HEAD:main")
+    fresh = sparse_clone("fresh")
+    (shim / "git").write_text('#!/bin/sh\ncase " $* " in *" --missing=allow-promisor "*) exit 1 ;; '
+                              'esac\nexec "$REAL_GIT" "$@"\n')
+    for command, expected in unread.items():
+        found = details(fresh, command, 2, **counted)
+        assert {k: v[1] for k, v in found.items()} == expected, found
+    # A commit with another certain gap stays unknown for that reason.
+    git(repo, "update-index", "--add", "--cacheinfo", "120000," + git(
+        repo, "hash-object", "-w", "--stdin", data=b"x" * 5000).decode() + ",web/long")
+    commit()
+    git(fresh, "pull", "-q")
+    git(fresh, "cat-file", "-e", "HEAD:web/long")
+    git(fresh, "cat-file", "-p", "HEAD:web/long")
+    assert details(fresh, "departure", 2)["outside_links"][1] == unread["departure"]["outside_links"]
+    print("ok objects that a partial clone did not fetch are told from damaged ones")

@@ -143,7 +143,8 @@ static const char *reason(const struct observation *o)
         return o->submodules == SUBMODULE_NO_COMMIT ? "Submodule no commit" :
                                                       "Submodule unusable";
     if (o->embedded)
-        return o->embedded < 0 ? "Index unavailable" : "Embedded Git repo";
+        return o->embedded == MODULES_NOT_FETCHED ? "Modules not fetched" :
+               o->embedded < 0 ? "Index unavailable" : "Embedded Git repo";
     if (o->local_modules)
         return o->local_modules < 0 ? "Submodule unknown" : "Local submodule";
     if (o->refs == SUBMODULE_REFS_UNCACHED || o->refs < 0)

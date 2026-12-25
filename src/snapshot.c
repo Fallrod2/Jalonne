@@ -1962,7 +1962,33 @@ static const struct declaration *declared(const struct declaration *found, size_
     return low < count && !strcmp(found[low].path, path) && found[low].url ? &found[low] : NULL;
 }
 
-/* 1 if a link has no usable declaration, 0 if all do, -1 if unavailable. Collect
+bool only_unfetched(struct output *o, int dirfd, const char *dir, const char *commit,
+                    const char *path)
+{
+    char tree[80];
+    snprintf(tree, sizeof tree, "%s^{tree}", commit);
+    /* Git knows the objects that a promisor remote sent or referred to. */
+    return !SCAN_GIT(o, dirfd, dir, "--no-literal-pathspecs", "rev-list", "--objects",
+                     "--quiet", "--missing=allow-promisor", tree, "--", (char *)path) &&
+           !o->warned;
+}
+
+bool modules_not_fetched(struct output *o, int dirfd, const char *dir, const char *commit,
+                         const char *id)
+{
+    char name[80];
+    size_t length = strlen(id);
+    if (git_last_failure() != GIT_COMPLETED) /* Keep that cause. */
+        return false;
+    snprintf(name, sizeof name, "%s:.gitmodules", commit);
+    /* Git prints an error for an object that is here but damaged. */
+    return SCAN_GIT(o, dirfd, dir, "cat-file", "-t", (char *)id) == 128 && !o->warned &&
+           !SCAN_GIT(o, dirfd, dir, "rev-parse", "--verify", "--quiet", name) &&
+           o->len == length + 1 && !strncmp(o->data, id, length) &&
+           only_unfetched(o, dirfd, dir, commit, ":(top).gitmodules");
+}
+
+/* 1 if a link has no usable declaration, 0 if all do, negative if unavailable. Collect
  * the sources of the declared ones. */
 static int undeclared(const struct link_scan *scan, struct output *o, int dirfd,
                       const char *directory, unsigned *sources)
@@ -1977,7 +2003,8 @@ static int undeclared(const struct link_scan *scan, struct output *o, int dirfd,
     snprintf(blob, sizeof blob, "--blob=%s", scan->modules);
     if (SCAN_GIT(o, dirfd, directory, "config", blob, "--no-includes", "-z", "--list") ||
         o->warned)
-        return -1;
+        return modules_not_fetched(o, dirfd, directory, "HEAD", scan->modules) ?
+               MODULES_NOT_FETCHED : -1;
     size_t count;
     struct declaration *found = submodule_declarations(o, &count);
     if (!found)

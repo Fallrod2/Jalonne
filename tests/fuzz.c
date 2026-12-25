@@ -714,7 +714,7 @@ static bool fuzz_batch(struct input *in, bool mutated)
     unsigned found = outside_links(out, -1, A);
     free(out);
     batch_reply = NULL;
-    REQUIRE_THAT(found <= (LINKS_OUTSIDE | LINKS_UNREAD));
+    REQUIRE_THAT(found <= (LINKS_OUTSIDE | LINKS_UNREAD | LINKS_UNFETCHED));
     REQUIRE_THAT(mutated || !found);
     if (found & LINKS_UNREAD)
         return false;

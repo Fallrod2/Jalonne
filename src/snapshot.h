@@ -293,13 +293,25 @@ void index_conflicts(struct session *s, struct output *o, int dirfd, const char 
  * would otherwise expand a sparse index and can write objects. */
 #define KEEP_SPARSE_INDEX "-c", "core.sparseCheckout=true", \
                           "-c", "sparse.expectFilesOutsideOfPatterns=true"
+/* Unavailable for one certain cause: see modules_not_fetched. */
+enum { MODULES_NOT_FETCHED = -2 };
 /* Look for index entries that link to another repository without a path and url
  * in the index's .gitmodules. Inspect the whole worktree at dirfd, or the one that
  * contains path if it is negative. From its root, Git could discover another one.
- * 0 if none, 1 if found, -1 if unavailable. Git never enters the linked repository.
+ * 0 if none, 1 if found, negative if unavailable. Git never enters the linked repository.
  * local receives the same values for declared links whose url can only be fetched
  * from this machine. */
 int embedded_repositories(struct output *o, int dirfd, const char *path, int *local);
+/* Whether a partial clone can still fetch every object that the tree of commit lacks,
+ * limited to a pathspec unless that is NULL. False for an object that no server promised, such
+ * as one made here and then lost, and without certain evidence. Nothing is fetched.
+ * Git skips a damaged object here, so first establish that none is. */
+bool only_unfetched(struct output *o, int dirfd, const char *dir, const char *commit,
+                    const char *path);
+/* The same for .gitmodules, when a call that read the object id has just failed. Rules
+ * out damage, and an id that is not the one in commit. */
+bool modules_not_fetched(struct output *o, int dirfd, const char *dir, const char *commit,
+                         const char *id);
 /* 1 if Git ignores the current directory below root and nothing in it is tracked
  * or could be added without force, 0 otherwise, -1 if unavailable. */
 int directory_ignored(struct output *o, const char *root);
