@@ -43,6 +43,25 @@ int cancel_end(void)
     return !stop_key && terminal_stopped() ? -1 : stop_key;
 }
 
+/* The entry stored under exactly this path, or h->count. */
+static size_t stored(const struct history *h, const char *root)
+{
+    size_t i = 0;
+    while (i < h->count && strcmp(h->items[i].root, root))
+        i++;
+    return i;
+}
+
+const char *history_reread(struct history *h, const char *root, size_t *entry)
+{
+    if (history_load(h))
+        return "Saved history cannot be read.";
+    if (!root)
+        return NULL;
+    *entry = stored(h, root);
+    return *entry < h->count ? NULL : "Saved entry was removed.";
+}
+
 static int scan(const struct history *h, struct screen *v, struct review *r)
 {
     struct output *out = malloc(sizeof *out);
@@ -353,11 +372,31 @@ static void draw(const struct history *h, const struct review *r, const struct s
         place_cursor(1, 1);
 }
 
-int overview(const struct history *h, struct screen *v)
+/* Show why the sweep cannot use the selected entry. Return 1 to quit. */
+static int stale_sweep(const char *problem)
+{
+    int key;
+    do {
+        printf("\033[H\033[2J  SWEEP\n  %s\n  %s\n  Esc back   q quit\n", problem, STALE_NEXT);
+        place_cursor(1, 1);
+        key = terminal_key();
+    } while (key >= 0 && key != 'q' && key != 27 && key != '\n');
+    return key == 'q' || key < 0;
+}
+
+int overview(const struct history *list, struct screen *v)
 {
     struct review *r = calloc(1, sizeof *r);
-    if (!r)
+    struct history *h = malloc(sizeof *h); /* As of the last scan. */
+    if (!r || !h) {
+        free(r);
+        free(h);
         return 2;
+    }
+    /* The highlighted project, by path: positions can move between reads. */
+    char chosen[sizeof h->items->root] = "";
+    if (v->selected < list->count)
+        strcpy(chosen, list->items[v->selected].root);
     bool rescan = true;
     int result = 0;
     for (;;) {
@@ -369,14 +408,22 @@ int overview(const struct history *h, struct screen *v)
                 result = key == 'q' || key < 0;
                 break;
             }
+            size_t preferred = 0;
+            const char *problem = history_reread(h, *chosen ? chosen : NULL, &preferred);
+            if (problem) {
+                result = stale_sweep(problem);
+                break;
+            }
             int action = scan(h, v, r);
             if (action) {
                 result = action < 0 ? 0 : action;
                 break;
             }
-            filter(h, r, r->count ? r->index[r->cursor] : v->selected);
+            filter(h, r, preferred);
             rescan = false;
         }
+        if (r->count)
+            strcpy(chosen, h->items[r->index[r->cursor]].root);
         dimensions(v);
         draw(h, r, v);
         int key = terminal_key();
@@ -392,21 +439,25 @@ int overview(const struct history *h, struct screen *v)
             rescan = true;
         } else if (!r->note && key == 'f') {
             r->alerts = !r->alerts;
-            filter(h, r, r->count ? r->index[r->cursor] : v->selected);
+            filter(h, r, r->count ? r->index[r->cursor] : stored(h, chosen));
         } else if (!r->note && (key == 'j' || key == KEY_DOWN) && r->cursor + 1 < r->count)
             r->cursor++;
         else if (!r->note && (key == 'k' || key == KEY_UP) && r->cursor)
             r->cursor--;
     }
+    /* Keep the list marker on the same project. A newer one is not listed yet. */
     if (r->count)
-        v->selected = r->index[r->cursor];
+        strcpy(chosen, h->items[r->index[r->cursor]].root);
+    if (stored(list, chosen) < list->count)
+        v->selected = stored(list, chosen);
+    free(h);
     free(r);
     return result;
 }
 
-static void draw_paths(const struct screen *v, const struct history *h,
+static void draw_paths(const struct screen *v, const struct history *h, size_t entry,
                        const struct changed_paths *paths, const char **rows,
-                       size_t first, size_t capacity, const char *error)
+                       size_t first, size_t capacity, const char *error, bool stale)
 {
     fputs("\033[H\033[2J", stdout);
     if (!capacity) {
@@ -417,7 +468,7 @@ static void draw_paths(const struct screen *v, const struct history *h,
     paint(v, ACCENT);
     fputs("  COMMITTED PATHS / ", stdout);
     paint(v, NORMAL);
-    project_field(h, h->items[v->selected].root, v->width - 21, false);
+    project_field(h, h->items[entry].root, v->width - 21, false);
     putchar('\n');
     if (error) {
         paint(v, UNKNOWN_STYLE);
@@ -457,22 +508,40 @@ static void draw_paths(const struct screen *v, const struct history *h,
         }
     }
     rule(v);
-    puts(error ? "  Esc then c to retry    q quit" : "  j/k page   Esc back   q quit");
+    puts(stale ? "  Esc back   q quit" :
+         error ? "  Esc then c to retry    q quit" : "  j/k page   Esc back   q quit");
     place_cursor(1, 1);
 }
 
-int browse_changes(const struct history *h, struct screen *v)
+int browse_changes(const struct history *list, struct screen *v)
 {
     puts("\033[H\033[2J  Comparing locally. Esc cancel");
     if (fflush(stdout) == EOF)
         return 2;
-    struct changed_paths paths;
-    cancel_begin();
-    const char *error = load_changes(&h->items[v->selected], &paths);
-    int stop = cancel_end();
-    if (stop) {
-        free(paths.data);
-        return stop != 27;
+    struct history *now = malloc(sizeof *now);
+    if (!now)
+        return 2;
+    struct changed_paths paths = {0};
+    size_t entry = 0;
+    const char *error = history_reread(now, list->items[v->selected].root, &entry);
+    bool stale = error;
+    const struct history *h = now;
+    if (stale) {
+        /* Name the project from the list. Its entry there is never compared. */
+        h = list;
+        entry = v->selected;
+        static char message[96];
+        snprintf(message, sizeof message, "%s %s", error, STALE_NEXT);
+        error = message;
+    } else {
+        cancel_begin();
+        error = load_changes(&now->items[entry], &paths);
+        int stop = cancel_end();
+        if (stop) {
+            free(paths.data);
+            free(now);
+            return stop != 27;
+        }
     }
 
     /* Index one bounded, validated reply. Paging never reopens the repo. */
@@ -499,7 +568,7 @@ int browse_changes(const struct history *h, struct screen *v)
             first -= first % capacity;
             room = capacity;
         }
-        draw_paths(v, h, &paths, rows, first, capacity, error);
+        draw_paths(v, h, entry, &paths, rows, first, capacity, error, stale);
         key = terminal_key();
         if (key == 'q' || key < 0 || key == 27 || key == '\n')
             break;
@@ -509,5 +578,6 @@ int browse_changes(const struct history *h, struct screen *v)
     }
     free(rows);
     free(paths.data);
+    free(now);
     return key == 'q' || key < 0;
 }

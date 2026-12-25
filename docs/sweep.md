@@ -50,7 +50,7 @@ A project that [borrows history](departure.md#borrowed-history) from an unavaila
 
 ## Interactive review
 
-From the main list in `j -i`, press **s** when you trust the saved worktrees. Jalonne checks the dashboard's current list in order with the same pinned-worktree inspection as the standalone command. Progress shows the active project. Escape cancels a running sweep, discards partial results and returns to the list. A blocking filesystem call can delay cancellation.
+From the main list in `j -i`, press **s** when you trust the saved worktrees. Jalonne reads saved history again and checks its entries in order with the same pinned-worktree inspection as the standalone command. If the highlighted entry was removed since the list was read, or history can no longer be read, the view says so and **r** on the list reloads it. Progress shows the active project. Escape cancels a running sweep, discards partial results and returns to the list. A blocking filesystem call can delay cancellation.
 
 ![Offline review of a project with local edits, a matching cached branch and a project without tracking](demo/sweep.svg)
 
@@ -61,7 +61,7 @@ The colored bar shows the distribution of review, unknown and clean states, in t
 | ↑ / ↓ or k / j | Move through results and pages without running Git again. |
 | f | Hide clean entries or restore the complete list. The word ALERTS shows while clean entries are hidden. |
 | Enter | Show or hide the selected saved note and path. Long text ends in a tilde, except the path, which keeps its end and starts with one. |
-| r | Recheck the same set of worktrees and hide the note. To include newly saved sessions, refresh the main screen first. |
+| r | Read saved history again, recheck its worktrees and hide the note. |
 | Esc | Hide a note, cancel a scan or return to the dashboard. |
 | q | Exit and restore the terminal. |
 
