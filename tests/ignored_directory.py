@@ -7,6 +7,8 @@ import subprocess as sp
 import sys
 import tempfile
 
+from fixture_files import same_advice
+
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
     raise RuntimeError("Run with Python assertions enabled")
@@ -51,6 +53,9 @@ def ignored(path, name="."):
     # The caller may stand below the project, so never suggest git init "here".
     assert "git init in its\n         top directory" in plain and "init here" not in plain
     assert "private-" not in plain, plain
+    # The wrapped advice stays one string, with its line break.
+    assert "git init in its\ntop directory" in row["hint"] and "private-" not in row["hint"], row
+    same_advice(plain, json.loads(j(path, 1, "departure", "--json"))["checks"])
     # Like untracked files, this needs review even when the revision matches.
     row = checks(path, 1, "receipt")["directory"]
     assert row["status"] == "WARNING" and "j departure" in row["detail"], row

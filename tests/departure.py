@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unicodedata
 
-from fixture_files import contents, empty_template
+from fixture_files import contents, empty_template, same_advice
 
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -40,6 +40,8 @@ def check(code, cwd=None, locked=None, mode=0, **expected):
     try:
         proc = sp.run([binary, "departure", "--json"], env=env, cwd=cwd or repo,
                       capture_output=True, timeout=15)
+        plain = sp.run([binary, "departure"], env=env, cwd=cwd or repo,
+                       capture_output=True, timeout=15)
     finally:
         if locked:
             locked.chmod(0o700)
@@ -51,7 +53,8 @@ def check(code, cwd=None, locked=None, mode=0, **expected):
         raise AssertionError(f"changed files in Git metadata {metadata}, elsewhere {len(changed) - metadata}")
     assert b"private-marker" not in proc.stdout and not proc.stderr
     report = json.loads(proc.stdout)
-    assert proc.returncode == report["exit_code"] == code, report
+    assert proc.returncode == plain.returncode == report["exit_code"] == code, report
+    same_advice(plain.stdout.decode(), report["checks"])
     checks = {c["id"]: c["status"] for c in report["checks"]}
     assert checks["live_remote"] == "SKIPPED"
     for key, state in expected.items():

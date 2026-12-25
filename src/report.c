@@ -33,6 +33,18 @@ void begin(struct report *r)
         puts("Jalonne | Submission receipt");
 }
 
+void add_hint(struct report *r, const char *text)
+{
+    printf("%s%s", r->hinted ? "\\n" : ",\"hint\":\"", text);
+    r->hinted = true;
+}
+
+static void close_row(struct report *r)
+{
+    fputs(r->hinted ? "\"}" : "}", stdout);
+    r->hinted = false;
+}
+
 void check(struct report *r, const char *id, enum state state, const char *detail)
 {
     check_at(r, id, state, detail, 0);
@@ -47,6 +59,8 @@ void check_at(struct report *r, const char *id, enum state state, const char *de
     if (r->row) {
         r->row(r, state, id, detail);
     } else if (r->json) {
+        if (r->follow && r->count)
+            close_row(r);
         printf("%s{\"id\":\"%s\",\"status\":\"%s\",\"detail\":",
                r->count ? "," : "", id, state_name(state));
         report_bytes(detail, true);
@@ -55,8 +69,9 @@ void check_at(struct report *r, const char *id, enum state state, const char *de
         if (r->extra)
             r->extra(r->extra_data, true);
         if (r->hint)
-            printf(",\"hint\":\"%s\"", r->hint);
-        putchar('}');
+            add_hint(r, r->hint);
+        if (!r->follow)
+            close_row(r);
     } else {
         printf("%-8s %-16s ", state_name(state), id);
         if (line)
@@ -74,6 +89,8 @@ void check_at(struct report *r, const char *id, enum state state, const char *de
 
 int end(struct report *r)
 {
+    if (r->json && r->follow && r->count)
+        close_row(r);
     if (r->json)
         printf("],\"exit_code\":%d,\"academic_acceptance\":null}\n", r->code);
     else
