@@ -21,6 +21,7 @@
 - A failed `forbid` rule has a hint that says how to list the matching files, in `spec check` and in a receipt ([#679](https://github.com/Fallrod2/Jalonne/issues/679)).
 - The rules guide lists the instructions that a checklist cannot check, with a Git command for each ([#680](https://github.com/Fallrod2/Jalonne/issues/680)). The error for more than 64 rules names the limit and says to split the file.
 - `j` and `j -i` warn in a directory that Git ignores instead of showing a clean worktree, and suggest `j departure`. `j --json` gains `directory_ignored` ([#689](https://github.com/Fallrod2/Jalonne/issues/689)).
+- `allow` rules: with at least one of them, `j spec check` and `j receipt --spec` fail when the commit has a file that no `allow`, `require` or `executable` line names. The check is `unlisted_files`. Earlier versions refuse a checklist with this keyword (exit 64) ([#681](https://github.com/Fallrod2/Jalonne/issues/681)).
 
 ## [0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) — 2026-12-25
 
