@@ -692,13 +692,15 @@ static bool fuzz_modules(struct input *in, bool mutated)
     size_t count;
     unsigned sources = 0;
     struct declaration *found = submodule_declarations(out, &count);
-    REQUIRE_THAT(found);
-    for (size_t i = 0; i < count; i++) {
+    /* Only a reply that lost its end is refused, like that of git remote -v here. */
+    bool cut = in->len && in->data[in->len - 1];
+    REQUIRE_THAT(!found == cut);
+    for (size_t i = 0; found && i < count; i++) {
         REQUIRE_THAT(!i || strcmp(found[i - 1].path, found[i].path) <= 0);
         REQUIRE_THAT(!found[i].url || *found[i].url);
         sources |= found[i].url ? submodule_source(found[i].url) : 0;
     }
-    REQUIRE_THAT(mutated || count == (which < 2 ? 2 : 0));
+    REQUIRE_THAT(mutated || (which < 2 ? found && count == 2 : !found));
     REQUIRE_THAT(mutated || sources == (which == 0 ? SOURCE_BESIDE | SOURCE_LOCAL :
                                         which == 1 ? SOURCE_LOCAL : 0));
     free(found);
