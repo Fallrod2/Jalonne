@@ -146,9 +146,11 @@ def allow_rules(fmt):
         assert "line" not in found
         return found
 
-    def unlisted(*expected, reason=None):
-        """The names that fail, in Git tree order, and the reason in the hint."""
-        base, data = row(report()), row(report("--show-paths"))
+    def unlisted(*expected, reason=None, plain=None):
+        """The names that fail, in Git tree order, and the reason in the hint.
+
+        plain is report() when the caller already has it for this commit and spec."""
+        base, data = row(plain or report()), row(report("--show-paths"))
         encoded = [n.encode().decode("latin-1") for n in expected]
         if not expected:
             assert base == data == {"id": "unlisted_files", "status": "PASS",
@@ -178,12 +180,14 @@ def allow_rules(fmt):
              ("labs/tp3/a.o", "labs/tp4/main.c", "main.c"))):
         rules(*lines)
         tree(respected)
-        assert report()["exit_code"] == 0
-        unlisted()
+        seen = report()
+        assert seen["exit_code"] == 0
+        unlisted(plain=seen)
         for name in broken:
             tree([*respected, name])
-            assert report()["exit_code"] == 1, name
-            unlisted(name)
+            seen = report()
+            assert seen["exit_code"] == 1, name
+            unlisted(name, plain=seen)
 
     # A path covers whole components. A suffix judges the last one, and also a hidden name.
     names = ["a.c", "src/.c", "src/a.c", "src/d.c/prog", "src/s/a.c", "src2/a.c", "src.c"]
