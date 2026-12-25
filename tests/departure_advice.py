@@ -332,6 +332,79 @@ def requests():
     print("ok branches that follow a pull or merge request")
 
 
+def old_branch():
+    library, _ = project("library")
+    author, clone = project("course")
+    address = (root / "library.git").as_uri()
+    git(author, "submodule", "--quiet", "add", address, "lib")
+    # A url that works only here would add a row. The checkouts keep their own.
+    git(author, "config", "-f", ".gitmodules", "submodule.lib.url", "https://example.invalid/lib")
+    git(author, "add", ".gitmodules")
+    git(author, "commit", "-qm", "library")
+    git(author, "push", "-q", "origin", "main")
+    title = "Submodule commits that other branches record"
+    search, remove = guide(title)
+    warning = ("WARNING", "another local branch records a submodule commit on no cached remote branch")
+
+    def state(cwd, code):
+        row = departure(cwd, code).get("other_submodules")
+        assert (row and row[:2]) == (warning if code else None), row
+        if row:  # Both ways out, and a check before the second one.
+            push, check, delete = (row[2].index(t) for t in (
+                "push the commit", "git diff", "delete BRANCH"))
+            assert push < check < delete and "git branch -D" not in row[2], row
+        return row and row[2]
+
+    for way in ("push", "delete", "limited", "missing"):
+        cwd = clone(f"course-{way}")
+        git(cwd, "config", "submodule.lib.url", address)
+        git(cwd, "submodule", "--quiet", "update", "--init")
+        lib = cwd / "lib"
+        if way == "limited":
+            git(lib, "remote", "set-branches", "origin", "main")
+        git(cwd, "switch", "-qc", f"topic-{way}")
+        git(lib, "switch", "-qc", way)
+        tip = commit(lib, way)
+        git(lib, "push", "-qu", "origin", way)
+        git(cwd, "add", "lib")
+        git(cwd, "commit", "-qm", way)
+        git(cwd, "push", "-qu", "origin", f"topic-{way}")
+        # The server squashes the work, except in the last case, and deletes the branch.
+        git(library, "pull", "-q", "--ff-only", "origin", "main")
+        if way != "missing":
+            git(library, "fetch", "-q", "origin", way)
+            git(library, "merge", "-q", "--squash", "FETCH_HEAD")
+        git(library, "commit", "-q", "--allow-empty", "-m", "squash")
+        git(library, "push", "-q", "origin", "main")
+        git(library, "push", "-q", "origin", "--delete", way)
+        git(cwd, "switch", "-q", "main")
+        git(cwd, "pull", "-q", "--ff-only")
+        git(cwd, "merge", "-q", "--no-ff", "--no-edit", f"topic-{way}")
+        git(lib, "switch", "-q", "main")
+        git(lib, "pull", "-q", "--prune")
+        git(lib, "update-ref", "-d", f"refs/remotes/origin/{way}")  # Not pruned if limited.
+        git(cwd, "add", "lib")
+        git(cwd, "commit", "-qm", "library again")
+        git(cwd, "push", "-q")
+        hint = state(cwd, 1)
+        assert ("set-branches" in hint) == (way == "limited"), hint
+        words = dict(PATH="lib", ID=tip, BRANCH=f"topic-{way}", NAME="kept")
+        found = sp.run(["sh", "-euc", "\n".join(search[:5])], cwd=cwd, env=env, check=True,
+                       stdin=sp.DEVNULL, capture_output=True, timeout=30).stdout.decode()
+        assert f"topic-{way}\n160000 commit {tip}\tlib\n" in found, found
+        assert follow(cwd, search[5:6], **words) == ""
+        if way == "push":
+            follow(cwd, search[6:], **words)
+            state(cwd, 0)
+            continue
+        difference = follow(cwd, remove[:2], **words)
+        assert (f"+{way}" in difference.splitlines()) == (way == "missing"), difference
+        # Git deletes the branch in either case, so only the check tells them apart.
+        follow(cwd, remove[2:], **words)
+        state(cwd, 0)
+    print("ok an old branch with a submodule commit")
+
+
 with tempfile.TemporaryDirectory(prefix="jalonne-advice-") as home:
     root = Path(home).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(root), GIT_CONFIG_GLOBAL=str(root / "config"),
@@ -342,3 +415,4 @@ with tempfile.TemporaryDirectory(prefix="jalonne-advice-") as home:
     (root / "config").write_text("[init]\n\tdefaultBranch = main\n")
     tags()
     requests()
+    old_branch()

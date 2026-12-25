@@ -1642,6 +1642,9 @@ static char *other_tips(struct output *o, int dirfd, const char *path, const cha
     return list;
 }
 
+#define DELETE_INSTEAD ". If BRANCH is finished and git diff there shows that the server has " \
+                       "the work, delete BRANCH instead"
+
 /* The submodule commits that only other local branches record. A commit that its
  * submodule does not have here says nothing about this machine. */
 static void other_submodules(struct report *r, struct output *o, const struct inspection *in,
@@ -1661,9 +1664,9 @@ static void other_submodules(struct report *r, struct output *o, const struct in
         hint(r, WARNING, found.advice == PUSH_AFTER_FETCH ?
              "Run git ls-tree -r --full-tree BRANCH and find mode 160000. In that submodule, run "
              "git remote set-branches REMOTE '*', then git fetch REMOTE. If this line stays, "
-             "push the commit from there" :
+             "push the commit from there" DELETE_INSTEAD :
              "Run git ls-tree -r --full-tree BRANCH and find mode 160000. In that submodule, "
-             "push the commit unless git branch -r --contains finds it");
+             "push the commit unless git branch -r --contains finds it" DELETE_INSTEAD);
     } else if (found.refs < 0) {
         const char *detail = "submodule commits of other local branches not compared";
         if (found.refs != SUBMODULE_REFS_UNKNOWN)

@@ -318,7 +318,15 @@ git -C PATH push origin ID:refs/heads/NAME
 
 The second command prints nothing for the commit concerned, and the third publishes it. Do this soon if no branch of the submodule holds the commit, because Git can delete it once its log entry expires.
 
-The warning can also come from an old branch, for example when the server squashed the submodule work and deleted its branch. If you no longer need your local branch, delete it instead: `git branch -d BRANCH`, or `-D` after you checked that nothing on it is missing elsewhere.
+The warning can also come from an old branch, for example when the server squashed the submodule work and deleted its branch. Pushing the commit would then put an obsolete branch back on that server. If you no longer need your local branch, compare the commit with the main branch of the submodule first, here `main`, then delete your branch in the main project:
+
+```sh
+git -C PATH fetch origin
+git -C PATH diff origin/main ID
+git branch -d BRANCH
+```
+
+In the second command, lines with `+` exist only in your commit, or were changed on the server since. If one is work that you still need, push the commit instead. `git branch -d` does not look inside the submodule, so it does not replace this check. It compares the branch only with its cached upstream, or with the current branch if there is none. If it refuses, look at `git log origin/main..BRANCH` before you use `-D`.
 
 A commit that the submodule here does not have adds no line: it may be a teammate's, and nothing here could publish it. Only submodules that the current index declares and that are checked out are compared, and only the last commit of each branch. [Embedded repositories](#embedded-git-repositories) and [links that leave the repository](#links-that-leave-the-repository) are still checked for the current branch only, so run departure on each branch for those. Receipt and sweep do not look at other branches.
 
