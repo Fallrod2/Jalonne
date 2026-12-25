@@ -21,7 +21,11 @@ Use a C17 compiler and GNU Make on Linux or macOS. The Makefile uses GNU syntax.
     make install
     "$HOME/.local/bin/j" --version
 
-If `j` is not found or another program answers, see [PATH](#put-j-on-your-path). Use an absolute, trusted `PREFIX` for installation and removal. `DESTDIR` stages the installation for packaging. Installation refuses any existing j. Removal requires the identical local binary and rejects symlinks. To update an installed copy, follow the upgrade steps below. A rebuild changes `./j`, so `make uninstall` can refuse the older copy. To erase the path index run `j scan --clear` before uninstalling. Remove session state separately with `j forget --all` only if you intend to delete that history.
+If `j` is not found or another program answers, see [PATH](#put-j-on-your-path). Use an absolute, trusted `PREFIX` for installation and removal. `DESTDIR` stages the installation for packaging. Installation refuses any existing j. Removal requires the identical local binary and rejects symlinks. To update an installed copy, follow the upgrade steps below. A rebuild changes `./j`, so `make uninstall` can refuse the older copy.
+
+Extract each source archive into a new folder. Files extracted over an older source folder keep the time of their release, so `make` can consider the older `./j` up to date. `make install` then stops before writing anything and says that `./j` does not match VERSION. Run `make clean`, then `make`, and install again. The check reads the version text in `./j` without running it, so a program built for another machine can still be staged with `DESTDIR`. It does not detect different sources with the same version.
+
+To erase the path index run `j scan --clear` before uninstalling. Remove session state separately with `j forget --all` only if you intend to delete that history.
 
 ### Put j on your PATH
 

@@ -283,6 +283,31 @@ static bool upstream_selects(struct output *o)
            usable_remotes(o, remote, &listed, &usable) && usable;
 }
 
+/* One remote with a URL. Receipt can still refuse to choose it. */
+static void single_remote(struct report *r, struct output *o)
+{
+    int chosen = receipt_chooses(o);
+    if (chosen < 0) {
+        check(r, "remotes", UNKNOWN, git_problem("cannot read which target plain receipt uses"));
+        return;
+    }
+    if (!chosen) {
+        size_t length;
+        int rc = GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}");
+        /* Without a cached upstream, the upstream check has the advice. */
+        if (rc != 128 && (rc || !complete_line(o, &length))) {
+            check(r, "remotes", UNKNOWN, git_problem("cannot inspect local tracking configuration"));
+            return;
+        }
+        if (!rc && !strncmp(o->data, "refs/remotes/", 13)) {
+            check(r, "remotes", WARNING, "plain receipt cannot choose a target, "
+                  "use j receipt --remote NAME with --branch BRANCH or --tag TAG");
+            return;
+        }
+    }
+    check(r, "remotes", PASS, "one configured remote, connectivity untested");
+}
+
 static void outside_worktree(struct report *r, struct output *o)
 {
     static const char expected[] = "no accessible worktree, retry in a trusted clone";
@@ -386,7 +411,7 @@ static bool worktree_checks(struct report *r, struct output *o)
     else if (!usable)
         check(r, "remotes", WARNING, "no remote with a URL configured for receipt");
     else if (remotes == 1)
-        check(r, "remotes", PASS, "one configured remote, connectivity untested");
+        single_remote(r, o);
     else if (upstream_selects(o))
         check(r, "remotes", PASS, "upstream selects one of several, connectivity untested");
     else

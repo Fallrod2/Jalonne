@@ -529,6 +529,52 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         run("git", "config", key, "origin")
         check(remotes="PASS")
         run("git", "config", "--unset", key)
+    # One remote gets the same question, without a second warning for one cause.
+    run("git", "remote", "remove", alternate)
+    work = "branch.private-marker-work"
+    current = "refs/heads/private-marker-work"
+    healthy = "one configured remote, connectivity untested"
+    config.write_text("[remote]\n\tpushDefault = private-marker-fork\n")
+    env["GIT_CONFIG_GLOBAL"] = str(config)
+    refused = [()]  # First the global setting alone.
+    refused += [("--add", f"{work}.pushRemote", "private-marker-fork"),
+                ("--add", f"{work}.merge", "refs/heads/private-marker-x"),
+                ("--add", "remote.origin.push", f"{current}:refs/heads/private-marker-submit"),
+                ("--add", "push.default", "current")]
+    local = project / ".git" / "config"
+    ordinary = local.read_bytes()
+    for setting in refused:
+        if setting:
+            run("git", "config", *setting)
+        details = check(1, order=full, remotes="WARNING", upstream="PASS")
+        assert "--remote" in details["remotes"] and "--branch" in details["remotes"]
+        assert "several" not in details["remotes"], details
+        run(binary, "receipt", code=2)
+        run(binary, "receipt", "--remote", "origin", "--branch", "private-marker-branch")
+        # The upstream check already covers a branch without one and a detached HEAD.
+        run("git", "checkout", "-q", "--detach")
+        assert check(1, remotes="PASS", upstream="WARNING")["remotes"] == healthy
+        run("git", "checkout", "-q", "private-marker-work")
+        run("git", "config", "--unset", f"{work}.remote")
+        check(1, remotes="PASS", upstream="WARNING")
+        local.write_bytes(ordinary)
+        env["GIT_CONFIG_GLOBAL"] = os.devnull
+    # Settings that leave the target alone.
+    for setting in ((f"{work}.pushRemote", "origin"), ("push.default", "simple"),
+                    ("remote.origin.push", "refs/heads/private-marker-other:refs/heads/x"),
+                    ("branch.private-marker-other.merge", "refs/tags/private-marker")):
+        run("git", "config", *setting)
+        assert check(order=full, remotes="PASS", upstream="PASS")["remotes"] == healthy
+        run(binary, "receipt")
+        local.write_bytes(ordinary)
+    # Two lines are not a remote name, and a value can be missing.
+    for text in ('[branch "private-marker-work"]\n\tpushRemote = "a\\nb"\n',
+                 '[branch "private-marker-work"]\n\tpushRemote = ""\n'):
+        local.write_bytes(ordinary + text.encode())
+        check(2, order=full, remotes="UNKNOWN", upstream="PASS")
+        run(binary, "receipt", code=2)
+    local.write_bytes(ordinary)
+    run("git", "remote", "add", alternate, root / "private-marker-absent")
     # The selected remote needs a URL, whatever the other one has.
     run("git", "config", "--unset", "remote.origin.url")
     check(1, remotes="WARNING", upstream="PASS")

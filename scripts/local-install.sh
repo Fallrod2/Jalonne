@@ -12,6 +12,15 @@ case "$DESTDIR" in ""|/*) ;; *) fail "Use an absolute DESTDIR" ;; esac
 dir="$DESTDIR$PREFIX/bin"
 target="$dir/j"
 
+# File times can make an older ./j look up to date to make. Compare the version text
+# in the program instead of running it, as it may be built for another machine. Some
+# grep versions stop at a NUL byte, so turn those into line ends first.
+check_version() {
+    if ! LC_ALL=C tr '\000' '\n' <./j | LC_ALL=C grep -F "Jalonne $1   /" >/dev/null; then
+        fail "./j does not match VERSION ($1). Nothing was installed. Run make clean, then make, and install again."
+    fi
+}
+
 # Advice only, after a successful install. Never edit a shell startup file.
 # POSIX.1-2024 defines -ef, and dash and bash both support it.
 # shellcheck disable=SC3013
@@ -34,6 +43,9 @@ advise() {
 
 case "$1" in
     install)
+        # make passes its own VERSION, which can be set on the command line.
+        if [ "$#" -gt 1 ]; then version=$2; else read -r version <VERSION; fi
+        check_version "$version"
         mkdir -p "$dir"
         if [ -e "$target" ] || [ -L "$target" ]; then
             fail "Refusing to overwrite $target. Check the existing command first. To upgrade, see docs/distribution.md."

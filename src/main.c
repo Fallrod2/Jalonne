@@ -80,6 +80,7 @@ static int dispatch(int argc, char **argv)
         return 0;
     }
     if (argc == 1 && (!strcmp(argv[0], "--help") || !strcmp(argv[0], "help"))) {
+        /* scripts/local-install.sh looks for the start of this line in the program. */
         puts("Jalonne " JARVIS_VERSION "   /   local developer workspace\n"
              "\n  j                   Show the dashboard"
              "\n  j -i                Browse saved sessions interactively");
