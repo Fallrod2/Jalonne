@@ -239,6 +239,7 @@ Ces lignes n’apparaissent que s’il y a quelque chose à signaler, sauf `igno
 | `submodule_files` | `receipt`, `departure` : `UNKNOWN` | Un dossier de sous-module contient des fichiers sans `.git` utilisable, ou les dossiers sont illisibles. Copie d’abord ce dossier ailleurs, car `git submodule update` peut [remplacer tes modifications](../departure.md#submodule-folders-without-a-usable-git). |
 | `submodule_commit` | `receipt`, `departure` : `UNKNOWN` | Git ne peut lire aucun commit dans un dépôt de sous-module. Copie le dossier avant toute réparation, puis lance `git log -1` dans chaque sous-module pour [le trouver](../departure.md#submodule-repositories-without-a-commit). |
 | `submodule_uncached` | `receipt`, `departure` : `WARNING`, `UNKNOWN` ou `SKIPPED` | Ton projet enregistre un commit de sous-module absent des branches distantes en cache, ou la comparaison est impossible. Lance `j departure` dans chaque sous-module, puis [pousse le commit depuis le sous-module](#sous-modules). |
+| `submodule_changes` | `receipt`, `departure` : `SKIPPED` | Une partie des fichiers modifiés sont des sous-modules, souvent restés en arrière après un pull. Lance `git diff --submodule` [avant de faire un commit](#sous-modules). |
 | `history` | `departure` : `UNKNOWN` | L’historique est incomplet ou n’a pas pu être vérifié. C’est le cas de tout clone superficiel (shallow) : `git fetch --unshallow` récupère l’historique complet depuis le serveur. |
 
 La [référence du reçu](../specifications/receipt.md#check-reference) et la [référence du départ](../departure.md#check-reference) décrivent chaque ligne en anglais.
@@ -246,6 +247,17 @@ La [référence du reçu](../specifications/receipt.md#check-reference) et la [r
 ### Sous-modules
 
 Un commit fait dans un sous-module se pousse depuis ce sous-module. Si tu ne pousses que le projet principal, le rendu désigne un commit qui n’existe que sur ta machine et un clone récursif échoue. `submodule_uncached` le signale à partir des branches distantes en cache, sans contacter de serveur. Si un camarade a poussé ce commit, lance d’abord `git fetch` dans le sous-module. Si HEAD y est détaché, crée une branche avec `git switch -c NOM` avant de pousser.
+
+Après un `git pull`, un sous-module mis à jour par un camarade reste sur son ancien commit. Il apparaît alors comme modifié, même si tu n’as rien changé. Compare les deux côtés avant tout commit :
+
+```sh
+git diff --submodule
+```
+
+- Les lignes `<` et la mention `(rewind)` indiquent que ton dossier est en retard sur le commit enregistré. C’est normal après un pull.
+- Les lignes `>` sont des commits présents dans ton dossier seulement, en général les tiens. Pousse-les depuis le sous-module, puis enregistre-les avec `git add`.
+
+**Ne lance pas `git commit -a` avec un dossier en retard** : tu enregistrerais l’ancien commit et annulerais la mise à jour de ton camarade. Lance d’abord `j departure` dans le sous-module. S’il n’a ni modification ni commit non publié, `git submodule update` le replace sur le commit enregistré. Le [guide du départ](../departure.md#submodules-left-behind-by-a-pull) donne les détails en anglais.
 
 ### Quand la révision diffère
 

@@ -26,5 +26,10 @@ enum submodule_refs submodule_refs(const struct inspection *in, struct output *o
 /* The row that departure and receipt add unless every commit was found. */
 enum state submodule_refs_row(enum submodule_refs refs, const char **detail);
 #define SUBMODULE_REFS_HINT "Run j departure inside each submodule"
+/* Say in detail how many of the unstaged changes are submodules. False without one. */
+bool submodule_changes(struct output *o, int dirfd, const char *path, int modified,
+                       char detail[80]);
+#define SUBMODULE_CHANGES_HINT \
+    "Run git diff --submodule before a commit. Recording an older commit undoes an update"
 
 #endif

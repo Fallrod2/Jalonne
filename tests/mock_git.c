@@ -123,7 +123,8 @@ int git_run(struct output *o, char *const args[])
             o->len=3;
             return 0;
         }
-    } else if (!strcmp(cmd,"symbolic-ref")) {
+    } else if (!strcmp(cmd,"diff-files")) v=""; /* No submodule changed. */
+    else if (!strcmp(cmd,"symbolic-ref")) {
         static int calls;
         if (SAME("detach")) return 1;
         v = SAME("switched") && calls++ ? "refs/heads/other\n" : "refs/heads/main\n";

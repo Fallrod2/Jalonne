@@ -1,6 +1,7 @@
-"""Submodule commits that others may be unable to fetch.
+"""Submodule commits that others may be unable to fetch, and old submodule checkouts.
 
-A pushed project can record a commit that exists only in the submodule here."""
+A pushed project can record a commit that exists only in the submodule here. After a
+pull, a submodule left on its old commit looks like an edit."""
 import json
 import os
 from pathlib import Path
@@ -40,13 +41,12 @@ def run(cwd, *args, code=0, **extra):
 def checks(cwd, *args, code, **extra):
     report = json.loads(run(cwd, *args, "--json", code=code, **extra))
     names = [item["id"] for item in report["checks"]]
-    assert names.count("submodule_uncached") < 2, names
+    assert names.count("submodule_uncached") < 2 and names.count("submodule_changes") < 2, names
     return {item["id"]: item for item in report["checks"]}
 
 
-def row(found):
-    item = found.get("submodule_uncached")
-    return item and (item["status"], item["detail"])
+def row(found, name="submodule_uncached"):
+    return (found[name]["status"], found[name]["detail"]) if name in found else None
 
 
 def every(code, wanted=None, receipt=None, **extra):
@@ -80,6 +80,14 @@ def record():
     git(top, "commit", "-m", "pointer")
     git(top, "push")
     run(top, "pause", "note")
+
+
+def reset():
+    """Every case starts from the pushed submodule commit."""
+    git(mod, "checkout", "-q", "main")
+    git(mod, "reset", "-q", "--hard", "origin/main")
+    if git(top, "status", "--porcelain"):
+        record()
 
 
 with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
@@ -361,3 +369,53 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
         assert len(log.read_text().splitlines()) <= 32
     (store / "config").write_bytes(config)
     print("ok bounded number of Git processes")
+
+    # How many of the modified entries are submodules, without a name.
+    git(mod, "fetch", "-q", "origin")
+    reset()
+    changes = "submodule_changes"
+    def modified(count, submodules, **extra):
+        for cwd in (top, top / "plain"):
+            for command in ("departure", "receipt"):
+                found = checks(cwd, command, code=1 if count else 0, **extra)
+                text = submodules if type(submodules) is str else (
+                    f"{submodules} of the modified entries " +
+                    ("is a submodule" if submodules == 1 else "are submodules"))
+                assert row(found, changes) == (("SKIPPED", text) if submodules else None), found
+                if command == "departure":
+                    assert found["modified"]["detail"] == str(count), found
+                else:
+                    assert found["unstaged"]["status"] == ("WARNING" if count else "PASS"), found
+
+    modified(0, None)
+    (top / "plain/file").write_text("edit\n")
+    modified(1, None)
+    git(mod, "checkout", "-q", "HEAD~")
+    modified(2, 1)
+    for command in ("departure", "receipt"):
+        assert b"git diff --submodule" in run(top, command, code=1)
+    git(top, "checkout", "-q", "plain/file")
+    modified(1, 1)
+    # A new time stamp alone is no edit, and a filter must not run to find out.
+    os.utime(top / "plain/file", (1, 1))
+    modified(1, 1)
+    # Edits inside the submodule stay out of scope, and a missing folder is an entry.
+    git(mod, "checkout", "-q", "main")
+    (mod / "file").write_text("inside\n")
+    modified(0, None)
+    git(mod, "checkout", "-q", "file")
+    mod.rename(root / "away")
+    modified(1, 1)
+    (root / "away").rename(mod)
+    git(mod, "checkout", "-q", "HEAD~")
+    shim.write_text("#!/bin/sh\n"
+                    "case \" $* \" in *' diff-files '*) exit 3;; esac\n"
+                    f"exec '{real_git}' \"$@\"\n")
+    modified(1, "cannot tell how many modified entries are submodules", **slow)
+    # The teammate's update is recorded and fetched. Committing the folder undoes it.
+    assert row(checks(top, "departure", code=1)) is None
+    git(top, "commit", "-qam", "rewind")
+    git(top, "push", "-q")
+    run(top, "pause", "note")
+    every(0)
+    print("ok modified submodule entries")

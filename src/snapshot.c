@@ -1641,6 +1641,8 @@ int upstream_is_local(struct output *o, int dirfd, const char *path, const char 
 struct link_scan {
     bool collapsed, unmerged; /* A sparse directory, a conflicted .gitmodules. */
     bool raw, header, wanted; /* Raw diff records instead of an index listing. */
+    bool counting;            /* Only count the changed links of a raw diff. */
+    int changed;
     char modules[65];         /* Object ID of the recorded .gitmodules. */
     size_t width, length, used;
     char record[sizeof ((struct session *)0)->root + 80];
@@ -1695,11 +1697,15 @@ static int scan_index_entry(struct link_scan *scan)
 static int scan_raw_entry(struct link_scan *scan)
 {
     scan->header = !scan->header;
+    if (!scan->header && scan->counting) {
+        scan->changed += scan->wanted;
+        return scan->length && scan->changed < INT_MAX ? 0 : -1;
+    }
     if (!scan->header)
         return !scan->length || (scan->wanted && add_link(scan, scan->record)) ? -1 : 0;
     if (scan->length < 15 || scan->record[0] != ':' || scan->record[7] != ' ')
         return -1;
-    scan->wanted = !strncmp(scan->record + 8, "160000 ", 7);
+    scan->wanted = !strncmp(scan->record + (scan->counting ? 1 : 8), "160000 ", 7);
     return 0;
 }
 
@@ -1751,6 +1757,24 @@ static int read_links(struct link_scan *scan, struct output *o, int dirfd, const
             scan_links, scan) || o->warned || scan->length || scan->header)
         return -1;
     return 0;
+}
+
+/* The scan flags are those of status, so that both compare the same entries. Raw
+ * records need no file content, and an unmerged path has no mode of the index. */
+int modified_submodules(struct output *o, int dirfd, const char *path)
+{
+    struct link_scan *scan = malloc(sizeof *scan);
+    if (!scan)
+        return -1;
+    reset_links(scan);
+    scan->raw = scan->counting = true;
+    int failed = git_stream(o, dirfd, (char *const[]){
+        "-C", dirfd >= 0 ? "." : (char *)path, CHECK_PRESENT_FILES, "diff-files", "--raw",
+        "-z", "--no-renames", "--no-relative", "-O/dev/null", "--ignore-submodules=dirty",
+        "--", NULL}, scan_links, scan);
+    int count = failed || o->warned || scan->length || scan->header ? -1 : scan->changed;
+    free(scan);
+    return count;
 }
 
 /* The declaration of a path that counts, or NULL if a clone could not use it. */
