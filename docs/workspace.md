@@ -176,6 +176,7 @@ Pause, recent, resume and forget exit 2 and name the cause when Jalonne can iden
 | Cause | What to do |
 | --- | --- |
 | No space, quota or file size limit | Free space or raise the limit, then retry. |
+| Home disk read-only or with fixed permissions | The default state directory under your home cannot be created or given the required private permissions. Set `XDG_STATE_HOME` to an absolute directory on a writable local disk that you own, and keep the same value for later commands, as in `export XDG_STATE_HOME=/path/to/private/state`. Entries saved earlier stay in the old directory. |
 | Filesystem without file locks | Some network homes offer no working locks. Pause and forget then change nothing, because a write without a lock could lose another update. Set `XDG_STATE_HOME` to an absolute directory on a local disk, and keep the same value for later commands. Entries saved earlier stay in the old directory. |
 | State directory inside the worktree or scan root | Common when your home directory is itself a Git repository. `j doctor` reports it from that worktree. Set `XDG_STATE_HOME` to an absolute directory outside it, and keep the same value for later commands. |
 | Symbolic link in the state path | Jalonne follows only [trusted links above the state directory](decisions/002-session-storage.md#symlinks-above-the-state-directory). The `jarvis` directory itself and its files cannot be links. If a link is refused, point `XDG_STATE_HOME`, or `HOME` if you use the default location, to the physical path. |
