@@ -210,7 +210,8 @@ Commands do not all report a failure in the same way. Check the exit code before
 | Command with `--json` | JSON when the command fails | Exit code |
 | --- | --- | --- |
 | `j`, `j dashboard` | The usual object. `sessions` is null and `error_code` is present if history cannot be read. `repository_unreadable` is true if Git cannot inspect the repository. | 2 |
-| [`pause`, `recent`, `resume`, `resume --changes`](workspace.md#json-errors) | `{"schema":1,"error":"...","error_code":"..."}` | 1 or 2 |
+| [`pause`, `recent`, `resume --changes`](workspace.md#json-errors) | `{"schema":1,"error":"...","error_code":"..."}` | 1 or 2 |
+| [`resume`](workspace.md#json-errors) | Error object for a missing or ambiguous session (1), unreadable history or refused Git variables (2). The usual resume object has null `current` and `changed` when the worktree is unavailable (1 or 2), or counts of -1 when changes cannot be counted (2). | 1 or 2 |
 | [`scan`, `find`](projects.md#json-errors) | `{"schema":1,"error":"...","error_code":"..."}` | 2 |
 | [`sweep`](sweep.md) | The usual object with `projects` set to null and an `error_code` | 2 |
 | [`departure`](departure.md#check-reference), [`receipt`](specifications/receipt.md#check-reference), [`doctor`](doctor.md#automation), [`spec check`](specifications/local-check.md) | The usual object. Look for FAIL, WARNING and UNKNOWN in `checks`. | 1 or 2 |
