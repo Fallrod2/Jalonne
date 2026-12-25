@@ -5,7 +5,7 @@ Run `j doctor` from any directory to check the Git executable and Jalonne sessio
 | Check | What to do if it needs attention |
 | --- | --- |
 | git | Ensure Git 2.45 or newer is available in an absolute PATH entry. [Relative and empty entries are skipped](privacy.md). The check runs the same Git flags used by passive inspections. FAIL names the version of an older Git, which hides any newer one later on PATH: put the [newer Git first](distribution.md#git-older-than-245-on-macos). It says when no Git was found. A Git that refuses one of the required options and gives no readable older version gets a general message. Any other failure of this check, such as a syntax error in your Git configuration, says that Git cannot start: run `git version` to see why and check your user configuration. |
-| worktree | Outside a clone this is optional and skipped. UNKNOWN means a repository seems to be present but Git cannot open it. Check its ownership and that you trust its metadata, then run `git status` there to see why. It also means that you are in a [submodule folder without its `.git`](#submodule-folders), or that [the current folder was deleted](#deleted-current-folder). FAIL means the nearest `.git` is unusable, as explained below. |
+| worktree | Outside a clone this is optional and skipped. UNKNOWN means a repository seems to be present but Git cannot open it. Check its ownership and that you trust its metadata, then run `git status` there to see why. It also means that you are in a [submodule folder without its `.git`](#submodule-folders), that [the current folder was deleted](#deleted-current-folder), or that [a setting hides the checkout](#settings-that-hide-a-checkout). FAIL means the nearest `.git` is unusable, as explained below. |
 | metadata | Git cannot read the index or the HEAD tree, so departure, sweep and receipt cannot inspect this clone. Run `git status` there to see the Git error. Keep a copy of the clone, including uncommitted files, before repairing anything. UNKNOWN means the inspection did not finish, or that a partial clone has not fetched the HEAD trees yet. Doctor never fetches them. It also means that Git printed an error but could continue, often because of a [damaged cache file](#damaged-cache-files). |
 | filters | External clean or process filters, including global Git LFS configuration, prevent a passive status scan in clones where a path [selects one](commands.md#git-lfs-and-other-filters). Doctor only reads the configuration, so it also warns about unused filters. If you trust the filter, run `git status` yourself to see your changes. Inspect your own Git configuration before changing anything. |
 | clone | Shown only for a shallow clone or when Git cannot tell. Sweep, departure and the dashboard can confirm equal commits, but not ahead or behind counts. `git fetch --unshallow` contacts the remote and retrieves the full history. |
@@ -23,6 +23,17 @@ The storage check reads existing session metadata and validates its format. It c
 Jalonne [does not open a bare repository from its files](privacy.md): name it with `GIT_DIR`. When Git refuses the current directory, Jalonne looks from there upwards, before any `.git` entry, for a folder with a `HEAD` file that holds a ref or a commit ID, an `objects` directory and a `refs` directory. It reads the start of `HEAD`, runs no Git command on that folder and reads none of its configuration. If it finds one, plain `j spec check`, the doctor worktree row and the dashboard text say so. The doctor row appears when a `.git` entry exists further up, as beside a `.bare` directory. Statuses, exit codes and JSON fields do not change.
 
 The layout proves nothing about the folder. It can be damaged, or be ordinary files that someone committed to a project. Set `GIT_DIR` only for a repository you trust, because Git then follows its configuration, which can run commands. A folder that lacks one of these entries keeps the usual message.
+
+## Settings that hide a checkout
+
+Git can open a repository and still treat your files as outside it. Departure, receipt and pause then refuse to work, and doctor reports worktree UNKNOWN and exits 2 in two cases:
+
+- `core.worktree` names a directory that does not contain the current one, as in a copy of a checkout that still names the original.
+- `core.bare` is true but the repository still has an index, as in an ordinary clone that someone marked as bare.
+
+Run the `git config --show-origin` command from the detail to see the value and the file that sets it. Keep a copy of the directory, including `.git`, before changing the setting. Until `core.worktree` is corrected, Git commands that write files can change the directory it names instead of this one.
+
+Neither case applies inside a Git directory, in a bare repository without an index, in a repository directory named `.bare` even with an old index, and when `GIT_DIR` or `GIT_WORK_TREE` is set.
 
 ## Git does not finish
 

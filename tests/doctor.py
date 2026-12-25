@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -105,6 +106,113 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     cwd = root
     check(worktree="SKIPPED")
 
+    # A setting can hide a checkout from Git. Other layouts without a worktree stay skipped.
+    def row(where, code, status, setting=None):
+        global cwd
+        cwd = where
+        order = ["git", "worktree", "state", "history"]
+        if "GIT_DIR" in env:
+            order.insert(2, "environment")
+            code = code or 1
+        detail = check(code, order=order, worktree=status)["worktree"]
+        if setting:
+            assert detail.endswith(f"see git config --show-origin {setting}"), detail
+            plain = run(binary, "doctor", code=code)
+            assert f"UNKNOWN  worktree         {setting} ".encode() in plain.stdout
+            assert b"private-marker" not in plain.stdout and not plain.stderr
+        else:
+            assert detail == "no accessible worktree, retry in a trusted clone", detail
+
+    def copy(name):
+        target = root / f"private-marker-{name}"
+        shutil.copytree(source, target)
+        return target
+
+    identity = ("-c", "user.name=Sample", "-c", "user.email=a@example.invalid")
+    source = root / "private-marker-source"
+    run("git", "init", "-q", source)
+    (source / "private-marker-file").write_text("private-marker\n")
+    run("git", "-C", source, "add", "private-marker-file")
+    run("git", "-C", source, *identity, "commit", "-q", "-m", "private-marker")
+
+    for name, value in (("copy", source), ("gone", root / "private-marker-none")):
+        copied = copy(name)
+        (copied / "private-marker-sub").mkdir()
+        run("git", "-C", copied, "config", "core.worktree", str(value))
+        for where in (copied, copied / "private-marker-sub"):
+            row(where, 2, "UNKNOWN", "core.worktree")
+        for where in (copied / ".git", copied / ".git" / "refs"):
+            row(where, 0, "SKIPPED")
+    flagged = copy("flag")
+    (flagged / "private-marker-sub").mkdir()
+    run("git", "-C", flagged, "config", "core.bare", "true")
+    for where in (flagged, flagged / "private-marker-sub"):
+        row(where, 2, "UNKNOWN", "core.bare")
+    row(flagged / ".git", 0, "SKIPPED")
+    # Both settings: Git only warns and reads the repository as bare.
+    run("git", "-C", flagged, "config", "core.worktree", str(source))
+    row(flagged, 2, "UNKNOWN", "core.bare")
+    separate = root / "private-marker-separate"
+    cwd = root
+    run("git", "clone", "-q", "--separate-git-dir", root / "private-marker-gitdir",
+        source, separate)
+    run("git", "-C", separate, "config", "core.bare", "true")
+    row(separate, 2, "UNKNOWN", "core.bare")
+
+    cwd = root
+    real = root / "private-marker-real.git"
+    run("git", "clone", "-q", "--bare", source, real)
+    row(real, 0, "SKIPPED")
+    row(real / "refs", 0, "SKIPPED")
+    layout = root / "private-marker-layout"
+    cwd = root
+    run("git", "clone", "-q", "--bare", source, layout / ".bare")
+    (layout / ".git").write_text("gitdir: ./.bare\n")
+    row(layout, 0, "SKIPPED")
+    # Inside .bare, j does not open the repository, as before.
+    cwd = layout / ".bare"
+    check(2, worktree="UNKNOWN")
+    # A clone converted to that layout keeps its old index.
+    converted = copy("converted")
+    (converted / ".git").rename(converted / ".bare")
+    (converted / ".git").write_text("gitdir: ./.bare\n")
+    run("git", "-C", converted, "config", "core.bare", "true")
+    row(converted, 0, "SKIPPED")
+
+    # Linked worktrees and submodules, also from their Git directories.
+    linked = root / "private-marker-worktree"
+    cwd = root
+    run("git", "-C", source, "worktree", "add", "-q", "--detach", linked)
+    superproject = copy("super")
+    run("git", "-C", superproject, "-c", "protocol.file.allow=always", "submodule", "add",
+        "-q", str(source), "module")
+    # A detached HEAD has no upstream. The submodule is a healthy clone.
+    for where, code in ((linked, 1), (layout / "tree", 1), (superproject / "module", 0)):
+        cwd = root
+        if where.parent == layout:
+            run("git", "-C", layout, "worktree", "add", "-q", "--detach", where)
+        cwd = where
+        check(code, worktree="PASS")
+    for where in (source / ".git" / "worktrees" / linked.name,
+                  superproject / ".git" / "modules" / "module"):
+        row(where, 0, "SKIPPED")
+
+    # A hook or the user chose the repository or the worktree.
+    env["GIT_DIR"] = str(source / ".git")
+    env["GIT_WORK_TREE"] = str(source)
+    row(root, 0, "SKIPPED")
+    del env["GIT_WORK_TREE"]
+    env["GIT_DIR"] = str(flagged / ".git")
+    row(flagged, 0, "SKIPPED")
+    env["GIT_DIR"] = str(root / "private-marker-copy" / ".git")
+    row(root / "private-marker-copy", 0, "SKIPPED")
+    del env["GIT_DIR"]
+    env["GIT_WORK_TREE"] = str(source)
+    cwd = superproject
+    check(1, order=["git", "worktree", "environment", "state", "history"], worktree="SKIPPED")
+    del env["GIT_WORK_TREE"]
+    cwd = root
+
     shim_dir = root / "shim"
     shim_dir.mkdir()
     shim = shim_dir / "git"
@@ -123,7 +231,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "    reply = b'true\\n\\n'\n"
         "elif '--is-inside-work-tree' in args:\n"
         "    command = 'worktree'\n"
-        "    reply = b'true\\n'\n"
+        "    reply = b'false\\n' if 'DOCTOR_FALSE' in os.environ else b'true\\n'\n"
         "elif '--show-toplevel' in args:\n"
         "    command = 'toplevel'\n"
         "    reply = os.fsencode(os.path.dirname(os.path.abspath(__file__))) + b'\\n'\n"
@@ -136,6 +244,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "    raise SystemExit(int(os.environ.get('DOCTOR_REF', '125')))\n"
         "elif 'ls-files' in args:\n"
         "    raise SystemExit(0)\n"
+        "elif '--is-inside-git-dir' in args:\n"
+        "    command = 'outside'\n"
+        "    reply = b'false\\nfalse\\n/private-marker\\n'\n"
         "elif '--absolute-git-dir' in args:\n"
         "    command = 'selected'\n"
         "    reply = os.fsencode(os.getcwd()) + b'\\n'\n"
@@ -243,7 +354,14 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         check(order=full, git="PASS", worktree="PASS", remotes="PASS", upstream="PASS")
     env["DOCTOR_TARGET"] = "worktree"
     env["DOCTOR_VARIANT"] = "false"
-    check(order=worktree_short, git="PASS", worktree="SKIPPED")
+    check(2, order=worktree_short, git="PASS", worktree="UNKNOWN")
+    # A false reply is only explained by a complete answer to the next question.
+    env["DOCTOR_FALSE"] = "1"
+    env["DOCTOR_TARGET"] = "outside"
+    for variant in ("no_lf", "nul", "empty", "false", "absent"):
+        env["DOCTOR_VARIANT"] = variant
+        check(2, order=worktree_short, worktree="UNKNOWN")
+    del env["DOCTOR_FALSE"]
     env["DOCTOR_TARGET"] = "remote"
     for variant in ("empty", "no_url", "empty_url", "push_only"):
         env["DOCTOR_VARIANT"] = variant
