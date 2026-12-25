@@ -1474,12 +1474,23 @@ bool worktree_absent(struct output *o)
     return !unusable_marker(o, ".") && classify_no_worktree(o) == NO_WORKTREE_EXPECTED;
 }
 
-bool git_unsupported(struct output *o)
+enum git_start probe_git(struct output *o)
 {
     if (git_last_failure() == GIT_TIMEOUT)
-        return false;
+        return GIT_STARTS;
     int rc = GIT(o, "version");
-    return rc == 127 || rc == 129;
+    /* Negative when the probe did not finish. */
+    return rc == 127 || rc == 129 ? GIT_UNSUPPORTED : rc > 0 ? GIT_BROKEN : GIT_STARTS;
+}
+
+const char *git_start_problem(struct output *o)
+{
+    switch (probe_git(o)) {
+    case GIT_UNSUPPORTED: return GIT_REQUIRED_SENTENCE;
+    case GIT_BROKEN: return "Git cannot start. Run j doctor.";
+    case GIT_STARTS: break;
+    }
+    return NULL;
 }
 
 const char *git_unfinished(struct output *o)
@@ -1488,7 +1499,8 @@ const char *git_unfinished(struct output *o)
     case GIT_TIMEOUT: return "Git timed out, see JALONNE_GIT_TIMEOUT";
     case GIT_KILLED: return "Git was killed before it finished";
     case GIT_NOT_STARTED:
-        return git_unsupported(o) ? NULL : "Git could not start, retry or run j doctor";
+        return probe_git(o) == GIT_UNSUPPORTED ? NULL :
+               "Git could not start, retry or run j doctor";
     default: return NULL;
     }
 }
@@ -1510,7 +1522,7 @@ const char *git_problem(const char *otherwise)
 const char *git_probe_failure(int rc)
 {
     return rc == 127 || rc == 129 ? "Git 2.45 or newer required" :
-                                    "Git cannot start, run j doctor";
+                                    GIT_CANNOT_START;
 }
 
 bool repository_refused(struct output *o, int dirfd)

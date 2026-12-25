@@ -267,8 +267,9 @@ static const char *compare(struct output *o, const struct session *s,
         return fail(paths, CODE_NO_COMMIT, "No commit was saved at pause.");
     if (!current_head(o, worktree->fd, s->root, to)) {
         const char *cause = fail_git(paths, o, CODE_WORKTREE_UNAVAILABLE, NULL);
-        return cause ? cause : git_unsupported(o) ? GIT_REQUIRED_SENTENCE :
-               "Saved worktree or current commit unavailable.";
+        if (!cause)
+            cause = git_start_problem(o);
+        return cause ? cause : "Saved worktree or current commit unavailable.";
     }
     if (!resolve_commit_at_fd(o, worktree->fd, s->head, from)) {
         /* Name an unfinished Git before another call hides it. */

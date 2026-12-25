@@ -19,6 +19,7 @@ static const struct sweep_cause
     unreadable = {{CODE_QUERY_FAILED, "worktree unavailable (Git query failed)"},
                   "Git query failed", "j doctor"},
     no_git = {{CODE_QUERY_FAILED, GIT_REQUIRED}, "Git 2.45+ required", "j doctor"},
+    no_start = {{CODE_QUERY_FAILED, GIT_CANNOT_START}, "Git cannot start", "j doctor"},
     commit_unreadable = {{CODE_COMMIT_UNREADABLE, "current commit unreadable"},
                          "commit unreadable", "git fsck"},
     replaced = {{CODE_CHANGED, "worktree changed during inspection"}, "worktree changed", NULL},
@@ -144,8 +145,11 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     if (!obs->available) {
         if (snapshot == SNAPSHOT_COMMIT_UNREADABLE)
             obs->worktree = &commit_unreadable;
-        else
-            obs->worktree = git_unsupported(o) ? &no_git : &unreadable;
+        else {
+            enum git_start start = probe_git(o);
+            obs->worktree = start == GIT_UNSUPPORTED ? &no_git :
+                            start == GIT_BROKEN ? &no_start : &unreadable;
+        }
         goto done;
     }
     const struct session *s = &obs->now;

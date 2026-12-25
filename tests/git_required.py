@@ -1,4 +1,4 @@
-"""Name an old or missing Git instead of blaming the repository."""
+"""Name an old, missing or broken Git instead of blaming the repository."""
 import json
 import os
 from pathlib import Path
@@ -14,6 +14,8 @@ if not __debug__:
 
 ROW = "Git 2.45 or newer required, run j doctor"
 SENTENCE = "Git 2.45 or newer is required. Run j doctor."
+BROKEN_ROW = "Git cannot start, run j doctor"
+BROKEN = "Git cannot start. Run j doctor."
 
 
 def run(*args, cwd=None, code=2, **extra):
@@ -98,8 +100,45 @@ with tempfile.TemporaryDirectory(prefix="jalonne-git-required-") as directory:
     # Git reads the user configuration even to print its version.
     config = home / "broken.config"
     config.write_text("[broken\n")
-    commands(*refused, GIT_CONFIG_GLOBAL=str(config))
-    commands(*unknown, **fake("exit 69"))
+    broken = (BROKEN_ROW, BROKEN, BROKEN + " Saved context is unchanged.", BROKEN, BROKEN_ROW)
+
+    def cannot_start(**extra):
+        commands(*broken, **extra)
+        for args in ((), ("--project", "api")):
+            assert "hint" not in run("departure", *args, **extra)
+        text = run("--plain", **extra)
+        assert "Git worktree unavailable\n" in text and "j doctor" in text, text
+        # A pipe has no width, so the complete cause is there.
+        assert f"            {BROKEN_ROW}.\n" in text, text
+        board = json.loads(run("--json", **extra))
+        assert board["current"] is None and board["repository_unreadable"] is True, board
+        reply = json.loads(run("pause", "--json", GIT_DIR=str(repo / ".git"), **extra))
+        assert reply["error_code"] == "git_override", reply
+        assert reply["error"] == (f"Cannot verify the GIT_DIR override. {BROKEN} "
+                                  "Saved context is unchanged."), reply
+        # Outside a repository Git is just as unusable. The dashboard needs none there.
+        assert run("pause", cwd=plain, **extra) == f"j: {broken[2]}\n"
+        assert BROKEN_ROW in run("departure", cwd=plain, **extra)
+        run("--plain", cwd=plain, code=0, **extra)
+
+    cannot_start(GIT_CONFIG_GLOBAL=str(config))
+    # The macOS wrapper fails like this without the command line tools.
+    for status in (1, 69, 128):
+        cannot_start(**fake(f"echo PRIVATE >&2; exit {status}"))
+    # A probe that is killed or times out proves nothing.
+    for ending in ("kill -9 $$", "exec sleep 30"):
+        commands(*unknown, **fake('case " $* " in *" version "*) ' + ending +
+                                  ' ;; *) exit 1 ;; esac'), JALONNE_GIT_TIMEOUT="1")
+    # The probe runs only after a failure.
+    trace = home / "trace"
+    calls = fake(f'echo "$*" >> {shlex.quote(str(trace))}')
+    run("pause", "--keep-note", code=0, **calls)
+    for args in (("departure",), ("departure", "--project", "api"), ("sweep",)):
+        run(*args, **calls)
+    for args in (("resume",), ("resume", "--path"), ("resume", "--changes"), ("--plain",)):
+        run(*args, code=0, **calls)
+    made = trace.read_text().splitlines()
+    assert made and not any(call.endswith(" version") for call in made), made
     # Receipt and spec check probe Git themselves and follow the same rule.
     rules = home / "rules"
     rules.write_text("jarvis-spec 1\nrequire a\n")

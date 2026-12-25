@@ -191,14 +191,18 @@ enum no_worktree classify_no_worktree(struct output *o);
 /* After snapshot fails, tell a directory without a worktree from one that Git
  * cannot inspect or whose checkout a setting hides. False for incomplete evidence. */
 bool worktree_absent(struct output *o);
-/* Call only after Git could not open a worktree. True if a version probe with the
- * flags of every Git call finds no Git or exits 129, as for an unknown option.
- * Any other failure, such as a broken user configuration, a timeout or a kill,
- * proves nothing about the version. After a timeout, Git does not run again. */
-bool git_unsupported(struct output *o);
+/* Call only after Git could not open a worktree. Runs a version probe with the flags
+ * of every Git call. UNSUPPORTED if it finds no Git or exits 129, as for an unknown
+ * option. BROKEN if it exits with another failure, as for a broken user configuration
+ * or the macOS wrapper without its tools. A timeout or a kill proves neither. After a
+ * timeout, Git does not run again. */
+enum git_start { GIT_STARTS, GIT_UNSUPPORTED, GIT_BROKEN };
+enum git_start probe_git(struct output *o);
+/* The same as a fixed sentence that names j doctor, or NULL for GIT_STARTS. */
+const char *git_start_problem(struct output *o);
 /* Fixed text if the latest Git call timed out, was killed or could not start, else
  * NULL. Ask before any other Git call. NULL also for a missing or older Git, which
- * git_unsupported names. Only a Git that did not start is probed again. */
+ * probe_git names. Only a Git that did not start is probed again. */
 const char *git_unfinished(struct output *o);
 /* Fixed text if the latest Git call timed out, was killed, could not start or was cut
  * off by the output limit, else otherwise. Runs no Git, so it keeps the reply, but any
@@ -208,6 +212,7 @@ const char *git_problem(const char *otherwise);
 const char *git_probe_failure(int rc);
 #define GIT_REQUIRED "Git 2.45 or newer required, run j doctor"
 #define GIT_REQUIRED_SENTENCE "Git 2.45 or newer is required. Run j doctor."
+#define GIT_CANNOT_START "Git cannot start, run j doctor"
 /* Call only after Git could not open a worktree. True if a .git entry is there
  * and Git completed with its refusal. A timeout or an older Git proves neither,
  * and Git does not run again after a timeout. A negative dirfd means the current

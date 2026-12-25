@@ -1862,14 +1862,15 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     /* A confirmed root can still hold readable branches and stashes. */
     bool damaged = snapshot && *s.root;
     if (snapshot) {
-        bool unsupported = !damaged && !cause && git_unsupported(o);
+        enum git_start start = damaged || cause ? GIT_STARTS : probe_git(o);
         check(r, "repository", UNKNOWN, cause ? cause : damaged ? "current branch or commit unreadable" :
-              unsupported ? GIT_REQUIRED : "Git worktree unavailable");
+              start == GIT_UNSUPPORTED ? GIT_REQUIRED :
+              start == GIT_BROKEN ? GIT_CANNOT_START : "Git worktree unavailable");
         if (!damaged) {
             /* A saved project is inspected from its own root. */
             if (!cause && dirfd < 0 && folder_gone())
                 hint(r, UNKNOWN, GONE_HINT);
-            else if (!cause && !unsupported && repository_refused(o, dirfd))
+            else if (!cause && start == GIT_STARTS && repository_refused(o, dirfd))
                 hint(r, UNKNOWN, REFUSED_HINT);
             inspection_close(&in);
             return;
