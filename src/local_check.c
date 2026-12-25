@@ -64,7 +64,10 @@ static int inspect_local(struct report *r, const struct rules *rules, const char
     /* The listing already used up one time limit. Do not wait for a second one. */
     if (known && !id && gitlink < 0 && git_last_failure() == GIT_TIMEOUT)
         check(r, "snapshot", UNKNOWN, "HEAD not checked again after a Git timeout");
-    else if (known && !id && (!resolve_commit(out, NULL, after) || strcmp(commit, after)))
+    else if (known && !id && !resolve_commit(out, NULL, after)) {
+        cause = git_unfinished(out);
+        check(r, "snapshot", UNKNOWN, cause ? cause : "HEAD changed during inspection");
+    } else if (known && !id && strcmp(commit, after))
         check(r, "snapshot", UNKNOWN, "HEAD changed during inspection");
     /* Added after the original rows so that their positions do not move. */
     if (gitlink > 0)
