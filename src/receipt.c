@@ -1168,6 +1168,11 @@ static const char *other_branches(struct output *o, const struct destination *ds
         free(config);
         return rc == 1 ? NULL : why("branch settings unreadable");
     }
+    /* Git exits 1 when there is none, and ends each setting with a NUL byte. */
+    if (!config->len || config->data[config->len - 1]) {
+        free(config);
+        return "branch settings unreadable";
+    }
     struct upstream *branches = tracking(config, dst, &count);
     if (!branches) {
         free(config);
