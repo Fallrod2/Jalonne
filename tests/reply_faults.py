@@ -24,7 +24,7 @@ real = os.environ["REAL_GIT"]
 target = os.environ.get("FAULT")
 mode = os.environ.get("FAULT_MODE")
 command = next((name for name in ("status", "ls-tree", "version") if name in args), None)
-if "config" in args and "--name-only" in args:
+if "config" in args and any("clean|process" in arg for arg in args):
     command = "filters"
 elif args[-2:] == ["remote", "-v"]:
     command = "remotes"

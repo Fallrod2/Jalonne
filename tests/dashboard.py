@@ -298,6 +298,82 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
     db.write_bytes(healthy)
     db.chmod(0o600)
 
+    # A push still writes the cached copy of an excluded branch, but no fetch updates it.
+    server, clone = home / "server.git", home / "clone"
+    run(home, "git", "init", "-q", "--bare", "-b", "main", server)
+    run(repo, "git", "push", "-q", server, "main")
+    run(home, "git", "clone", "-q", server, clone)
+    calls, log = home / "calls", home / "calls-log"
+    calls.mkdir()
+    (calls / "git").write_text(
+        f'#!/bin/sh\necho "$*" >> {shlex.quote(str(log))}\n'
+        'if [ "$FAULT" ]; then case "$*" in *"$FAULT"*) kill -9 $$ ;; esac; fi\n'
+        f'exec {shlex.quote(shutil.which("git"))} "$@"\n')
+    (calls / "git").chmod(0o700)
+    counted = {"PATH": f"{calls}{os.pathsep}{env['PATH']}"}
+
+    def cached(**extra):
+        lines = dashboard(clone, "--plain", **counted, **extra).decode().splitlines()
+        rows = {line.split()[0]: line[12:].strip() for line in lines if line.strip()}
+        return rows["CACHED"], rows["NEXT"], dashboard(clone, "--json", **counted, **extra)
+
+    def interactive(columns):
+        master, slave = pty.openpty()
+        try:
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
+            with sp.Popen([BIN, "-i"], cwd=clone, env=env, stdin=slave, stdout=slave,
+                          stderr=slave) as proc:
+                try:
+                    data = b""
+                    while b"q quit" not in data:
+                        assert select.select([master], [], [], 10)[0], data
+                        data += os.read(master, 8192)
+                    os.write(master, b"q")
+                    assert proc.wait(timeout=10) == 0
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+            return data.decode()
+        finally:
+            os.close(master)
+            os.close(slave)
+
+    LEFT_OUT, SHORT = "Upstream left out by the fetch settings", "Upstream not fetched"
+    level = {"ahead": 0, "behind": 0}
+    log.write_text("")
+    assert cached()[0] == "0 ahead   0 behind"
+    assert len(log.read_text().splitlines()) == 2 * 9, "one more Git process in an ordinary clone"
+    for rule, branch in (("^refs/heads/wip", "wip"), ("^refs/heads/draft/*", "draft/a")):
+        run(clone, "git", "config", "--add", "remote.origin.fetch", rule)
+        run(clone, "git", "switch", "-q", "-c", branch, "main")
+        run(clone, "git", "commit", "-q", "--allow-empty", "-m", "work")
+        run(clone, "git", "push", "-q", "-u", "origin", branch)
+        run(server, "git", "update-ref", "-d", f"refs/heads/{branch}")
+        run(clone, "git", "fetch", "-q", "--prune")
+        text, following, data = cached()
+        assert (text, following) == (LEFT_OUT, "j departure"), (rule, text, following)
+        assert data["cached_upstream"] is None and data["current"]["branch"] == branch, data
+        for columns, shown in ((38, SHORT), (52, SHORT), (53, LEFT_OUT), (92, LEFT_OUT)):
+            lines = terminal_lines(clone, columns)
+            assert any(line == f"  CACHED    {shown}" for line in lines), (columns, lines)
+            assert max(map(len, lines)) <= columns, (columns, lines)
+        for columns, shown in ((38, SHORT), (92, LEFT_OUT)):
+            screen = interactive(columns)
+            assert shown in screen and " ahead" not in screen, screen
+        # A setting or an upstream that cannot be read must not bring the counts back.
+        for fault in ("for-each-ref", ".mirror$", "(remote|merge)"):
+            text, following, data = cached(FAULT=fault)
+            assert text == "Upstream unknown   Git was killed", (fault, text)
+            assert following == "j doctor" and data["cached_upstream"] is None, (fault, data)
+        # Without the reply of the scan, ask for the settings again.
+        assert cached(FAULT="clean|process")[0] == LEFT_OUT
+    # Another branch keeps its counts.
+    run(clone, "git", "switch", "-q", "main")
+    text, _, data = cached()
+    assert text == "0 ahead   0 behind" and data["cached_upstream"] == level, (text, data)
+    run(clone, "git", "config", "--unset-all", "remote.origin.fetch", "^\\^")
+    assert cached(FAULT="clean|process")[2]["cached_upstream"] == level
+
     # Trace the synthetic dashboard commands only. A blocked request is also a failure.
     names = {event["name"] for event in map(json.loads, trace.read_text().splitlines())
              if event["event"] == "cmd_name"}
