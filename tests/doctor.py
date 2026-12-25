@@ -567,6 +567,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         assert check(order=full, remotes="PASS", upstream="PASS")["remotes"] == healthy
         run(binary, "receipt")
         local.write_bytes(ordinary)
+    # Receipt accepts simple remote names only.
+    run("git", "remote", "rename", "origin", "private-marker/fork")
+    check(1, order=full, remotes="WARNING", upstream="PASS")
+    run(binary, "receipt", code=2)
+    run("git", "remote", "rename", "private-marker/fork", "origin")
+    local.write_bytes(ordinary)
     # Two lines are not a remote name, and a value can be missing.
     for text in ('[branch "private-marker-work"]\n\tpushRemote = "a\\nb"\n',
                  '[branch "private-marker-work"]\n\tpushRemote = ""\n'):

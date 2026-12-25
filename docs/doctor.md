@@ -26,8 +26,9 @@ Doctor asks the same question as `j receipt` without options. With one remote an
 - `branch.NAME.merge` has several values, or one that is not a branch.
 - A `remote.NAME.push` refspec sends the current branch to another ref than its upstream.
 - `push.default` is `current` or `matching` and the upstream branch has another name.
+- The remote has a name that receipt does not accept, such as `me/fork`. `--remote` refuses it too: rename it with `git remote rename me/fork NAME`.
 
-These settings can be intentional. Pass the destination yourself with `j receipt --remote NAME --branch BRANCH`, or `--tag TAG`. To find the setting, run `git config --show-origin --get-regexp 'push|merge'` in the clone. A branch without a usable upstream and a detached HEAD only get the upstream warning. If a setting cannot be read, the remotes check is UNKNOWN and doctor exits 2.
+The other settings can be intentional. Pass the destination yourself with `j receipt --remote NAME --branch BRANCH`, or `--tag TAG`. To find the setting, run `git config --show-origin --get-regexp 'push|merge'` in the clone. A branch without a usable upstream and a detached HEAD only get the upstream warning. If a setting cannot be read, the remotes check is UNKNOWN and doctor exits 2.
 
 ## Bare repository layout
 

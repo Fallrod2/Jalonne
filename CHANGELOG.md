@@ -38,7 +38,7 @@
 - `j receipt --branch NAME` without `--remote` no longer falls back to `origin` when several remotes exist and neither NAME nor HEAD names one. It could pass while the submission remote lacked the branch or its last commits (#612).
 - A live receipt keeps the port of an SSH remote when `ssh.variant` or `GIT_SSH_VARIANT` is set for PuTTY. It could query the default port instead (#613).
 - Departure and receipt count submodules with the settings of the scan, and say that the number is unknown when they are not available.
-- `j doctor` warns when a clone has one remote but plain `j receipt` cannot choose its target, for example with a global `remote.pushDefault` for forks (#609).
+- `j doctor` warns when a clone has one remote but plain `j receipt` cannot choose its target, for example with a global `remote.pushDefault` for forks or a remote named `me/fork` (#609).
 - `j sweep` says when the limit of 32 saved projects is reached, since older ones may have been dropped and are not checked (#600).
 - The departure view of `j -i` names the worktree it inspected, even if the project was renamed or its `.git` changed since the list was read (#599).
 - `j sweep` and `j forget` print the shortest path suffix that tells projects with the same folder name apart (#601).

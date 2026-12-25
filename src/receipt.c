@@ -1839,7 +1839,7 @@ bool receipt_remote(struct output *o, char remote[RECEIPT_REMOTE])
 static bool unusual_settings(struct output *o)
 {
     int rc = GIT(o, "config", "--null", "--get-regexp",
-                 "\\.(push|pushdefault|pushremote|merge)$|^push\\.default$");
+                 "\\.(push|pushdefault|pushremote|merge)$|^branch\\..*\\.remote$|^push\\.default$");
     if (rc)
         return rc != 1;
     if (!o->len || o->data[o->len - 1])
@@ -1853,8 +1853,12 @@ static bool unusual_settings(struct output *o)
         *value++ = 0; /* Only keys stay comparable below. */
         size_t length = strlen(key);
         bool merge = length > 6 && !strcmp(key + length - 6, ".merge");
+        bool remote = length > 7 && !strcmp(key + length - 7, ".remote");
         if (!strcmp(key, "push.default")) {
             if (pushes_by_name(value))
+                return true;
+        } else if (!strncmp(key, "branch.", 7) && remote) {
+            if (strcmp(value, ".") && !name_ok(value))
                 return true;
         } else if (!strncmp(key, "branch.", 7) && merge) {
             if (strncmp(value, "refs/heads/", 11))
