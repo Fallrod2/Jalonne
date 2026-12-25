@@ -38,11 +38,13 @@ Credentials must therefore be available without a question:
 
 A helper of your own that reads `/dev/tty` fails at once during this query. It must answer without a question.
 
+Some editors set `GIT_ASKPASS` in their built-in terminal, and `core.askPass` or `SSH_ASKPASS` do the same: Git then gets the login from that program. `git ls-remote` and `git push` work there without a question, but receipt never starts an askpass program, because it could open a window. If one is set and an HTTPS query fails, the hint says so without naming it. Save the login in a credential helper. To test that, run the command below without the askpass program, for example `GIT_ASKPASS= git ls-remote origin`.
+
 To prepare, confirm the remote's address, then run this in the same checkout, with the remote your receipt uses:
 
     git ls-remote origin
 
-Answer its questions. Before accepting a new SSH host key, compare its fingerprint with one published or confirmed by the server's owner. Do not disable host key checking. Run the command again: once it lists refs without asking anything, run `j receipt` again. If it still asks for a password, no helper saved your answer. If it asks for a key passphrase, load the key with `ssh-add`. If it fails without a question, check the network, the address and your access.
+Answer its questions. Before accepting a new SSH host key, compare its fingerprint with one published or confirmed by the server's owner. Do not disable host key checking. Run the command again: once it lists refs without asking anything and without an askpass program, run `j receipt` again. If it still asks for a password, no helper saved your answer. If it asks for a key passphrase, load the key with `ssh-add`. If it fails without a question, check the network, the address and your access.
 
 A live receipt can change what your helper holds. This is what Git does during any network command, and it happens outside the repository, which stays unchanged:
 

@@ -117,6 +117,7 @@ TEST_SCRIPTS = \
 	tests/signals.py \
 	tests/ssh_command.py \
 	tests/ssh_questions.py \
+	tests/connection_hint.py \
 	tests/https_certificate.py \
 	tests/https_replies.py \
 	tests/broken_pipe.py \

@@ -46,7 +46,7 @@ Run `python3 -B tests/ignore_case.py ./j` to check names that differ only by cas
 
 Run `python3 -B tests/ssh_command.py ./j` to check which SSH command a live receipt runs. A local stand-in records its arguments and serves a disposable bare repository, without network access.
 
-Run `python3 -B tests/ssh_questions.py ./j` to check that ssh cannot ask a question for a jump host. The installed ssh reads `ProxyJump` and `ProxyCommand`, and a stand-in for the second ssh tries the terminal, then a window. In a pseudo-terminal with a minimal job-control shell, the test also checks that Ctrl-C, Ctrl-backslash, Ctrl-Z, a closed terminal and a timeout leave no process.
+Run `python3 -B tests/ssh_questions.py ./j` to check that ssh cannot ask a question for a jump host. The installed ssh reads `ProxyJump` and `ProxyCommand`, and a stand-in for the second ssh tries the terminal, then a window. In a pseudo-terminal with a minimal job-control shell, the test also checks that Ctrl-C, Ctrl-backslash, Ctrl-Z, a closed terminal and a timeout leave no process. `python3 -B tests/connection_hint.py ./j` compares the hint of a failed query with what plain `git ls-remote` does.
 
 `tests/idle_filters.py` configures filters whose programs create a marker file, then selects them through each attribute source, including attributes and filters added between the proof and status. The marker must never appear. It also covers path lists over 1 MiB, at and over the limit of 8 MiB, and cut short.
 
