@@ -33,7 +33,12 @@ def files():
     return contents(root)
 
 
+# The plain report of the last check, for more assertions on an unchanged fixture.
+printed = None
+
+
 def check(code, cwd=None, locked=None, mode=0, **expected):
+    global printed
     before = files()
     if locked:
         locked.chmod(mode)
@@ -45,6 +50,7 @@ def check(code, cwd=None, locked=None, mode=0, **expected):
     finally:
         if locked:
             locked.chmod(0o700)
+    printed = plain
     after = files()
     if after != before:
         # Distinguish metadata churn from worktree writes without logging paths or bytes.
@@ -205,12 +211,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     git("branch", "--set-upstream-to=origin/main")
     (root / "remote.git").rename(root / "disconnected.git")
     check(0, current_branch="PASS", other_branches="PASS", stash="PASS", worktrees="PASS")
-    plain = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True, timeout=15)
-    assert plain.returncode == 0 and b"cached refs may be stale" in plain.stdout
+    assert printed.returncode == 0 and b"cached refs may be stale" in printed.stdout
 
     def check_tags(code, state, total, outside, other):
         check(code, current_branch="PASS", other_branches="PASS", tags=state)
-        text = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True, timeout=15)
+        text = printed
         assert text.returncode == code and b"private-marker" not in text.stdout
         assert (f"{total} total, {outside} outside cached remote branches, "
                 f"{other} without a commit").encode() in text.stdout, text.stdout
@@ -715,7 +720,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
         git("commit", "--allow-empty", "-am", "advance")
         git("-C", "module", "checkout", "HEAD~")
         check(1, modified="WARNING")
-        text = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True, timeout=15).stdout
+        text = printed.stdout
         command = shlex.split(re.search(rb"Run (git diff .+?) before a commit", text)[1].decode())
         assert b"(rewind)" in git(*command[1:]), (setting, command)
         git("-C", "module", "checkout", "-")
@@ -1214,8 +1219,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     def loose(text, hinted=False, **expected):
         found = check(2, current_branch="UNKNOWN", **expected)
         assert found["current_branch"] == text, found
-        plain = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True,
-                       timeout=15)
+        plain = printed
         lines = plain.stdout.decode().splitlines()
         row, = [i for i, line in enumerate(lines) if "current_branch" in line]
         assert plain.returncode == 2 and lines[row].endswith(text), lines
@@ -1407,7 +1411,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
 
     def others(text):
         assert check(2, other_branches="UNKNOWN")["other_branches"] == text
-        plain = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True, timeout=15)
+        plain = printed
         assert plain.returncode == 2 and b"git branch -vv" in plain.stdout, plain
 
     others(finished(2))
@@ -1623,9 +1627,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     excluded = "this branch is left out by the fetch settings, its cached copy can be out of date"
 
     def follow(remote, branch, value=None):
-        """Run each command of the fetch hint, as a reader would."""
-        out = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True,
-                     timeout=15).stdout.decode()
+        """Run each command of the fetch hint of the last check, as a reader would."""
+        out = printed.stdout.decode()
         text, = {line for line in out.splitlines() if "git fetch" in line}
         assert "force" not in text, text
         steps = re.findall(r"(git (?:config|remote|fetch) .*?)(?:, then |, run |$)", text)

@@ -65,7 +65,8 @@ def folder(name):
 
 
 def ignored(path, name="."):
-    row = checks(path, 1, "departure")["directory"]
+    found = checks(path, 1, "departure")
+    row = found["directory"]
     assert row["status"] == "WARNING" and row["detail"] == \
         f"files here are not in Git. Run git check-ignore -v {name} to see why", row
     plain = j(path, 1, "departure")
@@ -74,7 +75,7 @@ def ignored(path, name="."):
     assert "private-" not in plain, plain
     # The wrapped advice stays one string, with its line break.
     assert "git init in its\ntop directory" in row["hint"] and "private-" not in row["hint"], row
-    same_advice(plain, json.loads(j(path, 1, "departure", "--json"))["checks"])
+    same_advice(plain, list(found.values()))
     # Like untracked files, this needs review even when the revision matches.
     row = checks(path, 1, "receipt")["directory"]
     assert row["status"] == "WARNING" and "j departure" in row["detail"], row

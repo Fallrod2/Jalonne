@@ -36,8 +36,10 @@ def rows(cwd):
 
 def fetches(repo, *values, remote="origin"):
     git(repo, "config", "--replace-all", f"remote.{remote}.fetch", values[0])
-    for value in values[1:]:
-        git(repo, "config", "--add", f"remote.{remote}.fetch", value)
+    if values[1:]:  # One write for up to 100 values.
+        with (repo / ".git/config").open("a") as config:
+            config.write(f'[remote "{remote}"]\n')
+            config.writelines(f"\tfetch = {value}\n" for value in values[1:])
 
 
 def deleted_on_server(number, rule, branch):
