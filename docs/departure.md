@@ -166,7 +166,7 @@ git switch main
 git branch -d pr-7
 ```
 
-With the setting, `-d` refuses if the branch has commits that the cached pull request lacks. `git log origin/pr/7..pr-7` lists them. They are yours, or older ones that the author replaced. Without the setting, `-d` also refuses a pull request that is not merged here. Use `-D` only once you know that you need none of its commits.
+With the setting, `-d` refuses if the branch has commits that the cached pull request lacks. `git log origin/pr/7..refs/heads/pr-7` lists them. They are yours, or older ones that the author replaced. Without the setting, `-d` also refuses a pull request that is not merged here. Use `-D` only once you know that you need none of its commits.
 
 ### Fetch settings without a leading plus
 

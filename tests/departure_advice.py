@@ -249,7 +249,11 @@ def requests():
         git(cwd, "switch", "-q", "main")
         git(cwd, "branch", "-d", "pr-7", code=1)
         if source != "lab":
-            assert git(cwd, "log", "--format=%s", "origin/pr/7..pr-7") == "own"
+            own = "origin/pr/7..refs/heads/pr-7"
+            assert f"`git log {own}`" in GUIDE
+            git(cwd, "tag", "pr-7", "origin/main")  # Git shows it for the short name.
+            assert git(cwd, "log", "--format=%s", own) == "own"
+            git(cwd, "tag", "-d", "pr-7")
         git(cwd, "branch", "-f", "pr-7", "pr-7~1")
         git(cwd, "switch", "-q", "pr-7")
         follow(cwd, finish)
