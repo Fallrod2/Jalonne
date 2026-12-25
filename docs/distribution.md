@@ -1,6 +1,6 @@
 # Installation and distribution
 
-Jalonne runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) for seven downloads and their reviewed manifest, `SHA256SUMS`: native archives for Linux x86_64, Linux arm64 and Apple Silicon Macs, two Debian packages, the source archive and the Homebrew formula. There is no native archive for Intel Macs, so [build from source](#install-from-source) there. For a source build, choose `jalonne-0.6.0-source.tar.gz`. GitHub also generates separate source snapshots.
+Jalonne runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) for seven downloads and their [reviewed manifest](releases/v0.6.0/SHA256SUMS): native archives for Linux x86_64, Linux arm64 and Apple Silicon Macs, two Debian packages, the source archive and the Homebrew formula. There is no native archive for Intel Macs, so [build from source](#install-from-source) there. For a source build, choose `jalonne-0.6.0-source.tar.gz`. GitHub also generates separate source snapshots.
 
 Compare the release checksums with the copy in the signed Git commit from a trusted checkout. This records the reviewed bytes. It does not certify the build environment. The macOS binaries lack Developer ID signing and notarization. Prefer a local source build on macOS. See the [Homebrew instructions](#homebrew) below.
 
