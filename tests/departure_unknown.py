@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-unknown-") as directo
     # would then make every branch look published.
     plain = wrapper.read_text()
     wrapper.write_text(plain.replace("os.execv(", (
-        "if '--branches' in sys.argv:\n"
+        "if '--stdin' in sys.argv:\n"
         f"    Path({str(failed)!r}).touch()\n"
         "    os.write(2, b'warning: ignoring broken ref refs/heads/private-work\\n')\n"
         "    raise SystemExit(0)\n"
@@ -119,7 +119,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-unknown-") as directo
     # A list that loses its end would also make a branch look published. Only an
     # empty one says that a cached remote branch has every commit.
     wrapper.write_text(plain.replace("os.execv(", (
-        "if '--branches' in sys.argv:\n"
+        "if '--stdin' in sys.argv:\n"
         "    import subprocess\n"
         f"    reply = subprocess.run([{real_git!r}, *sys.argv[1:]], stdout=subprocess.PIPE)\n"
         f"    Path({str(failed)!r}).touch()\n"

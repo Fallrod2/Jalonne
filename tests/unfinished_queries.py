@@ -257,13 +257,13 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     git("branch", "-q", "--no-track", "side")
     git("tag", "v1")
     COMPARED = "1 total, 0 ahead or divergent, 0 behind, 1 without cached upstream, {}"
-    expect(leave, "other_branches", "rev-list --branches", 1, ("stall", "kill"), text=COMPARED)
-    expect(leave, "tags", "rev-list --tags")
+    expect(leave, "other_branches", "rev-list --stdin", 1, ("stall", "kill"), text=COMPARED)
+    expect(leave, "tags", "rev-list --stdin|--remotes")
     expect(leave, "other_branches", "config|.*\\.mirror$", text=COMPARED)
     git("switch", "-q", "side")
     # main has its upstream on a path, so the first list leaves such remotes out.
-    expect(leave, "other_remotes", "rev-list --branches", 1, status="SKIPPED", code=0)
-    expect(leave, "current_branch", "rev-list --branches", 2)
+    expect(leave, "other_remotes", "rev-list --stdin", 1, status="SKIPPED", code=0)
+    expect(leave, "current_branch", "rev-list --stdin", 2)
     git("switch", "-q", "--detach")
     expect(leave, "current_branch", "rev-list -1")
     # Another repository may hold the commit, so nothing is said about branches.
