@@ -215,5 +215,49 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-view-") as directory:
     shown = compare(PATH=str(empty))
     for name in ("intact", "broken", "config"):
         expect(shown, name, "WORKTREE", "Git 2.45+ required", "Git 2.45+ required", "j doctor")
+    tools = home / "bin"
+    tools.mkdir()
+    (tools / "git").write_text(WRAPPER)
+    (tools / "git").chmod(0o700)
+    wrapped = f"{tools}{os.pathsep}{env['PATH']}"
+    shown = compare(PATH=wrapped, FAIL_IN="intact", FAIL_ON="rev-list")
+    expect(shown, "intact", "CACHED", "Unknown, Git query failed",
+           "Upstream unknown (Git query failed)", RESCAN)
+    # Each sweep must see the move, so return to the branch every time.
+    for rows, columns in SIZES:
+        git(roots[0], "switch", "-q", "main")
+        lines = browse([binary, "-i"], home, {**env, "PATH": wrapped, "MOVE_IN": "intact"},
+                       rows, columns, [b"s", b"j", b"j", b"j"])[-1][0]
+        assert any("NEXT" in line and RESCAN in line for line in lines), lines
+        assert any("CACHED" in line and "HEAD changed" in line for line in lines), lines
+    git(roots[0], "switch", "-q", "main")
     run(home, binary, "forget", "--all")
     print("ok the view names why a worktree has no snapshot")
+
+    # Why the upstream is unknown.
+    root = project("detached")
+    git(root, "switch", "-q", "--detach")
+    git(root, "commit", "-q", "--allow-empty", "-m", "loose")
+    git(project("nobranch"), "switch", "-q", "-c", "topic", "--no-track")
+    git(project("gone"), "update-ref", "-d", "refs/remotes/origin/main")
+    git(home, "init", "-q", "-b", "main", home / "unborn")
+    root = home / "shallow"
+    git(home, "clone", "-q", "--depth", "1", remote.as_uri(), root)
+    git(root, "commit", "-q", "--allow-empty", "-m", "ahead")
+    for name in ("detached", "nobranch", "gone", "unborn", "shallow"):
+        pause(home / name)
+    root = project("store")
+    pause(root)
+    (root / ".git" / "objects" / "info" / "alternates").write_text(f"{home}/nowhere\n")
+    shown = compare()
+    for name, narrow, wide, following in (
+            ("detached", "Unknown, detached HEAD", "detached HEAD", DEPARTURE),
+            ("nobranch", "No cached upstream", "no cached remote upstream", DEPARTURE),
+            ("gone", "No cached upstream", "no cached remote upstream", DEPARTURE),
+            ("unborn", "Unknown, no local commit", "no local commit", DEPARTURE),
+            ("shallow", "Unknown, shallow history", "shallow history", "j doctor"),
+            ("store", "Store unavailable", "alternate store unavailable", "j doctor")):
+        expect(shown, name, "CACHED", narrow, f"Upstream unknown ({wide})", following)
+    assert "Store unavailable" in shown["store", 80][0], shown["store", 80]
+    run(home, binary, "forget", "--all")
+    print("ok the view names why the upstream is unknown")

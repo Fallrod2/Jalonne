@@ -146,6 +146,8 @@ static const char *reason(const struct observation *o)
 {
     if (o->worktree) /* Set exactly when no snapshot is available. */
         return o->worktree->brief;
+    if (o->upstream && sweep_store_unavailable(o))
+        return o->upstream->brief;
     if (o->now.conflicts > 0)
         return "Merge conflicts";
     if (o->now.staged < 0)
@@ -260,12 +262,49 @@ static void sentence(const struct screen *v, const char *name, char *text)
     line(v, name, text);
 }
 
+/* The cached counts, or why there are none, in the longest words that fit. */
+static void cached(const struct observation *o, int room, bool compact,
+                   char text[128])
+{
+    if (!o->tracked) {
+        const struct sweep_cause *cause = o->upstream;
+        if (!cause || !cause->brief)
+            strcpy(text, "upstream unknown");
+        else if (snprintf(text, 128, "upstream unknown (%s)", cause->why.text) > room &&
+                 snprintf(text, 128, "unknown, %s", cause->brief) > room)
+            snprintf(text, 128, "%s", cause->brief);
+        return;
+    }
+    snprintf(text, 128, "%u ahead   %u behind%s", o->ahead, o->behind,
+             o->local < 0 ? "   address unknown" : !o->local ? "" :
+             o->local > 1 ? compact ? "  same repo" : "   same repository" :
+             compact ? "  local" : "   local path");
+}
+
+/* A command for this checkout, or NULL to sweep again. */
+static const char *step(const struct observation *o, bool narrow)
+{
+    const struct session *s = &o->now;
+    const struct scan_cause *cause = scan_cause(s);
+    return o->upstream && sweep_store_unavailable(o) ? o->upstream->next :
+           s->conflicts > 0 ? "git status" :
+           cause ? narrow ? cause->narrow : cause->next :
+           !o->operation.kind || operation_pending(&o->operation) ? "j departure" :
+           s->hidden ? "git ls-files -v :/" :
+           !o->tracked && o->upstream ? o->upstream->next :
+           s->staged || s->modified || s->untracked ? "git status --short" :
+           o->embedded || o->submodules || o->local_modules || o->refs ? "j departure" :
+           o->ahead || o->behind ? "j receipt (live)" :
+           o->changed ? "Review branch and HEAD" : "j departure";
+}
+
 static void details(const struct history *h, const struct review *r, const struct screen *v)
 {
     size_t i = r->index[r->cursor];
     const struct session *saved = &h->items[i];
     const struct observation *o = &r->results[i];
     const struct session *s = &o->now;
+    int room = v->width - 13;
     char text[256];
     if (r->note) {
         char date[32];
@@ -310,14 +349,8 @@ static void details(const struct history *h, const struct review *r, const struc
                  s->staged, s->modified, s->untracked,
                  o->submodules ? "   submodule" : o->embedded > 0 ? "   embedded" : "");
     line(v, "WORKTREE", text);
-    if (o->tracked)
-        snprintf(text, sizeof text, "%u ahead   %u behind%s", o->ahead, o->behind,
-                 o->local < 0 ? "   address unknown" : !o->local ? "" :
-                 o->local > 1 ? v->width < 56 ? "  same repo" : "   same repository" :
-                 v->width < 56 ? "  local" : "   local path");
-    else
-        strcpy(text, "Upstream unknown");
-    line(v, "CACHED", text);
+    cached(o, room, v->width < 56, text);
+    sentence(v, "CACHED", text);
     if (o->changed && !strcmp(saved->head, s->head))
         strcpy(text, "Branch changed");
     else if (o->commit > SAVED_COMMIT_CONTAINED) /* 25 columns at most. */
@@ -330,16 +363,8 @@ static void details(const struct history *h, const struct review *r, const struc
     else
         snprintf(text, sizeof text, "%.9s  unchanged", *s->head ? s->head : "unborn");
     line(v, "REVISION", text);
-    const struct scan_cause *cause = scan_cause(s);
-    line(v, "IN REPO", s->conflicts > 0 ? "git status" :
-         cause ? v->width < 54 ? cause->narrow : cause->next :
-         !o->operation.kind || operation_pending(&o->operation) ? "j departure" :
-         s->hidden ? "git ls-files -v :/" :
-         s->staged || s->modified || s->untracked ? "git status --short" :
-         !o->tracked ? "j doctor" : o->embedded || o->submodules || o->local_modules || o->refs ?
-             "j departure" :
-         o->ahead || o->behind ? "j receipt (live)" :
-         o->changed ? "Review branch and HEAD" : "j departure");
+    const char *next = step(o, v->width < 54);
+    line(v, next ? "IN REPO" : "NEXT", next ? next : RESCAN);
 }
 
 static void draw(const struct history *h, const struct review *r, const struct screen *v)

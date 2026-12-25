@@ -76,6 +76,9 @@ The panel gives the causes of the plain row, in shorter words when the terminal 
 | Git is missing or older than 2.45 | `Git 2.45+ required` | `j doctor` |
 | Git cannot open the repository | `Git query failed` | `j doctor` |
 | The project changed during the sweep, or a later query failed | such as `Worktree changed`, `HEAD changed` or `Git query failed` | Press r to sweep again |
+| Detached HEAD, no local commit or no cached upstream | The cause, under **CACHED** | `j departure` |
+| Shallow history | `shallow history`, under **CACHED** | `j doctor` |
+| An unavailable [alternate store](departure.md#borrowed-history) | `Store unavailable`, under **CACHED** | `j doctor`, even if the scan failed too |
 
 **IN REPO** suggests a command for the selected checkout. **NEXT** replaces it for a step that does not run there. Jalonne never runs the suggestion, changes directories or contacts a server from this view. Review the intended destination before requesting a live receipt. A saved session number can change if another process updates history. Verify it with `j recent`.
 
