@@ -19,7 +19,7 @@ def git(cwd, *args):
 
 
 def departure(cwd, code, unknown, **overrides):
-    """Require one exit code and the exact set of UNKNOWN checks."""
+    """Require one exit code and the exact set of UNKNOWN checks. Return every row."""
     proc = sp.run([binary, "departure", "--json"], cwd=cwd, env={**env, **overrides},
                   stdin=sp.DEVNULL, capture_output=True, timeout=15)
     for marker in (b"private-", os.fsencode(root)):
@@ -29,6 +29,7 @@ def departure(cwd, code, unknown, **overrides):
     assert proc.returncode == report["exit_code"] == code, report
     checks = {item["id"]: item["status"] for item in report["checks"]}
     assert {key for key, state in checks.items() if state == "UNKNOWN"} == unknown, report
+    return {item["id"]: (item["status"], item["detail"]) for item in report["checks"]}
 
 
 with tempfile.TemporaryDirectory(prefix="jalonne-departure-unknown-") as directory:
@@ -144,6 +145,43 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-unknown-") as directo
     wrapper.write_text(plain)
     departure(repo, 0, set())
     print("ok a commit list that is cut short leaves the branches UNKNOWN")
+
+    # Only the tips matter, so the number of unpublished commits has no limit. 30,000 IDs
+    # take more than the 1 MiB that Jalonne keeps of a whole reply.
+    long = root / "private-long"
+    git(root, "clone", remote, long)
+    git(long, "branch", "--no-track", "private-published")
+    parent, reports = git(long, "rev-parse", "HEAD"), []
+    for first, last in ((0, 20000), (20000, 30000)):
+        stream = "".join("commit refs/heads/main\ncommitter F <f@example.invalid> "
+                         f"{1800000000 + i} +0000\ndata 0\n"
+                         + (f"from {parent}\n" if i == first else "") + "\n"
+                         for i in range(first, last))
+        sp.run([real_git, "fast-import", "--quiet"], cwd=long, env=env, check=True, timeout=60,
+               input=stream.encode(), capture_output=True)
+        parent = git(long, "rev-parse", "HEAD")
+        reports.append(departure(long, 1, set())["other_branches"])
+    assert int(git(long, "rev-list", "--count", "origin/main..main")) == 30000
+    assert reports[0] == reports[1] == (
+        "PASS", "1 total, 0 ahead or divergent, 0 behind, 0 without cached upstream, "
+        "1 on a cached remote branch"), reports
+    print("ok 20,000 and 30,000 unpublished commits give the same report")
+
+    # A line cut or damaged in such a list could be a tip.
+    for damage in ("reply[:-1]", "reply[:-20]", "reply[:41 * 28000 + 7]",
+                   "reply[:41 * 28000] + b'x' + reply[41 * 28000 + 1:]"):
+        wrapper.write_text(plain.replace("os.execv(", (
+            "if '--stdin' in sys.argv:\n"
+            "    import subprocess\n"
+            f"    reply = subprocess.run([{real_git!r}, *sys.argv[1:]],\n"
+            "                           stdout=subprocess.PIPE).stdout\n"
+            f"    sys.stdout.buffer.write({damage})\n"
+            "    raise SystemExit(0)\n"
+            "os.execv(")))
+        found = departure(long, 2, {"current_branch", "other_branches"})["other_branches"]
+        assert found[1].endswith("1 without cached upstream, unexpected Git reply"), found
+    wrapper.write_text(plain)
+    print("ok a damaged list of 30,000 commits leaves the branches UNKNOWN")
 
     shallow = root / "private-shallow"
     git(root, "clone", "--depth", "1", remote.as_uri(), shallow)

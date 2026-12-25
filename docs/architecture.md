@@ -1,6 +1,6 @@
 # Architecture
 
-The CLI parses arguments into borrowed pointers. It allocates a 1 MiB scratch buffer for Git output and frees it before exit. src/missing.c uses a second one, only after a required path failed. Replies are captured whole, except index flags, worktree status and the recursive tree listing, which are evaluated as they are read. src/git.c owns subprocesses and file descriptors. src/receipt.c evaluates independent checks, copying evidence that must survive the next invocation. src/report.c emits text or JSON incrementally and accumulates the exit status.
+The CLI parses arguments into borrowed pointers. It allocates a 1 MiB scratch buffer for Git output and frees it before exit. src/missing.c uses a second one, only after a required path failed. Replies are captured whole, except index listings, worktree status, the commits of several branches or tags and the recursive tree listing, which are evaluated as they are read. src/git.c owns subprocesses and file descriptors. src/receipt.c evaluates independent checks, copying evidence that must survive the next invocation. src/report.c emits text or JSON incrementally and accumulates the exit status.
 
 Use the Git CLI for transport and repository semantics. No database or daemon is needed. The local history uses one bounded file with a dedicated writer lock.
 
