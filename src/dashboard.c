@@ -555,6 +555,7 @@ static int load_detail(struct page *p, const struct session *s)
         bool error = p->state == SAVED_WORKTREE_ERROR;
         const char *unfinished = error ? git_unfinished(o) : NULL;
         snprintf(p->cause, sizeof p->cause, "Warning  %s%s", unfinished ? unfinished :
+                 p->state == SAVED_WORKTREE_MOVING ? "Branch or commit changed during the check." :
                  *p->now.root ? "Current commit unreadable." :
                  error && git_unsupported(o) ? GIT_REQUIRED_SENTENCE :
                  "Saved worktree unavailable.", unfinished ? "." : "");
