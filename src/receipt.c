@@ -925,9 +925,45 @@ static void unadvertised(struct report *r, struct output *o, const char *remote,
     check(r, "remote_commit", FAIL, "ref not advertised");
 }
 
+/* Whether plain Git would take a login from an askpass program. The first setting
+ * that exists decides, even an empty one. */
+static bool uses_askpass(struct output *o)
+{
+    const char *program = getenv("GIT_ASKPASS");
+    if (!program && !GIT(o, "config", "-z", "--get", "core.askPass"))
+        program = o->data;
+    if (!program)
+        program = getenv("SSH_ASKPASS");
+    git_forget_failure(); /* Only the query itself explains missing evidence. */
+    return program && *program;
+}
+
+/* What to do after a query of url that failed for a reason only Git can show. note
+ * is the ssh_command detail, or NULL. git ls-remote can work where receipt does not,
+ * so say when it uses something that receipt leaves out. */
+#define SEE_WHY "run git ls-remote with this remote to see why"
+static const char *connection_hint(struct output *o, const char *url, const char *note)
+{
+    const char *command = getenv("GIT_SSH_COMMAND");
+    if (https_url(url) && uses_askpass(o))
+        return SEE_WHY "; it can get the login from an askpass program, which receipt "
+               "does not use, so a credential helper must hold the login";
+    /* A user command with unsupported options, or that the address rules out. */
+    if (note && (strstr(note, "not used") || strstr(note, "unusual")))
+        return SEE_WHY "; it can work because it uses the SSH command that receipt did not "
+               "use, so put the options of that command in your SSH configuration file";
+    /* GIT_SSH_COMMAND also wins over the ignored setting in plain Git. */
+    if (note && strstr(note, "ignored") && !(command && *command))
+        return SEE_WHY "; it can work because it uses the SSH command that receipt ignored, "
+               "so if you trust it, set it in your global Git configuration or put its "
+               "options in your SSH configuration file";
+    return SEE_WHY ", then run receipt again";
+}
+
 /* branch is the full ref in HEAD, or empty. tag_object receives the advertised
- * ID of an annotated tag itself. */
-static bool advertised(struct report *r, struct output *o, char *remote, bool ssh,
+ * ID of an annotated tag itself. url and note are those of connection_hint. */
+static bool advertised(struct report *r, struct output *o, char *remote,
+                       const char *url, const char *note,
                        const char *branch, const char *local, char *ref, char *dest,
                        char *tag_object, bool *absent)
 {
@@ -938,7 +974,8 @@ static bool advertised(struct report *r, struct output *o, char *remote, bool ss
     char *head = tag_ref ? NULL : "HEAD";
     /* The upload-pack setting names a program on an SSH server. Elsewhere it
      * would name one on this machine, so use the standard program. */
-    int rc = ssh ? GIT(o, "ls-remote", "--exit-code", "--", remote, ref, peeled, head) :
+    int rc = ssh_url(url) ?
+                   GIT(o, "ls-remote", "--exit-code", "--", remote, ref, peeled, head) :
                    GIT(o, "ls-remote", "--exit-code", "--upload-pack=git-upload-pack",
                        "--", remote, ref, peeled, head);
     if (rc) {
@@ -949,9 +986,13 @@ static bool advertised(struct report *r, struct output *o, char *remote, bool ss
             r->hint = "check the address with git remote -v, then run receipt again";
             check(r, "remote_commit", UNKNOWN, "no proof that a Git server answered");
         } else {
+            const char *detail = why("remote unavailable");
             if (git_last_failure() == GIT_COMPLETED)
-                r->hint = "run git ls-remote with this remote to see why, then run receipt again";
-            check(r, "remote_commit", UNKNOWN, why("remote unavailable"));
+                r->hint = connection_hint(o, url, note);
+            else if (git_last_failure() == GIT_TIMEOUT)
+                r->hint = "the server or a login helper did not answer in time; check the network "
+                          "and run git ls-remote with this remote before you raise the limit";
+            check(r, "remote_commit", UNKNOWN, detail);
         }
         return false;
     }
@@ -1793,7 +1834,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
                           "certificate checks off; server identity not verified");
                 git_set_ssh_command(*ssh ? ssh : NULL);
                 git_watch_packets(https_url(fetch));
-                known = advertised(r, o, remote, ssh_url(fetch), initial.branch,
+                known = advertised(r, o, remote, fetch, note, initial.branch,
                                    has_head ? local : NULL, ref, live, tag_object, &absent);
                 git_watch_packets(false);
                 git_set_ssh_command(NULL);
