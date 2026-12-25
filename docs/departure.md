@@ -254,6 +254,8 @@ git -C PATH push origin ID:refs/heads/NAME
 
 The second command prints nothing for the commit concerned, and the third publishes it. Do this soon if no branch of the submodule holds the commit, because Git can delete it once its log entry expires.
 
+The warning can also come from an old branch, for example when the server squashed the submodule work and deleted its branch. If you no longer need your local branch, delete it instead: `git branch -d BRANCH`, or `-D` after you checked that nothing on it is missing elsewhere.
+
 A commit that the submodule here does not have adds no line: it may be a teammate's, and nothing here could publish it. Only submodules that the current index declares and that are checked out are compared, and only the last commit of each branch. [Embedded repositories](#embedded-git-repositories) and [links that leave the repository](#links-that-leave-the-repository) are still checked for the current branch only, so run departure on each branch for those. Receipt and sweep do not look at other branches.
 
 The number of Git processes does not follow the branches. A project without submodules needs none, and one without another branch tip needs one more. Otherwise it takes four, plus four for each submodule for which another branch records a different commit, and a few more for a commit that is not found. Each different commit is looked up once. Departure compares up to 4096 branch tips and 6144 different commits. Beyond that the result is UNKNOWN, unless a compared commit already gives the WARNING.
