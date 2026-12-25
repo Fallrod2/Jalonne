@@ -483,5 +483,32 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     raw = run(tmp, binary, "sweep", "--json", code=2)  # The other project stays unknown.
     row = json.loads(raw)["projects"][0]
     assert row["status"] == "CLEAN" and row["cached_upstream"] == {"ahead": 0, "behind": 0}, row
+    # A full history can have lost older projects. Nothing records whether it did.
+    env["XDG_STATE_HOME"] = str(tmp / "full-state")
+    server = tmp / "full.git"
+    run(tmp, "git", "clone", "-q", "--bare", source, server)
+    saved = [tmp / f"full-{number:02}" for number in range(33)]
+    for clone in saved:
+        run(tmp, "git", "clone", "-q", server, clone)
+    (saved[0] / "unsaved").touch()
+    notice = (b"Limit of 32 projects reached: older ones may have been dropped and are not "
+              b"checked. Run j departure in their folder.\n")
+    members = {"schema", "offline", "projects", "state_exists", "exit_code"}
+    for count, clone in enumerate(saved, 1):
+        run(clone, binary, "pause")
+        if count < 31:
+            continue
+        listed = run(tmp, binary, "sweep", code=int(count < 33)).splitlines(keepends=True)
+        rows = min(count, 32)
+        assert all(b"  j resume " in line for line in listed[1:rows + 1]), listed
+        assert b"  j resume " not in listed[rows + 1], listed
+        assert (listed[rows + 1] == notice) == (count >= 32), listed
+        assert listed.count(notice) == int(count >= 32), listed
+        # The number of projects tells a script the same.
+        report = json.loads(run(tmp, binary, "sweep", "--json", code=int(count < 33)))
+        assert set(report) == members and len(report["projects"]) == rows, report
+    run(tmp, binary, "forget", "1")
+    assert notice not in run(tmp, binary, "sweep").splitlines(keepends=True)
+    del env["XDG_STATE_HOME"]
     print("ok sweep clean, offline edits, unknown upstream, replaced root, embedded repository "
           "and note privacy")

@@ -463,6 +463,10 @@ int sweep(int argc, char **argv)
     else if (!h->count)
         puts("Nothing to inspect. Use j pause in each project you want to review.");
     else {
+        /* A dropped project is not recorded, so only say that there can be one. */
+        if (h->count == SESSION_LIMIT)
+            printf("Limit of %d projects reached: older ones may have been dropped and are not "
+                   "checked. Run j departure in their folder.\n", SESSION_LIMIT);
         if (comparable)
             puts("Revision changed: j resume N --changes lists committed paths (N is the row number).");
         if (commits[SAVED_COMMIT_UNREFERENCED])
