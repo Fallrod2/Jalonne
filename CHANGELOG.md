@@ -16,9 +16,9 @@
 - A Git filter that no file uses no longer adds one Git process per 2,000 tracked files to departure, receipt, doctor and sweep ([#670](https://github.com/Fallrod2/Jalonne/issues/670)).
 - The demo of the quickstart guide stays in its temporary folder when `CDPATH` is set ([#685](https://github.com/Fallrod2/Jalonne/issues/685)).
 - `make install` works in a clone made with `core.autocrlf=true` ([#686](https://github.com/Fallrod2/Jalonne/issues/686)).
-- Receipt exits 2 when the Git reply about the settings of other branches is empty or lost its end ([#674](https://github.com/Fallrod2/Jalonne/issues/674)).
+- Receipt exits 2 when the Git reply about the settings of other branches is empty or lost its end, or when the one about push settings is empty ([#674](https://github.com/Fallrod2/Jalonne/issues/674)).
 - Departure, doctor and sweep treat an empty successful reply about fetch settings as unread ([#675](https://github.com/Fallrod2/Jalonne/issues/675)).
-- The remotes and upstream rows of doctor no longer both pass after two different answers about the upstream ([#676](https://github.com/Fallrod2/Jalonne/issues/676)).
+- With one remote that has an address, the remotes and upstream rows of doctor no longer both pass after two different answers about the upstream ([#676](https://github.com/Fallrod2/Jalonne/issues/676)).
 - A live receipt no longer waits or opens a window when the ssh of a jump host asks a question. Live queries run without a terminal ([#682](https://github.com/Fallrod2/Jalonne/issues/682)).
 - The hint after `remote unavailable` says when `git ls-remote` works only because of an askpass program or an SSH command that receipt does not use ([#683](https://github.com/Fallrod2/Jalonne/issues/683)).
 - A server query that times out has a hint to check the network before raising the time limit ([#684](https://github.com/Fallrod2/Jalonne/issues/684)).
