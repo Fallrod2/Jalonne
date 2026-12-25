@@ -308,6 +308,13 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
             ("remotes", "get-url --all", 1), ("remotes", "get-url --push", 1),
             ("upstream", "@{upstream}", 1), ("state", "--show-toplevel", 1)):
         expect(doctor, row, query, nth)
+    # Without a proof that no path selects a filter, the warning stays.
+    git("config", "filter.unused.clean", "false")
+    details(doctor, code=0)
+    for query in ("--show-toplevel", "ls-files -z --cached", "ls-files -z --others"):
+        expect(doctor, "filters", query, status="WARNING", code=1)
+    expect(doctor, "filters", "check-attr", 1, ALL, status="WARNING", code=1)
+    git("config", "--unset", "filter.unused.clean")
     # An ordinary clone pays one process to learn that receipt can choose its remote.
     SETTINGS = "pushremote|merge"
     assert details(doctor, " config ", ":", 1, code=0)["remotes"][0] == "PASS"

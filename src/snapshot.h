@@ -362,6 +362,10 @@ void snapshot_set_scan(bool enabled);
  * no_exclusion if it shows that no remote has a negative fetch refspec. Uses dirfd
  * unless it is negative, else path. */
 int configured_filters(struct output *o, int dirfd, const char *path, bool *no_exclusion);
+/* The proof that lets a scan run although filters are configured. Call it in the current
+ * directory, while o still holds their list. True only if no tracked or untracked path of
+ * the worktree selects one. False also for missing evidence. No filter runs. */
+bool filters_unused(struct output *o);
 /* 0 on success, 1 for configured filters unless no path selects them, 2 for
  * index flags that can hide edits, 3 for staged changes with files outside a
  * sparse checkout, -2 after a timeout, -3 if Git was killed, -4 if it could not

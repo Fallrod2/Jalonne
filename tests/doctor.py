@@ -887,6 +887,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
 
     run("git", "remote", "add", "private-marker-alternate", remote)
     run("git", "config", "filter.private-marker.clean", "touch SHOULD_NOT_RUN")
+    unused = "clean/process filters configured, but no file here uses them"
+    assert check(order=full, filters="PASS", remotes="PASS")["filters"] == unused
+    (project / ".git" / "info" / "attributes").write_text("* filter=private-marker\n")
     check(1, filters="WARNING", remotes="PASS")
     plain = run(binary, "doctor", code=1)
     assert b"private-marker" not in plain.stdout and not plain.stderr

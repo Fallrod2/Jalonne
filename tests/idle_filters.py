@@ -41,6 +41,16 @@ if "check-attr" in sys.argv:
 sys.stdout.buffer.write(reply)
 sys.exit(proc.returncode)
 """
+# As in a worktree with more names than one reply can hold.
+long_shim = """#!/bin/sh
+for arg in "$@"; do
+    if [ "$arg" = --others ]; then
+        head -c 1100000 /dev/zero | tr '\\000' x
+        exit 0
+    fi
+done
+exec "$REAL_GIT" "$@"
+"""
 
 
 def run(cwd, *args, code=0, **extra):
@@ -68,17 +78,33 @@ def receipt(code, cwd=None, **extra):
     return {c["id"]: c["status"] for c in report["checks"]}
 
 
+def doctor(status, detail, cwd=None, **extra):
+    """Doctor must agree with the scan of receipt, whatever its other rows say. With
+    PATH, files are not compared, for a helper that writes or a file nobody can read."""
+    compare = "PATH" not in extra
+    before = files() if compare else None
+    proc = sp.run([binary, "doctor", "--json"], cwd=cwd or repo, env={**env, **extra},
+                  stdin=sp.DEVNULL, capture_output=True, timeout=30)
+    assert not compare or files() == before
+    assert not ran.exists(), "a filter program ran"
+    row = {c["id"]: c for c in json.loads(proc.stdout)["checks"]}["filters"]
+    assert row["status"] == status and detail in row["detail"], row
+
+
 def idle(name, code=0, cwd=None, extra=(), **expected):
     checks = receipt(code, cwd, **dict(extra))
     assert "worktree" not in checks, (name, checks)
     for key in ("staged", "unstaged", "untracked"):
         assert checks[key] == expected.get(key, "PASS"), (name, checks)
+    doctor("PASS", "no file here uses them", cwd, **dict(extra))
     print("ok idle", name)
 
 
 def blocked(name, cwd=None, **extra):
     checks = receipt(2, cwd, **extra)
     assert checks["worktree"] == "UNKNOWN" and "staged" not in checks, (name, checks)
+    if "DURING" not in extra and "after the proof" not in name:
+        doctor("WARNING", "If you trust them", cwd, **extra)
     print("ok blocked", name)
 
 
@@ -187,6 +213,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-filters-") as directory:
         with attributes(info, "*.absent filter=lfs\n"):
             info.chmod(0)
             before = json.loads(run(repo, binary, "receipt", "--json", code=2))["checks"]
+            doctor("WARNING", "If you trust them", PATH=env["PATH"])
             info.chmod(0o600)
         assert any(c["id"] == "worktree" and c["status"] == "UNKNOWN" for c in before)
         print("ok blocked unreadable attributes")
@@ -264,6 +291,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-filters-") as directory:
     idle("unselected through the splitting helper", extra=late)
     with attributes(info, select):
         blocked("diagnostic inside a value", **late)
+
+    helper.write_text(long_shim)
+    blocked("list of names over the output limit", **late)
 
     # One idle filter does not excuse another. Names Git -c cannot express stay unknown.
     git("config", "filter.my.tool.clean", program)
