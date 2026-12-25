@@ -216,3 +216,89 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-upstream-") as directory:
     (repo / ".git" / "shallow").write_text(head)
     assert rows(code=2) == (None, only(1))
     print("ok other branches published only to a folder on this machine")
+
+    # Git moves the one cached branch once any of several push addresses accepts.
+    env["HOME"] = str(root / "pushes-home")  # Only this project is paused there.
+    repo = root / "pushes"
+    school, mirror = root / "private-marker-school.git", root / "private-marker-mirror.git"
+    for bare in (school, mirror):
+        run(root, "git", "init", "--bare", "-b", "main", bare)
+    run(root, "git", "init", "-b", "main", repo)
+    git("commit", "--allow-empty", "-m", "base")
+    git("remote", "add", "origin", school.as_uri())
+    git("push", "-u", "origin", "main")
+    detail = "several push addresses, a match proves only that one got the commits"
+
+    def pushes(row, mark, current="PASS", code=0):
+        """The notices of both commands. No verdict or exit code depends on them."""
+        run(repo, binary, "pause")
+        for extra in ((), ("--project", "pushes")):
+            command = (root if extra else repo, binary, "departure", *extra)
+            checks = {c["id"]: (c["status"], c["detail"]) for c in
+                      json.loads(run(*command, "--json", code=code))["checks"]}
+            assert checks["current_branch"][0] == current, checks
+            assert checks.get("push_addresses") == (("SKIPPED", detail) if row else None), checks
+            assert (b"run j receipt --remote NAME for each" in run(*command, code=code)) is row
+        project, = json.loads(run(root, binary, "sweep", "--json", code=code))["projects"]
+        assert project["upstream_several_push_addresses"] is mark, project
+        assert project["status"] == ("CLEAN", "REVIEW", "UNKNOWN")[code], project
+        plain = run(root, binary, "sweep", code=code)
+        assert (b"upstream has several push addresses" in plain) is (mark is True), plain
+
+    def addresses(*urls):
+        run(repo, "git", "config", "--unset-all", "remote.origin.pushurl", code=configured[0])
+        for url in urls:
+            git("config", "--add", "remote.origin.pushurl", url)
+        configured[0] = 0 if urls else 5
+
+    configured = [5]  # Git exits 5 when there is nothing to unset.
+    pushes(False, False)
+    for single in ((school.as_uri(),), (school.as_uri(),) * 2, (mirror.as_uri(),)):
+        addresses(*single)
+        pushes(False, False)
+
+    # Both accept, then the school refuses. The cache looks the same each time.
+    addresses(school.as_uri(), mirror.as_uri())
+    git("commit", "--allow-empty", "-m", "accepted")
+    git("push")
+    pushes(True, True)
+    hook = school / "hooks" / "pre-receive"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    git("commit", "--allow-empty", "-m", "refused")
+    run(repo, "git", "push", code=1)
+    head = git("rev-parse", "HEAD")
+    assert run(mirror, "git", "rev-parse", "main") == head
+    assert run(school, "git", "rev-parse", "main") != head
+    pushes(True, True)
+    # The advice of the row finds the address that lacks the commit.
+    for name, url, code in (("one", school, 1), ("two", mirror, 0)):
+        git("remote", "add", name, url.as_uri())
+        run(repo, binary, "receipt", "--remote", name, "--branch", "main", code=code)
+        run(repo, binary, "receipt", "--remote", name, code=code)
+        git("remote", "remove", name)
+    # Without a match there is nothing to qualify, but sweep still marks the remote.
+    git("fetch", "origin")
+    pushes(False, True, "WARNING", 1)
+
+    # Git pushes to every url without a pushurl. A rewrite can make two addresses one.
+    hook.unlink()
+    git("push")
+    addresses()
+    git("config", "--add", "remote.origin.url", mirror.as_uri())
+    pushes(True, True)
+    git("config", f"url.{school.as_uri()}.insteadOf", mirror.as_uri())
+    pushes(False, False)
+    git("config", "--unset", f"url.{school.as_uri()}.insteadOf")
+    git("config", "--replace-all", "remote.origin.url", school.as_uri())
+    # Another remote, even one that shares the start of the name, does not count.
+    git("remote", "add", "origin2", school.as_uri())
+    git("config", "--add", "remote.origin2.url", mirror.as_uri())
+    pushes(False, False)
+    git("remote", "remove", "origin2")
+    git("branch", "--unset-upstream")
+    addresses(school.as_uri(), mirror.as_uri())
+    project, = json.loads(run(root, binary, "sweep", "--json", code=2))["projects"]
+    assert project["upstream_several_push_addresses"] is None, project
+    print("ok several push addresses after accepted and refused pushes")
