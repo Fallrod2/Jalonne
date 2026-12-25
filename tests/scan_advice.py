@@ -14,6 +14,7 @@ if not __debug__:
     raise RuntimeError("Run with assertions enabled")
 
 FILTER = "Git filters block the scan, run git status if you trust the filter"
+CROWD = "path list over 8 MiB, run git status if you trust your Git filters"
 FLAG = "index flags may hide edits, check git ls-files -v :/"
 SPARSE = "files outside the sparse checkout, run git status"
 SLOW = "Git scan timed out, see JALONNE_GIT_TIMEOUT"
@@ -133,6 +134,18 @@ with tempfile.TemporaryDirectory(prefix="jalonne-advice-") as home:
     shim.chmod(0o700)
     path = f"{shim.parent}{os.pathsep}{env['PATH']}"
     case(FAILED, "scan failed", "git status", "git status", PATH=path, MODE="failed")
+
+    # A configured filter and more paths than Jalonne compares with it.
+    crowd = root / "crowd/git"
+    crowd.parent.mkdir()
+    crowd.write_text("#!/bin/sh\ncase \" $* \" in *\" ls-files -z --cached \"*)\n"
+                     "    yes PRIVATE | tr '\\n' '\\0' | head -c 9000000\n    exit ;;\nesac\n"
+                     f"exec '{shutil.which('git')}' \"$@\"\n")
+    crowd.chmod(0o700)
+    git(repo, "config", "filter.PRIVATE.clean", "cat")
+    case(CROWD, "path limit", "git status   /   if you trust filters",
+         "git status  (if trusted)", PATH=f"{crowd.parent}{os.pathsep}{env['PATH']}")
+    git(repo, "config", "--unset", "filter.PRIVATE.clean")
 
     # Files in a collapsed directory of a sparse index, beside a staged change.
     git(repo, "sparse-checkout", "set", "--cone", "--sparse-index", "nested")

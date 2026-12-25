@@ -368,6 +368,7 @@ Departure, receipt, sweep, pause, resume and the dashboard use the same words wh
 | Cause | Next step |
 | --- | --- |
 | Git filters block the scan | A path selects a [clean or process filter](commands.md#git-lfs-and-other-filters), such as Git LFS. Jalonne never starts it. If you trust the filter, run `git status` yourself. |
+| Path list over 8 MiB | A filter is configured, and there are too many paths to [check that none selects it](commands.md#git-lfs-and-other-filters). No filter is known to be in use. If you trust your filters, run `git status` yourself. An untracked dependency or build folder can be the reason: add it to `.gitignore`. |
 | Index flags may hide edits | Look for lowercase letters and S in `git ls-files -v :/`. |
 | Files outside the sparse checkout | Run `git status`. |
 | Git scan timed out | Raise the [Git time limit](commands.md#git-time-limit) with `JALONNE_GIT_TIMEOUT`. `git status` shows whether Git itself is slow. |
@@ -378,7 +379,7 @@ The dashboard and the interactive sweep shorten the cause when the terminal is n
 
 ## When Git does not finish
 
-When the Git call of a check times out, is killed or cannot start, the detail says so: `Git check timed out, see JALONNE_GIT_TIMEOUT`, `Git process was killed` or `Git could not start`. After a timeout, raise the [Git time limit](commands.md#git-time-limit). Comparing branches and tags with cached remote branches walks the history, so it can take longer than the scan for changes. If that comparison fails, the cause follows the counts of other_branches. The same holds when Git does not finish looking for a gone upstream: the remaining branches then count as `without cached upstream`. A snapshot detail speaks of a change only when Git could read the worktree both times. A list of commits from Git that is cut short leaves the branches it covers UNKNOWN.
+When the Git call of a check times out, is killed or cannot start, the detail says so: `Git check timed out, see JALONNE_GIT_TIMEOUT`, `Git process was killed` or `Git could not start`. After a timeout, raise the [Git time limit](commands.md#git-time-limit). Comparing branches and tags with cached remote branches walks the history, so it can take longer than the scan for changes. If that comparison fails, the cause follows the counts of other_branches. The same holds when Git does not finish looking for a gone upstream: the remaining branches then count as `without cached upstream`. A snapshot detail speaks of a change only when Git could read the worktree both times. A list of commits from Git that is cut short leaves the branches it covers UNKNOWN. A cut list of settings, remotes or ignored files does the same to the checks that need it, even if Git reports success.
 
 ## When every text file looks modified under WSL
 

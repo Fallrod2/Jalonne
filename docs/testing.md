@@ -46,7 +46,9 @@ Run `python3 -B tests/ignore_case.py ./j` to check names that differ only by cas
 
 Run `python3 -B tests/ssh_command.py ./j` to check which SSH command a live receipt runs. A local stand-in records its arguments and serves a disposable bare repository, without network access.
 
-`tests/idle_filters.py` configures filters whose programs create a marker file, then selects them through each attribute source, including attributes and filters added between the proof and status. The marker must never appear.
+`tests/idle_filters.py` configures filters whose programs create a marker file, then selects them through each attribute source, including attributes and filters added between the proof and status. The marker must never appear. It also covers path lists over 1 MiB, at and over the limit of 8 MiB, and cut short.
+
+`tests/cut_replies.py` removes the last bytes of one reply while Git still exits 0: the filter, fetch and branch settings, the remote addresses and the ignored files of a directory. Each must become UNKNOWN.
 
 Run `python3 -B tests/https_certificate.py ./j` to check when a receipt reports that certificate checks are off. A local stand-in answers the queries, and Git's own URL matching confirms each decided case with synthetic addresses. Then a server on the loopback interface confirms how Git behaves, with a key generated in the temporary fixture. This last part is skipped, with a message, without `openssl` or Git's HTTPS helper.
 

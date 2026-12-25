@@ -431,14 +431,16 @@ static bool worktree_checks(struct report *r, struct output *o)
     metadata_check(r, o);
     bool no_exclusion;
     rc = configured_filters(o, -1, ".", &no_exclusion);
-    if (rc == 0 && filters_unused(o))
-        check(r, "filters", PASS, "clean/process filters configured, but no file here uses them");
-    else if (rc == 0) {
-        static const char blocked[] = "clean/process filters can prevent passive status checks. "
-                                      "If you trust them, run git status yourself";
-        /* A list of names over the output limit is no fault of Git. */
-        check(r, "filters", WARNING, git_last_failure() == GIT_OUTPUT_LIMIT ?
-              blocked : git_problem(blocked));
+    if (rc == 0) {
+        enum filter_proof proof = filters_unused(o);
+        check(r, "filters", proof == FILTERS_UNUSED ? PASS : WARNING,
+              proof == FILTERS_UNUSED ?
+                  "clean/process filters configured, but no file here uses them" :
+              proof == PATHS_OVER_LIMIT ?
+                  PATHS_OVER_TEXT ", so clean/process filters were not ruled out. "
+                  "If you trust them, run git status yourself" :
+              git_problem("clean/process filters can prevent passive status checks. "
+                          "If you trust them, run git status yourself"));
     } else if (rc == 1)
         check(r, "filters", PASS, "no external clean or process filters configured");
     else
