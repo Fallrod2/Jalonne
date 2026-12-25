@@ -890,3 +890,17 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     run(*installer, fake, "--sha256", digest(fake), fail=True, cwd=tmp)
     assert not binary.exists() and not (tmp / "outside").exists()
     print("ok native install, explicit update and refusal of wrong hashes, links and paths")
+
+    # A clone made with core.autocrlf=true must keep LF in shell scripts so source installs work.
+    crlf_clone = tmp / "autocrlf-clone"
+    run("git", "-c", "core.autocrlf=true", "clone", "-q", str(ROOT), str(crlf_clone), cwd=tmp)
+    assert b"\r" not in (crlf_clone / "scripts/local-install.sh").read_bytes()
+    crlf_home = tmp / "autocrlf-home"
+    crlf_home.mkdir()
+    run("make", cwd=crlf_clone, extra_env={"HOME": str(crlf_home)})
+    run("make", "install", cwd=crlf_clone, extra_env={"HOME": str(crlf_home)})
+    assert version.encode() in run(crlf_home / ".local/bin/j", "--version")
+    run("make", "uninstall", cwd=crlf_clone, extra_env={"HOME": str(crlf_home)})
+    assert not (crlf_home / ".local/bin/j").exists()
+    print("ok source clone with core.autocrlf=true keeps LF scripts and installs/uninstalls")
+
