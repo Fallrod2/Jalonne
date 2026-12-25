@@ -127,6 +127,12 @@ const char *git_probe_failure(int rc);
 bool repository_refused(struct output *o, int dirfd);
 #define REFUSED_HINT "Git cannot open this repository, run j doctor"
 #define REFUSED_SENTENCE "Git cannot open this repository. Run j doctor."
+/* Call only after Git could not open a worktree. True if, before any .git entry,
+ * the current directory or a parent has the files of a bare repository, which
+ * Git opens only when GIT_DIR names it. Runs no Git and reads no configuration,
+ * so it says nothing about the health or the origin of that folder. */
+bool bare_layout_here(void);
+#define BARE_HINT "bare repository layout, name it with GIT_DIR only if you trust it"
 /* After Git fails in the current directory. True only if getcwd proves that the
  * directory no longer exists, as after a removal and a new clone at its path. */
 bool folder_gone(void);

@@ -1216,6 +1216,67 @@ bool repository_possible(void)
     return getenv("GIT_DIR") || search_upwards(".", NULL);
 }
 
+/* HEAD, objects and refs, as Git looks for them. Only HEAD is read. */
+static bool git_layout(const char *dir)
+{
+    char path[4096 + sizeof "/objects"], head[41];
+    struct stat st;
+    snprintf(path, sizeof path, "%s/objects", dir);
+    if (stat(path, &st) || !S_ISDIR(st.st_mode))
+        return false;
+    snprintf(path, sizeof path, "%s/refs", dir);
+    if (stat(path, &st) || !S_ISDIR(st.st_mode))
+        return false;
+    snprintf(path, sizeof path, "%s/HEAD", dir);
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    ssize_t n = !fstat(fd, &st) && S_ISREG(st.st_mode) ? read(fd, head, sizeof head - 1) : -1;
+    close(fd);
+    if (n < 0)
+        return false;
+    head[n] = 0;
+    return !strncmp(head, "ref: refs/", 10) || strspn(head, "0123456789abcdef") >= 40;
+}
+
+bool bare_layout_here(void)
+{
+    static const char own[] = "/.git";
+    char marker[4096 + sizeof own];
+    struct stat start, here;
+    if (getenv("GIT_DIR"))
+        return false;
+    char *dir = realpath(".", NULL);
+    size_t n = dir ? strlen(dir) : 4096;
+    if (n < 4096)
+        memcpy(marker, dir, n + 1);
+    free(dir);
+    if (n >= 4096 || stat(marker, &start))
+        return false;
+    size_t ceiling = discovery_ceiling(marker);
+    bool across = getenv("GIT_DISCOVERY_ACROSS_FILESYSTEM");
+    if (n == 1)
+        n = 0;
+    for (;;) {
+        marker[n ? n : 1] = 0;
+        if (stat(marker, &here) || (!across && here.st_dev != start.st_dev))
+            return false;
+        memcpy(marker + n, own, sizeof own);
+        if (marker_present(marker))
+            return false;
+        marker[n ? n : 1] = 0;
+        if (git_layout(marker))
+            /* Git opens these without being told, so another cause stopped it. */
+            return !(n >= 5 && !strcmp(marker + n - 5, own)) &&
+                   !strstr(marker, "/.git/modules/") && !strstr(marker, "/.git/worktrees/");
+        if (!n)
+            return false;
+        while (marker[--n] != '/') {}
+        if (n < ceiling)
+            return false;
+    }
+}
+
 bool folder_gone(void)
 {
     char path[4096];
