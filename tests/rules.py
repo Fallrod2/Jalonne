@@ -234,11 +234,19 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
             invalid(b"jarvis-spec 1\nrequire private\nforbid " + name + ending,
                     "Invalid spec at line 3: brace list in forbid rule, "
                     "write one rule per name or suffix")
+    # A shell also reads {1..3} as several names.
+    for name in (b"tp{1..2}", b"*.{1..3}", b"tp{01..10}/a.o", b"{a..c}", b"ex{-1..+2}",
+                 b"f{1..9..2}", b"{{1..2}}", b"a{}{0..1}b"):
+        invalid(b"jarvis-spec 1\nrequire private\nforbid " + name,
+                "Invalid spec at line 3: brace list in forbid rule, "
+                "write one rule per name or suffix")
     # Without that order the characters are part of a name. Requirements fail visibly.
-    names = ("{{name}}", "a{b}", "*.c,v", "a, b", "a,{b}", "{a},b", "}a,b{", "{a,b", "*.{o}")
+    names = ("{{name}}", "a{b}", "*.c,v", "a, b", "a,{b}", "{a},b", "}a,b{", "{a,b", "*.{o}",
+             "{..}", "{1..}", "{..2}", "{a..2}", "{ab..cd}", "{1.2}", "{1...3}", "{1..2..a}",
+             "1..2", "{1..2", "{x}..{y}")
     spec.write_text("jarvis-spec 1\n" + "".join(f"forbid {name}\n" for name in names) +
                     "require {a,b}\nexecutable x.{c,d}\n")
-    assert run(binary, "spec", "validate", spec) == b"Valid spec v1 (11 rules)\n"
+    assert run(binary, "spec", "validate", spec) == b"Valid spec v1 (22 rules)\n"
 
     # An allow rule takes a path, *.SUFFIX or DIR/*.SUFFIX and nothing else.
     allowed = "unsupported wildcard, only allow *.SUFFIX and allow DIR/*.SUFFIX are accepted"
@@ -248,7 +256,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
                          ("*/x.c", allowed), ("*/*.c", allowed), ("src/a*.c", allowed),
                          ("src/*.c*", allowed), ("s?c/*.c", allowed), ("[ab].c", allowed),
                          ("*~", allowed), ("*.{c,h}", braces), ("src/*.{c,h}", braces),
-                         ("{a,b}", braces), ("src/", "trailing slash in path"),
+                         ("{a,b}", braces), ("tp{1..2}", braces), ("tp{1..2}/*.c", braces),
+                         ("src/", "trailing slash in path"),
                          ("/src", "leading slash in path"), ("/*.c", "leading slash in path"),
                          ("./*.c", component), ("a//*.c", component), ("../*.c", component),
                          (".", component), ("src\\*.c", "backslash in path"), (" src", edge),

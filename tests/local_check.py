@@ -287,6 +287,10 @@ def allow_rules(fmt):
     unlisted(*many, "late")
     rules(*(f"allow x{i}" for i in range(63)), "allow *.c")
     unlisted("late")
+    # The same for exclusions that name only a suffix: 63 end no name, one ends them all.
+    rules(*(f"forbid .x{i}" for i in range(63)), "forbid .c")
+    hints = [c.get("hint") for c in report()["checks"] if c["id"] == "forbidden_path"]
+    assert hints == [None] * 63 + ["write *.SUFFIX to cover every file with this ending"]
 
     # Nothing passes before Git ends well after a complete record. A stand-in also counts
     # the Git processes: allow rules need none of their own.
