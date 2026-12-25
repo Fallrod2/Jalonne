@@ -36,7 +36,10 @@ def verdict(equal):
     board = json.loads(run(clone, binary, "dashboard", "--json"))
     assert board["cached_upstream"] == counts, board
     checks = departure()
-    assert checks["history"][0] == "UNKNOWN"
+    assert checks["history"] == ("UNKNOWN", "history may be incomplete")
+    lines = run(clone, binary, "departure", code=2).decode().splitlines()
+    at, = [i for i, line in enumerate(lines) if line.split()[:2] == ["UNKNOWN", "history"]]
+    assert lines[at + 1].strip() == "Run git fetch --unshallow to retrieve the full history", lines
     status, detail = checks["current_branch"]
     if equal:
         assert (status, detail) == ("PASS", "matches cached upstream")
@@ -47,6 +50,7 @@ def verdict(equal):
     doctor = json.loads(run(clone, binary, "doctor", "--json", code=1))
     named, = [c for c in doctor["checks"] if c["id"] == "clone"]
     assert named["status"] == "WARNING" and "shallow" in named["detail"]
+    assert named["detail"].endswith(", run git fetch --unshallow"), named
     return checks
 
 
@@ -90,6 +94,7 @@ for algorithm in ("sha1", "sha256"):
         checks = departure(1)
         assert checks["current_branch"] == ("WARNING", "behind cached upstream")
         assert "history" not in checks
+        assert b"--unshallow" not in run(clone, binary, "departure", code=1)
         doctor = json.loads(run(clone, binary, "doctor", "--json"))
         assert "clone" not in {c["id"] for c in doctor["checks"]}
         print("ok shallow equal, ahead and behind clones agree across commands,", algorithm)

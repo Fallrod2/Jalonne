@@ -141,7 +141,7 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     else
         obs->upstream = stores ? upstream_cause(s, o, worktree.fd) : &no_store;
     obs->embedded = inspected_embedded(&first, o, worktree.fd, saved->root, &obs->local_modules);
-    obs->refs = *s->head ? submodule_refs(&first, o, worktree.fd, saved->root, s->head) :
+    obs->refs = *s->head ? submodule_refs(&first, o, worktree.fd, saved->root, s->head, NULL) :
                            SUBMODULE_REFS_FOUND; /* Nothing is recorded yet. */
     bool blocked = inspected_operation(&first, &obs->operation, o, worktree.fd) ||
         s->staged < 0 || !obs->tracked || obs->local < 0 || obs->embedded < 0 ||

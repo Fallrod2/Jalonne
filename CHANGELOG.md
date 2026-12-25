@@ -4,6 +4,8 @@
 
 - Departure says when a cached match covers a remote with several push addresses, because only one of them may have the commits. The new check `push_addresses` is SKIPPED, so the exit code is unchanged. Sweep adds a note and the JSON member `upstream_several_push_addresses` (#534).
 - Departure and sweep say when the fetch settings of a clone leave a branch out, as after `git clone --single-branch`, `--depth 1` or `--bare`, and name the commands that end the alert. The receipt hint names the branch to fetch in such a clone (#554).
+- The hint for a submodule commit on no cached remote branch names `git remote set-branches` and `git fetch` before a push when that submodule fetches only some branches, as after `git clone --depth 1 --recurse-submodules` (#565).
+- Receipt, departure and doctor name `git fetch --unshallow` where a shallow clone blocks the comparison (#566).
 - Departure, receipt and sweep say when a partial clone has not fetched symbolic links or `.gitmodules`, and name a command that fetches them, instead of calling them unreadable (#535).
 - `j doctor` reports worktree UNKNOWN and exits 2, instead of skipping the check and exiting 0, when `core.worktree` names another directory or `core.bare` is true in a repository that still has an index (#537).
 - The dashboard also sends you to `j doctor` and exits 2, instead of saying that there is no worktree, when one of these settings hides a checkout. `j resume` names `j doctor` when Git fails in a saved folder that you can open (#567).

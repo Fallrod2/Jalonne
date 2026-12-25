@@ -788,7 +788,8 @@ static void local_tag(struct report *r, struct output *o, const char *ref, const
         check(r, "local_tag", WARNING, "local tag is not the advertised revision");
 }
 
-enum relation { BEHIND, AHEAD, DIVERGENT, UNCLEAR };
+/* CUT is as unclear, and only because the clone is shallow. */
+enum relation { BEHIND, AHEAD, DIVERGENT, UNCLEAR, CUT };
 
 /* Relate two different revisions. Shallow history cannot prove divergence. If the
  * relation is unclear because a query did not finish, cause says so, else it is NULL. */
@@ -804,7 +805,8 @@ static enum relation relate(struct output *o, char *local, char *live, const cha
         return UNCLEAR;
     int rc = GIT(o, "rev-parse", "--is-shallow-repository");
     *cause = why(NULL);
-    return !rc && !strcmp(o->data, "false\n") ? DIVERGENT : UNCLEAR;
+    return rc ? UNCLEAR : !strcmp(o->data, "false\n") ? DIVERGENT :
+           !strcmp(o->data, "true\n") ? CUT : UNCLEAR;
 }
 
 struct upstream {
@@ -970,7 +972,7 @@ static void local_branch(struct report *r, struct output *o, const struct destin
     if (rc != 2 && (rc || strcmp(local, live))) {
         const char *cause = rc ? why("local branch unreadable") : NULL;
         enum relation relation = rc ? UNCLEAR : relate(o, local, live, &cause);
-        if (relation == UNCLEAR)
+        if (relation >= UNCLEAR)
             problem = cause ? cause : "insufficient history for the local branch";
         else if (relation != BEHIND) {
             check(r, "local_branch", WARNING, "local branch has commits absent from the target");
@@ -1095,6 +1097,10 @@ static const char *next_step(struct output *o, struct destination *dst,
         [AHEAD] = {merge_first, keep_first},
         [DIVERGENT] = {merge_first, keep_first},
         [UNCLEAR] = {switch_first, keep_first},
+        [CUT] = {"another branch is checked out; run git fetch --unshallow REMOTE to compare "
+                 "it with the target, then run receipt again",
+                 "HEAD is on no branch; run git fetch --unshallow REMOTE to compare it with "
+                 "the target, then run receipt again"},
     };
     static const char *const steps[][2] = {
         [BEHIND] = {"review the server's commits, then update your branch",
@@ -1105,6 +1111,10 @@ static const char *next_step(struct output *o, struct destination *dst,
                        "HEAD and the tag have different commits; review both first"},
         [UNCLEAR] = {fetch_first,
                      "fetch missing history and review the tagged commit first"},
+        [CUT] = {"this clone is shallow; run git fetch --unshallow REMOTE, then run receipt "
+                 "again before you push",
+                 "this clone is shallow; run git fetch --unshallow REMOTE, then run receipt "
+                 "again"},
     };
     bool tag = !strncmp(dst->ref, "refs/tags/", sizeof "refs/tags/" - 1);
     bool detached = !*dst->branch;
@@ -1137,7 +1147,7 @@ static void compare(struct report *r, struct output *o, char *local, char *live,
     if (relation == BEHIND) {
         check(r, "revision", FAIL, "behind");
         check(r, "unpushed", PASS, "none");
-    } else if (relation != UNCLEAR) {
+    } else if (relation < UNCLEAR) {
         check(r, "revision", FAIL, relation == AHEAD ? "ahead" : "divergent");
         check(r, "unpushed", FAIL, "HEAD absent from target history");
     } else {
@@ -1327,12 +1337,13 @@ static void symbolic_links(struct report *r, struct output *o, const char *live)
 static void submodule_commits(struct report *r, struct output *o, const char *root,
                               const char *live)
 {
-    enum submodule_refs refs = submodule_refs(NULL, o, -1, root, live);
+    bool left_out;
+    enum submodule_refs refs = submodule_refs(NULL, o, -1, root, live, &left_out);
     if (!refs)
         return;
     const char *detail;
     enum state state = submodule_refs_row(refs, &detail);
-    r->hint = submodule_refs_hint(refs);
+    r->hint = submodule_refs_hint(refs, left_out);
     check(r, "submodule_uncached", state, detail);
 }
 

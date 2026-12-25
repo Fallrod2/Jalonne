@@ -83,7 +83,7 @@ This comparison only covers individual branch files. A line missing from `packed
 
 Detached or unborn HEAD, branches without usable remote-tracking refs whose commits are not all on a cached remote branch, shallow history and failed queries leave evidence incomplete. Ignored files, files and other branches inside submodules, tag publication, reflogs, bisect sessions and machine-specific dependencies are outside scope. A clean result cannot confirm that another machine has your work.
 
-In a shallow clone, equal tips still count as a match. For different tips the missing history can hide how they relate, so the detail only says that they differ and never claims ahead, behind or diverged. The history check stays UNKNOWN and the exit code 2 in both cases. `git fetch --unshallow` contacts the remote and retrieves the full history.
+In a shallow clone, equal tips still count as a match. For different tips the missing history can hide how they relate, so the detail only says that they differ and never claims ahead, behind or diverged. The history check stays UNKNOWN and the exit code 2 in both cases. The line below it names `git fetch --unshallow`, which contacts the remote and retrieves the full history.
 
 ## Submodule folders without a usable .git
 
@@ -129,7 +129,14 @@ git -C PATH push origin ID:refs/heads/NAME
 
 The first prints the ID recorded for each submodule, which may be followed by a tag or branch name. The second prints nothing for the submodule concerned. The third publishes that commit under a new branch name and clears the warning. Push only to a repository that is yours to change, and check that others can fetch from the url in `.gitmodules`.
 
-No server is contacted, so a WARNING does not prove that the server lacks the commit. Run `git fetch` in the submodule if someone else pushed it. A submodule cloned with `--single-branch`, or with `--depth` together with the project, can be limited to one branch, and then neither `git fetch` nor `git fetch --unshallow` brings the others: run `git remote set-branches origin '*'` in it first.
+No server is contacted, so a WARNING does not prove that the server lacks the commit. Run `git fetch` in the submodule if someone else pushed it. A submodule cloned with `--single-branch`, or with `--depth` together with the project, can be limited to one branch, and then neither `git fetch` nor `git fetch --unshallow` brings the others. A push of the commit answers `Everything up-to-date` if it is already published, and the warning stays. When the fetch settings of a remote of the submodule leave branches out like this, the hint in departure and receipt therefore starts with these commands, with your own PATH and remote:
+
+```sh
+git -C PATH remote set-branches origin '*'
+git -C PATH fetch origin
+```
+
+If the warning stays after both, nothing shows that the commit was pushed: push it as above.
 
 A submodule pinned to a commit that only a tag or a merge request holds gives the same WARNING, because a local tag does not show that it was pushed. For a tag `v1`, this asks the server for it and keeps the answer as a remote branch name:
 
