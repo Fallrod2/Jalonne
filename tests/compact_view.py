@@ -143,7 +143,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-compact-") as directory:
         with report.open("wb") as out:
             sp.run([binary, *args], cwd=long_name, env=env, stdout=out, check=True, timeout=15)
         text = report.read_text()
-        assert text == run(long_name, binary, *args)
+        # The minute in the first line can change between the two runs.
+        first, rows = text.split("\n", 1)
+        head, piped = run(long_name, binary, *args).split("\n", 1)
+        clock = r"  JALONNE   /   OFFLINE +\d{4}-\d\d-\d\d \d\d:\d\d"
+        assert re.fullmatch(clock, first) and re.fullmatch(clock, head), (first, head)
+        assert rows == piped, (rows, piped)
         assert f"  NOW       {FOLDER}  /  {BRANCH}\n" in text, text
         assert re.search(rf"^     1   {FOLDER}  {BRANCH}  clean ", text, re.M), text
         assert re.search(rf"^     2   tokenizer +{BRANCH}  clean ", text, re.M), text
