@@ -1,4 +1,4 @@
-"""Keep the guide's demo in its own folder and the sources free of CR LF."""
+"""Commands of the guides, and sources free of CR LF."""
 import os
 from pathlib import Path
 import shutil
@@ -64,6 +64,32 @@ def line_ends():
     print("ok a clone with core.autocrlf=true keeps the line ends of the sources")
 
 
+def instructions():
+    """The commands for what no rule can check end their lines with the plain name."""
+    guide = (ROOT / "docs/rules.md").read_text(encoding="utf-8")
+    part = guide.split("## What a checklist cannot check\n")[1].split("\n## ")[0]
+    commands = [line.strip() for line in part.splitlines() if line.startswith("    git ")]
+    repo = tmp / "instructions"
+    folder = "rendu \u00e9t\u00e9/b\u00e2timent"
+    (repo / folder).mkdir(parents=True)
+    (repo / folder / "tool\u00e9").write_bytes(b"\0" * 9)
+    (repo / "AUTHORS").write_text("login\n")
+    run(repo, "git", "init", "-b", "main")
+    run(repo, "git", "add", ".")
+    run(repo, "git", "commit", "-m", "hand in")
+    run(repo, "git", "tag", "handin-1.0")
+    shown = [run(repo, "sh", "-c", command).decode().splitlines() for command in commands]
+    files, folders, sizes, binary, text, tags = shown
+    name = f"{folder}/tool\u00e9"
+    assert files == ["AUTHORS", name], files
+    assert folders == [folder.split("/")[0], folder], folders
+    assert [line.split(None, 3)[3].split("\t") for line in sizes] == [
+        ["6", "AUTHORS"], ["9", name]], sizes
+    assert binary == ["1\t0\tAUTHORS", f"-\t-\t{name}"], binary
+    assert text == ["login"] and tags == ["handin-1.0"], (text, tags)
+    print("ok the commands of the rules guide show names as they are")
+
+
 with tempfile.TemporaryDirectory(prefix="jalonne-checkout-") as directory:
     tmp = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_NOSYSTEM="1", LC_ALL="C",
@@ -73,3 +99,4 @@ with tempfile.TemporaryDirectory(prefix="jalonne-checkout-") as directory:
                GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid")
     demo()
     line_ends()
+    instructions()

@@ -171,17 +171,17 @@ Run the commands from the root of your trusted checkout. They only read the last
 
     git -c core.quotePath=false ls-tree -r --name-only --full-tree HEAD
 
-**Folders.** Look for the forbidden name at the end of each line. Git records no empty folder.
+**Folders.** Look for the forbidden name at the end of each line. Git records no empty folder. A submodule is listed like a folder.
 
-    git ls-tree -r -d --name-only --full-tree HEAD
+    git -c core.quotePath=false ls-tree -r -d --name-only --full-tree HEAD
 
 **Sizes.** The number before the name is the size in bytes: 1 MiB is 1048576. A submodule has `-`.
 
-    git ls-tree -r -l --full-tree HEAD
+    git -c core.quotePath=false ls-tree -r -l --full-tree HEAD
 
 **Files that are not text.** This compares the commit with an empty tree. A line that starts with two `-` instead of two numbers is a file that Git does not treat as text, such as a compiled program, an image or a PDF. A script is text, and `.gitattributes` can change the answer for a file.
 
-    git diff --numstat --no-ext-diff --no-textconv "$(git hash-object -t tree /dev/null)" HEAD
+    git -c core.quotePath=false diff --numstat --no-ext-diff --no-textconv "$(git hash-object -t tree /dev/null)" HEAD
 
 **Text of a file.** This prints the committed version, not your working copy.
 
