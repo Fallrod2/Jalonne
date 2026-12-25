@@ -432,7 +432,10 @@ static void draw(const struct board *b, const struct screen *v)
         else {
             const struct session *saved = &b->history.items[i];
             bool changed = strcmp(saved->head, b->here.head) || strcmp(saved->branch, b->here.branch);
-            if (v->width >= 48)
+            /* Without a change or a note, resume has nothing more to point to. */
+            if (!changed && !*saved->note)
+                printf("j resume %zu\n", i + 1);
+            else if (v->width >= 48)
                 printf("j resume %zu   /   %s\n", i + 1, changed ? "revision changed" : "read note");
             else
                 printf("j resume %zu  /  %s\n", i + 1, changed ? "changed" : "note");

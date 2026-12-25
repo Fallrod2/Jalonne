@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- After `j pause` without a note, the dashboard's NEXT line says `j resume N` alone instead of pointing to a note that does not exist (#602).
+
 ## [0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) — 2026-12-25
 
 ### What you will notice
