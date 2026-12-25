@@ -351,7 +351,7 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
         /* Containment by the current HEAD is not enough to drop the advice. */
         if (names && !inspected && !*s->branch && *commit == SAVED_COMMIT_CONTAINED &&
             strcmp(s->head, now->head))
-            names->commit_named = commit_named_at_fd(o, worktree.fd, s->head) > 0;
+            names->commit_named = commit_named_at_fd(o, worktree.fd, s->head, NULL) > 0;
         enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
         state = after != SAVED_WORKTREE_AVAILABLE ? after :
                 inspected ? SAVED_WORKTREE_ERROR : SAVED_WORKTREE_AVAILABLE;
@@ -479,14 +479,20 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
                     printf("Inspect  j resume %zu --changes\n", number);
                 if (commit == SAVED_COMMIT_UNREFERENCED)
                     printf("         git show %s   in that checkout\n", s->head);
-                if (!*s->branch && commit != SAVED_COMMIT_MISSING && strcmp(s->head, now.head) &&
+                /* Git refuses to leave a rebase, and its HEAD is temporary. */
+                bool rebasing = op.kind && !strcmp(op.kind, "rebase");
+                if (rebasing)
+                    puts("First    Finish or abort the rebase, then run j resume again.\n"
+                         "         See git status in that checkout.");
+                else if (!*s->branch && commit != SAVED_COMMIT_MISSING && strcmp(s->head, now.head) &&
                     !names.commit_named)
                     printf("First    Give the saved commit a branch: git branch NEW_NAME %s\n"
                            "         The pause was on a detached HEAD.\n", s->head);
                 else if (*s->branch && strcmp(s->branch, now.branch) && !names.branch_gone)
                     puts("First    Return to the saved branch if the note belongs there.");
-                puts("Record   j pause --keep-note from that checkout (keeps the note)\n"
-                     "         This replaces the saved branch and commit.");
+                if (!rebasing)
+                    puts("Record   j pause --keep-note from that checkout (keeps the note)\n"
+                         "         This replaces the saved branch and commit.");
             }
         } else {
             printf("\nWarning  %s\n", *now.root && !unfinished ?

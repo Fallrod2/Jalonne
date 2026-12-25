@@ -11,6 +11,8 @@
 - The dashboard also sends you to `j doctor` and exits 2, instead of saying that there is no worktree, when one of these settings hides a checkout. `j resume` names `j doctor` when Git fails in a saved folder that you can open (#567).
 - Receipt no longer advises a plain push when it could not check whether another remote already has the commits, for example because a cached branch is unreadable (#523).
 - The interactive sweep names why a worktree or an upstream is unknown, with a matching next step (#548, #550). Its panel names or counts submodule, operation and autostash alerts beside edits at any width (#549), and says when the upstream has several push addresses (#551).
+- Resume and sweep report a pruned saved commit as missing when Git's commit-graph still lists it, and as unknown when a partial clone can still fetch it (#569). They find the saved commit below a detached HEAD whatever the commit dates are (#571).
+- During a rebase, resume tells you to finish or abort it first, because Git refuses to switch branches then (#570).
 - `j -i` reads saved history again when a saved context, committed paths or a sweep opens, so a note replaced or removed in another terminal is no longer shown as current. Refreshing keeps the highlighted project (#526).
 - Departure looks up all branches whose cached upstream is gone with one Git call instead of one per branch (#540). Departure and receipt no longer scan the worktree twice in a project without submodules (#541).
 - Tab no longer inserts a dash after `j go`, `j find`, `j pause`, `j resume`, `j forget`, `j scan` or an option that takes a value, except `--spec` in Bash. Type a dash first to list the options there (#552).

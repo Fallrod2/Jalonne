@@ -139,6 +139,33 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pending-") as directory:
           "unfinished merge", following=b"git status")
     run("git", "merge", "--abort")
 
+    # Git refuses to leave a rebase, and a pause would save its temporary commit.
+    leave = b"First    Return to the saved branch if the note belongs there.\nRecord   j pause"
+    finish = b"First    Finish or abort the rebase, then run j resume again.\n"
+    for start in (("topic",), ("--detach", "topic")):
+        run("git", "switch", "-q", *start)
+        run(binary, "pause", "Private note")
+        run("git", "rebase", "main", code=1)
+        out = run(binary, "resume")
+        assert b"Warning  unfinished rebase, review git status\n" in out and finish in out, out
+        assert out.count(b"First ") == 1 and b"Return to" not in out, out
+        assert b"Record" not in out and b"j pause" not in out and b"NEW_NAME" not in out, out
+        run("git", "switch", "-q", "main", code=128)
+        run("git", "rebase", "--abort")
+        run("git", "switch", "-q", "main")
+        out = run(binary, "resume")
+        assert finish not in out and b"Record   j pause --keep-note" in out, out
+        assert (leave in out) == (len(start) == 1), out
+    # Another operation keeps the current branch, so the usual steps stay.
+    run("git", "switch", "-q", "topic")
+    run(binary, "pause", "Private note")
+    run("git", "switch", "-q", "main")
+    run("git", "merge", "topic", code=1)
+    out = run(binary, "resume")
+    assert b"unfinished merge" in out and leave in out and finish not in out, out
+    run("git", "merge", "--abort")
+    run(binary, "pause", "Private note")
+
     # Unreadable state is missing evidence, never a finished operation.
     damaged = repo / ".git/CHERRY_PICK_HEAD"
     damaged.touch()

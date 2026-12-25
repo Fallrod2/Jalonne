@@ -41,7 +41,7 @@ static int search_commit(void *context, const char *data, size_t len)
     return 0;
 }
 
-int commit_named_at_fd(struct output *o, int dirfd, const char *id)
+int commit_named_at_fd(struct output *o, int dirfd, const char *id, const char *tip)
 {
     /* A walk by commit date can miss a path when clocks were wrong. This one cannot:
      * no commit between a ref and this one is an ancestor of its parents, so Git
@@ -52,6 +52,7 @@ int commit_named_at_fd(struct output *o, int dirfd, const char *id)
         return -1;
     struct commit_search search = {.id = id, .size = strlen(id)};
     if (git_stream(o, dirfd, (char *const[]){"rev-list", "--branches", "--remotes", "--tags",
+                                             tip && *tip ? (char *)tip : "--tags",
                                              "--not", parents, "--", NULL},
                    search_commit, &search) || o->warned || search.at)
         return -1;
@@ -59,6 +60,30 @@ int commit_named_at_fd(struct output *o, int dirfd, const char *id)
         return 1;
     /* Git lists the other refs when it cannot read a folder of them. */
     return refs_readable(o, dirfd) ? 0 : -1;
+}
+
+/* Whether a server may still send this absent commit. True as well if Git cannot tell. */
+static bool commit_promised(struct output *o, int dirfd, const char *id)
+{
+    int rc = GIT_AT(o, dirfd, "config", "--name-only", "--get-regexp",
+                    "^(remote\\..*\\.promisor|extensions\\.partialclone)$");
+    if (rc == 1 && !o->warned) /* Not a partial clone. */
+        return false;
+    /* Only fsck tells the two apart by its status: 0 when a promisor remote sent an
+     * object that refers to this one, 1 when the object is just missing. It then
+     * prints an error, so o->warned means nothing here. */
+    return rc || GIT_AT(o, dirfd, "-c", "core.commitGraph=false", "-c",
+                        "core.multiPackIndex=false", "fsck", "--connectivity-only",
+                        "--no-dangling", "--no-progress", (char *)id) != 1;
+}
+
+/* For a commit that Git could not read. Only status 1 proves absence, and only with
+ * every store open. */
+static enum saved_commit unread_commit(struct output *o, int dirfd, const char *id)
+{
+    return GIT_AT(o, dirfd, "cat-file", "-e", (char *)id) == 1 && !o->warned &&
+           alternates_available(o, dirfd) && !commit_promised(o, dirfd, id) ?
+           SAVED_COMMIT_MISSING : SAVED_COMMIT_UNKNOWN;
 }
 
 enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *saved,
@@ -80,18 +105,22 @@ enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *sa
                            "--branches", "--remotes", "--tags", "--");
     if (rc < 0 || o->warned)
         return SAVED_COMMIT_UNKNOWN;
-    if (rc) /* Only this status proves absence, and only with every store open. */
-        return GIT_AT(o, dirfd, "cat-file", "-e", id) == 1 && !o->warned &&
-               alternates_available(o, dirfd) ? SAVED_COMMIT_MISSING : SAVED_COMMIT_UNKNOWN;
+    if (rc)
+        return unread_commit(o, dirfd, id);
     if (!o->len)
         return SAVED_COMMIT_CONTAINED;
     size_t n = strlen(id);
     if (o->len != n + 1 || memcmp(o->data, id, n) || o->data[n] != '\n' ||
         GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository") || strcmp(o->data, "false\n"))
         return SAVED_COMMIT_UNKNOWN;
-    int named = commit_named_at_fd(o, dirfd, id);
-    return named < 0 ? SAVED_COMMIT_UNKNOWN :
-           named ? SAVED_COMMIT_CONTAINED : SAVED_COMMIT_UNREFERENCED;
+    int named = commit_named_at_fd(o, dirfd, id, tip);
+    if (named)
+        return named < 0 ? SAVED_COMMIT_UNKNOWN : SAVED_COMMIT_CONTAINED;
+    /* The commit-graph can still list a pruned commit, so read the object itself. */
+    rc = GIT_AT(o, dirfd, "cat-file", "commit", id);
+    if (rc < 0 || (!rc && o->warned))
+        return SAVED_COMMIT_UNKNOWN;
+    return rc ? unread_commit(o, dirfd, id) : SAVED_COMMIT_UNREFERENCED;
 }
 
 void saved_commit_json(enum saved_commit commit)

@@ -23,6 +23,7 @@ LOST = "No branch or tag in this checkout contains the saved commit."
 UNSURE = "Cannot tell whether a branch or tag still contains the saved commit."
 ROW_LOST = "   saved commit in no branch or tag"
 ROW_UNSURE = "   saved commit unknown"
+PROMISOR = r"^(remote\..*\.promisor|extensions\.partialclone)$"
 # Logs each call. FAIL_ON is one argument whose call fails.
 WRAPPER = """#!/bin/sh
 printf '%s\\n' "$*" >>"$LOG"
@@ -126,7 +127,7 @@ def unreferenced():
     log.write_text("")
     resumed = run(repo, binary, "resume", **wrapped)
     calls = log.read_text().splitlines()
-    assert sum(saved in call or call.endswith("rev-parse --is-shallow-repository") for call in calls) == 3, calls
+    assert sum(saved in call or call.endswith("rev-parse --is-shallow-repository") for call in calls) == 4, calls
     # One walk answers for all refs. --contains would start one for each of them.
     assert not any("--contains" in call for call in calls), calls
     resumed, swept = reports(repo, "unreferenced")
@@ -144,7 +145,8 @@ def unreferenced():
     assert "No branch or tag" in detail, detail
 
     # Every failed question leaves the answer open. Nothing reads as safe.
-    for word in ("rev-list", f"{saved}^@", "--is-shallow-repository", "--git-common-dir"):
+    for word in ("rev-list", f"{saved}^@", "--is-shallow-repository", "--git-common-dir",
+                 "cat-file"):
         extra = {**wrapped, "FAIL_ON": word}
         report = json.loads(run(repo, binary, "resume", "--json", **extra))
         assert report["saved_commit"] == "unknown" and report["changed"] is True, (word, report)
@@ -334,6 +336,85 @@ def missing():
     print("ok a missing saved commit is separate from one that cannot be read")
 
 
+def expire(repo):
+    """Prune what no name contains, but leave the commit-graph as it is."""
+    git(repo, "reflog", "expire", "--expire=now", "--all")
+    git(repo, "repack", "-adq")
+    git(repo, "prune", "--expire=now")
+
+
+def pruned():
+    repo = fresh("judy")
+    saved = commit(repo, "judy.c")
+    git(repo, "gc", "-q")
+    pause(repo)
+    commit(repo, "amended.c", "--amend")
+    reports(repo, "unreferenced")
+    expire(repo)
+    # Without the object, the commit-graph alone still answers the first queries.
+    git(repo, "rev-list", "--max-count=1", saved)
+    run(repo, real_git, "cat-file", "-e", saved, code=1)
+    resumed, swept = reports(repo, "missing")
+    assert "The saved commit is not available in this checkout." in resumed, resumed
+    assert "git show" not in resumed and "--changes" not in resumed + swept, (resumed, swept)
+    report = json.loads(run(repo, binary, "resume", "--changes", "--json", code=2))
+    assert report["error_code"] == "saved_commit_missing", report
+    for word in ("cat-file", "-e", "--git-path", PROMISOR):
+        extra = {**wrapped, "FAIL_ON": word}
+        report = json.loads(run(repo, binary, "resume", "--json", **extra))
+        assert report["saved_commit"] == "unknown", (word, report)
+    # A damaged object is present, so it is neither missing nor there to rescue.
+    folder = repo / ".git/objects" / saved[:2]
+    folder.mkdir(exist_ok=True)
+    (folder / saved[2:]).write_bytes(b"damaged")
+    reports(repo, "unknown")
+    print("ok a pruned commit that the commit-graph still lists is missing")
+
+
+def promised():
+    """A partial clone can lack a commit that its server still has."""
+    git(server, "config", "uploadpack.allowFilter", "true")
+    repo, peer = fresh("kim", "--filter=blob:none"), fresh("leo")
+    git(repo, "switch", "-q", "-c", "shared")
+    saved = commit(repo, "kim.c")
+    git(repo, "push", "-q", "origin", "shared")
+    git(peer, "fetch", "-q")
+    git(peer, "switch", "-q", "shared")
+    commit(peer, "leo.c")
+    git(peer, "push", "-q", "origin", "shared")
+    git(repo, "fetch", "-q") # The commit received here names the saved one as its parent.
+    pause(repo)
+    git(repo, "switch", "-q", "main")
+    git(repo, "branch", "-q", "-D", "shared")
+    git(repo, "update-ref", "-d", "refs/remotes/origin/shared")
+    git(repo, "reflog", "expire", "--expire=now", "--all")
+    git(repo, "prune", "--expire=now")
+
+    def absent():
+        run(repo, real_git, "--no-lazy-fetch", "cat-file", "-e", saved, code=1)
+
+    absent()
+    assert UNSURE in reports(repo, "unknown")[0]
+    report = json.loads(run(repo, binary, "resume", "--changes", "--json", code=2))
+    assert report["error_code"] == "query_failed", report
+    absent() # Nothing was fetched.
+    # A commit that never left this clone is lost here as in any other.
+    saved = commit(repo, "private.c")
+    git(repo, "commit-graph", "write", "--reachable")
+    pause(repo)
+    git(repo, "reset", "-q", "--hard", "HEAD^")
+    git(repo, "reflog", "expire", "--expire=now", "--all")
+    git(repo, "prune", "--expire=now")
+    absent()
+    reports(repo, "missing")
+    for word in (PROMISOR, "fsck"):
+        extra = {**wrapped, "FAIL_ON": word}
+        report = json.loads(run(repo, binary, "resume", "--json", **extra))
+        assert report["saved_commit"] == "unknown", (word, report)
+    absent()
+    print("ok a commit that a partial clone can still fetch is not called missing")
+
+
 def gone():
     said = "Warning  The saved branch no longer exists in this checkout.\n"
     back = "First    Return to the saved branch"
@@ -437,6 +518,15 @@ def replacing():
     commit(repo, "after.c")
     assert name in calm(repo)[0]
     git(repo, "switch", "-q", "main")
+    # Nor do the wrong dates of a computer that lost its clock hide the path from it.
+    git(repo, "switch", "-q", "--detach", saved)
+    for number in range(8):
+        env.update(GIT_COMMITTER_DATE=f"2001-01-01T00:00:0{number}Z")
+        git(repo, "commit", "-q", "--allow-empty", "-m", "skewed")
+    del env["GIT_COMMITTER_DATE"]
+    assert git(repo, "rev-list", "--max-count=1", saved, "--not", "HEAD", "--branches"), "found by date"
+    assert name in calm(repo)[0]
+    git(repo, "switch", "-q", "main")
     git(repo, "branch", "named", saved)
     # The current branch already is at that commit.
     git(repo, "switch", "-q", "named")
@@ -465,6 +555,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-commit-") as directory:
     ordinary()
     hidden()
     missing()
+    pruned()
+    promised()
     replacing()
     peer = fresh("ivan")
     git(peer, "switch", "-q", "-c", "other")
