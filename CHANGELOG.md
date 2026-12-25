@@ -44,6 +44,9 @@
 - On such volumes the warning also covers a folder that Git tracks in two letter cases, and says what to do when a pull brought the rename ([#711](https://github.com/Fallrod2/Jalonne/issues/711)).
 - A passing `executable` rule has a hint when a UTF-8 byte order mark before `#!` can stop the script from starting. The guide covers scripts that `eol=crlf` breaks at checkout ([#727](https://github.com/Fallrod2/Jalonne/issues/727)).
 - Departure says when a JetBrains IDE has shelved changes that Git does not see. The new check `ide_shelf` is SKIPPED and the exit code does not change ([#731](https://github.com/Fallrod2/Jalonne/issues/731)).
+- Departure and receipt warn about committed links to a Windows drive or share, or that climb out of the repository with backslashes. Exit 0 becomes 1 ([#724](https://github.com/Fallrod2/Jalonne/issues/724)).
+- Departure and receipt say when staged deletions come from a clone without an index, as after a failed checkout, and name the repair ([#725](https://github.com/Fallrod2/Jalonne/issues/725)).
+- Receipt no longer advises pushing a branch that follows a pull request or the address of a fork ([#730](https://github.com/Fallrod2/Jalonne/issues/730)).
 
 ## [0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) — 2026-12-25
 
