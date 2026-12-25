@@ -137,7 +137,11 @@ static void completion(const char *shell)
     else
         /* Option values take only files; path operands also keep the flags. */
         puts("  local ret=1\n"
-             "  if [[ ${words[2]} == receipt &&\n"
+             "  if [[ ${words[2]} == receipt && $PREFIX == --require=* ]]; then\n"
+             "    IPREFIX+=--require=\n"
+             "    PREFIX=${PREFIX#--require=}\n"
+             "    _files && ret=0\n"
+             "  elif [[ ${words[2]} == receipt &&\n"
              "        (${words[CURRENT-1]} == --spec || ${words[CURRENT-1]} == --require) ]]; then\n"
              "    _files && ret=0\n"
              "  else\n"
