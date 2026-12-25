@@ -50,6 +50,8 @@ Git reports nothing about files in a [submodule folder without a usable `.git`](
 
 Like the warning above, it is not saved and does not change the exit code.
 
+Pause, resume and the dashboard do not look for a file or folder [renamed by letter case only](departure.md#names-that-differ-only-by-letter-case), which Git leaves out of its counts on a default Mac volume. Departure, receipt and sweep do.
+
 ## Waiting for another writer
 
 In a [submodule folder that holds files but no usable `.git`](departure.md#submodule-folders-without-a-usable-git), Git would describe the outer project. Pause then returns 2 and saves nothing.

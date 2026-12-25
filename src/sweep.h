@@ -26,6 +26,7 @@ struct observation {
     int embedded; /* See embedded_repositories. */
     int local_modules; /* Submodule urls that only work here. Set by the same call. */
     enum submodule_folders submodules;
+    int letters; /* See inspected_letters. */
     enum submodule_refs refs; /* Of the commits that HEAD records for submodules. */
     enum saved_commit commit;
     const struct sweep_cause *worktree, *upstream; /* NULL when known. */
@@ -39,8 +40,8 @@ struct sweep_alert {
     const char *word;  /* What it is about, for the narrowest line. */
     bool operation;
 };
-#define SWEEP_ALERTS 5
-/* In the order of the plain row: submodules, then operations. For an available
+#define SWEEP_ALERTS 6
+/* In the order of the plain row: names, submodules, then operations. For an available
  * worktree only. Return the number found. */
 size_t sweep_alerts(const struct observation *obs, struct sweep_alert found[SWEEP_ALERTS]);
 /* An unavailable object store can also make the scan fail, so name it first. */

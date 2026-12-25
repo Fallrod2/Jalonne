@@ -312,10 +312,14 @@ const char *submodule_warning(const struct session *s, int room);
 struct inspection {
     bool known, files, reftable, shallow;
     bool listed; /* links is complete. */
+    bool letters; /* The scan must keep the tracked paths if the volume ignores case. */
+    bool folds;   /* It does. */
+    bool named;   /* names is complete. */
     const char *cdup, *objects, *directory, *common;
     const char *upstream; /* Full name of a remote-tracking ref, or NULL. Only with dirfd. */
     size_t stable; /* Length of the part of text before the commit and names. */
     struct link_scan *links;
+    struct path_list *names; /* Every tracked path, or NULL. */
     char text[6 * 4096];
 };
 
@@ -331,8 +335,20 @@ int inspect_at_fd(struct session *s, struct output *o, int dirfd, const char *ro
                   struct inspection *in);
 /* For a caller without the links of a scan: list those of the index once, for the
  * inspected_ functions and visit_submodules. in starts as {0} or comes from a scan
- * without a listing. False if the listing failed. Those functions then make their own. */
-bool inspection_list(struct inspection *in, struct output *o, int dirfd);
+ * without a listing. False if the listing failed. Those functions then make their own.
+ * root is the top of the worktree. */
+bool inspection_list(struct inspection *in, struct output *o, int dirfd, const char *root);
+/* Look on disk, now, for a file or folder that was renamed by letter case only. On a
+ * volume that ignores case, Git opens it under the old name and reports nothing. Give the
+ * same dirfd and root as for the listing in in. 1 if there is one, 0 if not or if the
+ * volume does not ignore case, -1 if unknown. Then a failed scan already has the same
+ * status, so only ask when the changes were counted. Runs no Git. */
+int inspected_letters(const struct inspection *in, int dirfd, const char *root);
+#define RENAMED_LETTERS "file or folder renamed by letter case only, Git keeps the old name"
+#define UNREAD_LETTERS "cannot compare the letter case of tracked names on disk"
+#define LIST_LETTERS_HINT "Find the new names with git -c core.ignoreCase=false status -uall"
+#define FILE_LETTERS_HINT "File: git mv OLD NEW works after the rename. Commit and push"
+#define FOLDER_LETTERS_HINT "Folder: git mv OLD TMP, git mv TMP NEW, with an unused TMP. Commit and push"
 /* Whether a complete listing has no link, so that no change can be a submodule. */
 bool inspection_no_links(const struct inspection *in);
 void inspection_close(struct inspection *in);

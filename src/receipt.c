@@ -1923,7 +1923,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         return;
     }
     struct inspection in = {0};
-    enum submodule_folders folders = !inspection_list(&in, o, -1) ? SUBMODULES_UNKNOWN :
+    enum submodule_folders folders = !inspection_list(&in, o, -1, root) ? SUBMODULES_UNKNOWN :
                                      inspected_submodules(&in, o, -1, root, false);
     const char *unread = folders == SUBMODULES_UNKNOWN ? why("submodule folders unavailable") :
                          "files in a submodule folder without a usable .git";
@@ -1944,7 +1944,6 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : head_problem(o));
     struct session initial_worktree;
     bool worktree_known = worktree(r, o, &initial_worktree, root, &in);
-    inspection_close(&in);
     unfinished(r, o);
     check(r, "submodules", SKIPPED, "not inspected");
     if (folders) {
@@ -2103,6 +2102,16 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
             check(r, "submodule_files", UNKNOWN, why("submodule folders unavailable"));
         else if (folders && !snapshot_error)
             snapshot_error = "worktree changed or unavailable during inspection";
+    }
+    int letters = worktree_known ? inspected_letters(&in, -1, root) : 0;
+    inspection_close(&in);
+    if (letters < 0)
+        check(r, "letter_case", UNKNOWN, UNREAD_LETTERS);
+    else if (letters) {
+        r->hint = "find the new names with git -c core.ignoreCase=false status -uall; "
+                  "for a file, git mv OLD NEW works after the rename; for a folder, "
+                  "git mv OLD TMP, then git mv TMP NEW, with an unused TMP; commit and push";
+        check(r, "letter_case", WARNING, RENAMED_LETTERS);
     }
     /* Last, to cover every answer above. If .git was damaged meanwhile, Git gave
      * them from a repository above it. */

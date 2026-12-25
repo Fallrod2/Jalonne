@@ -173,7 +173,7 @@ static const char *reason(const struct observation *o)
         return "Operation pending";
     struct sweep_alert alerts[SWEEP_ALERTS];
     size_t n = sweep_alerts(o, alerts);
-    if (n) /* Only submodules are left. */
+    if (n) /* Only submodules and names are left. */
         return leading(o, alerts, n)->brief;
     if (o->now.staged || o->now.modified || o->now.untracked)
         return "Local edits";

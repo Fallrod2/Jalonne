@@ -2171,7 +2171,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     if (scanned)
         git_forget_failure();
     enum submodule_folders folders = !*s.root ? SUBMODULES_USABLE :
-                                     !scanned && !inspection_list(&in, o, dirfd) ?
+                                     !scanned && !inspection_list(&in, o, dirfd, s.root) ?
                                      SUBMODULES_UNKNOWN :
                                      inspected_submodules(&in, o, dirfd, s.root, false);
     const char *unlisted = folders == SUBMODULES_UNKNOWN ?
@@ -2402,6 +2402,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         (in.known && !inspection_same(&in, &closing)) ||
         (scanned && s.staged >= 0 && !inspection_same_links(&in, &closing)) ?
         WORKTREE_CHANGED : NULL;
+    int letters = !final && after.staged >= 0 ? inspected_letters(&closing, dirfd, s.root) : 0;
     inspection_close(&in);
     inspection_close(&closing);
     /* Git also stops comparing a submodule damaged meanwhile. Look for commits
@@ -2415,6 +2416,14 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "submodule_files", UNKNOWN, git_problem("submodule folders unavailable"));
     if (damaged)
         return;
+    if (letters < 0)
+        check(r, "letter_case", UNKNOWN, UNREAD_LETTERS);
+    else if (letters) {
+        check(r, "letter_case", WARNING, RENAMED_LETTERS);
+        hint(r, WARNING, LIST_LETTERS_HINT);
+        hint(r, WARNING, FILE_LETTERS_HINT);
+        hint(r, WARNING, FOLDER_LETTERS_HINT);
+    }
     const char *problem =
         last == SUBMODULE_UNUSABLE || last == SUBMODULE_HERE ? WORKTREE_CHANGED :
         !final ? drift(&s, &after, unfinished) :

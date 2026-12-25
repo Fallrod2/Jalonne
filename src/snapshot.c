@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 #include "snapshot.h"
 #include "codes.h"
+#include "letters.h"
 #include "modules.h"
 #include "receipt.h"
 #include "rules.h"
@@ -589,6 +590,8 @@ struct link_scan;
 static int scan_links(void *context, const char *data, size_t len);
 static void reset_links(struct link_scan *links);
 static bool links_complete(const struct link_scan *links);
+struct path_list;
+static void keep_names(struct link_scan *links, struct path_list *names);
 
 /* An ls-files -v --stage -z stream: a tag, a space, "MODE ID STAGE", a tab, a
  * nonempty path and NUL. Pass each scan the records of its own listing. */
@@ -643,11 +646,8 @@ static int scan_index(void *context, const char *data, size_t len)
 /* The untracked cache can repeat omissions made under another core.ignoreCase. */
 #define UNCACHED "core.untrackedCache=false"
 
-/* A copied checkout or global configuration can set core.ignoreCase on a
- * case-sensitive filesystem. Git then omits a new file whose name differs from
- * a tracked one only by case. Keep the setting only if .GIT also names the root's
- * .git entry. Without that evidence, override it and risk an extra alert. */
-static char *case_setting(int dirfd, const char *root)
+/* Whether .GIT also names the root's .git entry. */
+static bool ignores_case(int dirfd, const char *root)
 {
     int fd = dirfd >= 0 ? dirfd : open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     struct stat marker, other;
@@ -656,7 +656,16 @@ static char *case_setting(int dirfd, const char *root)
                    marker.st_dev == other.st_dev && marker.st_ino == other.st_ino;
     if (fd >= 0 && fd != dirfd)
         close(fd);
-    return ignored ? UNCACHED : "core.ignoreCase=false";
+    return ignored;
+}
+
+/* A copied checkout or global configuration can set core.ignoreCase on a
+ * case-sensitive filesystem. Git then omits a new file whose name differs from
+ * a tracked one only by case. Keep the setting only on a volume that ignores case.
+ * Without that evidence, override it and risk an extra alert. */
+static char *case_setting(int dirfd, const char *root)
+{
+    return ignores_case(dirfd, root) ? UNCACHED : "core.ignoreCase=false";
 }
 
 enum { ATTR_BATCH = 2048, ATTR_BYTES = 64 * 1024, PATHS_LIMIT = 8 * 1024 * 1024 };
@@ -935,6 +944,19 @@ static bool filters_unchanged(const struct idle_filters *idle, struct output *o,
            now.count == idle->count && !memcmp(now.name, idle->name, sizeof now.name);
 }
 
+/* The volume ignores case, so the next listing must keep its paths. */
+static void want_names(struct inspection *in)
+{
+    in->folds = true;
+    in->named = false;
+    if (!in->names)
+        in->names = calloc(1, sizeof *in->names);
+    if (in->names) {
+        in->names->len = 0;
+        in->names->full = false;
+    }
+}
+
 /* Publish counts only when both streams succeeded and ended on a record. Return
  * 2 if an index flag can still hide an edit, 3 if only a write could tell, -1 if
  * unavailable. Submodule pointers belong to this repository. "dirty" compares
@@ -954,6 +976,11 @@ static int read_status(struct session *s, struct output *o, const char *path, in
     index.flags.directory = flags.directory;
     if (index.links)
         reset_links(index.links);
+    if (in && in->letters && !strcmp(idle->fold, UNCACHED)) { /* See case_setting. */
+        want_names(in);
+        if (index.links)
+            keep_names(index.links, in->names);
+    }
     /* List the whole worktree, as status does, even from a nested directory.
      * Without --sparse, Git expands a sparse index and can write tree objects. */
     int failed = git_stream(o, dirfd, (char *const[]){
@@ -969,6 +996,8 @@ static int read_status(struct session *s, struct output *o, const char *path, in
         return -1;
     if (in)
         in->listed = index.links && !index.refused && links_complete(index.links);
+    if (in && in->names)
+        in->named = index.links && !index.refused && !in->names->full;
     /* Sparse checkout explains absent files. Otherwise one may be a deletion. */
     if (flags.assumed ||
         (flags.absent && (SCAN_GIT(o, dirfd, path, "config", "--type=bool", "--get",
@@ -2688,6 +2717,7 @@ struct link_scan {
     char id[65];
     char modules[65];         /* Object ID of the recorded .gitmodules. */
     size_t width, length, used;
+    struct path_list *names;  /* Collect every path of an index listing here, or NULL. */
     char record[sizeof ((struct session *)0)->root + 80];
     char links[CAP];
 };
@@ -2695,6 +2725,12 @@ struct link_scan {
 static void reset_links(struct link_scan *links)
 {
     memset(links, 0, offsetof(struct link_scan, record));
+}
+
+/* Call it after reset_links. */
+static void keep_names(struct link_scan *links, struct path_list *names)
+{
+    links->names = names;
 }
 
 /* False inside a record, or if a collapsed directory can hold more links. */
@@ -2724,6 +2760,10 @@ static int scan_index_entry(struct link_scan *scan)
         id[-1] != ' ' || id[width] != ' ' || id[width + 2] != ' ')
         return -1;
     const char *path = id + width + 3;
+    /* The listing also serves other checks, so go on without the names. */
+    if (scan->names && !scan->names->full &&
+        add_paths(scan->names, path, strlen(path) + 1))
+        scan->names->full = true;
     if (!strncmp(scan->record, "160000", 6))
         return add_link(scan, path);
     scan->collapsed |= !strncmp(scan->record, "040000", 6);
@@ -2838,10 +2878,12 @@ static int scan_links(void *context, const char *data, size_t len)
 /* Find every link without letting Git expand a sparse index, which can write
  * tree objects. The listing shows a collapsed directory as one entry. Only a
  * comparison with the empty tree names the links inside it. */
-static int read_links(struct link_scan *scan, struct output *o, int dirfd, const char *path)
+static int read_index(struct link_scan *scan, struct output *o, int dirfd, const char *path,
+                      struct path_list *names)
 {
     char *dir = dirfd >= 0 ? "." : (char *)path;
     reset_links(scan);
+    keep_names(scan, names);
     if (git_stream(o, dirfd, (char *const[]){
             "-C", dir, "--no-literal-pathspecs", KEEP_SPARSE_INDEX, "ls-files", "-z",
             "--sparse", "--full-name",
@@ -2861,6 +2903,11 @@ static int read_links(struct link_scan *scan, struct output *o, int dirfd, const
             scan_links, scan) || o->warned || scan->length || scan->header)
         return -1;
     return 0;
+}
+
+static int read_links(struct link_scan *scan, struct output *o, int dirfd, const char *path)
+{
+    return read_index(scan, o, dirfd, path, NULL);
 }
 
 /* Whether the filters configured now are those of the scan. idle receives them. */
@@ -3531,16 +3578,32 @@ int inspect_at_fd(struct session *s, struct output *o, int dirfd, const char *ro
                   struct inspection *in)
 {
     in->listed = false;
+    in->letters = true;
     in->links = malloc(sizeof *in->links); /* Without memory, list them separately. */
     return observe(s, o, dirfd, root, in);
 }
 
-bool inspection_list(struct inspection *in, struct output *o, int dirfd)
+bool inspection_list(struct inspection *in, struct output *o, int dirfd, const char *root)
 {
     if (!in->links)
         in->links = malloc(sizeof *in->links);
-    in->listed = in->links && !read_links(in->links, o, dirfd, ".");
+    if (ignores_case(dirfd, root))
+        want_names(in);
+    in->listed = in->links && !read_index(in->links, o, dirfd, ".", in->names);
+    in->named = in->listed && in->names && !in->names->full;
     return in->listed;
+}
+
+int inspected_letters(const struct inspection *in, int dirfd, const char *root)
+{
+    if (!in->folds)
+        return LETTERS_SAME;
+    int fd = !in->named ? -1 : dirfd >= 0 ? dirfd :
+             open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int result = fd < 0 ? LETTERS_UNKNOWN : tracked_letters(in->names->data, in->names->len, fd);
+    if (fd >= 0 && fd != dirfd)
+        close(fd);
+    return result;
 }
 
 bool inspection_no_links(const struct inspection *in)
@@ -3552,6 +3615,11 @@ void inspection_close(struct inspection *in)
 {
     free(in->links);
     in->links = NULL;
+    if (in->names)
+        free(in->names->data);
+    free(in->names);
+    in->names = NULL;
+    in->folds = in->named = false;
 }
 
 /* Whether anything already read or .gitmodules says that there are submodules. */
