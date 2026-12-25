@@ -108,6 +108,9 @@ bool remote_refspecs(struct remotes *b, int dirfd, const char *path);
 /* Whether remote.NAME.mirror makes git push send every ref to this remote and delete
  * there those that are not here. Call it after remote_refspecs succeeded. */
 bool push_mirrors(const struct remotes *b, const char *remote);
+/* Whether a fetch without --refmap= can write over local branches, as in a mirror clone.
+ * -1 if the settings are unreadable. */
+int fetch_writes_branches(struct remotes *b, int dirfd, const char *path);
 /* Whether the fetch settings of a remote leave out a branch, given by its full name
  * there, so that no fetch or push gives it a cached ref that later fetches update.
  * Call it after remote_refspecs succeeded. */

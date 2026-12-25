@@ -98,3 +98,51 @@ for algorithm in ("sha1", "sha256"):
         doctor = json.loads(run(clone, binary, "doctor", "--json"))
         assert "clone" not in {c["id"] for c in doctor["checks"]}
         print("ok shallow equal, ahead and behind clones agree across commands,", algorithm)
+
+# These clones fetch over their own branches, so the advice must not name a plain fetch.
+SAFE = "run git fetch --refmap= --unshallow REMOTE "
+with tempfile.TemporaryDirectory(prefix="jalonne-shallow-") as directory:
+    root = Path(directory).resolve()
+    env.update(HOME=str(root))
+    seed, remote = root / "seed", root / "remote"
+    git(root, "init", "-b", "main", seed)
+    for message in ("one", "two"):
+        git(seed, "commit", "--allow-empty", "-m", message)
+    git(root, "clone", "--bare", seed, remote)
+    git(seed, "remote", "add", "origin", remote)
+    for kind, target in (("--mirror", None), ("--bare", "+refs/heads/*:refs/heads/*"),
+                         ("--bare", "+refs/heads/main:main")):
+        name = f"{kind}{target}".replace("/", "").replace("*", "")
+        bare, clone, side = (root / f"{part}{name}" for part in ("bare", "work", "side"))
+        git(root, "clone", kind, "--depth", "1", remote.as_uri(), bare)
+        if target:
+            git(bare, "config", "remote.origin.fetch", target)
+        git(bare, "worktree", "add", side, "main")
+        git(side, "commit", "--allow-empty", "-m", "only here")
+        git(side, "switch", "--detach")
+        git(bare, "worktree", "add", "-b", "work", clone, "main~0")
+        git(clone, "commit", "--allow-empty", "-m", "local")
+        git(seed, "commit", "--allow-empty", "-m", "later")
+        git(seed, "tag", "-f", "handin")
+        git(seed, "push", "-f", "origin", "main", "handin")
+        git(clone, "fetch", "--refmap=", "--depth", "1", "origin", "main")
+        kept = git(clone, "rev-parse", "main")
+
+        text = run(clone, binary, "departure", code=2).decode()
+        assert SAFE[1:] + "BRANCH" in text, text
+        assert "git fetch --unshallow" not in text, text
+        doctor = json.loads(run(clone, binary, "doctor", "--json", code=1))
+        detail, = [c["detail"] for c in doctor["checks"] if c["id"] == "clone"]
+        assert SAFE + "BRANCH" in detail, detail
+        for detached in (False, True):
+            if detached:
+                git(clone, "switch", "--detach")
+            for option in (("--branch", "main"), ("--tag", "handin")):
+                text = run(clone, binary, "receipt", "--remote", "origin", *option,
+                           code=2).decode()
+                assert "different" in text and SAFE + "NAME" in text, text
+        git(clone, "fetch", "--refmap=", "--unshallow", "origin", "main")
+        assert git(clone, "rev-parse", "--is-shallow-repository") == b"false\n"
+        assert git(clone, "rev-parse", "main") == kept
+        assert b"unshallow" not in run(clone, binary, "departure", code=2)
+print("ok shallow clones that fetch over local branches get a step that keeps them")

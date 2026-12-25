@@ -1152,7 +1152,18 @@ static const char *next_step(struct output *o, struct destination *dst,
     };
     bool tag = !strncmp(dst->ref, "refs/tags/", sizeof "refs/tags/" - 1);
     bool detached = !*dst->branch;
-    if (!tag && strcmp(dst->branch, dst->ref) && (detached || !pushes_to(o, dst)))
+    bool other = !tag && strcmp(dst->branch, dst->ref) && (detached || !pushes_to(o, dst));
+    if (relation == CUT) {
+        struct remotes settings = {0};
+        bool writes = fetch_writes_branches(&settings, -1, ".") != 0;
+        writes &= other || tag || !push_mirrors(&settings, dst->remote);
+        remotes_free(&settings);
+        if (writes)
+            return "this clone is shallow, and a plain git fetch can overwrite local branches; "
+                   "run git fetch --refmap= --unshallow REMOTE NAME with the name of the target "
+                   "on the server, then run receipt again before you push";
+    }
+    if (other)
         return elsewhere[relation][detached];
     if (tag || relation == BEHIND)
         return steps[relation][tag];
@@ -1179,6 +1190,9 @@ static const char *next_step(struct output *o, struct destination *dst,
         if (held > 0)
             return "another remote already has these commits, as last seen; choose the "
                    "submission remote with --remote NAME before you push";
+        if (held < 0 && !read)
+            return "could not read your remote settings; check git remote -v and git config "
+                   "remote.REMOTE.mirror before you push";
         if (held < 0)
             return "could not check your other remotes; check the submission remote with "
                    "git remote -v before you push";

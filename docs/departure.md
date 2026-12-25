@@ -84,7 +84,9 @@ Pushing does not help: in a mirror clone Git refuses `git push -u origin BRANCH`
     git config --replace-all remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
     git fetch origin
 
-This replaces every fetch setting of that remote for all linked worktrees, and your local branches stay as they are. A branch that was never pushed then needs `git push -u origin BRANCH`, as usual. Keep the settings if the clone is only a backup, and work in an ordinary clone.
+Until then, a plain `git fetch`, also with `--unshallow`, can replace local branches with those of the server, and commits that only they held are then lost. `git fetch --refmap= origin BRANCH` changes no branch. In a shallow clone, add `--unshallow` to it to retrieve the full history.
+
+The replacement above removes every fetch setting of that remote for all linked worktrees, and your local branches stay as they are. A branch that was never pushed then needs `git push -u origin BRANCH`, as usual. Keep the settings if the clone is only a backup, and work in an ordinary clone.
 
 ### Several push addresses
 
@@ -112,7 +114,7 @@ This comparison only covers individual branch files. A line missing from `packed
 
 Detached or unborn HEAD, branches without usable remote-tracking refs whose commits are not all on a cached remote branch, shallow history and failed queries leave evidence incomplete. Ignored files, files and other branches inside submodules, tag publication, reflogs, bisect sessions and machine-specific dependencies are outside scope. A clean result cannot confirm that another machine has your work.
 
-In a shallow clone, equal tips still count as a match. For different tips the missing history can hide how they relate, so the detail only says that they differ and never claims ahead, behind or diverged. The history check stays UNKNOWN and the exit code 2 in both cases. The line below it names `git fetch --unshallow`, which contacts the remote and retrieves the full history.
+In a shallow clone, equal tips still count as a match. For different tips the missing history can hide how they relate, so the detail only says that they differ and never claims ahead, behind or diverged. The history check stays UNKNOWN and the exit code 2 in both cases. The line below it names `git fetch --unshallow`, which contacts the remote and retrieves the full history. In a [clone that writes outside `refs/remotes`](#clones-that-write-outside-refsremotes) that command can write over your local branches, so the line names `git fetch --refmap= --unshallow REMOTE BRANCH` instead. If the fetch settings cannot be read, the line is absent.
 
 ## Submodule folders without a usable .git
 

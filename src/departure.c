@@ -1625,8 +1625,12 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     }
     if (!complete)
         check(r, "history", UNKNOWN, cut);
-    if (shallow)
-        hint(r, UNKNOWN, "Run git fetch --unshallow to retrieve the full history");
+    int writes = shallow ? fetch_writes_branches(&evidence.places, dirfd, path) : -1;
+    if (writes >= 0)
+        hint(r, UNKNOWN, writes ?
+             "Run git fetch --refmap= --unshallow REMOTE BRANCH to retrieve the full history. "
+             "A plain git fetch can overwrite local branches here" :
+             "Run git fetch --unshallow to retrieve the full history");
     if (!alternates_available(o, dirfd))
         check(r, "objects", UNKNOWN, git_problem(ALTERNATES_UNAVAILABLE));
 

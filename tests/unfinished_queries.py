@@ -136,7 +136,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     assert hint() == PUSH
     for mode in (*ALL, "exit 128"):
         assert hint("for-each-ref --contains", mode) == UNCHECKED, mode
-    assert hint("config|.fetch$", "kill") == UNCHECKED
+    # The same settings also tell whether a plain push would mirror every ref.
+    assert hint("config|.fetch$", "kill") == (
+        "could not read your remote settings; check git remote -v and git config "
+        "remote.REMOTE.mirror before you push")
     # Git only warns about a cached branch that it cannot read, and leaves it out.
     damaged = repo / ".git/refs/remotes/one/main"
     damaged.parent.mkdir(parents=True, exist_ok=True)
