@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import resource
+import shlex
 import shutil
 import subprocess as sp
 import sys
@@ -405,6 +406,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     # The tag in a clone can differ from the advertised one in either direction.
     server, author = tmp / "tags.git", tmp / "author"
     moved = "local tag is not the advertised revision"
+    replace = ("compare both commits and do not force the tag on the server; if the server's "
+               "tag is the one to submit, note the commit of your local tag, then replace only "
+               "that copy with git fetch REMOTE '+refs/tags/NAME:refs/tags/NAME'")
     git(tmp, "init", "--bare", "-b", "main", server)
     git(tmp, "init", "--ref-format=files", "-b", "main", author)
     git(author, "remote", "add", "origin", server)
@@ -435,6 +439,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         checks = receipt(1, "--tag", name, "--expect", first, cwd=author, local_tag="WARNING",
                          remote_commit=first, revision="synchronized", expected_commit="PASS")
         assert checks["local_tag"]["detail"] == moved
+        assert checks["local_tag"]["hint"] == replace
+        plain = run(author, BIN, "receipt", "--tag", name).stdout.decode()
+        assert f"{moved}\n  hint: {replace}\n" in plain, plain
         assert "local_tag" not in receipt(0, cwd=author, revision="synchronized")
         checks = receipt(2, "--tag", name, "--offline", cwd=author, remote_commit="UNKNOWN")
         assert "local_tag" not in checks
@@ -447,7 +454,22 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         git(mate, "fetch", "--no-tags", "origin", "fix")
         receipt(1, "--tag", name, cwd=mate, revision="behind", local_tag="WARNING")
         git(mate, "switch", "--detach", second)
-        receipt(1, "--tag", name, cwd=mate, revision="synchronized", local_tag="WARNING")
+        checks = receipt(1, "--tag", name, cwd=mate, revision="synchronized",
+                         local_tag="WARNING")
+        assert checks["local_tag"]["hint"] == replace
+        # Follow the hint, also with a branch of the same name. Only the local tag changes.
+        old = git(mate, "rev-parse", f"refs/tags/{name}")
+        git(mate, "branch", name, first)
+        refs = git(server, "for-each-ref")
+        assert run(mate, "git", "fetch", "--tags", "origin").returncode == 1
+        assert run(mate, "git", "push", "origin", f"refs/tags/{name}").returncode == 1
+        step = replace.partition(" with ")[2].replace("REMOTE", "origin").replace("NAME", name)
+        git(mate, *shlex.split(step)[1:])
+        assert "local_tag" not in receipt(0, "--tag", name, cwd=mate, revision="synchronized")
+        assert git(server, "for-each-ref") == refs
+        git(mate, "update-ref", f"refs/tags/{name}", old)  # The noted ID brings it back.
+        receipt(1, "--tag", name, cwd=mate, local_tag="WARNING")
+        git(mate, "branch", "-D", name)
 
         # An absent local tag adds nothing, even if a branch has its full name.
         git(mate, "tag", "-d", name)

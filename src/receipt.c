@@ -771,6 +771,69 @@ static bool whole_lines(const struct output *o)
     return !o->len || (o->data[o->len - 1] == '\n' && !memchr(o->data, 0, o->len));
 }
 
+/* Which branch of a remote fetches keep under this cached name: 1 for ref, a full name
+ * there, 0 for another branch, -1 when that is unclear or no fetch updates it. Runs no
+ * Git: call it after remote_refspecs succeeded. */
+static int copy_of(const struct remotes *b, const char *remote, const char *cached,
+                   const char *ref)
+{
+    int found = -1;
+    for (size_t i = 0; i < b->spec_count; i++) {
+        const struct refspec *spec = &b->specs[i];
+        const char *source = spec->source + (*spec->source == '+');
+        const char *star = strchr(spec->ref, '*'), *from = strchr(source, '*');
+        size_t length = strlen(cached), before = strcspn(spec->ref, "*");
+        size_t after = star ? strlen(star + 1) : 0;
+        if (star ? length < before + after || memcmp(cached, spec->ref, before) ||
+                   strcmp(cached + length - after, star + 1) : strcmp(cached, spec->ref))
+            continue;
+        /* A pull request or another remote can have the same place. */
+        if (strcmp(spec->name, remote) || strncmp(source, "refs/heads/", 11))
+            return -1;
+        char name[3 * WIDTH];
+        const char *end = spec->ref - 1; /* The colon. */
+        if (!from || from > end)
+            from = end;
+        int n = snprintf(name, sizeof name, "%.*s%.*s%.*s", (int)(from - source), source,
+                         star ? (int)(length - before - after) : 0, cached + before,
+                         from < end ? (int)(end - from) - 1 : 0, from + 1);
+        int same = n > 0 && (size_t)n < sizeof name && !strcmp(name, ref);
+        if (found >= 0 && found != same)
+            return -1;
+        found = same;
+    }
+    return found < 0 || cached_ref_frozen(b, cached) ? -1 : found;
+}
+
+/* Whether a cached branch of this remote other than ref contains the commit. The cached
+ * copy of ref itself can be left over. A failed query counts as no. */
+static bool on_other_branch(struct output *o, const struct remotes *b, const char *remote,
+                            const char *ref, const char *commit)
+{
+    char contains[80], cached[WIDTH + 16];
+    snprintf(contains, sizeof contains, "--contains=%s", commit);
+    snprintf(cached, sizeof cached, "refs/remotes/%s/", remote);
+    if (GIT(o, "for-each-ref", contains, "--format=%(refname)", cached) || o->warned ||
+        !whole_lines(o))
+        return false;
+    char *save = NULL;
+    for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save))
+        if (strcmp(p + strlen(cached), "HEAD") && !copy_of(b, remote, p, ref))
+            return true;
+    return false;
+}
+
+/* Whether git fetch --prune for this remote can only delete cached refs. It would also
+ * delete local branches or tags that its settings write. */
+static bool prunes_cache_only(const struct remotes *b, const char *remote)
+{
+    size_t i = 0;
+    while (i < b->spec_count && (strcmp(b->specs[i].name, remote) ||
+                                 !strncmp(b->specs[i].ref, "refs/remotes/", 13)))
+        i++;
+    return i == b->spec_count;
+}
+
 /* Before the first push of a tag, its commit can still be chosen freely. head is the
  * commit of HEAD, or NULL. NULL if the tag is there or its commit cannot be read. */
 static const char *off_head(struct output *o, const char *ref, const char *head)
@@ -886,6 +949,11 @@ static bool any_mirror(const struct remotes *b)
     return i < b->rule_count;
 }
 
+/* The server had this branch. No text sends the reader to the main branch, which can be
+ * the missing one. */
+#define GONE "the branch may have been renamed, or merged and deleted; "
+#define PRUNE "run git fetch --prune REMOTE, "
+
 /* Report that the remote has no such ref. Pushing a branch sends no tag.
  * branch is the full ref in HEAD: under a wrong name, pushing it is no help.
  * head is its commit, or NULL. */
@@ -897,27 +965,41 @@ static void unadvertised(struct report *r, struct output *o, const char *remote,
         return;
     }
     struct remotes remotes = {0};
+    char merge[WIDTH] = "";
     bool read = remote_refspecs(&remotes, -1, "."), mirror = push_mirrors(&remotes, remote);
     bool named = any_mirror(&remotes);
+    bool before = read && !tag && known_before(o, remote, ref, branch);
+    /* Only the work for this target can have moved with it to another branch. */
+    bool moved = before && !mirror && head && *branch &&
+                 (!strcmp(branch, ref) || (setting(o, (char *)branch + 11, "merge", merge) &&
+                                           !strcmp(merge, ref))) &&
+                 on_other_branch(o, &remotes, remote, ref, head);
+    bool prune = before && prunes_cache_only(&remotes, remote);
     remotes_free(&remotes);
     r->hint = !read ? mirror_unread :
               mirror && tag ? MIRRORS "check the tag name, then " MIRROR_OFF "TAG" :
-              mirror && known_before(o, remote, ref, branch) ?
-                    MIRRORS "the branch may have been merged and deleted, so check the main "
-                    "branch; if its work is missing there, " MIRROR_OFF "BRANCH" :
+              mirror && before ?
+                    MIRRORS GONE "check its name with your team; only if its work is missing "
+                    "on the server, " MIRROR_OFF "BRANCH" :
               mirror ? MIRRORS "check the branch name, then " MIRROR_OFF "BRANCH" :
-              named && !tag ?
-                    known_before(o, remote, ref, branch) ?
-                    "the branch may have been merged and deleted; check the main branch, and "
-                    "only if its work is missing there " NAMED_PUSH :
-                    "check the branch name, then " NAMED_PUSH :
+              moved ? "the branch may have been renamed or merged; find where with git branch "
+                      "-r --contains HEAD, switch to the branch your team uses now, then run "
+                      "receipt again" :
+              before && named ? prune ?
+                    GONE PRUNE "check its name with your team, and only if its work is missing "
+                    "on the server " NAMED_PUSH :
+                    GONE "check its name with your team, and only if its work is missing on "
+                    "the server " NAMED_PUSH :
+              before ? prune ?
+                    GONE PRUNE "check its name with your team, and push it again only if its "
+                    "work is missing on the server" :
+                    GONE "check its name with your team, and push it again only if its work is "
+                    "missing on the server" :
+              named && !tag ? "check the branch name, then " NAMED_PUSH :
               tag ? "check the tag name, push that tag by name, then run receipt again" :
-              known_before(o, remote, ref, branch) ?
-                    "the branch may have been merged and deleted; check the main branch, "
-                    "and push it again only if its work is missing there" :
                     "check the branch name, push that branch, then run receipt again";
     /* A mirror and a branch that was there before have more urgent advice. */
-    if (read && !mirror && (tag || !known_before(o, remote, ref, branch))) {
+    if (read && !mirror && !before) {
         const char *reason = misnamed(o, remote, ref, branch, tag, head);
         if (reason)
             r->hint = reason;
@@ -1102,8 +1184,16 @@ static void local_tag(struct report *r, struct output *o, const char *ref, const
         return;
     if (rc)
         check(r, "local_tag", UNKNOWN, why("local tag unreadable"));
-    else if (strcmp(local, live))
+    else if (strcmp(local, live)) {
+        /* The local tag can be newer and never sent, so do not call it out of date. No
+         * fetch works between two object formats. */
+        if (strlen(local) == strlen(live))
+            r->hint = "compare both commits and do not force the tag on the server; if the "
+                      "server's tag is the one to submit, note the commit of your local tag, "
+                      "then replace only that copy with git fetch REMOTE "
+                      "'+refs/tags/NAME:refs/tags/NAME'";
         check(r, "local_tag", WARNING, "local tag is not the advertised revision");
+    }
 }
 
 /* CUT is as unclear, and only because the clone is shallow. */
@@ -1432,6 +1522,35 @@ static bool unrelated(struct output *o, const char *local, const char *live)
            !o->warned && !why(NULL);
 }
 
+/* Whether the target had commit before, although it lacks it now: its cached copy still
+ * contains it, or the reflog of that copy lists it. At most two Git calls. A copy that no
+ * fetch updates, a missing reflog and a failed query prove nothing. */
+static bool seen_on_target(struct output *o, const struct remotes *b,
+                           const struct destination *dst, enum relation relation,
+                           const char *commit)
+{
+    char contains[80], cached[2 * WIDTH + 16], base[65];
+    snprintf(cached, sizeof cached, "refs/remotes/%s/%s", dst->remote, dst->ref + 11);
+    if (copy_of(b, dst->remote, cached, dst->ref) != 1)
+        return false;
+    if (relation == AHEAD) { /* Else the copy was updated, or a fetch hint came first. */
+        snprintf(contains, sizeof contains, "--contains=%s", commit);
+        if (GIT(o, "for-each-ref", contains, "--format=%(refname)", cached) || o->warned ||
+            !whole_lines(o))
+            return false;
+        if (o->len)
+            return true;
+    }
+    /* The result is the commit itself only if that ref once led to it. */
+    return !GIT(o, "merge-base", "--fork-point", cached, (char *)commit) && !o->warned &&
+           line(o, base, sizeof base) && !strcmp(base, commit);
+}
+
+/* A push, or a merge before it, would bring back what someone may have removed. */
+#define TAKEN_BACK "this remote had the commits of HEAD before; someone may have removed them " \
+                   "on purpose, or its address changed, so agree with your team before you " \
+                   "merge or push"
+
 #define NEW_CLONE "clone the server's repository in a new folder, copy your files to " \
                   "the right branch there without the old .git, then commit them"
 
@@ -1507,10 +1626,14 @@ static const char *next_step(struct output *o, struct destination *dst,
     /* The default can be the repository of the course, where answers do not belong. */
     int held = relation == AHEAD && root ?
                held_elsewhere(o, &remotes, dst->remote, local, root) : 0;
+    bool seen = read && !held && !foreign && (relation == AHEAD || relation == DIVERGENT) &&
+                seen_on_target(o, &remotes, dst, relation, local);
     remotes_free(&remotes);
     if (foreign)
         return mirror ? MIRRORS "HEAD shares no history with the target, so " NEW_CLONE :
                         "HEAD shares no history with the target; " NEW_CLONE;
+    if (seen)
+        return mirror ? MIRRORS TAKEN_BACK : TAKEN_BACK;
     if (mirror)
         return relation == DIVERGENT ?
                    MIRRORS "integrate the server's commits, then run receipt again" :

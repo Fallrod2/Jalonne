@@ -64,7 +64,7 @@ If Git cannot inspect the current repository, the text view shows `Git worktree 
 - outside_links is a WARNING (exit 1) when the advertised commit holds a symbolic link with an absolute target, or one that climbs above the repository root. Git records only the text of a link, so whoever clones your work does not get those files. Replace the link with the files themselves, commit and push. Links that stay inside the repository add no line. If a link cannot be read from local objects, the check is UNKNOWN (exit 2). In a partial clone, its hint names a [command that fetches the text](departure.md#objects-that-a-partial-clone-has-not-fetched). See [how links are judged](departure.md#links-that-leave-the-repository).
 - --json selects a single schema 1 object. Plain text never uses terminal color or interactive prompts.
 
-With `--tag NAME`, a tag of the same name in your clone is compared with the advertised one. If they lead to different commits, `local_tag` is a WARNING (exit 1). This happens after a rejected tag push, or when someone moved the tag on the server and your copy is stale. Decide which commit you intend to submit before moving either tag. All other checks still describe the advertised tag.
+With `--tag NAME`, a tag of the same name in your clone is compared with the advertised one. If they lead to different commits, `local_tag` is a WARNING (exit 1). This happens after a rejected tag push, or when someone moved the tag on the server and your copy is stale. Decide which commit you intend to submit, then follow [the steps for the local tag](#when-your-local-tag-differs-from-the-servers). All other checks still describe the advertised tag.
 
 Without `--tag`, receipt looks for local tags that lead to HEAD. If there is one, `head_tag` is SKIPPED and says that no tag was checked. A plain `git push` does not send tags, so a tag that you made for a submission can be missing from the server while every check of the branch passes. If your submission uses a tag, run `j receipt --tag NAME`. The line does not change the exit code, because a tag can be private, and it does not say whether the server has the tag.
 
@@ -88,7 +88,7 @@ SKIPPED never means passed. Exit 1 covers this case as well as plain warnings, s
 
 Exit 0 means no warnings, failures or unknown checks. Exit 1 indicates a failure or warning. Exit 2 takes precedence for incomplete evidence or output failure. Usage errors return 64 and print to stderr. Option values starting with two hyphens are rejected to prevent a missing argument from consuming --offline. Only `--require=PATH` accepts them. Inspect all checks even when the exit code is 2.
 
-If a teammate has pushed or a tag has moved since your last fetch, the object check is UNKNOWN because the advertised commit is not in your clone. Fetch the exact ref from the target line, for example `git fetch origin refs/tags/submission`, then run receipt again. A plain `git fetch` can miss a moved tag. Fetching a tag this way leaves your local tag unchanged. Receipt itself never fetches.
+If a teammate has pushed or a tag has moved since your last fetch, the object check is UNKNOWN because the advertised commit is not in your clone. Fetch the exact ref from the target line, for example `git fetch origin refs/tags/submission`, then run receipt again. A plain `git fetch` can miss a moved tag. Fetching a tag this way leaves your local tag unchanged, so `local_tag` [stays](#when-your-local-tag-differs-from-the-servers). Receipt itself never fetches.
 
 If the object check says `server uses another Git object format; this clone cannot fetch or push there`, your repository uses SHA-256 and the server SHA-1, or the reverse. This happens after `git init --object-format=sha256` or with that default format. No fetch or push can work between them. Clone the server's repository into a new folder, copy your files there without the old `.git`, commit and push from that clone. Keep the old folder until receipt passes, because its history stays only there. An empty server advertises no commit ID, so receipt cannot detect the difference there.
 
@@ -106,10 +106,10 @@ The `revision` words describe your local HEAD as seen against the commit on the 
 
 | Detail | What it means | For a branch | For a tag |
 | --- | --- | --- | --- |
-| `ref not advertised` (on `remote_commit`) | The server has no ref with that name. | Check the name, then push the branch: `git push origin main`. | Check the name and [the tag's commit](#before-the-first-push-of-a-tag), then push the tag by name: `git push origin submission`. Pushing the branch does not send it. |
-| `ahead` | You have commits that the server's commit lacks. | If they belong there, push the branch, then run receipt again. | The tag does not follow your new commits, and pushing the branch does not move it. This is normal if you kept working after a submission. |
+| `ref not advertised` (on `remote_commit`) | The server has no ref with that name. | Check the name, then push the branch: `git push origin main`. If the server had it before, it may have been [renamed or deleted](#a-branch-that-was-renamed-or-deleted-on-the-server): do not push it again yet. | Check the name and [the tag's commit](#before-the-first-push-of-a-tag), then push the tag by name: `git push origin submission`. Pushing the branch does not send it. |
+| `ahead` | You have commits that the server's commit lacks. | If they belong there, push the branch, then run receipt again. Do not push commits that [someone removed from the server](#commits-that-someone-removed-from-the-server). | The tag does not follow your new commits, and pushing the branch does not move it. This is normal if you kept working after a submission. |
 | `behind` | The server's commit has everything you have, and more. Nothing is left to push. | Review the new commits with `git log HEAD..origin/main`, then run `git pull --ff-only`. | The tag leads to later work than your HEAD. Review it before you continue. |
-| `divergent` | Both sides have commits that the other lacks. | Review the server's commits, integrate them with a merge or a rebase of your unpushed commits, then push. If Git says `refusing to merge unrelated histories`, [start from a new clone](#a-project-that-shares-no-history-with-the-server). | Compare both commits. The tag does not contain your HEAD. |
+| `divergent` | Both sides have commits that the other lacks. | Review the server's commits, integrate them with `git merge origin/main` or `git rebase origin/main`, then push. `git pull --rebase` and a bare `git rebase` [can drop commits](#commits-that-a-rebase-dropped) that you pushed before someone forced a push. If Git says `refusing to merge unrelated histories`, [start from a new clone](#a-project-that-shares-no-history-with-the-server). | Compare both commits. The tag does not contain your HEAD. |
 | `different` | The commits differ, but your clone lacks the history to say more. | Run `git fetch origin main`, or `git fetch --unshallow origin` in a shallow clone, then run receipt again. The hint names `git fetch --unshallow` when the server's commit is already here and only the cut history is missing. In a clone whose fetch settings [write over local branches](departure.md#clones-that-write-outside-refsremotes), use `git fetch --refmap= --unshallow origin main`, as the hint then says. Name the branch: a plain `git fetch` can leave it out in a [clone limited to one branch](departure.md#branches-that-a-clone-does-not-cache). With [another object format](#receipt), clone the server's repository instead. | Fetch the exact tag ref as described above, then run receipt again. |
 
 The branch column assumes that the target is the branch you have checked out. If another one is checked out, for example with `j receipt --branch main` on a feature branch, `git push origin main` sends your local `main`, not your work: Git answers `Everything up-to-date`, or sends other commits. The hint then says so instead:
@@ -139,9 +139,50 @@ The hint for a missing branch uses `git push REMOTE HEAD:refs/heads/NAME`, which
 
 Receipt never checks the other ref for you, and these hints do not say whether the server has it. If your clone has both kinds, has no commit yet, or the lookup fails, the usual hint stays. A remote that mirrors and a branch that was on the server before keep their own hints.
 
-After `ref not advertised`, the hint can say that the branch may have been merged and deleted. The server had it before: your clone still holds its cached ref, or a local branch names it as upstream beside other cached branches of that remote. Teams often delete a branch once a pull request is merged, and pushing it again brings it back. Run `git fetch origin`, look for your work in `origin/main` and check that branch instead with `j receipt --branch main` from an updated `main`. Push the old branch only if work is missing. Receipt cannot tell a merge from another deletion.
-
 Replace `origin`, `main` and `submission` with your remote, branch and tag. Run `git fetch origin` before you read `origin/main`. If a push is rejected, the server has commits that you lack: fetch and review them. Do not force the push, because that can delete a teammate's work. Do not move a published tag either. If it lacks a correction, follow the resubmission rules of your course.
+
+### A branch that was renamed or deleted on the server
+
+After `ref not advertised`, the hint can say that the branch may have been renamed, or merged and deleted. The server had it before: your clone still holds its cached ref, or a local branch names it as upstream beside other cached branches of that remote. Do not push it again yet. After a rename, the server would have two branches: you would work on the old one, with clean receipts, while your team submits the other. Update your cached branches and look for your work first:
+
+    git fetch --prune origin
+    git branch -r --contains HEAD
+
+`--prune` deletes the cached refs of branches that the server no longer has. It also deletes local tags that the server lacks if `fetch.pruneTags` is on, and local branches or tags if your fetch settings write there. The hint leaves the command out in that second case.
+
+- If the second command lists another branch of this remote, your commits are there. The hint then says so itself: `the branch may have been renamed or merged; find where with git branch -r --contains HEAD, switch to the branch your team uses now, then run receipt again`. For a new branch `submission`, run `git switch -c submission --track origin/submission`, or `git switch submission` if you already have it. After a merge, switch to the branch that received the work and update it with `git pull --ff-only`.
+- If it lists nothing, the work can still be there in other commits, as after a squash merge, or without your last commits. Compare with each candidate, for example `git log origin/submission..HEAD` and `git diff origin/submission HEAD`, and ask your team which name counts. Push the old name again only if the work is missing and the team still uses that name.
+
+If the missing branch is the one your team submits, such as `main`, the server's default branch may have a new name, such as `master`. Check the name with your team, then use it with `--branch`.
+
+Receipt cannot tell a rename from a merge or another deletion. The hint with `--contains` appears only when the branch in HEAD is the one you asked about, or has it as upstream. A failed query, or a cached branch that your fetches no longer update, keeps the general hint. If you pushed the branch without `-u`, nothing shows after `--prune` that it was on the server, and the hint is the one for a new branch: run `git branch -r --contains HEAD` before you push it.
+
+### Commits that someone removed from the server
+
+A teammate can remove a published commit on purpose, for example one with a forbidden file, and force the push. Your branch still has it, so receipt says `ahead`, or `divergent` if the commit was replaced. A plain `git push` in the first case, or a merge and a push in the second, is accepted without a warning and puts the file back on the server.
+
+When your clone shows that this remote had the commit of HEAD before, the hint is `this remote had the commits of HEAD before; someone may have removed them on purpose, or its address changed, so agree with your team before you merge or push`. The proof is the cached branch, such as `origin/main`, or its reflog: `git reflog show origin/main` lists the commits that your fetches and pushes saw there. Receipt cannot tell who removed them or why. If you gave the remote a new address, the cached branch can describe the old server, and a push to the new one can be right.
+
+If your team wants to keep the commits, push or merge as usual. If they must go, save your work first. Commit or stash your edits and keep the old state on a branch, then move your branch to the server's commit:
+
+    git branch before-reset
+    git fetch origin
+    git reset --keep origin/main
+
+Do not push `before-reset` while it holds what was removed. `git log origin/main..before-reset` lists its commits: copy one that you still need with `git cherry-pick COMMIT`.
+
+The hint covers only a HEAD that the remote had. With a new commit of your own on top, receipt keeps the usual hint although older commits below it may have been removed: read `git log origin/main..HEAD` before you push commits that you do not recognize as new. The usual hint also stays when the reflog is missing or expired, when a query fails, and when your fetches no longer update the cached branch.
+
+### Commits that a rebase dropped
+
+If a teammate's forced push removed a commit that you had already pushed, `git pull --rebase` and a bare `git rebase` treat it as published and leave it out without a message. Your work is then on no branch, while receipt and departure can exit 0. `git merge origin/main` and `git rebase origin/main` keep the commit. If it was [removed on purpose](#commits-that-someone-removed-from-the-server), agree with your team first.
+
+To get such a commit back, find its ID in the reflog of your clone, then give it a branch:
+
+    git reflog
+    git branch rescued COMMIT
+
+`git log origin/main..rescued` shows what is missing on the server. Bring it into your branch with `git merge rescued`, then push. Do this soon and in the same clone: Git forgets such commits after some weeks, and no other clone has your reflog.
 
 ### Before the first push of a tag
 
@@ -153,6 +194,21 @@ A tag stays on its commit when you commit a last fix, so pushing it can publish 
 If the tag's commit is the one to submit, push the tag: `git push origin refs/tags/submission`. The full name also works when a branch has the same name. If you want to submit HEAD and never pushed the tag to any server, delete your local tag with `git tag -d submission`, create it again on HEAD, then push it. Once a tag is published, leave it where it is and follow the resubmission rules of your course.
 
 An annotated tag is compared by the commit it leads to. If that lookup fails, the usual hint stays, which does not say that the tag is on HEAD.
+
+### When your local tag differs from the server's
+
+A `local_tag` WARNING says that your clone and the server have different commits under the same tag name. A teammate may have moved the tag on the server, or your own tag may be newer and was never sent. Compare them. The server's commit is on the `remote_commit` line:
+
+    git fetch origin refs/tags/submission
+    git log -1 --oneline FETCH_HEAD
+    git log -1 --oneline refs/tags/submission
+
+Decide with your team which one is the submission. Do not force the tag on the server: that would put the old commit back and drop a teammate's correction. If the server's tag is the one to submit, replace only your local copy. Your old tag is lost unless you keep it first, for example on a branch:
+
+    git branch old-submission refs/tags/submission
+    git fetch origin '+refs/tags/submission:refs/tags/submission'
+
+Then run receipt again. `git fetch --tags` refuses this replacement with `would clobber existing tag`. A branch keeps the commit, not the text of an annotated tag: before the replacement, note the ID that `git rev-parse refs/tags/submission` prints to find that too. If your local tag is the right one, follow the resubmission rules of your course instead.
 
 ### A project that shares no history with the server
 
