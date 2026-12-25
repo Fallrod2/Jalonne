@@ -233,7 +233,9 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
         strcpy(remote, opt->remote);
     else if (!*remote)
         strcpy(remote, "origin");
-    dst->problem = "unsupported configured remote name";
+    /* Git stores "." as the remote of a branch that tracks a local one. */
+    dst->problem = !opt->remote && !strcmp(remote, ".") ?
+        "upstream is a local branch; choose with --remote" : "unsupported configured remote name";
     if (!name_ok(remote))
         return false;
     if (!opt->remote) {
@@ -1533,7 +1535,9 @@ static bool set_option(struct options *opt, const char *arg, char *value, bool a
                 strcmp(arg, "--help") ? "unknown option or unexpected value" : "use --help alone");
         return false;
     }
-    if (!attached && (!value || !*value || !strncmp(value, "--", 2)))
+    if (value && !*value)
+        problem = "needs a value, but the value is empty (a shell variable may not be set)";
+    else if (!attached && (!value || !strncmp(value, "--", 2)))
         problem = "needs a value that does not start with --";
     else if (path && opt->count == MAX_PATHS)
         problem = "can be used at most 64 times";

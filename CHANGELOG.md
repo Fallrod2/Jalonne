@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Explain empty option values in receipt, including an unset shell variable and an empty `--require=` (#486).
+- Handle spaces in the temporary directory used by the terminal and HTTPS tests (#520).
+- Keep the interactive list cursor on the selected project when the current folder is deleted or replaced, or when a bare layout adds an advice line (#496).
+- Fail `make check-format` when a script in `tests/` is missing from `TEST_SCRIPTS` and would never run (#462).
+- Name the Git command, the scenario and `tests/mock_git.c` when `make unit` meets a Git call without a scripted reply (#461).
+- Point to `git status` in `j doctor` when Git cannot open a repository, for example because a newer Git added an extension. The status and exit code are unchanged (#456).
+- Show the full date in the dashboard list for a project paused in another year, so that an old pause does not look recent (#445).
+- Say in receipt when the upstream is a local branch, and to choose the target with `--remote` (#426).
+- Show the advice for an ignored directory in the dashboard departure view too, instead of printing it behind the view (#443).
+- Name `TERM` when `j -i` refuses to start in a terminal where it is missing, empty or `dumb`, and treat an empty `TERM` like a missing one (#434).
+- Judge symbolic links in departure and receipt also when a branch or tag is named after the full commit ID (#455).
+- Tell a `--project` name that matches no saved project from one that matches several, in resume, forget and departure. Exit codes and `no_unique_project` are unchanged (#416).
+
 ## [0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) — 2026-12-25
 
 ### What you will notice

@@ -141,7 +141,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-bare-") as directory:
     # Inside a bare layout, say how to name it. Only plain file evidence counts.
     hint = b"  hint: bare repository layout, name it with GIT_DIR only if you trust it\n"
     refused = b"  hint: Git cannot open this repository, run j doctor\n"
-    blame = "possible repository Git cannot open, check its ownership and metadata"
+    blame = "Git cannot open repo, see git status if trusted"
     named = "bare repository layout, name it with GIT_DIR only if you trust it"
 
     def worktree(cwd, code, **extra):

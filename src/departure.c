@@ -1101,9 +1101,10 @@ static void directory(struct report *r, struct output *o, const char *root)
     else if (ignored) {
         check(r, "directory", WARNING,
               "files here are not in Git. Run git check-ignore -v . to see why");
-        if (!r->json)
-            puts("         To include them, edit that rule. For a separate project, run git init in its\n"
-                 "         top directory. If these are only build files, check again from the project root.");
+        hint(r, WARNING,
+             "To include them, edit that rule. For a separate project, run git init in its");
+        hint(r, WARNING,
+             "top directory. If these are only build files, check again from the project root.");
     }
 }
 
@@ -1374,7 +1375,10 @@ static void inspect_saved(struct report *r, struct output *o, const char *projec
     }
     size_t number = history_project(h, project);
     if (!number)
-        check(r, "project", FAIL, "no unique saved project. Check j recent or use a longer path");
+        check(r, "project", FAIL, "no saved project has this name. Check j recent");
+    else if (number > SESSION_LIMIT)
+        check(r, "project", FAIL,
+              "several saved projects match. Use a longer path, such as --project team/api");
     else if (!saved_git_allowed()) {
         char detail[96];
         snprintf(detail, sizeof detail, "%s override prevents saved project checks",
