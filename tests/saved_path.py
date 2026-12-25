@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-path-") as directory:
     check(PRESENT)
     (repo / ".git").mkdir() # Git refuses this one itself, for a reason it did not give.
     text = run(home, binary, "resume", code=2)
-    assert "Warning  Saved worktree unavailable.\nNote " in text, text
+    assert "Warning  Saved worktree unavailable.\nNext     Run j doctor in that folder." in text, text
     assert SWEEP not in run(home, binary, "sweep", code=2)
     (repo / ".git").rmdir()
     (home / "hidden").rename(repo / ".git")

@@ -26,7 +26,7 @@ The layout proves nothing about the folder. It can be damaged, or be ordinary fi
 
 ## Settings that hide a checkout
 
-Git can open a repository and still treat your files as outside it. Departure, receipt and pause then refuse to work, and doctor reports worktree UNKNOWN and exits 2 in two cases:
+Git can open a repository and still treat your files as outside it. Departure, receipt and pause then refuse to work. Doctor reports worktree UNKNOWN, and the [dashboard](commands.md#dashboard) suggests `j doctor`. Both exit 2 in two cases:
 
 - `core.worktree` names a directory that does not contain the current one, as in a copy of a checkout that still names the original.
 - `core.bare` is true but the repository still has an index, as in an ordinary clone that someone marked as bare.

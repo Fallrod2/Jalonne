@@ -39,7 +39,10 @@ def commands(row, sentence, pause, changes, sweep, **extra):
     swept = json.loads(run("sweep", "--json", **extra))["projects"][0]
     assert (swept["status"], swept["reason"]) == ("UNKNOWN", "query_failed"), swept
     shown = run("resume", **extra)
-    assert f"\nWarning  {sentence}\nNote     first\n" in shown, shown
+    # A warning that does not name doctor is followed by that step.
+    step = "" if "j doctor" in sentence else \
+        "Next     Run j doctor in that folder. This saved entry is kept.\n"
+    assert f"\nWarning  {sentence}\n{step}Note     first\n" in shown, shown
     assert run("resume", "--path", **extra) == f"j: {sentence}\n"
     resumed = json.loads(run("resume", "--json", **extra))
     assert resumed["current"] is None and resumed["changed"] is None, resumed

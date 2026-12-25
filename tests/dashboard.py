@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import shlex
 import shutil
 import struct
 import subprocess as sp
@@ -202,6 +203,44 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
     alias.unlink()
     config.write_bytes(intact)
     ref.write_text(head + "\n")
+
+    # core.bare hides an ordinary checkout, alone or beside core.worktree. Send the
+    # user to doctor, also from resume. Inside .git, nothing is hidden.
+    flagged = home / "flagged"
+    run(home, "git", "init", "-b", "main", flagged)
+    run(flagged, "git", "commit", "--allow-empty", "-m", "baseline")
+    run(flagged, BIN, "pause")
+    (flagged / "below").mkdir()
+    for key, value in (("core.bare", "true"), ("core.worktree", str(repo))):
+        run(flagged, "git", "config", key, value)
+        for cwd in (flagged, flagged / "below"):
+            text = dashboard(cwd, "--plain", code=2)
+            assert b"Git worktree unavailable" in text and b"j doctor" in text, text
+            assert b"cd to your" not in text and b"j resume 1" not in text, text
+            data = dashboard(cwd, "--json", code=2)
+            assert data["repository_unreadable"] is True and data["current"] is None
+        assert dashboard(flagged / ".git", "--json")["repository_unreadable"] is False
+        resumed = run(home, BIN, "resume", "1", code=2).stdout
+        assert b"Saved worktree unavailable.\nNext     Run j doctor in that" in resumed, resumed
+
+    # Only a complete answer shows that no checkout is hidden.
+    layout, shim = home / "layout", home / "shim"
+    run(home, "git", "clone", "-q", "--bare", repo, layout / ".bare")
+    (layout / ".git").write_text("gitdir: ./.bare\n")
+    assert dashboard(layout, "--json")["repository_unreadable"] is False
+    shim.mkdir()
+    for body, cause, extra in (("kill -9 $$", b"Git was killed", {}),
+                               ("exec sleep 30", b"Git timed out",
+                                {"JALONNE_GIT_TIMEOUT": "2"}),
+                               ("exit 128", b"nspection failed", {})):
+        (shim / "git").write_text(
+            '#!/bin/sh\ncase " $* " in *" --is-inside-git-dir --absolute-git-dir "*) '
+            f'{body} ;; esac\nexec {shlex.quote(shutil.which("git"))} "$@"\n')
+        (shim / "git").chmod(0o700)
+        extra["PATH"] = f"{shim}{os.pathsep}{env['PATH']}"
+        text = dashboard(layout, "--plain", code=2, **extra)
+        assert b"Git worktree unavailable" in text and cause in text, text
+        assert dashboard(layout, "--json", code=2, **extra)["repository_unreadable"] is True
 
     # A saved status is history: head its column, without opening the saved project.
     gone = home / "gone"
