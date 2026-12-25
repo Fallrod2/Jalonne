@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Say in receipt when the upstream is a local branch, and to choose the target with `--remote` (#426).
+
 ## [0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) — 2026-12-25
 
 ### What you will notice

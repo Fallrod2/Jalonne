@@ -236,7 +236,9 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
         strcpy(remote, opt->remote);
     else if (!*remote)
         strcpy(remote, "origin");
-    dst->problem = "unsupported configured remote name";
+    /* Git stores "." as the remote of a branch that tracks a local one. */
+    dst->problem = !opt->remote && !strcmp(remote, ".") ?
+        "upstream is a local branch; choose with --remote" : "unsupported configured remote name";
     if (!name_ok(remote))
         return false;
     if (!opt->remote) {
