@@ -1,8 +1,8 @@
 class Jalonne < Formula
   desc "Inspect Git submissions and resume local workspaces"
   homepage "https://github.com/Fallrod2/Jalonne"
-  url "https://github.com/Fallrod2/Jalonne/releases/download/v0.7.0/jalonne-0.7.0-source.tar.gz"
-  sha256 "7b64773617fae5392655c938b3b0b0b1d0473c96faec977f0e8a86b363004c3f"
+  url "https://github.com/Fallrod2/Jalonne/releases/download/v0.8.0/jalonne-0.8.0-source.tar.gz"
+  sha256 "422e7b559f9b48e35ed88fbeb30fc9c9544229da3e3fe14c816d46f7cf740e94"
   license "MIT"
 
   depends_on "git"
