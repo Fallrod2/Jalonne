@@ -30,6 +30,8 @@ Receipt follows Git's rules: the effective URL after `insteadOf`, every configur
 
 A live receipt of a local path or `file://` remote always runs the standard `git-upload-pack` and ignores `remote.<name>.uploadpack`. For an SSH remote, that setting names a program on the server and still applies.
 
+A live receipt never queries an `http://` or `git://` address, whatever `protocol.allow` says. The address is read after `url.<base>.insteadOf`, so a rule such as `git config --global url.https://git.example.org/.insteadOf http://git.example.org/` lets receipt use HTTPS for every clone from that server. See the [supported transports](commands.md#receipt).
+
 HTTP cookies are saved only on your own instruction. If `http.saveCookies` is on and either that setting or `http.cookieFile` comes from the repository, in the general or the per-server form, a live receipt of an HTTPS remote does not query it: `remote_commit` is UNKNOWN with `repository cookie settings; remote not queried` and the exit code is 2. Remove the setting from the repository, or put both in your global configuration.
 
 ## Checklists

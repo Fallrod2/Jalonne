@@ -541,6 +541,16 @@ static bool receivable(struct report *r, const char *root, const char *url)
     return gitfile;
 }
 
+/* Whether url needs a transport that the allowlist for live queries always refuses,
+ * although plain Git accepts it. HTTPS can still carry a helper prefix. */
+static bool unencrypted(const char *url)
+{
+    if (!strncmp(url, "https::", 7))
+        url += 7;
+    return !strncmp(url, "http://", 7) || !strncmp(url, "http::", 6) ||
+           !strncmp(url, "git://", 6);
+}
+
 /* Whether settings of the repository could make an HTTPS query save cookies to
  * a file. A form for one server wins over any general override, so read them. */
 static bool saves_cookies(struct output *o)
@@ -1291,7 +1301,11 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
                       "local path, may not be the submission server");
             if (offline)
                 check(r, "remote_commit", UNKNOWN, "offline by request");
-            else if (strstr(fetch, "://") && !ssh_url(fetch) &&
+            else if (unencrypted(fetch)) {
+                r->hint = "if the server also has an https:// or SSH address, "
+                          "give it to this remote, then run receipt again";
+                check(r, "remote_commit", UNKNOWN, "http:// and git:// are not queried");
+            } else if (strstr(fetch, "://") && !ssh_url(fetch) &&
                      strncmp(fetch, "file://", 7) && saves_cookies(o))
                 check(r, "remote_commit", UNKNOWN,
                       "repository cookie settings; remote not queried");

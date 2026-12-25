@@ -224,6 +224,48 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
             assert ask.encode() not in run(repo, BIN, "receipt", code=2)
         env["PATH"] = normal
 
+    # Plain Git accepts http:// and git://, so its diagnosis would not help. The shim
+    # records each query and answers none, so nothing here reaches a network.
+    log = root / "queries"
+    shim.write_text("#!/bin/sh\nfor a in \"$@\"; do\n"
+                    f"[ \"$a\" = ls-remote ] && {{ echo query >> '{log}'; exit 128; }}\ndone\n"
+                    f"exec '{real}' \"$@\"\n")
+    env["PATH"] = f"{shim.parent}:{normal}"
+    git(repo, "remote", "add", "plain", server)
+
+    def transport(address, detail, *args):
+        git(repo, "config", "remote.plain.url", address)
+        log.write_text("")
+        text = hint("remote_commit", "UNKNOWN", detail, "--remote", "plain", *args, code=2)
+        for form in ((), ("--json",)):
+            out = run(repo, BIN, "receipt", "--remote", "plain", *args, *form, code=2)
+            assert b"PRIVATE" not in out and b"example" not in out, out
+        return text, bool(log.read_text())
+
+    skipped = "http:// and git:// are not queried"
+    for address in ("http://old.example.invalid/PRIVATE", "git://old.example.invalid/PRIVATE",
+                    "http::http://old.example.invalid/PRIVATE",
+                    "https::http://old.example.invalid/PRIVATE"):
+        text, queried = transport(address, skipped)
+        assert not queried and "https:// or SSH address" in text and "ls-remote" not in text
+        assert transport(address, "offline by request", "--offline") == (None, False)
+    # Only the address that Git would use counts.
+    for key, address, detail in (
+            ("url.https://new.example.invalid/.insteadOf", "http://old.example.invalid/PRIVATE",
+             "remote unavailable"),
+            ("url.http://old.example.invalid/.insteadOf", "https://new.example.invalid/PRIVATE",
+             skipped)):
+        source = address.removesuffix("PRIVATE")
+        git(repo, "config", key, source)
+        text, queried = transport(address, detail)
+        assert queried == (detail != skipped) and (text == ask) == queried, (key, text)
+        git(repo, "config", "--unset", key)
+    for address in ("https://new.example.invalid/PRIVATE", "ssh://new.example.invalid/PRIVATE",
+                    "new.example.invalid:PRIVATE", "http:PRIVATE"):
+        assert transport(address, "remote unavailable") == (ask, True), address
+    git(repo, "remote", "remove", "plain")
+    env["PATH"] = normal
+
     # Git cannot transfer anything between the two object formats.
     foreign = ("server uses another Git object format; "
                "this clone cannot fetch or push there")
