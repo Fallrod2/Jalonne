@@ -137,6 +137,13 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     for mode in (*ALL, "exit 128"):
         assert hint("for-each-ref --contains", mode) == UNCHECKED, mode
     assert hint("config|.fetch$", "kill") == UNCHECKED
+    # Git only warns about a cached branch that it cannot read, and leaves it out.
+    damaged = repo / ".git/refs/remotes/one/main"
+    damaged.parent.mkdir(parents=True, exist_ok=True)
+    damaged.write_text("damaged\n")
+    assert hint() == UNCHECKED
+    damaged.unlink()
+    assert hint() == PUSH
     # Another remote has the commit, but Git cannot say what that remote is.
     git("update-ref", "refs/remotes/one/main", "HEAD")
     assert hint().startswith("another remote already has these commits")

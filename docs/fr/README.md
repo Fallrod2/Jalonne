@@ -227,7 +227,7 @@ Depuis la version 0.6.0, `j forget --project api` efface la session et la note d
 
 ### Les lignes qui demandent une action
 
-La plupart de ces lignes n’apparaissent que s’il y a quelque chose à signaler. `ignored_files` est toujours présente dans un reçu. `current_branch`, `stash`, `operation`, `tags` et `worktrees` figurent normalement dans chaque `j departure`, avec `PASS` quand il n’y a rien à signaler. Plusieurs lignes datent de la version 0.6.0, et celles des commits de sous-modules de la 0.7.0. `push_addresses` ne fait pas partie de la version 0.7.0. Les lignes `SKIPPED` ne changent pas le code de sortie : il peut rester **0**. `WARNING` donne le code 1 et `UNKNOWN` le code 2.
+La plupart de ces lignes n’apparaissent que s’il y a quelque chose à signaler. `ignored_files` est toujours présente dans un reçu. `current_branch`, `stash`, `operation`, `tags` et `worktrees` figurent normalement dans chaque `j departure`, avec `PASS` quand il n’y a rien à signaler. Plusieurs lignes datent de la version 0.6.0, et celles des commits de sous-modules de la 0.7.0. `push_addresses` et le détail sur les [branches absentes du cache](#branche-absente-du-cache) ne font pas partie de la version 0.7.0. Les lignes `SKIPPED` ne changent pas le code de sortie : il peut rester **0**. `WARNING` donne le code 1 et `UNKNOWN` le code 2.
 
 | Ligne | Commande et résultat | Signification et prochaine étape |
 | --- | --- | --- |

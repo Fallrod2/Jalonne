@@ -1020,9 +1020,9 @@ static bool pushes_to(struct output *o, struct destination *dst)
 }
 
 /* Whether a cached ref of another configured remote contains the commit: 1 if so, 0
- * if not, -1 when a failed query leaves it open. The refs of a remote that is this
- * same repository are copies of local branches and prove nothing. root is the top
- * level. */
+ * if not, -1 when a failed query or an unreadable ref leaves it open. The refs of a
+ * remote that is this same repository are copies of local branches and prove nothing.
+ * root is the top level. */
 static int held_elsewhere(struct output *o, const char *remote, const char *local,
                           const char *root)
 {
@@ -1048,6 +1048,7 @@ static int held_elsewhere(struct output *o, const char *remote, const char *loca
                 break;
             continue;
         }
+        unchecked |= o->warned; /* Git skipped a ref that it cannot read. */
         char *save = NULL;
         for (char *ref = strtok_r(o->data, "\n", &save); ref && !held;
              ref = strtok_r(NULL, "\n", &save)) {

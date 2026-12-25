@@ -6,7 +6,7 @@
 - Departure and sweep say when the fetch settings of a clone leave a branch out, as after `git clone --single-branch`, `--depth 1` or `--bare`, and name the commands that end the alert. The receipt hint names the branch to fetch in such a clone (#554).
 - Departure, receipt and sweep say when a partial clone has not fetched symbolic links or `.gitmodules`, and name a command that fetches them, instead of calling them unreadable (#535).
 - `j doctor` reports worktree UNKNOWN and exits 2, instead of skipping the check and exiting 0, when `core.worktree` names another directory or `core.bare` is true in a repository that still has an index (#537).
-- Receipt no longer advises a plain push when it could not check whether another remote already has the commits (#523).
+- Receipt no longer advises a plain push when it could not check whether another remote already has the commits, for example because a cached branch is unreadable (#523).
 - The interactive sweep names why a worktree or an upstream is unknown, with a matching next step (#548, #550). Its panel names or counts submodule, operation and autostash alerts beside edits at any width (#549), and says when the upstream has several push addresses (#551).
 - `j -i` reads saved history again when a saved context, committed paths or a sweep opens, so a note replaced or removed in another terminal is no longer shown as current. Refreshing keeps the highlighted project (#526).
 - Departure looks up all branches whose cached upstream is gone with one Git call instead of one per branch (#540). Departure and receipt no longer scan the worktree twice in a project without submodules (#541).
