@@ -1983,10 +1983,11 @@ static bool tags(struct report *r, struct output *o, const char *path, int dirfd
          p = strtok_r(NULL, "\n", &save)) {
         char *id = strchr(p, ' ');
         char *name = id ? strchr(id + 1, ' ') : NULL;
-        valid = name != NULL;
-        if (!valid)
+        if (!(valid = name != NULL))
             break;
         *id++ = *name = 0;
+        if (!(valid = valid_oid(id)))
+            break;
         total++;
         if (!strcmp(p, "commit"))
             scan.items[scan.count++] = (struct tag){.id = id};

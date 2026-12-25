@@ -122,6 +122,23 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-unknown-") as directo
         failed.unlink()
         print("ok departure reports", *sorted(unknown), "UNKNOWN when Git fails")
 
+    # Lines of a tag list that do not start with a type and an object ID.
+    plain = wrapper.read_text()
+    git(repo, "tag", "private-tag")
+    for bad in ("", "f" * 39, "f" * 65, "f" * 300, "g" * 40):
+        wrapper.write_text(plain.replace("os.execv(", (
+            "if 'for-each-ref' in sys.argv and 'refs/tags' in sys.argv:\n"
+            f"    Path({str(failed)!r}).touch()\n"
+            f"    print('commit {bad} private-tag\\n' * 20, end='')\n"
+            "    raise SystemExit(0)\n"
+            "os.execv(")))
+        departure(repo, 2, {"tags"})
+        assert failed.exists(), bad
+        failed.unlink()
+    wrapper.write_text(plain)
+    git(repo, "tag", "-d", "private-tag")
+    print("ok departure reports tags UNKNOWN when their IDs are malformed")
+
     # Git can skip a branch it cannot read, warn and still exit 0. An empty list
     # would then make every branch look published.
     plain = wrapper.read_text()
