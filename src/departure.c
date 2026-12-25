@@ -260,34 +260,33 @@ static bool folder_repository(struct output *o, int dirfd, const char *root, cha
 
 /* A remote that is this very repository, or one of its worktrees, holds nothing
  * that another machine could fetch. An unreadable or encoded address counts as
- * this one. */
-static bool same_repository(struct output *o, struct remotes *places, const char *path,
+ * this one: 1 if so, 0 if not, -1 if a query about a path did not finish. */
+static int same_repository(struct output *o, struct remotes *places, const char *path,
                             const char *root, int dirfd, char *remote, bool *local)
 {
     int place = remote_place(places, dirfd, path, root, remote);
     *local = place > 0;
     if (place != 1)
-        return place;
+        return place != 0;
     if (DEPARTURE_GIT(o, dirfd, path, "remote", "get-url", "--", remote) ||
         !o->len || o->data[o->len - 1] != '\n') {
         remotes_unfinished(places);
-        return true;
+        return -1;
     }
     o->data[--o->len] = 0;
     bool file = !strncmp(o->data, "file://", 7);
     if (file && strchr(o->data, '%'))
-        return true;
+        return 1;
     /* A plain folder inside this repository is no other copy either. */
     char *dir = strdup(o->data + (file ? 7 : 0)), *found = NULL;
-    int rc = 0;
-    bool same = !dir || !folder_repository(o, dirfd, root, dir, &rc);
+    int rc = 0, same = !dir || !folder_repository(o, dirfd, root, dir, &rc) ? -1 : 0;
     if (!same && !rc)
         same = !(found = strdup(o->data)) ||
                DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--path-format=absolute",
-                             "--git-common-dir") || !strcmp(o->data, found);
-    else if (!same) /* An unfinished query proves no other copy. */
-        same = git_last_failure() != GIT_COMPLETED;
-    if (same)
+                             "--git-common-dir") ? -1 : !strcmp(o->data, found);
+    else if (!same && git_last_failure() != GIT_COMPLETED)
+        same = -1; /* An unfinished query proves no other copy. */
+    if (same < 0)
         remotes_unfinished(places);
     free(found);
     free(dir);
@@ -308,7 +307,7 @@ struct evidence {
     int writers[EXCLUDES]; /* Who writes these refs. See remote_place. */
     size_t excluded, bytes;
     bool read, known, nearby; /* One of the counted remotes is a path. */
-    bool unjudged; /* Some excluded refs may come from another repository. */
+    bool unjudged; /* Refs that do not count may come from another repository. */
     bool malformed; /* Git gave a commit list that is not made of whole lines. */
 };
 
@@ -366,8 +365,11 @@ static void read_evidence(struct evidence *e, const char *path, const char *root
                 continue;
         }
         bool local = false;
-        if (e->count == GLOBS || strncmp(ref, "refs/remotes/", 13) || !ref[13] ||
-            same_repository(o, &e->places, path, root, dirfd, name, &local))
+        if (e->count == GLOBS || strncmp(ref, "refs/remotes/", 13) || !ref[13])
+            continue;
+        int same = same_repository(o, &e->places, path, root, dirfd, name, &local);
+        e->unjudged |= same < 0;
+        if (same)
             continue;
         size_t size = strlen(ref) + sizeof "--glob=[]";
         char *glob = malloc(size);

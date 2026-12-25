@@ -175,6 +175,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     expect(leave, "current_branch", "rev-list --branches", 2)
     git("switch", "-q", "--detach")
     expect(leave, "current_branch", "rev-list -1")
+    # Another repository may hold the commit, so nothing is said about branches.
+    git("commit", "-q", "--allow-empty", "-m", "three")
+    git("update-ref", "refs/remotes/origin/side", "HEAD")
+    assert details(leave)["current_branch"] == (
+        "UNKNOWN", "detached HEAD, commits on a cached remote branch")
+    for query in ("remote get-url", f"-C {server} rev-parse"):
+        expect(leave, "current_branch", query)
+    git("update-ref", "-d", "refs/remotes/origin/side")
     git("switch", "-q", "main")
     git("branch", "-q", "-D", "side")
     git("tag", "-d", "v1")
