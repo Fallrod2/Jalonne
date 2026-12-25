@@ -229,14 +229,16 @@ int git_run(struct output *o, char *const args[])
     }
     /* An unknown option would hide the command and leave its reply unused. */
     REQUIRE_THAT(args[0] && args[0][0] != '-');
-    /* Receipt also lists only the modes, to look for submodules. */
-    static const struct input modes = {7, "100644"};
     static const struct input nothing = {0, ""}, path = {2, "a"}, flagged = {4, "H a"};
     const char *command = args[0], *text = "";
     const struct input *raw = NULL;
+    size_t last = 0;
+    while (args[last + 1])
+        last++;
     int rc = 0;
     if (!strcmp(command, "ls-tree"))
-        raw = !strcmp(args[4], "--format=%(objectmode)") ? &modes : tree_reply;
+        /* No commit declares a submodule. */
+        raw = !strcmp(args[last], ".gitmodules") ? &nothing : tree_reply;
     else if (!strcmp(command, "ls-remote"))
         raw = advertisement_reply;
     else if (!filter_reply && !strcmp(command, "ls-files") && !strcmp(args[1], "-z"))
@@ -533,7 +535,8 @@ static bool fuzz_tree(struct input *in, bool mutated)
     load_seed(&ref, &advertised);
     advertisement_reply = &ref;
     int rc = receipt(4, args);
-    REQUIRE_THAT(mutated || rc == 0);
+    /* An undeclared submodule is a warning. */
+    REQUIRE_THAT(mutated || rc == CONTAINS(in, "160000 commit "));
     REQUIRE_THAT(!unterminated || rc == 2);
     REQUIRE_THAT(rc != 0 || CONTAINS(in, "\tMakefile\0"));
     return report.code != 2;

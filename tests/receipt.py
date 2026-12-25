@@ -848,7 +848,6 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     (wrapper / "git").write_text(
         "#!/bin/sh\n"
         "case \" $* \" in\n"
-        "    *\" --format=\"*) ;;\n"  # The listing of modes keeps its real reply.
         "    *\" ls-tree \"*) exec cat \"$TREE_REPLY\" ;;\n"
         "esac\n"
         f"exec '{shutil.which('git')}' \"$@\"\n")
@@ -1064,6 +1063,56 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     (links / "tree").unlink()
     git(links, "push", "origin", git(links, "commit-tree", tree, "-m", "link") + ":refs/heads/odd")
     receipt(1, "--branch", "odd", cwd=links, embedded_repos="WARNING")
+
+    # A listing far above the 1 MiB reply limit gives the same result as a small
+    # commit. Only the recursive listing is synthetic, so no large fixture exists.
+    declare(module, "dir/module")
+    huge = tmp / "huge"
+    huge.mkdir()
+    (huge / "list.py").write_text(
+        "import os, signal, sys\n"
+        "first, last, end = os.environ['HUGE'].split(',')\n"
+        "link = f'160000 commit {\"a\" * 40}\\tdir/module\\0'\n"
+        "out = sys.stdout\n"
+        "out.write(link * int(first))\n"
+        "for i in range(160000):\n"
+        "    out.write(f'100644 blob {\"b\" * 40}\\tfiles/{i:06}\\0')\n"
+        "out.write(link * int(last))\n"
+        "if end == 'cut':\n"
+        "    out.write(link[:-1])\n"
+        "out.flush()\n"
+        "if end == 'killed':\n"
+        "    os.kill(os.getpid(), signal.SIGKILL)\n"
+        "sys.exit(end == 'failed')\n")
+    (huge / "git").write_text(
+        "#!/bin/sh\n"
+        "case \" $* \" in\n"
+        f"    *\" ls-tree -r \"*) exec '{sys.executable}' '{huge}/list.py' ;;\n"
+        "esac\n"
+        f"exec '{shutil.which('git')}' \"$@\"\n")
+    (huge / "git").chmod(0o700)
+    path = env["PATH"]
+
+    def listed(code, reply):
+        env.update(PATH=f"{huge}{os.pathsep}{path}", HUGE=reply)
+        checks = receipt(code, cwd=links)
+        env["PATH"] = path
+        row = checks.get("embedded_repos", {})
+        return checks["submodule_links"]["detail"], row.get("status"), row.get("detail")
+
+    absent = "none in target commit"
+    assert listed(0, "0,0,complete") == (absent, None, None)
+    assert listed(0, "0,1,complete") == (present, None, None)
+    # The listing now has one link more than the declarations of the commit.
+    undeclared = "embedded Git repository; files not in the submission"
+    assert listed(1, "1,1,complete") == (present, "WARNING", undeclared)
+    # An interrupted listing proves nothing, whether or not it already held a link.
+    unlisted = "target tree not listed"
+    for link in "01":
+        for end, detail in (("cut", unlisted), ("failed", unlisted),
+                            ("killed", "Git process was killed")):
+            assert listed(2, f"{link},0,{end}") == (unlisted, "UNKNOWN", detail), (link, end)
+    print("ok submodules in a listing of 160,000 files")
 
     # A missing subtree leaves the answer unknown, never clean.
     declare(module, "dir/module")

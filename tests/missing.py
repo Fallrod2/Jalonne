@@ -198,11 +198,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
                   "H NOTES/x\\0", "H NOTES\\0H NOTES/x\\0"):
         extra["REPLY"] = reply
         assert rows(*local, code=1, extra=extra) == from_commit, reply
-    # --require proves absence by path. Without a whole listing, only case is lost.
+    # --require proves absence by path. Without a whole listing, only case is lost
+    # there. The same listing shows submodules, so the report is incomplete.
     no_case = [(*c[:3], None if c[3] == CASE else c[3]) for c in rules[:len(expected)]]
     for reply in ("", "garbage\\0", f"100644 blob {'a' * 40}\\tMAKEFILE"):
         extra = dict(PATH=path, BROKEN="-r -t", REPLY=reply)
-        found = rows(*receipt, code=1, extra=extra)
+        found = rows(*receipt, code=2, extra=extra)
         assert found == no_case, [pair for pair in zip(found, no_case) if pair[0] != pair[1]]
         assert all(c[1] == "UNKNOWN" and not c[3] for c in rows(*local, code=2, extra=extra))
     # A cut reply about the paths themselves proves nothing, not even their kind.
@@ -412,6 +413,6 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         f"exec '{shutil.which('git')}' \"$@\"\n")
     extra = dict(PATH=path)
     assert rows(*local, code=2, extra=extra) == [(c[0], "UNKNOWN", c[2], None) for c in expected]
-    assert rows("receipt", *options, code=1, extra=extra) == [
+    assert rows("receipt", *options, code=2, extra=extra) == [
         (*c[:3], None) for c in printed_rows("required_file", alone)]
     print("ok names that differ only by the form of their accented letters")
