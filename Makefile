@@ -153,7 +153,7 @@ export PREFIX DESTDIR
 
 .PHONY: install uninstall dist check-format
 install: j
-	sh scripts/local-install.sh install
+	sh scripts/local-install.sh install '$(VERSION)'
 
 uninstall:
 	sh scripts/local-install.sh uninstall
