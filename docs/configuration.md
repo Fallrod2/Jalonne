@@ -14,6 +14,8 @@ The command must be `ssh` or an absolute path ending in `/ssh`, followed by plai
 
 The receipt adds a SKIPPED `ssh_command` check when a repository or system setting is ignored, when your command is unsupported or cannot be read, or when the remote's user or host contains unusual characters. In the last three cases the built-in `ssh` runs instead. The check does not change the exit code and never prints the command.
 
+Both commands are `ssh`, so a live receipt always uses its option syntax, for example `-p` for the port. `ssh.variant` and `GIT_SSH_VARIANT`, which describe another program such as PuTTY's `plink`, do not apply.
+
 ## HTTPS certificates
 
 Git checks the certificate of an HTTPS server unless you turn that off. With the check off, anyone between you and the server, for example on shared Wi-Fi, can answer in its place and receive the credentials that Git sends. A live receipt then adds an `https_identity` WARNING (exit 1), because the advertised commit may not come from the real server.
