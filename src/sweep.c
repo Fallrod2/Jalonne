@@ -134,6 +134,8 @@ static const struct sweep_cause *upstream_cause(const struct session *s, struct 
         return &query_failed;
     if (!o->len || o->len > sizeof ref) /* The branch itself disappeared. */
         return &not_established;
+    if (o->data[o->len - 1] != '\n')
+        return &query_failed;
     bool named = !strncmp(o->data, "refs/remotes/", 13);
     memcpy(ref, o->data, o->len);
     ref[o->len - 1] = 0;

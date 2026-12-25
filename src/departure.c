@@ -315,7 +315,7 @@ static int list_refs(struct output *o, const char *path, int dirfd, const char *
 {
     int rc = DEPARTURE_GIT(o, dirfd, path, "for-each-ref", (char *)format, (char *)root);
     *complete = false;
-    if (rc || o->warned)
+    if (rc || o->warned || (o->len && o->data[o->len - 1] != '\n'))
         return rc;
     struct ref_names names = {.missing = malloc(CAP)};
     char *text = read_names(&names, o, separators);
@@ -325,7 +325,8 @@ static int list_refs(struct output *o, const char *path, int dirfd, const char *
         free(names.items);
         names.items = NULL;
         rc = DEPARTURE_GIT(o, dirfd, path, "for-each-ref", (char *)format, (char *)root);
-        text = rc || o->warned ? NULL : read_names(&names, o, separators);
+        text = rc || o->warned || (o->len && o->data[o->len - 1] != '\n') ?
+                   NULL : read_names(&names, o, separators);
         *complete = text && names.items && missing_listed(&names, root, common);
     }
     free(text);
@@ -1022,7 +1023,7 @@ static const char *unpushed(const char *path, int dirfd, const char *branch, cha
         rc = 1;
     if (rc == 1)
         result = "no remote configured";
-    if (rc)
+    if (rc || !o->len || o->data[o->len - 1] != '\n')
         goto done;
     if (*gap || (strncmp(upstream, "refs/remotes/", 13) &&
                  (*gap = upstream_gap(places, dirfd, path, branch)))) {
@@ -1049,7 +1050,8 @@ static const char *unpushed(const char *path, int dirfd, const char *branch, cha
                            "^branch\\..*\\.merge$", SERVER_REFS);
         if (!rc && follows_request(o->data, branch, upstream))
             result = not_a_branch;
-        if ((rc && rc != 1) || result == not_a_branch)
+        if ((rc && rc != 1) || result == not_a_branch ||
+            (!rc && (!o->len || o->data[o->len - 1] != '\n')))
             goto done;
     }
     /* The same name under any remote may come from an earlier push. */
@@ -1278,6 +1280,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                     (merges = malloc(sizeof *merges))) {
                     int rc = DEPARTURE_GIT(merges, dirfd, path, "config", "--name-only",
                                            "--get-regexp", "^branch\\..*\\.merge$", SERVER_REFS);
+                    if (!rc && (!merges->len || merges->data[merges->len - 1] != '\n'))
+                        rc = -1;
                     if (rc) /* Git exits 1 when there is none. */
                         *merges->data = 0;
                     if (rc && rc != 1)
@@ -1509,7 +1513,8 @@ static bool sent_by_remote(const struct evidence *e, struct output *o, int dirfd
     char *address = strdup(first + width + sizeof cloned);
     bool same = false;
     /* As configured, because the log has the address before any insteadOf. */
-    if (address && !GIT_AT(o, dirfd, "config", "-z", "--get-regexp", "^remote\\..*\\.url$"))
+    if (address && !GIT_AT(o, dirfd, "config", "-z", "--get-regexp", "^remote\\..*\\.url$") &&
+        o->len && !o->data[o->len - 1])
         for (size_t i = 0; !same && i < e->places.spec_count; i++) {
             const struct refspec *spec = &e->places.specs[i];
             size_t n = strlen(spec->name), prefix, size;
@@ -1918,7 +1923,7 @@ static const char *late_branches(struct output *o, const char *path, int dirfd,
 {
     static const char unread[] = "cannot list the branches again";
     if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref", "--format=%(objecttype) %(objectname)",
-                      "refs/heads") || o->warned)
+                      "refs/heads") || o->warned || (o->len && o->data[o->len - 1] != '\n'))
         return git_problem(unread);
     size_t lines = 1;
     for (const char *p = o->data; (p = strchr(p, '\n')); p++)
