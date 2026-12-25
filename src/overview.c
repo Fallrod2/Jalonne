@@ -561,9 +561,8 @@ int overview(const struct history *list, struct screen *v)
         else if (!r->note && (key == 'k' || key == KEY_UP) && r->cursor)
             r->cursor--;
     }
-    /* Keep the list marker on the same project. A newer one is not listed yet. */
-    if (r->count)
-        strcpy(chosen, h->items[r->index[r->cursor]].root);
+    /* A failed rescan may have replaced the history. Use the last drawn
+     * project's path, since the old row number can now name another project. */
     if (stored(list, chosen) < list->count)
         v->selected = stored(list, chosen);
     free(h);
