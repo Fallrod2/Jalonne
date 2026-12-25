@@ -246,6 +246,9 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
      * meanwhile, Git gave them from a repository above it. One reply names the
      * repository, branch, commit and upstream. Without it, ask separately. */
     int final = first.known ? inspect_revision(&again, o, worktree.fd, saved->root, &last) : 0;
+    /* The separate queries can name a change, but not vouch for the other facts of the
+     * first reply, such as the upstream and the shallow state. */
+    const struct sweep_cause *unproven = first.known && !final ? unsure_cause(o) : NULL;
     bool selected;
     if (final) {
         selected = final > 0 && inspection_same(&first, &last);
@@ -267,6 +270,8 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         goto done;
     else if (obs->upstream)
         obs->tracked = false;
+    else if (unproven)
+        mixed = unproven;
     else
         result = 0;
 done:
