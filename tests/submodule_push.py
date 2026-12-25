@@ -22,11 +22,14 @@ ABSENT = ("UNKNOWN", "submodule without a cached remote branch, recorded commit 
 FAILED = ("UNKNOWN", "recorded submodule commits not compared with cached remote branches")
 STALLED = ("UNKNOWN", "Git check timed out, see JALONNE_GIT_TIMEOUT")
 HINTS = {UNCACHED: "Push the commit listed by git submodule status --cached from that submodule",
-         SHALLOW: "Run git fetch --unshallow inside each shallow submodule",
+         SHALLOW: "Run git fetch --unshallow inside each shallow submodule, with --prune if its "
+                  "address changed",
          ABSENT: "Check git remote -v inside each submodule, then run git fetch there"}
 LEFT_OUT = ("Find the commit with git submodule status --cached. In that submodule, run "
             "git remote set-branches REMOTE '*', then git fetch REMOTE. If this line stays, "
             "push the commit from there")
+REFUSED = (HINTS[UNCACHED] + ". If the server refuses a shallow update, first run git fetch "
+           "--unshallow there with the address that sent the commit")
 ELSEWHERE = ("SKIPPED", "recorded submodule commit not in its checkout, not compared")
 
 
@@ -622,3 +625,96 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
     run(top, "pause", "note")
     every(0)
     print("ok modified submodule entries")
+
+    # The shallow list does not name the server that sent a commit. After a change of
+    # address, a commit that only the old server has must not count as found.
+    moved = root / "moved"
+    moved.mkdir()
+    author = moved / "author"
+    git(moved, "init", "-q", "-b", "main", author)
+    old, new, project = (moved / f"{name}.git" for name in ("old", "new", "project"))
+    for path in (old, project):
+        git(moved, "init", "-q", "--bare", "-b", "main", path)
+    git(author, "commit", "-q", "--allow-empty", "-m", "base")
+    git(author, "push", "-q", old, "main")
+    git(moved, "clone", "-q", "--bare", old, new)
+    git(author, "commit", "-q", "--allow-empty", "-m", "only on the old server")
+    git(author, "push", "-q", old, "main")
+    wanted = git(author, "rev-parse", "HEAD")
+    # Git leaves the name and password out of the address that it logs for a clone.
+    addresses = moved / "config"
+    git(moved, "config", "--file", addresses, f"url.{old.as_uri()}.insteadOf",
+        "https://name:word@example.invalid/old")
+    git(moved, "config", "--file", addresses, f"url.{new.as_uri()}.insteadOf",
+        "https://example.invalid/new")
+    env["GIT_CONFIG_GLOBAL"] = str(addresses)
+    work = moved / "work"
+    git(moved, "clone", "-q", project, work)
+    git(work, "submodule", "add", "-q", "https://name:word@example.invalid/old", "lib")
+    git(work, "commit", "-qm", "lib")
+    git(work, "push", "-q", "-u", "origin", "HEAD:main")
+
+    def judged(copy, code, wanted, hint=None):
+        for command in ("departure", "receipt"):
+            assert row(checks(copy, command, code=code)) == wanted
+            assert not hint or f" {hint}\n".encode() in run(copy, command, code=code)
+        run(copy, "pause", "note")
+        saved, = [item for item in json.loads(sp.run(
+            [binary, "sweep", "--json"], cwd=root, env=env, capture_output=True,
+            timeout=60).stdout)["projects"] if item["saved"]["root"] == str(copy)]
+        assert (saved["status"], saved["submodule_uncached"]) == {
+            None: ("CLEAN", False), UNCACHED: ("REVIEW", True),
+            SHALLOW: ("UNKNOWN", None)}[wanted], saved
+
+    copies = []
+    for tip in ("recorded", "newer"):
+        if tip == "newer":  # Then no cached branch leads to the recorded commit.
+            git(author, "commit", "-q", "--allow-empty", "-m", "newer")
+            git(author, "push", "-q", old, "main")
+        for refs in ("files", "reftable"):
+            copy = moved / f"{tip}-{refs}"
+            env["GIT_DEFAULT_REF_FORMAT"] = refs
+            git(moved, "clone", "-q", "--recurse-submodules", "--shallow-submodules",
+                project.as_uri(), copy)
+            del env["GIT_DEFAULT_REF_FORMAT"]
+            inner = copy / "lib"
+            assert git(inner, "rev-parse", "HEAD") == wanted
+            assert wanted in (copy / ".git/modules/lib/shallow").read_text()
+            judged(copy, 0, None)
+            # Later work in the submodule does not change where the commit came from.
+            git(inner, "fetch", "-q")
+            git(inner, "switch", "-q", "main")
+            git(inner, "switch", "-q", "--detach", wanted)
+            judged(copy, 0, None)
+            copies.append(copy)
+    # Another folder on the same server is another address.
+    inner = copies[-1] / "lib"
+    git(inner, "remote", "set-url", "origin", "https://name:word@example.invalid/old2")
+    judged(copies[-1], 2, SHALLOW, HINTS[SHALLOW])
+    git(inner, "remote", "set-url", "origin", "https://name:word@example.invalid/old")
+    judged(copies[-1], 0, None)
+    git(work, "submodule", "set-url", "lib", "https://example.invalid/new")
+    git(work, "commit", "-qam", "new address")
+    git(work, "push", "-q", "origin", "HEAD:main")
+    for copy in copies:
+        inner = copy / "lib"
+        git(copy, "pull", "-q", "--no-recurse-submodules")
+        git(copy, "submodule", "sync", "-q")
+        if copy.name.startswith("newer"):
+            # The list alone cannot tell which server sent the commit.
+            judged(copy, 2, SHALLOW, HINTS[SHALLOW])
+        # The step that the guide gives, then the one in the hint. The new server lacks the
+        # commit, so its cut stays, but the cached branches have their full history.
+        for options in ((), ("--unshallow",)):
+            git(inner, "fetch", "-q", *options, "--prune")
+            assert wanted in (copy / ".git/modules/lib/shallow").read_text()
+            judged(copy, 1, UNCACHED, REFUSED)
+    # Only once, because the new server keeps the commit afterwards.
+    refused = sp.run(["git", "push", "origin", f"{wanted}:refs/heads/found"], cwd=inner,
+                     env=env, capture_output=True, timeout=30)
+    assert refused.returncode and b"shallow update not allowed" in refused.stderr, refused
+    git(inner, "fetch", "-q", "--unshallow", "https://name:word@example.invalid/old")
+    judged(copy, 1, UNCACHED, HINTS[UNCACHED])
+    git(inner, "push", "-q", "origin", f"{wanted}:refs/heads/found")
+    judged(copy, 0, None)
+    print("ok shallow submodules whose address changed")
