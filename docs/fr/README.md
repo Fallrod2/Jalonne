@@ -227,10 +227,16 @@ Depuis la version 0.6.0, `j forget --project api` efface la session et la note d
 
 ### Les lignes qui demandent une action
 
-Ces lignes n’apparaissent que s’il y a quelque chose à signaler, sauf `ignored_files`, toujours présente dans un reçu. La plupart datent de la version 0.6.0, et celles des commits de sous-modules de la 0.7.0. Les lignes `SKIPPED` ne changent pas le code de sortie : il peut rester **0**. `WARNING` donne le code 1 et `UNKNOWN` le code 2.
+La plupart de ces lignes n’apparaissent que s’il y a quelque chose à signaler. `ignored_files` est toujours présente dans un reçu. `current_branch`, `stash`, `operation`, `tags` et `worktrees` figurent normalement dans chaque `j departure`, avec `PASS` quand il n’y a rien à signaler. Plusieurs lignes datent de la version 0.6.0, et celles des commits de sous-modules de la 0.7.0. `push_addresses` ne fait pas partie de la version 0.7.0. Les lignes `SKIPPED` ne changent pas le code de sortie : il peut rester **0**. `WARNING` donne le code 1 et `UNKNOWN` le code 2.
 
 | Ligne | Commande et résultat | Signification et prochaine étape |
 | --- | --- | --- |
+| `current_branch` | `departure` : `WARNING` ou `UNKNOWN` | Ta branche n’a jamais été envoyée, diffère de sa branche distante en cache, ou aucune branche n’est active (`detached HEAD`). Lis le détail, puis suis [le tableau de la branche courante](#la-branche-courante). |
+| `stash` | `departure` : `WARNING` ou `UNKNOWN` | Des modifications mises de côté restent sur cette machine, et `git push` ne les envoie pas. `git stash list` les liste et `git stash show -p` affiche la plus récente. Pour l’emporter, lance `git stash branch NOM`, puis fais un commit et un push. Avec `UNKNOWN`, Git n’a pas pu lire les mises de côté : n’en supprime aucune. |
+| `operation` | `receipt`, `departure` : `WARNING` ou `UNKNOWN` | Un merge, un rebase ou une opération semblable n’est pas terminé, ou des modifications attendent dans un autostash. Lance `git status` : il indique souvent comment continuer (`--continue`) ou abandonner (`--abort`). Abandonner peut effacer les conflits que tu as déjà résolus. |
+| `tags` | `departure` : `WARNING` ou `UNKNOWN` | Un tag désigne un commit absent des branches distantes en cache, ou un fichier ou un dossier au lieu d’un commit, ou la comparaison est impossible. `git tag` liste les tags et `git branch -r --contains NOM` n’affiche rien pour un commit absent. Vérifie un tag sur le serveur avec `j receipt --tag NOM`. Pour garder un commit absent, lance `git switch -c BRANCHE NOM`, puis envoie cette branche. Ne supprime et ne déplace aucun tag sans avoir fait ces vérifications. |
+| `worktrees` | `departure` : `WARNING` ou `UNKNOWN` | Ce dépôt a d’autres copies de travail, ou leur liste est incomplète. `git worktree list` les affiche : lance `j departure` dans chacune. Ne lance pas `git worktree prune` avant d’avoir vérifié qu’un dossier absent n’est pas seulement déplacé ou sur un disque débranché. Une copie créée par Git pour Windows se vérifie depuis Windows, pas depuis WSL. |
+| `push_addresses` | `departure` : `SKIPPED` | Le remote envoie vers plusieurs adresses, et l’une d’elles a pu refuser ton push. Le code de sortie **0** ne permet pas de conclure : [vérifie chaque adresse](#plusieurs-adresses-denvoi). |
 | `ignored_files` | `receipt` : `SKIPPED` | Les fichiers ignorés par Git ne sont pas examinés. Lance `git status --ignored` et ajoute `--require` pour chaque fichier attendu. |
 | `head_tag` | `receipt` sans `--tag` : `SKIPPED` | Un tag local désigne ton commit, mais il n’a pas été vérifié, ou les tags sont illisibles (`git fsck` montre les dégâts). Si le rendu se fait par tag, lance `j receipt --tag NOM`. |
 | `local_remote` | `receipt` : `SKIPPED` | L’adresse du remote est un dossier : ton travail est peut-être resté sur cette machine. Vérifie l’adresse avec `git remote -v` et compare-la avec les consignes. |
@@ -249,6 +255,25 @@ Ces lignes n’apparaissent que s’il y a quelque chose à signaler, sauf `igno
 | `history` | `departure` : `UNKNOWN` | L’historique est incomplet ou n’a pas pu être vérifié. C’est le cas de tout clone superficiel (shallow) : `git fetch --unshallow` récupère l’historique complet depuis le serveur. |
 
 La [référence du reçu](../specifications/receipt.md#check-reference) et la [référence du départ](../departure.md#check-reference) décrivent chaque ligne en anglais.
+
+### La branche courante
+
+La ligne `current_branch` compare avec le cache Git, sans contacter de serveur. Avant d’envoyer quoi que ce soit, vérifie l’adresse avec `git remote -v` et compare-la avec les consignes.
+
+| Début du détail | Statut | Signification et prochaine étape |
+| --- | --- | --- |
+| `remote configured, but no cached remote branch` | `UNKNOWN` | D’après ce clone, la branche n’a jamais été envoyée. Lance `git push -u origin BRANCHE`. |
+| `no remote configured` | `UNKNOWN` | Git ne connaît aucune autre copie. Ajoute l’adresse avec `git remote add origin ADRESSE`, puis lance `git push -u origin BRANCHE`. |
+| `ahead of cached upstream` | `WARNING` | Tu as des commits à envoyer : `git push`. Si Git refuse parce que les noms des branches diffèrent, lance `git push -u origin BRANCHE`. |
+| `behind cached upstream` | `WARNING` | Le serveur avait des commits que tu n’as pas. Lance `git pull --ff-only`. |
+| `diverged from cached upstream` | `WARNING` | Chaque côté a des commits que l’autre n’a pas. Lance `git fetch`, relis ceux du serveur avec `git log 'HEAD..@{upstream}'`, intègre-les avec `git merge '@{upstream}'`, puis envoie la branche. Ne force pas le push. |
+| `cached upstream is gone` | `UNKNOWN` | La branche distante a disparu, souvent après une fusion. Ne la renvoie pas tout de suite : compare d’abord avec la branche principale, par exemple avec `git diff origin/main`. |
+| `detached HEAD, commits on no branch` ou `on a local tag but no branch` | `UNKNOWN` | Aucune branche ne contient ces commits. **Avant de changer de branche**, garde-les avec `git switch -c NOM`, puis envoie cette nouvelle branche si le travail doit quitter la machine. |
+| `detached HEAD, commits on a local branch` | `UNKNOWN` | Les commits sont sur une branche qui reste à envoyer. `git branch --contains HEAD` donne son nom. |
+| `detached HEAD, commits on a cached remote branch` | `UNKNOWN` | Au dernier échange avec le serveur, il avait ces commits. Reviens sur ta branche avec `git switch main`. |
+| `detached HEAD`, sans précision | `UNKNOWN` | Jalonne ne sait pas où sont les commits. Termine ou abandonne l’opération en cours, ou garde-les avec `git switch -c NOM`. |
+
+Les autres détails sont expliqués dans le [guide du départ](../departure.md), en anglais.
 
 ### Sous-modules
 
@@ -289,7 +314,9 @@ La ligne `revision` compare ton HEAD local au commit du serveur. Une ligne `hint
 
 Lance `git fetch origin` avant de lire `origin/main`. Si un push est refusé, le serveur a des commits que tu n’as pas : récupère-les et relis-les. Ne force pas le push, car tu pourrais effacer le travail d’un camarade. Ne déplace pas non plus un tag déjà publié. S’il lui manque une correction, applique les règles de nouveau rendu des consignes.
 
-Si la ligne `remote` indique `multiple or different fetch and push URLs`, tes push partent vers une autre adresse que celle de `git fetch`, ou vers plusieurs adresses. La première commande les affiche toutes.
+### Plusieurs adresses d’envoi
+
+Avec plusieurs adresses, Git met son cache à jour dès qu’une seule accepte le push. `j departure` et `j sweep` peuvent donc ne signaler aucune alerte, même si le serveur de l’école n’a pas tes commits. Les commandes ci-dessous vérifient chaque adresse. Si la ligne `remote` indique `multiple or different fetch and push URLs`, tes push partent vers une autre adresse que celle de `git fetch`, ou vers plusieurs adresses. La première commande les affiche toutes.
 
 ```sh
 git remote get-url --push --all origin
