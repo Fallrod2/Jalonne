@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep checks complete when Git ignores an invalid trace2 target, as for other disabled traces (#574).
 - Departure says when a cached match covers a remote with several push addresses, because only one of them may have the commits. The new check `push_addresses` is SKIPPED, so the exit code is unchanged. Sweep adds a note and the JSON member `upstream_several_push_addresses` (#534).
 - Departure and sweep say when the fetch settings of a clone leave a branch out, as after `git clone --single-branch`, `--depth 1` or `--bare`, and name the commands that end the alert. The receipt hint names the branch to fetch in such a clone (#554).
 - Departure, receipt and sweep say when a partial clone has not fetched symbolic links or `.gitmodules`, and name a command that fetches them, instead of calling them unreadable (#535).
