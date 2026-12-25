@@ -131,6 +131,33 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
         text = hint("remote_commit", "FAIL", "ref not advertised", *args, cwd=names)
         assert text.startswith("git push mirrors all refs here"), text
     git(names, "config", "--unset", "remote.origin.mirror")
+
+    # Until the first push, the tag can still be put on the commit to submit.
+    git(names, "branch", "early")  # A branch of that name must not answer for the tag.
+    off = ("in this clone, that tag leads to another commit than HEAD; check which commit "
+           "to submit before you push the tag")
+    for options in ((), ("-a", "-m", "note")):
+        git(names, "tag", "-f", *options, "early")
+        wrong("--tag", "early", push_tag)
+        git(names, "commit", "--allow-empty", "-m", "last fix")
+        wrong("--tag", "early", off)
+        git(names, "branch", "-f", "early")
+        wrong("--tag", "early", off)
+        # A failed lookup of its commit, or none to find, keeps the usual hint.
+        lookup.write_text("#!/bin/sh\ncase \"$*\" in *'refs/tags/early^{commit}'*) exit 128;; esac\n"
+                          f"exec '{shutil.which('git')}' \"$@\"\n")
+        env["PATH"] = f"{lookup.parent}{os.pathsep}{usual_path}"
+        wrong("--tag", "early", push_tag)
+        env["PATH"] = usual_path
+    git(names, "tag", "files", "HEAD^{tree}")
+    wrong("--tag", "files", push_tag)
+    git(names, "config", "remote.origin.mirror", "true")
+    text = hint("remote_commit", "FAIL", "ref not advertised", "--tag", "early", cwd=names)
+    assert text.startswith("git push mirrors all refs here"), text
+    git(names, "config", "--unset", "remote.origin.mirror")
+    git(names, "push", "origin", "refs/tags/early")  # Published, so another rule applies.
+    text = hint("revision", "FAIL", "ahead", "--tag", "early", cwd=names)
+    assert "resubmission rules" in text, text
     git(names, "update-ref", "refs/remotes/origin/topic", "HEAD")
     text = hint("remote_commit", "FAIL", "ref not advertised", "--branch", "topic", cwd=names)
     assert "merged and deleted" in text, text

@@ -102,7 +102,7 @@ The `revision` words describe your local HEAD as seen against the commit on the 
 
 | Detail | What it means | For a branch | For a tag |
 | --- | --- | --- | --- |
-| `ref not advertised` (on `remote_commit`) | The server has no ref with that name. | Check the name, then push the branch: `git push origin main`. | Check the name, then push the tag by name: `git push origin submission`. Pushing the branch does not send it. |
+| `ref not advertised` (on `remote_commit`) | The server has no ref with that name. | Check the name, then push the branch: `git push origin main`. | Check the name and [the tag's commit](#before-the-first-push-of-a-tag), then push the tag by name: `git push origin submission`. Pushing the branch does not send it. |
 | `ahead` | You have commits that the server's commit lacks. | If they belong there, push the branch, then run receipt again. | The tag does not follow your new commits, and pushing the branch does not move it. This is normal if you kept working after a submission. |
 | `behind` | The server's commit has everything you have, and more. Nothing is left to push. | Review the new commits with `git log HEAD..origin/main`, then run `git pull --ff-only`. | The tag leads to later work than your HEAD. Review it before you continue. |
 | `divergent` | Both sides have commits that the other lacks. | Review the server's commits, integrate them with a merge or a rebase of your unpushed commits, then push. | Compare both commits. The tag does not contain your HEAD. |
@@ -131,6 +131,17 @@ Receipt never checks the other ref for you, and these hints do not say whether t
 After `ref not advertised`, the hint can say that the branch may have been merged and deleted. The server had it before: your clone still holds its cached ref, or a local branch names it as upstream beside other cached branches of that remote. Teams often delete a branch once a pull request is merged, and pushing it again brings it back. Run `git fetch origin`, look for your work in `origin/main` and check that branch instead with `j receipt --branch main` from an updated `main`. Push the old branch only if work is missing. Receipt cannot tell a merge from another deletion.
 
 Replace `origin`, `main` and `submission` with your remote, branch and tag. Run `git fetch origin` before you read `origin/main`. If a push is rejected, the server has commits that you lack: fetch and review them. Do not force the push, because that can delete a teammate's work. Do not move a published tag either. If it lacks a correction, follow the resubmission rules of your course.
+
+### Before the first push of a tag
+
+A tag stays on its commit when you commit a last fix, so pushing it can publish the old work. If the server does not have the tag and your local tag leads to another commit than HEAD, the hint is `in this clone, that tag leads to another commit than HEAD; check which commit to submit before you push the tag`. Compare the two:
+
+    git log -1 --oneline refs/tags/submission
+    git log -1 --oneline HEAD
+
+If the tag's commit is the one to submit, push the tag: `git push origin refs/tags/submission`. The full name also works when a branch has the same name. If you want to submit HEAD and never pushed the tag to any server, delete your local tag with `git tag -d submission`, create it again on HEAD, then push it. Once a tag is published, leave it where it is and follow the resubmission rules of your course.
+
+An annotated tag is compared by the commit it leads to. If that lookup fails, the usual hint stays, which does not say that the tag is on HEAD.
 
 ### A course remote beside your own
 
