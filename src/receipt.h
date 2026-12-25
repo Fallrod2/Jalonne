@@ -12,8 +12,9 @@ bool receipt_remote(struct output *o, char remote[RECEIPT_REMOTE]);
 /* Whether j receipt without options can choose a target here: 1 if so, 0 if it
  * needs an explicit one, -1 if a setting could not be read. The latest Git call is
  * then the one that failed, for git_problem. Ordinary settings of a branch with an
- * upstream take one Git process. Reads local configuration only. */
-int receipt_chooses(struct output *o);
+ * upstream take one Git process. Reads local configuration only. Set others when a
+ * branch names, or may name, another remote than this one. */
+int receipt_chooses(struct output *o, const char *only, bool *others);
 /* Whether Git finds the inspected repository, or one of its worktrees, at a fetch
  * address. root is its top level. Git runs from dirfd unless it is negative. No
  * network is used. 1 if so, 0 if not or if Git could not open the address either,

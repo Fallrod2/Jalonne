@@ -84,9 +84,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-processes-") as direc
     calls = {args: inspect(repo, *args)[1] for args in (
         ("departure",), ("--plain",), ("--json",), ("pause", "note"),
         ("departure", "--project", "work"))}
-    assert calls == {("departure",): 18, ("--plain",): 7, ("--json",): 7, ("pause", "note"): 7,
-                     ("departure", "--project", "work"): 17}, calls
-    print("ok departure needs 18 Git processes in an ordinary clone and the dashboard 7")
+    assert calls == {("departure",): 19, ("--plain",): 7, ("--json",): 7, ("pause", "note"): 7,
+                     ("departure", "--project", "work"): 18}, calls
+    print("ok departure needs 19 Git processes in an ordinary clone and the dashboard 7")
 
     # The combined reply is used whole or not at all. Without it, separate queries give the
     # same report, even in a shallow clone and below the top.
@@ -98,7 +98,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-processes-") as direc
         for edit in edits:
             found, count = inspect(cwd, "departure", "--json", code=code, DAMAGE=COMBINED,
                                    EDIT=edit)
-            assert found == expected and count > 18, (cwd, edit, found, count)
+            assert found == expected and count > 19, (cwd, edit, found, count)
     current = json.loads(inspect(repo, "--json")[0])["current"]
     for edit in edits:
         found = json.loads(inspect(repo, "--json", DAMAGE=COMBINED, EDIT=edit)[0])["current"]

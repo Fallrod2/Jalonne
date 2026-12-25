@@ -27,7 +27,7 @@
 - The hint about an old branch's submodule commit also offers to delete the branch, after a check ([#639](https://github.com/Fallrod2/Jalonne/issues/639)).
 - Changes are counted in projects with an unused Git filter, such as a global Git LFS setup, when the path list exceeds 1 MiB. The new limit is 8 MiB, and beyond it the text names the limit instead of a filter ([#646](https://github.com/Fallrod2/Jalonne/issues/646)).
 - Doctor, departure, sweep and receipt treat Git settings, remote addresses, submodule settings and hidden file lists that lost their end as unknown evidence ([#650](https://github.com/Fallrod2/Jalonne/issues/650)).
-- `j departure` starts 18 Git processes instead of 26 in an ordinary clone, and the dashboard and `j pause` 7 instead of 9. Departure is also UNKNOWN when the shallow state or the submodules in the index change during the check ([#645](https://github.com/Fallrod2/Jalonne/issues/645)).
+- `j departure` starts 19 Git processes instead of 26 in an ordinary clone, and the dashboard and `j pause` 7 instead of 9. Departure is also UNKNOWN when the shallow state or the submodules in the index change during the check ([#645](https://github.com/Fallrod2/Jalonne/issues/645)).
 - Departure compares branches when more than about 25,000 commits are unpublished. Git output limits no longer apply to that list ([#647](https://github.com/Fallrod2/Jalonne/issues/647)).
 
 ## [0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) — 2026-12-25

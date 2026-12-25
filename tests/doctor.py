@@ -532,6 +532,20 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     assert check(1, remotes="PASS", upstream="WARNING")["remotes"] == healthy
     run("git", "checkout", "-q", "--detach")
     assert check(1, remotes="PASS", upstream="WARNING")["remotes"] == healthy
+    # Unless the branch follows it. Receipt then refuses, also when Git lists no such remote.
+    run("git", "checkout", "-q", "private-marker-topic")
+    setting = "branch.private-marker-topic.remote"
+    run("git", "config", "branch.private-marker-topic.merge", "refs/heads/private-marker-topic")
+    for name in ("private-marker-global", "private-marker-absent"):
+        run("git", "config", setting, name)
+        details = check(1, order=full, remotes="WARNING", upstream="WARNING")
+        assert "upstream remote has no URL" in details["remotes"], details
+        assert "--remote NAME" in details["remotes"], details
+        assert b"is not configured in this repository" in run(binary, "receipt", code=1).stdout
+    # The only remote, never pushed to, and a local upstream or an address keep their rows.
+    for name in ("origin", ".", remote):
+        run("git", "config", setting, name)
+        assert check(1, order=full, remotes="PASS", upstream="WARNING")["remotes"] == healthy
     run("git", "checkout", "-q", "private-marker-branch")
     run("git", "branch", "-D", "private-marker-topic")
 

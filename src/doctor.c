@@ -323,11 +323,34 @@ static void remote_addresses(struct report *r, struct output *o, char *remote,
         check(r, "remotes", PASS, detail);
 }
 
+/* Whether the settings of the current branch name another remote than this one, which
+ * is the only one with a URL, or -1. A path or an address there is no remote name. */
+static int follows_another(struct output *o, const char *remote)
+{
+    char key[RECEIPT_REMOTE + 32];
+    size_t length;
+    int rc = GIT(o, "symbolic-ref", "--quiet", "HEAD");
+    if (rc) /* A detached HEAD, or one that the metadata check already reports. */
+        return git_last_failure() == GIT_COMPLETED ? 0 : -1;
+    if (!complete_line(o, &length))
+        return -1;
+    o->data[length] = 0;
+    if (strncmp(o->data, "refs/heads/", 11) || length >= RECEIPT_REMOTE)
+        return -1;
+    snprintf(key, sizeof key, "branch.%s.remote", o->data + 11);
+    rc = GIT(o, "config", "--get", key);
+    if (rc || !complete_line(o, &length))
+        return rc == 1 ? 0 : -1;
+    o->data[length] = 0;
+    return strcmp(o->data, ".") && !strpbrk(o->data, "/:") &&
+           strcmp(o->data, remote);
+}
+
 /* One remote with a URL. Receipt can still refuse to choose it, or follow the
- * upstream to one of the others that Git lists. */
+ * upstream to another that Git lists or that only a branch names. */
 static void single_remote(struct report *r, struct output *o, char *remote, bool others)
 {
-    int chosen = receipt_chooses(o);
+    int chosen = receipt_chooses(o, remote, &others);
     if (chosen < 0) {
         check(r, "remotes", UNKNOWN, git_problem("cannot read which target plain receipt uses"));
         return;
@@ -336,8 +359,9 @@ static void single_remote(struct report *r, struct output *o, char *remote, bool
         size_t length;
         char selected[RECEIPT_REMOTE];
         int rc = GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}");
-        /* Without a cached upstream, the upstream check has the advice. */
-        if (rc != 128 && (rc || !complete_line(o, &length))) {
+        /* Without a cached upstream, the upstream check has the other advice. */
+        int another = rc == 128 ? follows_another(o, remote) : 0;
+        if (another < 0 || (rc != 128 && (rc || !complete_line(o, &length)))) {
             check(r, "remotes", UNKNOWN, git_problem("cannot inspect local tracking configuration"));
             return;
         }
@@ -352,7 +376,7 @@ static void single_remote(struct report *r, struct output *o, char *remote, bool
                   git_problem("cannot read which target plain receipt uses"));
             return;
         }
-        if (cached && strcmp(selected, remote)) {
+        if (another || (cached && strcmp(selected, remote))) {
             check(r, "remotes", WARNING, "the upstream remote has no URL, "
                   "use j receipt --remote NAME with --branch BRANCH or --tag TAG");
             return;

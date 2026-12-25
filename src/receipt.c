@@ -1933,8 +1933,8 @@ bool receipt_remote(struct output *o, char remote[RECEIPT_REMOTE])
 
 /* Whether a setting is present that can make target() refuse a branch with an
  * upstream. True also when that is unclear: this only saves the questions of
- * target(), which decides. */
-static bool unusual_settings(struct output *o)
+ * target(), which decides. Set others when a branch names another remote than this one. */
+static bool unusual_settings(struct output *o, const char *only, bool *others)
 {
     int rc = GIT(o, "config", "--null", "--get-regexp",
                  "\\.(push|pushdefault|pushremote|merge)$|^branch\\..*\\.remote$|^push\\.default$");
@@ -1958,6 +1958,7 @@ static bool unusual_settings(struct output *o)
         } else if (!strncmp(key, "branch.", 7) && remote) {
             if (strcmp(value, ".") && !name_ok(value))
                 return true;
+            *others |= strcmp(value, ".") && strcmp(value, only);
         } else if (!strncmp(key, "branch.", 7) && merge) {
             if (strncmp(value, "refs/heads/", 11))
                 return true;
@@ -1973,10 +1974,11 @@ static bool unusual_settings(struct output *o)
     return false;
 }
 
-int receipt_chooses(struct output *o)
+int receipt_chooses(struct output *o, const char *only, bool *others)
 {
-    if (!unusual_settings(o))
+    if (!unusual_settings(o, only, others))
         return 1;
+    *others = true; /* Not every setting was read. */
     struct options opt = {0};
     struct destination dst = {0};
     return target(o, &opt, &dst) ? 1 : dst.unread ? -1 : 0;

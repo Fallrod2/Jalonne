@@ -28,7 +28,7 @@ Doctor asks the same question as `j receipt` without options. With one remote an
 - `push.default` is `current` or `matching` and the upstream branch has another name.
 - The remote has a name that receipt does not accept, such as `me/fork`. `--remote` refuses it too: rename it with `git remote rename me/fork NAME`.
 
-The other settings can be intentional. Pass the destination yourself with `j receipt --remote NAME --branch BRANCH`, or `--tag TAG`. To find the setting, run `git config --show-origin --get-regexp 'push|merge'` in the clone. A branch without a usable upstream and a detached HEAD only get the upstream warning. If a setting cannot be read, the remotes check is UNKNOWN and doctor exits 2.
+The other settings can be intentional. Pass the destination yourself with `j receipt --remote NAME --branch BRANCH`, or `--tag TAG`. To find the setting, run `git config --show-origin --get-regexp 'push|merge'` in the clone. A branch without a usable upstream and a detached HEAD only get the upstream warning, except when the branch is configured to follow a remote that has no URL, for example after `branch.NAME.remote` kept an old name. Receipt refuses that branch, so remotes is WARNING too, with the advice to use `--remote`. If a setting cannot be read, the remotes check is UNKNOWN and doctor exits 2.
 
 ### Several or different addresses
 
