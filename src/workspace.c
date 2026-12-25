@@ -22,7 +22,8 @@ void write_text(FILE *out, const char *text, bool json)
     for (const char *p = text; *p;) {
         wchar_t wc;
         size_t n = mbrtowc(&wc, p, MB_CUR_MAX, &state);
-        if (n == (size_t)-1 || n == (size_t)-2) {
+        /* The GNU library decodes sequences above U+10FFFF, which UTF-8 excludes. */
+        if (n == (size_t)-1 || n == (size_t)-2 || wc > 0x10ffff) {
             memset(&state, 0, sizeof state);
             fprintf(out, json ? "\\u%04x" : "\\x%02x", (unsigned)(unsigned char)*p++);
             continue;

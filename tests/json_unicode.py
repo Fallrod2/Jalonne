@@ -57,10 +57,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-json-unicode-") as directory:
         saved = session("pause", raw, cwd=repo)
         assert saved["note"] == raw and not any(key.endswith("_hex") for key in saved)
     for raw in (b"caf\xe9", b"\x80", b"\xc0\xaf", b"\xe0\x80\x80", b"\xed\xa0\x80",
-                b"\xf4\x90\x80\x80", b"\xf5\x80\x80\x80", b"\xe2\x82", b"a\xff\n\xc3\xa9"):
+                b"\xf4\x90\x80\x80", b"\xf5\x80\x80\x80", b"\xf7\xbf\xbf\xbf",
+                b"\xf8\x88\x80\x80\x80", b"\xfc\x84\x80\x80\x80\x80", b"\xe2\x82",
+                b"a\xff\n\xc3\xa9"):
         for saved in (session("pause", raw, cwd=repo), session("resume")):
             assert bytes.fromhex(saved["note_hex"]) == raw
             assert "root_hex" not in saved and "branch_hex" not in saved
+            text = "a\xff\né" if raw.startswith(b"a") else raw.decode("latin-1")
+            assert saved["note"] == text, saved
         listed = json.loads(run(root, binary, "recent", "--json"))["sessions"][0]
         assert not any(key.startswith("note") for key in listed)
 
@@ -104,6 +108,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-json-unicode-") as directory:
     proc = sp.run([binary, "go", names[0]], cwd=root, env=env, capture_output=True, timeout=15)
     assert proc.returncode == 1 and not proc.stdout
     assert b"Unsupported project name" in proc.stderr and b"rescan" not in proc.stderr
+
+    far = root / "far"
+    run(root, "git", "init", "-q", os.fsencode(far) + b"/n\xf4\x90\x80\x80")
+    for command in (("scan", far), ("find",)):
+        found = json.loads(run(root, binary, *command, "--json"))
+        assert found["projects"] == [f"{far}/n\xf4\x90\x80\x80"], found
 
     odd_tree = root / os.fsdecode(b"root-\xff")
     run(root, "git", "init", "-q", odd_tree / "né")
