@@ -16,6 +16,7 @@ if not __debug__:
 PUSH = "push remote differs; choose with --remote"
 UNSET = "the named branch has no remote setting; choose with --remote"
 SEVERAL = "several remotes for this tag; choose with --remote"
+SEVERAL_BRANCH = "several remotes for this branch; choose with --remote"
 LOCAL = "upstream is a local branch; choose with --remote"
 AMBIGUOUS = "ambiguous or unreadable Git configuration"
 
@@ -120,18 +121,25 @@ with tempfile.TemporaryDirectory(prefix="jalonne-branch-remote-") as directory:
     git("config", "--unset-all", "branch.main.remote")
     git("config", "branch.main.remote", "school")
 
-    # Without a setting, origin is the default, for a branch that exists here or not. When
-    # the branch in HEAD has another remote, that one is no longer followed: receipt asks.
+    # Without a setting, for a branch that exists here or not, receipt asks. origin, which
+    # alone has these branches, must not stand in for the submission remote.
     for name in ("spare", "absent"):
         for _ in everywhere():
-            if heads in ("detached", "plain"):
-                receipt(0, "--branch", name, remote="origin", revision="synchronized")
-            else:
-                receipt(2, "--branch", name, target=UNSET)
-    git("config", "branch.plain.pushRemote", "school")
+            expected = SEVERAL_BRANCH if heads in ("detached", "plain") else UNSET
+            receipt(2, "--branch", name, target=expected)
+            receipt(2, "--branch", name, "--offline", target=expected)
+            receipt(0, "--branch", name, "--remote", "origin", remote="origin")
+    # The same branch checked out makes no difference.
     git("switch", "-q", "plain")
-    receipt(2, "--branch", "spare", target=UNSET)
-    git("config", "--unset", "branch.plain.pushRemote")
+    receipt(2, "--branch", "plain", target=SEVERAL_BRANCH)
+    # origin is no guess when the branch in HEAD uses it, as in a clone of a fork.
+    for key in ("branch.plain.remote", "branch.plain.pushRemote"):
+        git("config", key, "origin")
+        for name in ("spare", "absent"):
+            receipt(0, "--branch", name, remote="origin", revision="synchronized")
+        git("config", key, "school")
+        receipt(2, "--branch", "spare", target=UNSET)
+        git("config", "--unset", key)
     # A setting for the pushes of that branch, or of every branch, settles it.
     for key in ("branch.spare.pushRemote", "remote.pushDefault"):
         git("config", key, "origin")
@@ -226,5 +234,6 @@ with tempfile.TemporaryDirectory(prefix="jalonne-branch-remote-") as directory:
     git("checkout", "-q", "--detach", "draft")
     heads = "detached"
     receipt(0, *draft, remote="origin", revision="synchronized")
+    receipt(0, "--branch", "absent", remote="origin", revision="synchronized")
 
 print("ok receipt never guesses the remote of a branch or tag among several")

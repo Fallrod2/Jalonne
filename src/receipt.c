@@ -35,8 +35,8 @@ static const char help[] =
     "          [--expect OID] [--offline]\n"
     "Defaults to the configured upstream or origin and the current branch.\n"
     "An explicit remote uses the current branch unless a target is given.\n"
-    "Without --remote, --branch NAME uses the remote set for local branch NAME,\n"
-    "and --tag the remote of the current branch or your only remote.\n"
+    "Without --remote, --branch NAME uses the remote set for local branch NAME.\n"
+    "If it has none, and for --tag, the current branch or your only remote decides.\n"
     "If a remote is not configured, list yours with git remote -v and pass\n"
     "--remote NAME.\n"
     "Detached HEAD needs a branch or tag. Use only in trusted Git clones.\n"
@@ -249,8 +249,9 @@ static bool default_remote(struct output *o, char *remote, bool *several)
     return true;
 }
 
-/* Whether the branch in HEAD, if any, names no other remote than the default one. */
-static bool undisputed(struct output *o, struct destination *dst)
+/* Whether the branch in HEAD, if any, names no other remote than the default one. Tell
+ * whether it names that one. */
+static bool undisputed(struct output *o, struct destination *dst, bool *named)
 {
     static const char *const keys[] = {"remote", "pushRemote"};
     for (size_t i = 0; *dst->branch && i < 2; i++) {
@@ -261,6 +262,7 @@ static bool undisputed(struct output *o, struct destination *dst)
         dst->problem = "the named branch has no remote setting; choose with --remote";
         if (*other && strcmp(other, dst->remote))
             return false;
+        *named |= *other != 0;
     }
     return true;
 }
@@ -278,7 +280,7 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
     char *branch = dst->branch, *remote = dst->remote, *ref = dst->ref;
     char merge[WIDTH] = "";
     bool unset = false; /* No setting gives the remote of the named branch or tag. */
-    bool several = false;
+    bool several = false, named = false;
     int rc = GIT(o, "symbolic-ref", "--quiet", "HEAD");
     dst->problem = "HEAD unavailable or not a local branch";
     if ((rc == 0 && (!line(o, branch, WIDTH) || strncmp(branch, "refs/heads/", 11))) ||
@@ -325,11 +327,12 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
         if (*push_remote && strcmp(push_remote, remote))
             return false;
         if (unset && !*push_remote) {
-            if (opt->branch && !undisputed(o, dst))
+            if (opt->branch && !undisputed(o, dst, &named))
                 return false;
-            /* Nothing says which remote takes a tag, so origin would be a guess. */
-            dst->problem = "several remotes for this tag; choose with --remote";
-            if (opt->tag && several)
+            /* Nothing says which remote takes the ref, so origin would be a guess. */
+            dst->problem = opt->tag ? "several remotes for this tag; choose with --remote" :
+                                      "several remotes for this branch; choose with --remote";
+            if (several && !named)
                 return false;
         }
     }
