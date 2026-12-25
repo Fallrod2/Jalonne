@@ -438,6 +438,14 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         run("git", "config", "--unset-all", "remote.origin.fetch", "^\\^")
     run("git", "config", "--add", "remote.origin.fetch", "^refs/heads/other")
     check(remotes="PASS", upstream="PASS")
+    # A branch without a commit has no ref to list, but its settings are readable.
+    run("git", "symbolic-ref", "HEAD", "refs/heads/private-marker-new")
+    for merge, code, status in (("private-marker-branch", 0, "PASS"), ("other", 1, "WARNING")):
+        run("git", "config", "branch.private-marker-new.remote", "origin")
+        run("git", "config", "branch.private-marker-new.merge", f"refs/heads/{merge}")
+        details = check(code, remotes="PASS", upstream=status)
+        assert ("left out" in details["upstream"]) == (merge == "other"), details
+    run("git", "symbolic-ref", "HEAD", "refs/heads/private-marker-branch")
     run("git", "config", "--unset-all", "remote.origin.fetch", "^\\^")
 
     # Git passes over an unusable .git and describes the repository above it.

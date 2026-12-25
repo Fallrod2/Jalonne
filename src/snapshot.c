@@ -2261,10 +2261,11 @@ enum fetch_gap current_exclusion(struct output *o)
     if (rc)
         return rc == 1 ? GAP_NONE : GAP_UNREAD;
     if (read_line(o, ref, sizeof ref) || strncmp(ref, "refs/heads/", 11) ||
-        GIT(o, "for-each-ref", "--format=%(upstream)", ref))
+        GIT(o, "for-each-ref", "--format=%(upstream)", ref) || o->warned)
         return GAP_UNREAD;
-    /* An empty line means no upstream. Without a line, the branch has no commit. */
-    if (o->len == 1 && *o->data == '\n')
+    /* An empty line means no upstream. Without a line, the branch has no commit yet,
+     * and its settings alone tell whether a refspec excludes it. */
+    if (!o->len || (o->len == 1 && *o->data == '\n'))
         *upstream = 0;
     else if (read_line(o, upstream, sizeof upstream))
         return GAP_UNREAD;
