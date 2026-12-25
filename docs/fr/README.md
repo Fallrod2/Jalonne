@@ -195,6 +195,8 @@ Jalonne vérifie les fichiers demandés dans la révision annoncée par le serve
 
 Si la ligne indique `http:// and git:// are not queried`, le serveur n’a pas été contacté : un reçu n’interroge que les dossiers locaux, SSH et `https://`. Si le serveur a aussi une adresse `https://` ou SSH, donne-la au remote avec `git remote set-url origin ADRESSE`, puis relance le reçu.
 
+Si tu as cloné le dépôt du cours, puis ajouté le tien comme second remote, ta branche peut encore suivre celle du cours. Sans `--remote`, le reçu se compare alors au dépôt du cours et affiche `ahead`, et un simple `git push` peut y envoyer ton travail. Quand l’indication dit `another remote already has these commits`, ne pousse pas tout de suite : compare `git remote -v` avec les consignes, puis indique le remote du rendu, par exemple `j receipt --remote origin --branch main`. Jalonne ne sait pas lequel est le bon.
+
 Pour retrouver un changement de cible, conserve en privé la destination vérifiée et l’identifiant complet affiché sur la ligne `remote_commit` du premier contrôle. Passe cet identifiant en minuscules à `j receipt --remote origin --tag rendu-final --expect "$COMMIT_ATTENDU"`. Une différence est signalée même si ta copie locale a suivi le changement. Le contrôle porte sur le commit visé, sans vérifier le texte d’un tag annoté.
 
 Pour réutiliser des contraintes, affiche un modèle avec `j spec template`. Crée ton propre fichier hors du dépôt, par exemple `~/rendu.rules`, après avoir relu les consignes. Voici un exemple fictif.

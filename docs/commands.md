@@ -114,6 +114,16 @@ After `ref not advertised`, the hint can say that the branch may have been merge
 
 Replace `origin`, `main` and `submission` with your remote, branch and tag. Run `git fetch origin` before you read `origin/main`. If a push is rejected, the server has commits that you lack: fetch and review them. Do not force the push, because that can delete a teammate's work. Do not move a published tag either. If it lacks a correction, follow the resubmission rules of your course.
 
+### A course remote beside your own
+
+You may have cloned the course repository, renamed that remote to `upstream` and added your own repository as `origin`. After `git push origin main` without `-u`, your `main` still tracks the course's branch, so receipt compares with `upstream` and says `ahead`. A plain `git push` would then send your work to the course repository, if you may write there.
+
+When receipt chose the remote itself and a cached branch of another configured remote contains your HEAD, the `ahead` hint therefore says that another remote already has these commits. It does not know which remote is right. Read your assignment, compare the addresses with `git remote -v` and name the submission remote:
+
+    j receipt --remote origin --branch main
+
+If that is where you submit, `git push -u origin main` makes it the default for later pushes and receipts. The hint relies on what your clone last saw, without asking the other server. It does not change the target, the statuses or the exit code. A remote that is this same repository does not count.
+
 ### Different fetch and push addresses
 
 Receipt compares one address. It exits 2 with `multiple or different fetch and push URLs` when a push goes elsewhere, for example with a `pushInsteadOf` rule that turns HTTPS into SSH. Your work arrives at the push address, so add it as a second remote and check that one:
