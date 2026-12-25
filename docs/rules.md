@@ -139,7 +139,7 @@ Jalonne reads only local Git objects under 64 KiB (65,536 bytes), with at most t
 
 ### What a pass does not tell
 
-`spec check` evaluates the listed rules only. Exit 0 does not mean that the whole commit is ready to push. It does not make three checks that `j receipt` makes:
+`spec check` evaluates the listed rules only. Exit 0 does not mean that the whole commit is ready to push, and some instructions [cannot be written as a rule](#what-a-checklist-cannot-check). It does not make three checks that `j receipt` makes:
 
 | Receipt check | What it reports | How to check before a push |
 | --- | --- | --- |
@@ -148,6 +148,58 @@ Jalonne reads only local Git objects under 64 KiB (65,536 bytes), with at most t
 | `lfs_content` | A required file that is only a Git LFS pointer | By hand: `git show HEAD:PATH` run through `head -n 3`, with the path from the repository root. A pointer starts with `version https://git-lfs.github.com/spec/v1`. |
 
 After the push, `j receipt --spec "$HOME/handin.rules"` reports all three. It looks for LFS pointers only among the paths of `require` and `--require`, and it never verifies the content stored by Git LFS. Check that content yourself, for example in a fresh clone.
+
+## What a checklist cannot check
+
+Some instructions have no rule, and others only have one in part. The checklist then passes although the instruction is broken, so exit 0 does not cover the whole instruction sheet. Go through this table by hand.
+
+| Instruction | What the rules can do | Command below |
+| --- | --- | --- |
+| Hand in only the listed files | `require` each file. An extra `notes.docx` still passes. | Files |
+| No editor backups such as `main.c~` | `forbid` one exact path. `forbid *~` is invalid. | Files |
+| At least one source file in `src` | `require src/main.c` if you know a name. `require src/` is invalid. | Files |
+| No `*.o` in one folder only | `forbid *.o` covers the whole repository. `forbid src/*.o` is invalid. | Files |
+| No folder named `build` at any depth | `forbid` each known path. `forbid **/build` is invalid. | Folders |
+| No file above a size | Nothing | Sizes |
+| No compiled program | `forbid` a known name, not `solver2` or another new one | Files that are not text |
+| One login per line in `AUTHORS` | `require AUTHORS`, even if it is empty | Text of a file |
+| A tag named after a pattern | Nothing. `j receipt --tag` takes one exact name. | Tags |
+
+Run the commands from the root of your trusted checkout. They only read the last local commit (HEAD). To examine another one, replace `HEAD` with its full ID, for example the one in the `remote_commit` row of a receipt.
+
+**Files.** Compare this list with your instructions, line by line. It has every file of the commit and nothing else. A submodule is one line without its files.
+
+    git -c core.quotePath=false ls-tree -r --name-only --full-tree HEAD
+
+**Folders.** Look for the forbidden name at the end of each line. Git records no empty folder.
+
+    git ls-tree -r -d --name-only --full-tree HEAD
+
+**Sizes.** The number before the name is the size in bytes: 1 MiB is 1048576. A submodule has `-`.
+
+    git ls-tree -r -l --full-tree HEAD
+
+**Files that are not text.** This compares the commit with an empty tree. A line that starts with two `-` instead of two numbers is a file that Git does not treat as text, such as a compiled program, an image or a PDF. A script is text, and `.gitattributes` can change the answer for a file.
+
+    git diff --numstat --no-ext-diff --no-textconv "$(git hash-object -t tree /dev/null)" HEAD
+
+**Text of a file.** This prints the committed version, not your working copy.
+
+    git cat-file blob HEAD:AUTHORS
+
+**Tags.** This lists the local tags on HEAD. Compare the name with the pattern in your instructions by eye, letter by letter. Then check that exact name on the server.
+
+    git tag --points-at HEAD
+    j receipt --tag handin-1.0 --spec "$HOME/handin.rules"
+
+A receipt can pass for any tag that leads to the right commit, even if its name does not follow the pattern.
+
+A checklist holds at most 64 rules. For more, such as 20 exercises with four files each, split it into several files with their own header and check them one after the other. Each file must pass.
+
+    j spec check "$HOME/handin-1.rules"
+    j spec check "$HOME/handin-2.rules"
+
+`j receipt` takes one `--spec`, so run it once per file too.
 
 ## See why a rule failed
 
