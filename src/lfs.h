@@ -11,4 +11,11 @@
 void lfs_pointers(struct report *r, struct output *o, char *commit,
                   char *const paths[], size_t count);
 
+/* Set each note to fixed text, or to NULL for a file that is read and is no script
+ * whose first line ends with CR LF. A file of 64 KiB or more, or one that cannot be
+ * read with the others of its batch, gets a note that it was not checked. Same paths and number of Git calls as
+ * above. Nothing is executed. */
+void script_line_ends(struct output *o, char *commit, char *const paths[],
+                      const char *notes[], size_t count);
+
 #endif

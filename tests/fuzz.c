@@ -552,7 +552,8 @@ static bool fuzz_tree(struct input *in, bool mutated)
     return report.code != 2;
 }
 
-/* A sized listing and the small file that it names, read to find LFS pointers. */
+/* A sized listing and the small file that it names, read to find LFS pointers
+ * and scripts with a Windows line end. */
 static const struct seed pointer_seeds[] = {
     SEED("version https://git-lfs.github.com/spec/v1\noid sha256:" A64 "\nsize 5242880\n"),
     SEED("version https://git-lfs.github.com/spec/v1\next-0-x sha256:" A64 "\n"
@@ -588,6 +589,10 @@ static bool fuzz_pointer(struct input *in, bool mutated)
     char commit[] = A, path[] = "Makefile", *paths[] = {path};
     pointer_rows = 0;
     lfs_pointers(&found, out, commit, paths, 1);
+    const char *note = NULL;
+    script_line_ends(out, commit, paths, &note, 1);
+    REQUIRE_THAT(mutated || !note);
+    REQUIRE_THAT(!note || strncmp(note, "first line ends", 15) || !memcmp(blob.data, "#!", 2));
     free(out);
     blob_reply = NULL;
     REQUIRE_THAT(!found.code && pointer_rows <= 1 && (mutated || pointer_rows));

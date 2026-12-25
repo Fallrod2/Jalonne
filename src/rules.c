@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "rules.h"
+#include "lfs.h"
 #include "missing.h"
 #include "names.h"
 #include <fcntl.h>
@@ -579,6 +580,23 @@ static void show_evidence(const void *data, bool json)
         printf("  %zu more not shown\n", f->total - f->shown);
 }
 
+/* A passing executable rule can still name a script that does not start. */
+static void script_hints(const struct inspection_state *state, struct output *o, char *commit,
+                         const char *hints[])
+{
+    char *paths[RULE_LIMIT];
+    const char *notes[RULE_LIMIT];
+    size_t rules[RULE_LIMIT], count = 0;
+    for (size_t i = 0; i < state->count; i++)
+        if (state->found[i].rule->kind == EXECUTABLE && state->found[i].result == PASS) {
+            rules[count] = i;
+            paths[count++] = (char *)state->found[i].rule->path;
+        }
+    script_line_ends(o, commit, paths, notes, count);
+    for (size_t i = 0; i < count; i++)
+        hints[rules[i]] = notes[i];
+}
+
 int rules_check(const struct rules *rules, struct report *r, struct output *o,
                 char *commit, bool show_lines)
 {
@@ -604,6 +622,8 @@ int rules_check(const struct rules *rules, struct report *r, struct output *o,
         if (missing[i] && !hints[i])
             hints[i] = state.found[i].near.parent ? state.found[i].near.parent :
                        state.found[i].near.deeper;
+    if (complete)
+        script_hints(&state, o, commit, hints);
     for (size_t i = 0; i < rules->count; i++) {
         struct finding *f = &state.found[i];
         if (r->show_paths && complete && f->result == FAIL) {

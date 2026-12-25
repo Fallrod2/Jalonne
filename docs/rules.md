@@ -22,10 +22,10 @@ Try the [synthetic C checklist](../examples/c.rules) with `./j spec validate exa
 Use a regular file up to 65,536 bytes. The final path component cannot be a symlink. Empty lines and lines beginning with # are ignored. Use LF or CRLF. One UTF-8 byte order mark (U+FEFF), which some editors add at the start of a file, is skipped. Anywhere else it is an ordinary character. Start with the exact version header and add 1 to 64 rules. Separate each keyword and its operand with one space. Paths are literal (with [one exception](#unseen-characters) for `forbid`), case-sensitive, repository-relative and at most 4,095 bytes. Spaces inside names are allowed. Do not quote names: quotes are matched as part of the name, and a `forbid` operand wrapped in matching single or double quotes is invalid because it would pass while the unquoted file is committed. A file really named that way cannot be listed; forbid its parent directory or a `*.` suffix instead. Leading or trailing spaces, control bytes, backslashes, glob characters, empty components and dot segments are invalid.
 
 - `require` checks for a regular file. Symlinks and directories fail.
-- `executable` also requires the tracked Git mode 100755. It never runs the file.
+- `executable` also requires the tracked Git mode 100755. It never runs the file. A [note](#scripts-with-windows-line-ends) can follow a passing rule.
 - `forbid` rejects any matching entry including trees and symlinks. A literal path starts at the repository root. The only pattern syntax is a leading `*.` followed by a literal suffix without slashes. A suffix pattern applies at every depth, including hidden names.
 
-`require` and `executable` check the tracked entry and its mode without reading file contents. An empty regular file satisfies `require`, and it also satisfies `executable` if its tracked mode is 100755. For example, in a commit with an empty `main.c` and a directory `src/build`, `require main.c` and `forbid build` both pass if there is no root `build`. Add a separate `forbid src/build` rule to reject that nested directory.
+`require` and `executable` decide from the tracked entry and its mode, never from file contents. Only the [note about Windows line ends](#scripts-with-windows-line-ends) reads a file that `executable` names, and it changes no result. An empty regular file satisfies `require`, and it also satisfies `executable` if its tracked mode is 100755. For example, in a commit with an empty `main.c` and a directory `src/build`, `require main.c` and `forbid build` both pass if there is no root `build`. Add a separate `forbid src/build` rule to reject that nested directory.
 
 Trailing comments are not supported. Put each comment on its own line starting with #. A `forbid` operand that contains a space, a joiner or an invisible character (listed below) followed by #, or starts with # followed by one of them, is invalid because the comment would become part of the name and the rule would never match. This also excludes real names of that form. Forbid its parent directory or a `*.` suffix instead. A name at the repository root without a suffix, such as `notes #1`, cannot be forbidden in this version. A # without that spacing is part of the name, as in `a#b` or `#main.c#`. `require` and `executable` accept names such as `TP #1.pdf`, so a trailing comment there reports `FAIL` unless a file has that exact name.
 
@@ -96,6 +96,8 @@ A failed `require` or `executable` rule can be followed by one hint when the rea
 
 A passing `forbid` rule can also have a hint: `this revision has a match in different letter case`. The commit has for example `Build/` or `MAIN.O` while the rules are `forbid build` and `forbid *.o`. The result stays `PASS` because names are compared exactly. If the entry should be excluded too, add a rule with its spelling. Only the letters A to Z are compared this way. In the same way, `this revision has a match with its accented letters stored in another form` means that the commit has an entry that looks the same as the excluded name.
 
+A passing `executable` rule can have a hint about the [first line of a script](#scripts-with-windows-line-ends).
+
 A hint never changes a result. It never names another file. No hint means that no reason was certain. `j receipt` gives the same hints for its rules and for `--require`.
 
 Results follow checklist order and show physical line numbers. Missing objects, an incomplete listing or a change to HEAD during a default check produce exit 2. An incomplete listing also adds a [`tree_listing` row](#evidence). When the nearest `.git` is damaged, Git can silently use a repository in a parent directory. The command then reports UNKNOWN and exits 2 instead of checking that other project, also with `--commit`. A commit can satisfy the rules even with uncommitted changes. The command never checks remote status.
@@ -103,6 +105,25 @@ Results follow checklist order and show physical line numbers. Missing objects, 
 Submodule contents are not inspected. When the commit contains a submodule, the report ends with `SKIPPED submodules not inspected` and the exit code is unchanged. Inside a submodule directory the command checks that submodule's repository, so run it from the project you intend to submit. A bare repository must be [named with `GIT_DIR`](privacy.md).
 
 If the commit cannot be resolved, its row says whether Git 2.45 or newer is required, no Git repository was found, or the commit is unavailable (for example before the first commit). See [local schema 1](specifications/local-check.md).
+
+### Scripts with Windows line ends
+
+A script written on Windows can be committed with CR LF line ends. If its first line is `#!/bin/sh` followed by a carriage return, the system looks for an interpreter whose name ends with that character, and `./run.sh` does not start. When a file of an `executable` rule starts with `#!` and its first line ends with CR LF in the checked commit, `j spec check` and `j receipt --spec` add this hint:
+
+    PASS     executable_file  line 2    run.sh
+      hint: first line ends with a carriage return; the script may not start on Linux or macOS
+
+The rule stays `PASS`, because your instructions decide whether this matters. To convert the file in Git Bash, Linux or macOS and commit it:
+
+    tr -d '\r' < run.sh > run.sh.new
+    cat run.sh.new > run.sh
+    rm run.sh.new
+    git add run.sh
+    git commit -m "Use LF line ends in run.sh"
+
+`tr` removes every carriage return, so review `git diff --cached` before you commit. Using `cat` keeps the executable bit. If Git converts line ends in your clone, the file on disk can differ from the committed one: check the commit again with `j spec check`. To keep LF in every clone, add the line `*.sh text eol=lf` to `.gitattributes`.
+
+Jalonne reads only local Git objects under 64 KiB (65,536 bytes), with at most two Git calls for every 16 `executable` rules. It never reads the working copy for this, runs the script or prints its content. The hint `first line not checked for a carriage return: file too large, or a Git object unreadable` means that nothing is known about the line ends. Files are read in groups of 16, so one unreadable object also gives this hint to the others of its group. Only the first line is examined: no hint does not mean that the script works.
 
 ### What a pass does not tell
 
