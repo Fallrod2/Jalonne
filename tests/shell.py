@@ -98,6 +98,12 @@ def exercise(shell, flags):
                                ("j receipt --spec", b"files\n"),
                                ("j receipt --require", b"files\n")):
             assert run(*cmd, code, extra={**extra, "LINE": line}) == expected, line
+        # The equals form must leave only the file name for _files to complete.
+        code = ('compdef() { : }\ncompadd() { print -r -- flags }\n'
+                '_files() { print -r -- "$IPREFIX" "$PREFIX" }\nsource "$HOME/comp"\n'
+                'words=(j receipt "$TOKEN")\nCURRENT=3\nPREFIX=$TOKEN\n_jarvis_complete')
+        for token, expected in (("--require=M", b"--require= M\n"), ("--spec=M", b"flags\n")):
+            assert run(*cmd, code, extra={**extra, "TOKEN": token}) == expected, token
         # Capture the candidates handed to compadd. Zsh applies the prefix match.
         code = ('compdef() { : }\ncompadd() { shift; print -rl -- "$@" }\nsource "$HOME/comp"\n'
                 'words=(j receipt --spe)\nCURRENT=3\n_jarvis_complete')
