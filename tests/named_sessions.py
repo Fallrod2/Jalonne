@@ -82,11 +82,19 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
     assert report("resume")["session"] == refreshed
     run("pause", "unrelated", cwd=two)
     before = db.read_bytes()
-    for query in ("api", "API", "absent", "one/api"):
+    absent = "No saved project has this name. Check j recent."
+    several = "Several saved projects match. Use a longer path, such as --project team/api."
+    for query, message in (("api", several), ("API", absent), ("absent", absent), ("one/api", absent)):
         obj = report("resume", "--project", query, code=1)
-        assert set(obj) == {"schema", "error", "error_code"} and note not in obj["error"]
-        assert obj["error_code"] == "no_unique_project"
-        run("resume", "--project", query, "--path", code=1)
+        assert obj == {"schema": 1, "error": message, "error_code": "no_unique_project"}, obj
+        for args in (("resume",), ("resume", "--path"), ("resume", "--changes"), ("forget",)):
+            proc = sp.run([binary, *args, "--project", query], cwd=home, env=env,
+                          capture_output=True, timeout=15)
+            assert proc.returncode == 1 and not proc.stdout, (args, query, proc)
+            assert proc.stderr.decode() == f"j: {message}\n", (args, query, proc.stderr)
+        row, = (c for c in report("departure", "--project", query, code=1)["checks"]
+                if c["id"] == "project")
+        assert row["status"] == "FAIL" and row["detail"] + "." == message[0].lower() + message[1:], row
     assert report("resume", "--project", "lab one/api")["session"] == refreshed
     assert report("resume", "--project", one)["session"] == refreshed
     assert db.read_bytes() == before

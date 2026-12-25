@@ -660,6 +660,12 @@ static int pause_project(const char *note, bool json, bool keep_note)
     return changed_history();
 }
 
+/* Departure words the two project cases the same way. */
+static const char no_match[] = "No saved project has this name. Check j recent.";
+static const char several_match[] =
+    "Several saved projects match. Use a longer path, such as --project team/api.";
+static const char no_position[] = "No such saved project. Try j recent or j pause.";
+
 int workspace(int argc, char **argv)
 {
     bool pause = !strcmp(argv[0], "pause"), resume = !strcmp(argv[0], "resume");
@@ -749,10 +755,9 @@ int workspace(int argc, char **argv)
                            history_forget(number, &removed);
         if (rc == HISTORY_BUSY)
             return error_result(false, 2, CODE_HISTORY_BUSY, busy);
-        if (rc == 1)
-            return error_result(false, 1, CODE_NO_UNIQUE_PROJECT, project ?
-                "No unique saved project. Check j recent or use a longer path." :
-                "No such saved project. Try j recent or j pause.");
+        if (rc == 1 || rc == HISTORY_AMBIGUOUS)
+            return error_result(false, 1, CODE_NO_UNIQUE_PROJECT,
+                                rc == 1 ? project ? no_match : no_position : several_match);
         if (rc && rc != HISTORY_LEFTOVERS)
             return storage_error(false, "Cannot remove entry.");
         if (number || project) {
@@ -785,12 +790,9 @@ int workspace(int argc, char **argv)
         number = history_project(h, project);
     if (!resume)
         recent(h, json);
-    else if (!number)
+    else if (!number || number > h->count)
         result = error_result(json, 1, CODE_NO_UNIQUE_PROJECT,
-                              "No unique saved project. Check j recent or use a longer path.");
-    else if (number > h->count)
-        result = error_result(json, 1, CODE_NO_UNIQUE_PROJECT,
-                              "No such saved project. Try j recent or j pause.");
+                              !project ? no_position : number ? several_match : no_match);
     else if (changes) {
         const char *code, *error = show_changes(&h->items[number - 1], json, &code);
         if (error)
