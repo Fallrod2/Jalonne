@@ -12,6 +12,7 @@ const char *entry_hint(const char *record);
 struct near_name {
     bool exact, letters; /* A name with other letter case outweighs other accents. */
     const char *hint; /* Fixed text, or NULL. */
+    const char *parent; /* A link or submodule above the path: fixed text, or NULL. */
 };
 /* Compare one entry of a validated ls-tree record with a path. The hint is certain
  * only once the whole listing was read without error. An exact name wins. */

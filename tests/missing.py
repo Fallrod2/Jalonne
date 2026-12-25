@@ -17,9 +17,11 @@ LINK = "this revision has a symbolic link with this name, not a regular file"
 MODULE = "this revision has a submodule with this name, not a regular file"
 MODE = "this revision has the file without the executable bit"
 MATCH = "this revision has a match in different letter case"
+LINK_ABOVE = "this revision has a symbolic link at a parent of this path, not a folder"
+MODULE_ABOVE = "this revision has a submodule at a parent of this path, not a folder"
 ACCENTS = "this revision has the path with its accented letters stored in another form"
 MATCH_ACCENTS = "this revision has a match with its accented letters stored in another form"
-COMMITTED = (CASE, DIRECTORY, LINK, MODULE, MODE)  # Proved by the commit alone.
+COMMITTED = (CASE, DIRECTORY, LINK, MODULE, MODE, LINK_ABOVE, MODULE_ABOVE)  # By the commit.
 if not __debug__:
     raise RuntimeError("Run with Python assertions enabled")
 
@@ -91,6 +93,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     git("update-index", "--add", "--cacheinfo", f"120000,{module},link.sh")
     git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},linked")
     git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},sub")
+    git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},deep/er/sub")
+    git("update-index", "--add", "--cacheinfo", f"120000,{module},deep/er/link")
     git("commit", "-qm", "fixture")
     git("clone", "-q", "--bare", repo, tmp / "remote.git", cwd=tmp)
     git("remote", "add", "origin", tmp / "remote.git")
@@ -116,7 +120,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         "absent.c": None, "docs/absent": None,
         # Not regular files, or files that a commit here could not add.
         "folder": None, "pointer": None, "alias/deep/plan.txt": None, "nested/inner": None,
-        "module/file": None,
+        "module/file": MODULE_ABOVE,
         # The exact name is there as another kind of entry.
         "Readme": LINK, "case/a": LINK, "Src": DIRECTORY, "turned": LINK, "sub": MODULE,
     }
@@ -145,6 +149,26 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     assert rows("receipt", "--spec", spec, code=1) == rules
     assert (repo / ".git/index").read_bytes() == index
     print("ok letter case, ignored and uncommitted reasons")
+
+    # A parent is a link or a submodule. A mere prefix of its name is not one. These
+    # conflict with rules above for the parents themselves, so they have their own list.
+    parents = {
+        "turned/a": LINK_ABOVE, "Readme/deep/a": LINK_ABOVE, "deep/er/link/a/b": LINK_ABOVE,
+        "sub/a/b": MODULE_ABOVE, "deep/er/sub/a": MODULE_ABOVE, "linked/a.c": MODULE_ABOVE,
+        "sub0/a": None, "su/a": None, "turne/a": None, "deep/er/su": None,
+    }
+    nested = tmp / "nested.rules"
+    nested.write_text("jarvis-spec 1\n" + "".join(f"require {n}\n" for n in parents) +
+                      "executable module/file\n")
+    above = [("required_file", "FAIL", name, hint) for name, hint in parents.items()]
+    whole = above + [("executable_file", "FAIL", "module/file", MODULE_ABOVE)]
+    assert rows("spec", "check", nested, code=1) == whole
+    assert rows("receipt", "--spec", nested, code=1) == whole
+    options = [part for name in parents for part in ("--require", name)]
+    assert rows("receipt", *options, code=1) == above
+    assert rows("spec", "check", nested, code=1, cwd=tmp / "remote.git",
+                extra=dict(GIT_DIR=".")) == whole
+    print("ok a submodule or a symbolic link above the path")
 
     # A mode that Git does not compare can look executable here with a clean status.
     git("config", "core.fileMode", "false")
@@ -199,7 +223,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         extra["REPLY"] = reply
         assert rows(*local, code=1, extra=extra) == from_commit, reply
     # --require proves absence by path. Without a whole listing, only case is lost.
-    no_case = [(*c[:3], None if c[3] == CASE else c[3]) for c in rules[:len(expected)]]
+    no_case = [(*c[:3], None if c[3] in (CASE, MODULE_ABOVE) else c[3]) for c in rules[:len(expected)]]
     for reply in ("", "garbage\\0", f"100644 blob {'a' * 40}\\tMAKEFILE"):
         extra = dict(PATH=path, BROKEN="-r -t", REPLY=reply)
         found = rows(*receipt, code=1, extra=extra)

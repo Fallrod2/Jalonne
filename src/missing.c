@@ -45,9 +45,25 @@ const char *entry_hint(const char *record)
     return NULL;
 }
 
+/* Git lists nothing below a link or a submodule, so no file can be there. */
+static const char *parent_hint(const char *record, const char *name, const char *path)
+{
+    size_t n = strlen(name);
+    if (strncmp(name, path, n) || path[n] != '/')
+        return NULL;
+    if (!strncmp(record, "120000 ", 7))
+        return "this revision has a symbolic link at a parent of this path, not a folder";
+    if (!strncmp(record, "160000 ", 7))
+        return "this revision has a submodule at a parent of this path, not a folder";
+    return NULL;
+}
+
 void compare_name(struct near_name *near, const char *record, const char *name,
                   const char *path)
 {
+    const char *parent = parent_hint(record, name, path);
+    if (parent)
+        near->parent = parent;
     if (!strcmp(name, path)) {
         near->exact = true;
         near->hint = entry_hint(record);
