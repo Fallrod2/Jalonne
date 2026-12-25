@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -302,3 +303,112 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-upstream-") as directory:
     project, = json.loads(run(root, binary, "sweep", "--json", code=2))["projects"]
     assert project["upstream_several_push_addresses"] is None, project
     print("ok several push addresses after accepted and refused pushes")
+
+    # A push to a folder moves the cached branch of a hosted remote as well.
+    env["HOME"] = str(root / "served-home")
+    repo, usb = root / "served", root / "private-marker-usb.git"
+    run(root, "git", "init", "-b", "main", repo)
+    git("commit", "--allow-empty", "-m", "base")
+    git("clone", "--bare", ".", usb)
+    git("remote", "add", "origin", hosted)
+    git("config", "remote.origin.pushurl", str(usb))
+    git("commit", "--allow-empty", "-m", "only on this machine")
+    git("push", "-u", "origin", "main")
+    git("branch", "--track", "other", "origin/main")
+    run(repo, binary, "pause")
+
+    def served(current, other, local, code=0):
+        """The two notices of departure and the field of sweep."""
+        for extra in ((), ("--project", "served")):
+            text = run(root if extra else repo, binary, "departure", *extra, "--json", code=code)
+            checks = {c["id"]: (c["status"], c["detail"]) for c in json.loads(text)["checks"]}
+            assert checks["current_branch"] == ("PASS", "matches cached upstream"), checks
+            assert checks.get("upstream_remote") == current, checks
+            assert checks.get("other_remotes") == other, checks
+            if not code:
+                assert checks["other_branches"][0] == "PASS", checks
+        project, = json.loads(run(root, binary, "sweep", "--json", code=code))["projects"]
+        assert project["upstream_local_path"] is local, project
+        assert project["upstream_same_repository"] is (None if code else False), project
+        assert project["status"] == ("UNKNOWN" if code else "CLEAN"), project
+        plain = run(root, binary, "sweep", code=code)
+        assert (b"upstream is a local path" in plain) is (local is True), plain
+
+    noticed, silent = (folder, only(1), True), (None, None, False)
+    for push in (str(usb), "../private-marker-usb.git", usb.as_uri(), str(root / "absent"),
+                 "C:/private-marker.git", "c:\\private-marker.git"):
+        git("config", "remote.origin.pushurl", push)
+        served(*noticed)
+    # One path among several push addresses may be the only one that accepted.
+    git("config", "--add", "remote.origin.pushurl", hosted)
+    served(*noticed)
+    for push in (hosted, "git@example.invalid:private-marker.git", "C:private-marker.git",
+                 "CD:/private-marker.git", "1:/private-marker.git"):
+        git("config", "--replace-all", "remote.origin.pushurl", push)
+        served(*silent)
+    git("config", "--unset", "remote.origin.pushurl")
+    served(*silent)
+    git("config", f"url.{usb}.pushInsteadOf", hosted)
+    served(*noticed)
+    git("config", "--unset", f"url.{usb}.pushInsteadOf")
+    git("config", "remote.origin.pushurl", str(usb))
+
+    # A cached branch of a remote without such an address settles it for the others.
+    git("remote", "add", "school", hosted)
+    served(*noticed)
+    git("update-ref", "refs/remotes/school/main", "main")
+    served(folder, None, True)
+    git("remote", "remove", "school")
+    # The current branch can also rely on that remote without tracking it.
+    git("branch", "--unset-upstream")
+    text = run(repo, binary, "departure")
+    assert b"one remote is a local path, commits may exist only on this machine" in text, text
+    git("branch", "--set-upstream-to=origin/main")
+
+    # Nothing about the notice changes a verdict: neither a warning of Git while it
+    # compares, nor many fetch settings, nor a remote from the user's settings.
+    wrapper, path = root / "bin" / "git", env["PATH"]
+    wrapper.parent.mkdir()
+    wrapper.write_text("#!/bin/sh\ncase \"$*\" in *'rev-list --branches '*)\n"
+                       "    echo 'warning: ignoring broken ref refs/remotes/x' >&2 ;;\nesac\n"
+                       f"exec '{shutil.which('git')}' \"$@\"\n")
+    wrapper.chmod(0o700)
+    env["PATH"] = f"{wrapper.parent}{os.pathsep}{path}"
+    served(*noticed)
+    env["PATH"] = path
+    git("branch", "--no-track", "loose", "main")
+    noticed = (folder, only(2), True)
+    config = repo / ".git" / "config"
+    kept = config.read_text()
+    config.write_text(kept + '[remote "origin"]\n' + "".join(
+        f"\tfetch = +refs/heads/x{i}:refs/remotes/origin/x{i}\n" for i in range(120)))
+    served(*noticed)
+    git("config", "--remove-section", "remote.origin")
+    shared.write_text(f'[remote "origin"]\n\turl = {hosted}\n\tpushurl = {usb}\n'
+                      "\tfetch = +refs/heads/*:refs/remotes/origin/*\n")
+    env["GIT_CONFIG_GLOBAL"] = str(shared)
+    served(*noticed)
+    # A path here says nothing about where an unreadable address leads.
+    shared.write_text(shared.read_text().replace(f"\turl = {hosted}\n", ""))
+    git("branch", "-D", "loose")
+    served(("UNKNOWN", "cannot read the upstream remote address"),
+           ("SKIPPED", "1 with an unreadable upstream address"), None, 2)
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    print("ok a push address that is a folder, behind a hosted fetch address")
+
+    # A remote on a Windows drive, in a clone that is opened from WSL.
+    config.write_text(kept)
+    git("config", "--unset", "remote.origin.pushurl")
+    for drive in ("C:/Users/private-marker.git", "C:\\Users\\private-marker.git", "d:/x"):
+        git("config", "remote.origin.url", drive)
+        served(folder, only(1), True)
+        text = run(repo, binary, "receipt", "--offline", "--json", code=2)
+        assert b"local_remote" not in text, text
+    # A remote of the user's settings is judged without asking Git about it.
+    git("branch", "--no-track", "loose", "main")
+    git("config", "--remove-section", "remote.origin")
+    shared.write_text('[remote "origin"]\n\turl = C:/private-marker.git\n'
+                      "\tfetch = +refs/heads/*:refs/remotes/origin/*\n")
+    env["GIT_CONFIG_GLOBAL"] = str(shared)
+    served(folder, only(2), True)
+    print("ok a remote on a Windows drive")

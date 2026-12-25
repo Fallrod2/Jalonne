@@ -104,7 +104,7 @@ bool local_url(const char *url)
 
 /* Git for Windows records such a path as it is. Elsewhere Git takes the letter for
  * a host name, which no hosted repository has. */
-static bool drive_path(const char *url)
+bool drive_path(const char *url)
 {
     return ((*url >= 'a' && *url <= 'z') || (*url >= 'A' && *url <= 'Z')) &&
            url[1] == ':' && (url[2] == '/' || url[2] == '\\');
