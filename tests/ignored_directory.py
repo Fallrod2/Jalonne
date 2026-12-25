@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 from fixture_files import same_advice
+from pty_checks import browse
 
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -30,6 +31,24 @@ def j(cwd, code, *args):
     assert files() == before, "inspection changed the fixture"
     assert proc.returncode == code and not proc.stderr, (args, proc)
     return proc.stdout
+
+
+def now(cwd):
+    """The NOW section, NEXT and directory_ignored of the dashboard."""
+    lines = j(cwd, 0, "--plain").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("  NOW"))
+    stop = next(i for i, line in enumerate(lines) if line.startswith("  CACHED"))
+    following = next(line for line in lines if line.startswith("  NEXT")).split("NEXT")[1]
+    value = json.loads(j(cwd, 0, "--json"))["directory_ignored"]
+    return [line.strip() for line in lines[start + 1:stop]], following.strip(), value
+
+
+def small(cwd, rows=14):
+    """The first interactive frame at 38 columns, with its cursor on the selected row."""
+    lines, cursor = browse([binary, "-i"], cwd, {**env, "TERM": "xterm"}, rows, 38, ())[0]
+    assert lines[cursor[0]][cursor[1]:].startswith(">  1"), (cursor, lines)
+    assert not any("Resize" in line for line in lines) and "q quit" in "".join(lines), lines
+    return lines
 
 
 def checks(cwd, code, *args):
@@ -63,6 +82,12 @@ def ignored(path, name="."):
     plain = j(path, 0, "pause")
     assert "Warning  Git ignores this directory" in plain and "j departure" in plain, plain
     assert paused(path) is True
+    warned, following, value = now(path)
+    assert warned[-1] == "files here are not in Git" and value is True, (warned, value)
+    assert following == "j departure", following
+    lines = small(path)
+    assert "            files here are not in Git" in lines, lines
+    assert any(line == "  NEXT      j departure" for line in lines), lines
     print("ignored", path.relative_to(repo))
 
 
@@ -81,6 +106,9 @@ def included(path, code=0):
     assert "directory" not in checks(path, code, "receipt")
     assert "Warning" not in j(path, 0, "pause")
     assert paused(path) is False
+    warned, _, value = now(path)
+    assert not any("not in Git" in line or "ignore" in line for line in warned), warned
+    assert value is False, value
     print("included", path.relative_to(repo))
 
 
@@ -142,6 +170,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-ignored-") as home:
         ignored(hidden)
         (hidden / "main.c").unlink()
         git("config", "--unset", "core.ignoreCase")
+
+    # Outside Git there is no current directory to judge.
+    assert json.loads(j(root, 0, "--json"))["directory_ignored"] is None
 
     # A rule file that Git cannot read leaves the answer open.
     if os.geteuid():
@@ -245,6 +276,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-ignored-") as home:
         for command in ("departure", "receipt"):
             assert checks(path, 2, command)["directory"]["status"] == "UNKNOWN"
         assert paused(path) is None
+        warned, following, value = now(path)
+        assert "ignore check unavailable" in warned and value is None, (warned, value)
+        assert following != "j pause \"Next step\"", following
         (path / "closed").chmod(0o700)
     ignored(path, ANY)
 
@@ -274,7 +308,50 @@ exec "{real}" "$@"
         env["FAIL"] = query
         assert asked(path, 2)[0]["directory"]["status"] == "UNKNOWN", query
         assert paused(path) is None, query
+        warned, following, value = now(path)
+        assert warned[-1] == "ignore check unavailable" and value is None, (query, warned)
+        assert following == "j departure", (query, following)
     del env["FAIL"]
     repo = root / "objects-0"
     for path in (repo, repo / "build"):
         assert asked(path, 0)[1] == [1, 0, 0], path
+
+    # The dashboard asks nothing at the top, and once in an ordinary directory below it.
+    def dashboard_calls(cwd):
+        calls.write_text("")
+        j(cwd, 0, "--json")
+        lines = calls.read_text().splitlines()
+        return len(lines), sum("check-ignore" in line for line in lines)
+
+    # The dashboard asks about the current directory once, and never at the top.
+    for path, expected in ((repo, 0), (repo / "build", 1)):
+        calls.write_text("")
+        j(path, 0, "--json")
+        assert calls.read_text().count(" check-ignore ") == expected, path
+        assert " --others --ignored " not in calls.read_text(), path
+    env = plain_env
+
+    # Warnings share the smallest view. The operation comes first, then the directory.
+    reopened("crowded", "*\n!*/\n!.bashrc\n")
+    head = sp.run(["git", "rev-parse", "HEAD"], env=env, cwd=repo, check=True,
+                  capture_output=True, text=True, timeout=15).stdout.strip()
+    git("update-index", "--add", "--cacheinfo", f"160000,{head},module")
+    git("commit", "-m", "link")
+    folder("module")
+    path = folder("private-tp")
+    j(path, 0, "pause")
+    warned, following, _ = now(path)
+    assert warned[-2] == "files here are not in Git" and "submodule" in warned[-1], warned
+    assert following == "j departure", following
+    assert any("not in Git" in line for line in small(path))
+    lines = small(path, 15)
+    assert any("not in Git" in line for line in lines) and "submodule" in "".join(lines), lines
+    (repo / ".git/MERGE_HEAD").write_text(head + "\n")
+    warned, following, value = now(path)
+    assert "files here are not in Git" in warned and value is True, warned
+    assert following == "git status", following
+    for rows in (14, 15, 16):
+        text = "\n".join(small(path, rows))
+        assert "merge" in text, text
+        assert ("not in Git" in text) == (rows > 14), (rows, text)
+        assert ("submodule" in text) == (rows > 15), (rows, text)
