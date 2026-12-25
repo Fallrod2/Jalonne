@@ -237,6 +237,12 @@ int inspect_revision(struct session *s, struct output *o, int dirfd, const char 
 /* As snapshot_at_fd. Call inspection_close afterwards, even on failure. */
 int inspect_at_fd(struct session *s, struct output *o, int dirfd, const char *root,
                   struct inspection *in);
+/* For a caller without a scan: list the links of the index once, for the inspected_
+ * functions and visit_submodules. in starts as {0}. False if the listing failed. Those
+ * functions then make their own. */
+bool inspection_list(struct inspection *in, struct output *o, int dirfd);
+/* Whether a complete listing has no link, so that no change can be a submodule. */
+bool inspection_no_links(const struct inspection *in);
 void inspection_close(struct inspection *in);
 /* Whether both saw the same repository. Compare its commit and names separately. */
 bool inspection_same(const struct inspection *a, const struct inspection *b);

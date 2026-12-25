@@ -498,6 +498,73 @@ static enum upstream_ref upstream_ref(struct output *o, const char *path, int di
     return REF_GONE;
 }
 
+/* Every cached ref in one Git reply, so that many gone upstreams need one call. */
+struct cached_refs {
+    struct output *list;
+    struct ref_names names; /* Sorted. */
+    bool read, usable; /* usable: absence from names means something. */
+    bool failed; /* Git did not answer, so do not ask it once per branch either. */
+};
+
+static void read_cached(struct cached_refs *c, const char *path, int dirfd)
+{
+    char below[] = "refs/remotes/";
+    c->read = true;
+    if (!(c->list = malloc(sizeof *c->list)))
+        return;
+    if (DEPARTURE_GIT(c->list, dirfd, path, "for-each-ref", "--format=%(refname)", below)) {
+        c->failed = git_last_failure() != GIT_OUTPUT_LIMIT;
+        return;
+    }
+    /* A warning can stand for an omitted ref, a cut line for several. */
+    size_t length = c->list->len, lines = 0;
+    if (c->list->warned || strlen(c->list->data) != length ||
+        (length && c->list->data[length - 1] != '\n'))
+        return;
+    for (const char *p = c->list->data; (p = strchr(p, '\n')); p++)
+        lines++;
+    if (!(c->names.items = malloc((lines + 1) * sizeof *c->names.items)))
+        return;
+    char *save = NULL;
+    for (char *p = strtok_r(c->list->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
+        if (strncmp(p, below, sizeof below - 1))
+            return;
+        c->names.items[c->names.count++] = p;
+    }
+    qsort(c->names.items, c->names.count, sizeof *c->names.items, compare_names);
+    c->usable = true;
+}
+
+/* The answer of upstream_ref from that list, or REF_FAILED if only Git can tell. Git
+ * can omit a loose ref that it cannot read, so its file must be absent too. */
+static enum upstream_ref listed_upstream(const struct cached_refs *c, int common,
+                                         bool reftable, char *upstream, const char *remote)
+{
+    enum { BELOW = sizeof "refs/remotes/" - 1 };
+    struct stat st;
+    if (!c->usable || common < 0 || strncmp(upstream, "refs/remotes/", BELOW) ||
+        bsearch(&upstream, c->names.items, c->names.count, sizeof upstream, compare_names) ||
+        (!reftable && (!fstatat(common, upstream, &st, AT_SYMLINK_NOFOLLOW) ||
+                       errno != ENOENT)))
+        return REF_FAILED;
+    /* Any other cached branch of this remote? */
+    size_t n = strlen(remote), low = 0, high = c->names.count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        const char *ref = c->names.items[middle] + BELOW;
+        int order = strncmp(ref, remote, n);
+        if (!order)
+            order = (unsigned char)ref[n] - '/';
+        if (!order)
+            return REF_GONE;
+        if (order < 0)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return REF_NEVER_CACHED;
+}
+
 /* Say why the current branch has no usable cached upstream, from configuration
  * and cached refs only. They cannot show what a server holds. */
 static const char *unpushed(const char *path, int dirfd, const char *branch, char *upstream,
@@ -601,6 +668,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         lines++;
     struct ref_names names = {.items = malloc((lines + 1) * sizeof *names.items)};
     const char *current = NULL, *seen = NULL;
+    struct cached_refs cached = {0};
     enum state status = UNKNOWN;
     int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0, circular = 0;
     int folders = 0, unreadable = 0, gone = 0;
@@ -696,9 +764,17 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             enum upstream_ref ref = REF_FAILED;
             if (!lost && sep[1] && !*track && strncmp(sep + 1, "refs/heads/", 11) &&
                 (reply || (reply = malloc(sizeof *reply)))) {
-                ref = upstream_ref(reply, path, dirfd, sep + 1, source, &seen);
-                if (ref == REF_FAILED)
-                    lost = git_problem(NULL);
+                if (!cached.read) {
+                    read_cached(&cached, path, dirfd);
+                    if (cached.failed)
+                        lost = git_problem(NULL);
+                }
+                ref = listed_upstream(&cached, common, reftable, sep + 1, source);
+                if (ref == REF_FAILED && !cached.failed) {
+                    ref = upstream_ref(reply, path, dirfd, sep + 1, source, &seen);
+                    if (ref == REF_FAILED)
+                        lost = git_problem(NULL);
+                }
             }
             gone += ref == REF_GONE;
             missing += ref != REF_GONE;
@@ -807,6 +883,8 @@ done:
     free(unpublished);
     free(unhosted);
     free(reply);
+    free(cached.list);
+    free(cached.names.items);
     return note;
 }
 
@@ -1171,13 +1249,18 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "repository", UNKNOWN, cause);
         return;
     }
-    enum submodule_folders folders = *s.root ? unusable_submodules(o, dirfd, s.root, false) :
-                                               SUBMODULES_USABLE;
+    /* One listing of the index for every question about submodules before the closing
+     * scan. If it failed, that is the answer here, and the others ask Git again. */
+    struct inspection in = {0};
+    enum submodule_folders folders = !*s.root ? SUBMODULES_USABLE :
+                                     !inspection_list(&in, o, dirfd) ? SUBMODULES_UNKNOWN :
+                                     inspected_submodules(&in, o, dirfd, s.root, false);
     const char *unlisted = folders == SUBMODULES_UNKNOWN ?
                            git_problem("submodule folders unavailable") : NULL;
     if (folders == SUBMODULE_HERE) {
         check(r, "repository", UNKNOWN, OUTER_PROJECT_ONLY);
         hint(r, UNKNOWN, "Copy this folder before any repair or git submodule update");
+        inspection_close(&in);
         return;
     }
     /* A confirmed root can still hold readable branches and stashes. */
@@ -1192,6 +1275,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
                 hint(r, UNKNOWN, GONE_HINT);
             else if (!cause && !unsupported && repository_refused(o, dirfd))
                 hint(r, UNKNOWN, REFUSED_HINT);
+            inspection_close(&in);
             return;
         }
         s.staged = s.modified = s.untracked = -1;
@@ -1208,7 +1292,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     changes(r, "modified", s.modified, reason);
     changes(r, "untracked", s.untracked, reason);
     char pointers[80];
-    if (submodule_changes(o, dirfd, path, s.modified, pointers)) {
+    if (!inspection_no_links(&in) &&
+        submodule_changes(o, dirfd, path, s.modified, pointers)) {
         check(r, "submodule_changes", SKIPPED, pointers);
         hint(r, SKIPPED, SUBMODULE_CHANGES_HINT);
     }
@@ -1218,7 +1303,9 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "conflicts", s.conflicts ? FAIL : PASS,
               s.conflicts ? "unmerged entries" : "none");
 
-    int local, embedded = embedded_repositories(o, dirfd, path, &local);
+    if (in.listed)
+        git_forget_failure();
+    int local, embedded = inspected_embedded(&in, o, dirfd, path, &local);
     if (embedded == MODULES_NOT_FETCHED) {
         check(r, "embedded_repos", UNKNOWN, ".gitmodules not fetched by this partial clone");
         hint(r, UNKNOWN, "Fetch it with git show HEAD:.gitmodules");
@@ -1239,9 +1326,12 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         hint(r, UNKNOWN, "Find it with git submodule status, copy it before any repair");
     } else if (folders)
         check(r, "submodule_files", UNKNOWN, unlisted);
+    if (in.listed)
+        git_forget_failure();
     /* A folder without a usable .git has no repository to ask. */
     enum submodule_refs refs = folders || damaged || !s.head[0] ? SUBMODULE_REFS_FOUND :
-                               submodule_refs(NULL, o, dirfd, s.root, s.head);
+                               submodule_refs(&in, o, dirfd, s.root, s.head);
+    inspection_close(&in);
     if (refs) {
         const char *detail;
         enum state state = submodule_refs_row(refs, &detail);

@@ -216,6 +216,8 @@ enum git_failure git_last_failure(void)
     return GIT_COMPLETED;
 }
 
+void git_forget_failure(void) {}
+
 int git_version(struct output *out)
 {
     (void)out;

@@ -2510,6 +2510,18 @@ int inspect_at_fd(struct session *s, struct output *o, int dirfd, const char *ro
     return observe_at_fd(s, o, dirfd, root, in);
 }
 
+bool inspection_list(struct inspection *in, struct output *o, int dirfd)
+{
+    in->links = malloc(sizeof *in->links);
+    in->listed = in->links && !read_links(in->links, o, dirfd, ".");
+    return in->listed;
+}
+
+bool inspection_no_links(const struct inspection *in)
+{
+    return in->listed && !in->links->used;
+}
+
 void inspection_close(struct inspection *in)
 {
     free(in->links);

@@ -177,18 +177,31 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
         expect(leave, row, query, nth, ALL)
     for row, query, nth in (
             ("directory", "check-ignore", 1), ("staged", " status --porcelain", 1),
-            ("embedded_repos", "--format=%(objectmode)", 2), ("history", "--is-shallow", 1),
+            ("history", "--is-shallow", 1),
             ("submodule_files", "--format=%(objectmode)", 1),
-            ("submodule_uncached", "--format=%(objectmode)", 3),
-            ("submodule_files", "--format=%(objectmode)", 4),
+            ("submodule_files", "--format=%(objectmode)", 2),
             ("outside_links", "ls-tree", 1), ("stash", "--exists refs/stash", 1),
             ("operation", "--show-ref-format --git-dir", 1), ("tags", "refs/tags", 1),
             ("worktrees", "worktree list", 1), ("snapshot", " status --porcelain", 2),
             ("snapshot", "--show-toplevel", 2), ("snapshot", "--show-toplevel", 3)):
         expect(leave, row, query, nth)
-    # The index is asked again only after the scan failed.
+    # A shared listing that did not finish answers nothing, so the next check asks again.
+    for mode in ALL:
+        found = details(leave, "--format=%(objectmode)", mode)
+        assert found["submodule_files"] == ("UNKNOWN", CAUSES[mode]), found
+        assert "embedded_repos" not in found and len(calls.read_text().splitlines()) == 2, found
     index = repo / ".git/index"
     intact = index.read_bytes()
+    # A conflicted .gitmodules is not blamed on a query about something else.
+    blob = git("hash-object", "-w", "a")
+    sp.run([real, "update-index", "--index-info"], cwd=repo, env=env, check=True, timeout=30,
+           input="".join([f"160000 {git('rev-parse', 'HEAD')} 0\tlink\n",
+                          *(f"100644 {blob} {n}\t.gitmodules\n" for n in (1, 2, 3))]).encode())
+    found = details(leave, "check-ignore", "kill")
+    assert found["directory"] == ("UNKNOWN", KILLED), found
+    assert found["embedded_repos"] == ("UNKNOWN", "index or .gitmodules unavailable"), found
+    index.write_bytes(intact)
+    # The index is asked again only after the scan failed.
     index.write_bytes(b"garbage")
     expect(leave, "conflicts", "--unmerged")
     assert details(leave)["conflicts"] == ("UNKNOWN", "index unavailable")
@@ -226,7 +239,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     git("switch", "-q", "main")
     git("branch", "-q", "-D", "side")
     git("tag", "-d", "v1")
-    # Finished branches need a query each, but a stalled Git is asked once.
+    # One list answers for every finished branch, and a stalled Git is asked once.
     git("commit", "-q", "--allow-empty", "-m", "three")
     for name in ("one", "two", "three"):
         git("branch", "-q", name)
@@ -236,7 +249,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     GONE = "3 total, 0 ahead or divergent, 0 behind, "
     assert details(leave)["other_branches"][1] == (
         GONE + "0 without cached upstream, 3 whose cached upstream is gone")
-    expect(leave, "other_branches", "--exists refs/remotes/origin/", 1, ("stall", "kill"),
+    CACHED = "for-each-ref --format=%(refname) refs/remotes/"
+    expect(leave, "other_branches", CACHED, 1, ALL,
            text=GONE + "3 without cached upstream, {}")
     assert calls.read_text().count("call") == 1
     for name in ("one", "two", "three"):
