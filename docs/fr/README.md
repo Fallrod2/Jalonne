@@ -4,7 +4,7 @@
 
 [Accueil du projet](../../README.md) · [Commandes](../commands.md) · [Confidentialité](../privacy.md) · [Contribuer](../../CONTRIBUTING.md)
 
-La [version 0.5.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.5.0) permet de retrouver les fichiers qui ont changé entre deux commits depuis ta dernière pause. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
+La [version 0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) permet de vérifier ou d’effacer un projet en pause depuis n’importe quel dossier, et signale mieux les erreurs de rendu. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
 
 ## Essayer Jalonne en deux minutes
 
@@ -22,13 +22,13 @@ Dans la vue interactive, utilise les flèches ou **j** et **k** pour te déplace
 
 ## Un push réussi, un Makefile absent du rendu
 
-Dans la version de développement des sources, lance `make demo-receipt` avec Python 3.9 ou plus récent. La démo crée un dépôt temporaire et un serveur Git local, puis les supprime à la fin. Elle fonctionne sans réseau.
+Depuis les sources, lance `make demo-receipt` avec Python 3.9 ou plus récent. La démo crée un dépôt temporaire et un serveur Git local, puis les supprime à la fin. Elle fonctionne sans réseau.
 
 Le tag `submission` précède l’ajout du Makefile. Le push de `main` réussit et le répertoire est propre. Pourtant, le contrôle du fichier affiche `FAIL` sur le tag et `PASS` sur la branche. Vérifie la référence demandée pour ton rendu. Seule la plateforme peut confirmer son acceptation.
 
 ## Essayer la vue multi-projets
 
-Dans le dossier de Jalonne, lance `make demo`. Trois dépôts fictifs sont créés dans un espace temporaire. Dans la version de développement, avec **shell** sélectionné, appuie sur **c** pour voir les fichiers ajoutés, supprimés ou modifiés dans les commits depuis la pause. Utilise **j** et **k** pour changer de page, puis **Échap** pour revenir à la sélection. Appuie sur **s** pour voir les trois situations. Le projet shell a des changements locaux, lexer correspond au cache Git et allocator n’a pas de branche distante suivie. Sur cette même version, pour approfondir le diagnostic d’un projet en pause depuis un autre dossier, utilise `j departure --project NOM` hors de la démo.
+Dans le dossier de Jalonne, lance `make demo`. Trois dépôts fictifs sont créés dans un espace temporaire. Avec **shell** sélectionné, appuie sur **c** pour voir les fichiers ajoutés, supprimés ou modifiés dans les commits depuis la pause. Utilise **j** et **k** pour changer de page, puis **Échap** pour revenir à la sélection. Appuie sur **s** pour voir les trois situations. Le projet shell a des changements locaux, lexer correspond au cache Git et allocator n’a pas de branche distante suivie. Pour approfondir le diagnostic d’un projet en pause depuis un autre dossier, utilise `j departure --project NOM` hors de la démo.
 
 ![Vue des projets à vérifier](../demo/sweep.svg)
 
@@ -41,7 +41,9 @@ Dans `j -i`, utilise **s** uniquement si tu fais toujours confiance aux projets 
 
 ## Installer avec Homebrew sur macOS
 
-Vérifie que la commande `j` est libre avec `type -a j`. En cas de migration depuis une installation précédente, consulte le [guide de migration](../distribution.md#homebrew) avant de continuer. Le dépôt de formules installe la version stable 0.5.0 depuis les sources.
+Vérifie que la commande `j` est libre avec `type -a j`. En cas de migration depuis une installation précédente, consulte le [guide de migration](../distribution.md#homebrew) avant de continuer. Le dépôt de formules installe une version stable depuis les sources. La formule passe à une nouvelle version dans une étape séparée, après la publication. Vérifie le résultat avec `j --version`.
+
+Sur un Mac Intel, compile Jalonne [depuis les sources](../distribution.md#install-from-source), avec ou sans Homebrew. Aucune archive native n’est publiée pour cette architecture.
 
 ```sh
 brew tap fallrod2/jalonne https://github.com/Fallrod2/Jalonne.git
@@ -215,7 +217,7 @@ La validation contrôle la syntaxe. Le reçu vérifie les [règles](../rules.md)
 
 Pour `j receipt`, le code de sortie **0** indique qu’aucun contrôle effectué n’a signalé d’échec, d’avertissement ni d’information manquante. Lis quand même les lignes `SKIPPED` : elles peuvent signaler un point à vérifier toi-même. **1** signale un échec ou un avertissement. **2** indique un résultat incomplet et peut aussi accompagner un échec. **64** signale des arguments invalides. Lis chaque ligne, en particulier `UNKNOWN` (information manquante) et `SKIPPED` (contrôle ignoré ou simple signalement). Voir les [lignes à lire](#les-lignes-qui-demandent-une-action).
 
-Dans la version de développement 0.6.0, `j forget --project api` efface la session et la note du projet sélectionné. Les fichiers restent en place. Si le nom est absent ou désigne plusieurs sessions, aucune entrée n’est supprimée.
+Depuis la version 0.6.0, `j forget --project api` efface la session et la note du projet sélectionné. Les fichiers restent en place. Si le nom est absent ou désigne plusieurs sessions, aucune entrée n’est supprimée.
 
 ### Les lignes qui demandent une action
 
@@ -320,7 +322,7 @@ Avec `ahead`, la ligne `unpushed` est aussi en `FAIL`, même si ta branche est d
 
 ## Noms, variables Git et codes de sortie
 
-Cette partie décrit la version de développement 0.6.0, qui n’est pas encore publiée.
+Cette partie décrit la version 0.6.0.
 
 ### Un nom qui commence par un tiret
 

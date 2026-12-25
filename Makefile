@@ -98,6 +98,8 @@ TEST_SCRIPTS = \
 	tests/branch_case.py \
 	tests/process.py \
 	tests/program_path.py \
+	tests/bare_repository.py \
+	tests/remote_settings.py \
 	tests/signals.py \
 	tests/ssh_command.py \
 	tests/https_certificate.py \

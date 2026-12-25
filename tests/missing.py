@@ -212,7 +212,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     # Inherited repository paths could describe another working tree.
     extra = dict(GIT_DIR=str(repo / ".git"), GIT_WORK_TREE=str(repo))
     assert rows(*local, code=1, extra=extra) == from_commit
-    assert rows(*local, code=1, cwd=tmp / "remote.git") == from_commit
+    # A bare repository has to be named.
+    assert rows(*local, code=1, cwd=tmp / "remote.git", extra=dict(GIT_DIR=".")) == from_commit
     # The hint of the last rule does not reach the row that follows it.
     spec.write_text("jarvis-spec 1\nrequire NOTES\n")
     other = git("commit-tree", "-m", "other", "HEAD^{tree}")

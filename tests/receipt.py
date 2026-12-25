@@ -209,13 +209,17 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     (repo/".git/info/attributes").unlink()
     git(repo, "config", "--unset", "filter.fixture.clean")
     # A server that exits 2 is unavailable. Only Git's own exit 2 means an absent ref.
-    broken = tmp / "broken-upload-pack"
+    broken = tmp / "broken-server" / "ssh"
+    broken.parent.mkdir()
     broken.write_text("#!/bin/sh\nexit 2\n")
     broken.chmod(0o755)
-    git(repo, "config", "remote.origin.uploadpack", broken)
+    git(repo, "remote", "set-url", "origin", "ssh://fixture.invalid/x.git")
+    saved = env["PATH"], env["GIT_ALLOW_PROTOCOL"]
+    env.update(PATH=f"{broken.parent}{os.pathsep}{saved[0]}", GIT_ALLOW_PROTOCOL="ssh")
     receipt(2, "--tag", "submission", "--require", "missing", remote_commit="UNKNOWN",
             required_file="UNKNOWN")
-    git(repo, "config", "--unset", "remote.origin.uploadpack")
+    env["PATH"], env["GIT_ALLOW_PROTOCOL"] = saved
+    git(repo, "remote", "set-url", "origin", remote)
     git(repo, "tag", "-a", "submission", "-m", "fixture")
     git(repo, "push", "origin", "refs/tags/submission")
     receipt(0, "--tag", "submission", revision="synchronized")

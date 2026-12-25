@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -540,6 +541,40 @@ static bool receivable(struct report *r, const char *root, const char *url)
     return gitfile;
 }
 
+/* Whether settings of the repository could make an HTTPS query save cookies to
+ * a file. A form for one server wins over any general override, so read them. */
+static bool saves_cookies(struct output *o)
+{
+    static const char *const off[] = {"false", "no", "off", "0", ""};
+    bool saves = false, file = false, repository = false;
+    int rc = GIT(o, "config", "--show-scope", "--show-origin", "-z", "--get-regexp",
+                 "^http\\.(.*\\.)?(savecookies|cookiefile)$");
+    for (size_t pos = 0; !rc && pos < o->len;) {
+        const char *field[3]; /* Scope, origin, then key and value. */
+        for (size_t i = 0; i < 3; i++) {
+            if (pos >= o->len)
+                return true;
+            field[i] = o->data + pos;
+            pos += strlen(field[i]) + 1;
+        }
+        size_t key = strcspn(field[2], "\n");
+        const char *value = field[2][key] ? field[2] + key + 1 : "true";
+        bool names = key > 10 && !strncmp(field[2] + key - 10, "cookiefile", 10);
+        size_t i = 0;
+        while (i < 5 && strcasecmp(value, off[i]))
+            i++;
+        if (!names && i < 5)
+            continue;
+        *(names ? &file : &saves) = true;
+        /* As for SSH, a global file named by a relative path is not the user's. */
+        if (strcmp(field[0], "command") &&
+            ((strcmp(field[0], "global") && strcmp(field[0], "system")) ||
+             strncmp(field[1], "file:/", 6)))
+            repository = true;
+    }
+    return rc ? rc != 1 : saves && file && repository;
+}
+
 /* ls-remote patterns also match the trailing components of longer ref names. */
 static bool suffixed(const char *name, size_t length, const char *ref, size_t ref_len)
 {
@@ -610,16 +645,20 @@ static void unadvertised(struct report *r, struct output *o, const char *remote,
 
 /* branch is the full ref in HEAD, or empty. tag_object receives the advertised
  * ID of an annotated tag itself. */
-static bool advertised(struct report *r, struct output *o, char *remote, const char *branch,
-                       char *ref, char *dest, char *tag_object,
+static bool advertised(struct report *r, struct output *o, char *remote, bool ssh,
+                       const char *branch, char *ref, char *dest, char *tag_object,
                        bool *absent)
 {
     char peeled[WIDTH + 4];
     snprintf(peeled, sizeof peeled, "%s^{}", ref);
     bool tag_ref = !strncmp(ref, "refs/tags/", sizeof "refs/tags/" - 1);
     /* For a branch, also ask in the same query what a plain clone checks out. */
-    int rc = GIT(o, "ls-remote", "--exit-code", "--", remote, ref, peeled,
-                 tag_ref ? NULL : "HEAD");
+    char *head = tag_ref ? NULL : "HEAD";
+    /* The upload-pack setting names a program on an SSH server. Elsewhere it
+     * would name one on this machine, so use the standard program. */
+    int rc = ssh ? GIT(o, "ls-remote", "--exit-code", "--", remote, ref, peeled, head) :
+                   GIT(o, "ls-remote", "--exit-code", "--upload-pack=git-upload-pack",
+                       "--", remote, ref, peeled, head);
     if (rc) {
         *absent = rc == 2 && git_answered();
         if (*absent) {
@@ -1252,6 +1291,10 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
                       "local path, may not be the submission server");
             if (offline)
                 check(r, "remote_commit", UNKNOWN, "offline by request");
+            else if (strstr(fetch, "://") && !ssh_url(fetch) &&
+                     strncmp(fetch, "file://", 7) && saves_cookies(o))
+                check(r, "remote_commit", UNKNOWN,
+                      "repository cookie settings; remote not queried");
             else {
                 queried = true;
                 char ssh[SSH_WIDTH];
@@ -1265,8 +1308,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
                           "certificate checks off; server identity not verified");
                 git_set_ssh_command(*ssh ? ssh : NULL);
                 git_watch_packets(https_url(fetch));
-                known = advertised(r, o, remote, initial.branch, ref, live, tag_object,
-                                   &absent);
+                known = advertised(r, o, remote, ssh_url(fetch), initial.branch, ref, live,
+                                   tag_object, &absent);
                 git_watch_packets(false);
                 git_set_ssh_command(NULL);
             }

@@ -26,6 +26,12 @@ Remove each `false` value from the file shown, for example with `git config --gl
 
 Receipt follows Git's rules: the effective URL after `insteadOf`, every configuration scope and included file, and `http.<url>.sslVerify`, where the most specific match wins over the general setting. The check is UNKNOWN (exit 2) when the settings cannot be read, when one of them is not a boolean, or when the answer depends on a `http.<url>` setting whose user or path contains escapes, spaces or `.` segments. Write that setting for the server only, as above, to resolve it.
 
+## Other remote settings
+
+A live receipt of a local path or `file://` remote always runs the standard `git-upload-pack` and ignores `remote.<name>.uploadpack`. For an SSH remote, that setting names a program on the server and still applies.
+
+HTTP cookies are saved only on your own instruction. If `http.saveCookies` is on and either that setting or `http.cookieFile` comes from the repository, in the general or the per-server form, a live receipt of an HTTPS remote does not query it: `remote_commit` is UNKNOWN with `repository cookie settings; remote not queried` and the exit code is 2. Remove the setting from the repository, or put both in your global configuration.
+
 ## Checklists
 
 Use repeated --require flags for individual paths or --spec FILE for a [reviewed assignment checklist](rules.md). No tracked configuration grants permission to run commands. See the decisions on [format](decisions/001-configuration.md) and [diagnostics](decisions/004-checklist-diagnostics.md).
