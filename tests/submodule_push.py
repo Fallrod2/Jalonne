@@ -577,7 +577,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
     git(mod, "checkout", "-q", "HEAD~")
     modified(2, 1)
     for command in ("departure", "receipt"):
-        assert b"git diff HEAD --submodule" in run(top, command, code=1)
+        assert b"git diff HEAD --ignore-submodules=none --submodule" in run(top, command, code=1)
     git(top, "checkout", "-q", "plain/file")
     modified(1, 1)
     # A new time stamp alone is no edit, and a filter must not run to find out.

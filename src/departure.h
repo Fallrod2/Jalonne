@@ -33,6 +33,7 @@ const char *submodule_refs_hint(enum submodule_refs refs, bool left_out);
 bool submodule_changes(struct output *o, int dirfd, const char *path, int modified,
                        char detail[80]);
 #define SUBMODULE_CHANGES_HINT \
-    "Run git diff HEAD --submodule before a commit. Recording an older commit undoes an update"
+    "Run git diff HEAD --ignore-submodules=none --submodule before a commit. Recording an older " \
+    "commit undoes an update"
 
 #endif
