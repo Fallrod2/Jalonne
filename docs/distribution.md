@@ -45,6 +45,8 @@ set -gx PATH "$HOME/.local/bin" $PATH
 
 Then `command -v j` should print `~/.local/bin/j` as a full path. These commands put that directory first, ahead of any other `j`. With another prefix, use its `bin` directory. To keep the setting, add the line to your shell startup file yourself.
 
+Shells remember where they previously found a command. If `j` already ran earlier in the same session, an install, an upgrade to another directory, or a removal can leave that shell running or reporting the previous copy — including in `command -v j` and `j --version` — or failing with `No such file or directory` after removal even when another `j` is on PATH. Open a new terminal, or run `hash -r` in Bash, Zsh or another POSIX shell to clear the cached path.
+
 ### Upgrade a source install
 
 `make install` never replaces an existing `j`, and it keeps no record of what it installed. Check the old copy yourself and move it aside. In the verified 0.9.0 checkout, run `make` and `make test`. Then inspect the installed command, using the same prefix as before. Run it only if you recognize it as your Jalonne copy. These commands replace version 0.8.1. For an older one, write its number instead.
