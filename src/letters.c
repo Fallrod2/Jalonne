@@ -302,13 +302,44 @@ static enum letter_case check_name(struct walk *w, const char *name, bool *prese
     return w->searched + w->length > MAX_SEARCHED ? LETTERS_UNKNOWN : found;
 }
 
+/* Whether an open folder holds nothing but folders. Finder leaves its own file behind.
+ * Closes fd. */
+static bool only_folders(struct walk *w, int fd, size_t depth)
+{
+    DIR *dir = fd < 0 ? NULL : fdopendir(fd);
+    if (!dir) {
+        if (fd >= 0)
+            close(fd);
+        return false;
+    }
+    bool only = depth <= MAX_DEPTH;
+    while (only) {
+        errno = 0;
+        const struct dirent *found = readdir(dir);
+        if (!found) {
+            only = !errno;
+            break;
+        }
+        const char *name = found->d_name;
+        if (!strcmp(name, ".") || !strcmp(name, "..") || !strcmp(name, ".DS_Store"))
+            continue;
+        only = ++w->entries <= MAX_ENTRIES &&
+               only_folders(w, openat(dirfd(dir), name,
+                                      O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC),
+                            depth + 1);
+    }
+    closedir(dir);
+    return only;
+}
+
 /* A sparse index names a folder outside the checkout without its paths, so nothing can
- * be compared if files are there. Finder leaves its own file behind. */
+ * be compared if files are there. Git tracks no empty folder, such as one left for a
+ * submodule. */
 static void check_collapsed(struct walk *w)
 {
     const struct folder *folder = &w->folders[w->depth - 1];
-    if (folder->count > 1 ||
-        (folder->count && strcmp(folder->entries->name, ".DS_Store")))
+    if (folder->count &&
+        !only_folders(w, openat(folder->fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), w->depth))
         w->result = LETTERS_UNKNOWN;
 }
 

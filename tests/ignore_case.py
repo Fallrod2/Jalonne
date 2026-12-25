@@ -305,8 +305,9 @@ def folded_volume(top, extra, native):
     os.rename(v.repo / "stack.h", v.repo / "Stack.h")
     (v.repo / ".git" / "info").mkdir(exist_ok=True)
     (v.repo / ".git" / "info" / "exclude").write_text("*.o\n")
-    (v.repo / "Src").mkdir()
-    (v.repo / "Src" / "old.o").touch()
+    (v.repo / "Src" / "deep").mkdir(parents=True)
+    v.expect(None, 0)  # No tracked file can be there under another name.
+    (v.repo / "Src" / "deep" / "old.o").touch()
     v.expect("UNKNOWN", 2)
     v.ok()
 
