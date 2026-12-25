@@ -153,7 +153,7 @@ int git_run(struct output *o, char *const args[])
         o->len=strlen(o->data);
         return 1;
     }
-    else if (!strcmp(cmd,"for-each-ref")) v="";
+    else if (!strcmp(cmd,"for-each-ref") || !strcmp(cmd,"log")) v="";
     else if (!strcmp(cmd,"remote")) {
         if (SAME("none")) return 2;
         v="/synthetic.git\n";

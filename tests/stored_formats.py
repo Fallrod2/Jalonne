@@ -100,7 +100,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-formats-") as directory:
         assert report("resume", str(number), code=1) == {
             "session": entry, "current": None, "changed": None, "saved_commit": None,
             "operation": None,
-            "submodule_files": None, "submodule_no_commit": None}
+            "submodule_files": None, "submodule_no_commit": None, "changes_reason": None}
     assert report("find") == {"root": "/nonexistent", "projects": [
         "/nonexistent", "/nonexistent/café", "/nonexistent/team/api"]}
     assert report("find", "café")["projects"] == ["/nonexistent/café"]

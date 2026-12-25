@@ -12,11 +12,17 @@ Pause stores one entry per absolute worktree root. Each entry contains the local
 
 A branch without any commit is saved as unborn. If the branch names a commit that Git cannot read, for example because its object is missing or damaged, pause returns 2 and keeps the previous entry, including its note and commit. Until the commit is readable again, resume still shows the saved entry but reports the current branch or commit as unreadable and returns 2. In JSON, current and changed are null. `--path` still prints the root and returns 0, with a warning on stderr, if Git confirms that root and the saved path and `.git` marker still identify it. This lets you open the project and run `git fsck`.
 
-When Git is missing or older than 2.45, pause, resume, `resume --path` and `resume --changes` say so and point to [`j doctor`](doctor.md). They still exit 2 and saved entries stay unchanged. The message appears only after Git also fails to report its version. If Git [did not finish](#when-git-does-not-finish), the message says that instead.
+When Git is missing or older than 2.45, pause, resume, `resume --path` and `resume --changes` say so and point to [`j doctor`](doctor.md). They still exit 2 and saved entries stay unchanged. When `git version` itself fails for another reason, they say `Git cannot start. Run j doctor.` This happens with a syntax error in your Git configuration, and on macOS when the command line tools are missing, as after a system upgrade. Both messages appear only after Git also fails to report its version. If Git [did not finish](#when-git-does-not-finish), the message says that instead.
 
-If the surrounding repository [ignores the current directory](departure.md#ignored-directory), the saved entry is that repository, not your directory. Plain output then adds a warning. JSON keeps the same shape and shows the saved root.
+If the surrounding repository [ignores the current directory](departure.md#ignored-directory), the saved entry is that repository, not your directory. Plain output then adds a warning, and `--json` has [`directory_ignored`](#automation) set to true.
 
-If pause or resume cannot count the changes, the line shows `changes unknown` and a `Warning` line gives the [cause and next step](departure.md#when-changes-are-unknown). For resume, run the suggested command in that project.
+If pause or resume cannot count the changes, the line shows `changes unknown` and a `Warning` line gives the [cause and next step](departure.md#when-changes-are-unknown). For resume, run the suggested command in that project. In JSON, [`changes_reason`](#automation) names the cause.
+
+## When the branch or commit changes during the command
+
+An editor or another terminal can switch branches or commit while pause or resume runs. Both commands compare the branch and commit again after counting the changes and looking for an unfinished operation. If they differ, the command inspects the project once more. If they changed again during that second attempt, it exits 2 with `Branch or commit changed during the check.` Pause then keeps the previous entry and its note, and `pause --json` gives the code [`changed_during_inspection`](specifications/codes.md). Resume still shows the saved entry and note, but no current branch, commit or counts: in JSON, current and changed are null. Run the command again when the other program has finished.
+
+So a branch, commit and counts are never joined from both sides of one lasting switch or commit. A branch or commit that changed and came back before the last look goes unnoticed. An edit saved during the count can be missing from it. A saved context opened with Enter in `j -i` uses the same check. The dashboard itself does not repeat its first look: press r to refresh it. [Sweep](sweep.md) looks again before it reports CLEAN, but a REVIEW or UNKNOWN row can show the earlier commit with later counts.
 
 ## When Git does not finish
 
@@ -26,7 +32,7 @@ Pause, resume, `resume --path` and `resume --changes` name the cause and exit 2,
 - `Git was killed before it finished`: often a processor or memory limit of a shared machine. Try again.
 - `Git could not start, retry or run j doctor`: often a limit on the number of processes. Close some programs and try again.
 
-Pause then keeps the previous entry, and a saved project is not lost: do not forget its entry for this reason. `j spec check` and `j departure` use the same words. If the time runs out before the branch and commit are known, none of these commands waits for Git a second time. In `j -i`, a saved context opened with Enter names the same causes above the saved note.
+This includes the last look at the branch and commit, because nothing else shows that the counts belong to them. Pause then keeps the previous entry, and a saved project is not lost: do not forget its entry for this reason. `j spec check` and `j departure` use the same words. If the time runs out before the branch and commit are known, none of these commands waits for Git a second time. In `j -i`, a saved context opened with Enter names the same causes above the saved note.
 
 ## Unfinished Git operations
 
@@ -213,6 +219,10 @@ Successful `pause --json` and ordinary `resume --json` objects also have `operat
 
 They also have `submodule_files` and `submodule_no_commit`, with the same values as in [sweep](sweep.md). The first is true when a submodule folder holds files without a usable `.git`, the second when a submodule repository has no readable commit. Null means that this was not checked or could not be established, including when `current` is null. The saved session never contains them.
 
+They also have `changes_reason`. It is null when the changes were counted. When the counts of this observation are -1, it is the [code](specifications/codes.md) of the cause: `git_filters`, `index_flags`, `sparse_files`, `changes_unknown` or `changed_during_inspection`. For the same changes, `reason` in [sweep](sweep.md) has the same code, unless an earlier cause applies there. Accept codes you do not know. The report is complete, so this is not an `error_code`. When `current` is null, there are no counts to explain and `changes_reason` is null too, so check `current` first. The saved session never contains it: counts of -1 in `session` of a resume come from the pause.
+
+A successful `pause --json` also has `directory_ignored`. It is true when the surrounding repository [ignores the current directory](departure.md#ignored-directory), so the saved entry is that repository and not your directory. It is false when it does not, and null when Git cannot tell. It never changes the exit code. If it is missing, an older version saved the entry and did not check.
+
 JSON strings keep printable UTF-8 characters as-is. Non-printable Unicode scalars above U+FFFF are escaped as UTF-16 surrogate pairs, so a conforming JSON decoder reconstructs the original scalar. This changes only the escaped representation; the version 1 objects and their fields are unchanged.
 
 Paths, branch names and notes are bytes and need not be valid UTF-8. In `root`, `branch` and `note`, each invalid byte appears as `\u00NN`, which decodes like the character U+00NN. When a value is not valid UTF-8, its object also has `root_hex`, `branch_hex` or `note_hex`: the exact bytes as lowercase hexadecimal, two digits per byte. Use that member when present to open or compare a value. It is absent otherwise, and `note_hex` appears only where `note` does. Two different worktrees can share a `root` string, so identify a saved path by `root_hex` if present and `root` if not. The `changes` list of `resume --changes --json` follows [its own byte mapping](specifications/changes.md).
@@ -269,7 +279,8 @@ This synthetic example is a successful `j resume --json` result, shown here on s
   "saved_commit": "contained",
   "operation": {"kind": "none", "autostash": false},
   "submodule_files": false,
-  "submodule_no_commit": false
+  "submodule_no_commit": false,
+  "changes_reason": null
 }
 ```
 
@@ -285,11 +296,11 @@ Check the exit code first, then read the [`error_code`](specifications/codes.md)
 
 | Command | Exit 1 | Exit 2 |
 | --- | --- | --- |
-| `pause` | Not used | No usable worktree, a refused Git variable, a note that cannot be read, or history that cannot be saved. |
+| `pause` | Not used | No usable worktree, a branch or commit that keeps changing, a refused Git variable, a note that cannot be read, or history that cannot be saved. |
 | `recent` | Not used | History cannot be read. |
 | `resume` | No such session, or an ambiguous name. | History cannot be read, or Git variables are refused. |
 | `resume --changes` | No such session, or an ambiguous name. | The same causes as `resume`, or the comparison is unavailable. |
 
-Plain `resume --json` has two other cases. If the saved worktree is unavailable, it prints the usual object with `current` and `changed` set to null and exits 1 or 2. If changes cannot be counted, it prints the usual object with counts of -1 and exits 2.
+Plain `resume --json` has two other cases. If the saved worktree is unavailable or its branch or commit [keeps changing](#when-the-branch-or-commit-changes-during-the-command), it prints the usual object with `current` and `changed` set to null and exits 1 or 2. If changes cannot be counted, it prints the usual object with counts of -1 and exits 2.
 
 Invalid arguments or an invalid note return 64. Stdout is then empty and the message goes to stderr. `forget` and `resume --path` have no JSON output.

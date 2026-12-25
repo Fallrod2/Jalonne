@@ -18,12 +18,18 @@ struct report {
     void (*extra)(const void *data, bool json);
     const void *extra_data;
     const char *hint; /* Fixed text for the next row only, or NULL. */
+    /* Leaves each JSON row open for add_hint until the next row or end. */
+    bool follow;
+    bool hinted; /* The open row has a hint. */
 };
 const char *state_name(enum state state);
 void report_bytes(const char *s, bool json);
 void begin(struct report *r);
 void check(struct report *r, const char *id, enum state state, const char *detail);
 void check_at(struct report *r, const char *id, enum state state, const char *detail, size_t line);
+/* JSON only, with follow set: add a line to the hint of the last row. As in
+ * hint, the text is fixed and needs no escape. */
+void add_hint(struct report *r, const char *text);
 int end(struct report *r);
 
 #endif

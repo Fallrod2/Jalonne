@@ -131,8 +131,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-branches-") as home:
     git(top, "switch", "-q", "main")
     # The commands of the guide find the commit and publish it.
     shown = sp.run([binary, "departure"], cwd=top, env=env, capture_output=True, timeout=60).stdout
-    assert b"git ls-tree -r --full-tree BRANCH" in shown, shown
-    line, = [item for item in git(top, "ls-tree", "-r", "--full-tree", "branch-marker").splitlines()
+    assert b"git ls-tree -r --full-tree refs/heads/BRANCH" in shown, shown
+    line, = [item for item in
+             git(top, "ls-tree", "-r", "--full-tree", "refs/heads/branch-marker").splitlines()
              if item.startswith("160000")]
     assert line.split()[2] == lost and line.endswith(f"\t{MODULE}")
     git(mod, "push", "-q", "origin", f"{lost}:refs/heads/found")
@@ -207,7 +208,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-branches-") as home:
     for name in ("branch-marker", "older", "absent"):
         git(top, "branch", "-q", "-D", name)
     found, none = calls(top, 2)
-    assert not [line for line in none if "--batch-check" in line or "--stdin --not" in line], none
+    assert not [line for line in none if "--batch-check" in line or
+                line.startswith(".git|") and "--stdin --not" in line], none
     forget_imported()
     # One look for each commit, however many branches record it.
     unsaved = [commit(f"unsaved {number}") for number in range(3)]

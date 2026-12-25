@@ -176,12 +176,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-git-unfinished-") as directory:
         assert len(log.read_text().splitlines()) == 1, (args, log.read_text())
     print("ok a stalled, killed or unstarted Git is named by every command")
 
-    # The root is already known here, but the commit is not proved damaged.
-    last = "exec sleep 30"
+    # The commit is not proved damaged. A Git that dies on it still names the root.
+    last, COMBINED = "exec sleep 30", "HEAD^{commit} --symbolic-full-name HEAD"
     for cause, body in ((STALLED, last), (KILLED, "kill -9 $$")):
         extra = fake(body, '*"HEAD^{commit} "*')
         assert failure("pause", **extra) == (cause + "." + UNCHANGED, "query_failed")
-        assert last_call().endswith("HEAD^{commit}")
+        assert last_call().endswith("HEAD^{commit}" if cause == KILLED else COMBINED)
         shown = run("resume", **extra)
         assert f"\nWarning  {cause}.\n" in shown and "fsck" not in shown, shown
         assert run("resume", "--path", code=0, **extra) == f"{repo}\nj: {cause}.\n"
@@ -194,7 +194,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-git-unfinished-") as directory:
         if cause == KILLED:
             assert checks["staged"] == "not scanned, current commit unknown", checks
         else:
-            assert last_call().endswith("HEAD^{commit}")
+            assert last_call().endswith(COMBINED)
     # The list of files is the call that fails here.
     for body, detail in ((last, "timed out, see JALONNE_GIT_TIMEOUT"),
                          ("kill -9 $$", "Git was killed"), ("exit 125", "Git could not start")):
@@ -252,7 +252,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-git-unfinished-") as directory:
                 assert saved_context(size, **extra) == unnamed
             finally:
                 repo.chmod(0o700)
-        assert saved_context(size, **fake("exit 128")) == unnamed
+        assert saved_context(size, **fake("exit 128", '*" rev-parse "*')) == unnamed
+        assert saved_context(size, **fake("exit 69")) == "Git cannot start. Run j doctor."
         repo.rename(home / "moved")
         assert saved_context(size, **fake("kill -9 $$")) == unnamed
         (home / "moved").rename(repo)
@@ -261,7 +262,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-git-unfinished-") as directory:
     # A complete answer still describes the project.
     assert failure("pause", cwd=plain) == ("Run j pause in a trusted Git worktree.",
                                            "worktree_unavailable")
-    refused = fake("exit 128")
+    refused = fake("exit 128", '*" rev-parse "*')
     assert failure("pause", **refused)[1] == "worktree_unavailable"
     assert failure("resume", "--changes", **refused) == (
         "Saved worktree or current commit unavailable.", "worktree_unavailable")

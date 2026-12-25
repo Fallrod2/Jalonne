@@ -63,8 +63,13 @@ static int refresh(struct board *b)
     b->failed = !b->repo && (*b->here.root || !worktree_absent(o));
     if (b->failed)
         failed_query(b, o);
+    bool broken = b->failed && !b->cause && !*b->here.root && probe_git(o) == GIT_BROKEN;
+    if (broken) {
+        b->cause = GIT_CANNOT_START;
+        b->brief = "Git cannot start";
+    }
     /* Git refused, and the files show why. A timeout proves neither. */
-    b->bare = b->failed && !*b->here.root && repository_refused(o, -1) && bare_layout_here();
+    b->bare = b->failed && !broken && !*b->here.root && repository_refused(o, -1) && bare_layout_here();
     if (b->repo)
         pending_operation(&b->operation, o, -1);
     if (b->repo && *b->here.head && *b->here.branch) {
@@ -557,10 +562,12 @@ static int load_detail(struct page *p, const struct session *s)
         /* The words of plain resume. Ask before any other Git call. */
         bool error = p->state == SAVED_WORKTREE_ERROR;
         const char *unfinished = error ? git_unfinished(o) : NULL;
+        const char *problem = error && !unfinished && !*p->now.root ?
+                              git_start_problem(o) : NULL;
         snprintf(p->cause, sizeof p->cause, "Warning  %s%s", unfinished ? unfinished :
+                 p->state == SAVED_WORKTREE_MOVING ? "Branch or commit changed during the check." :
                  *p->now.root ? "Current commit unreadable." :
-                 error && git_unsupported(o) ? GIT_REQUIRED_SENTENCE :
-                 "Saved worktree unavailable.", unfinished ? "." : "");
+                 problem ? problem : "Saved worktree unavailable.", unfinished ? "." : "");
     }
     free(o);
     size_t length;

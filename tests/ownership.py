@@ -31,6 +31,9 @@ def reports(cwd, hinted, **extra):
         plain = run(*args, cwd=cwd, **extra)
         assert (HINT in plain) == hinted and "Git worktree unavailable" in plain, plain
         report = json.loads(run(*args, "--json", cwd=cwd, **extra))
+        # Only departure has this advice in JSON too.
+        advised = [row.pop("hint") for row in report["checks"] if "hint" in row]
+        assert advised == ([HINT] if hinted and args == ("departure",) else []), report
         assert all(set(row) <= {"id", "status", "detail", "line"} for row in report["checks"])
         assert "j doctor" not in json.dumps(report), report
     message = PAUSE if hinted else OUTSIDE
@@ -63,8 +66,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-ownership-") as directory:
         reports(cwd, True, **other)
     selected = run("departure", "--project", "private-marker", cwd=plain, **other)
     assert HINT in selected, selected
-    assert HINT not in run("departure", "--project", "private-marker", "--json", cwd=plain,
-                           **other)
+    report = json.loads(run("departure", "--project", "private-marker", "--json", cwd=plain,
+                            **other))
+    assert report["checks"][-1]["hint"] == HINT, report
     reports(plain, False)
     reports(plain, False, **other)
     # Inside .git, Git opens the repository. Only the worktree is missing.

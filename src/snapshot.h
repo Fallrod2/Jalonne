@@ -26,7 +26,8 @@ struct saved_worktree {
 enum saved_worktree_state {
     SAVED_WORKTREE_ERROR = -1,
     SAVED_WORKTREE_UNAVAILABLE,
-    SAVED_WORKTREE_AVAILABLE
+    SAVED_WORKTREE_AVAILABLE,
+    SAVED_WORKTREE_MOVING /* In place, but its HEAD keeps changing. From session_now. */
 };
 
 /* Unfinished Git work in one worktree. Fixed strings only, never refs or messages. */
@@ -177,7 +178,6 @@ bool refspec_caches(const char *spec, const char *ref);
  * several_push_addresses for its remote, and gap its upstream_exclusion. */
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
                       const char *branch, int *several, enum fetch_gap *gap);
-int snapshot(struct session *s, struct output *o);
 /* Why Git opened a repository and puts the current directory in no worktree. */
 enum no_worktree {
     NO_WORKTREE_EXPECTED, /* A Git directory, a bare repository or a variable. */
@@ -188,17 +188,21 @@ enum no_worktree {
 };
 /* Call only after Git said that the current directory is not inside a worktree. */
 enum no_worktree classify_no_worktree(struct output *o);
-/* After snapshot fails, tell a directory without a worktree from one that Git
+/* After a snapshot fails, tell a directory without a worktree from one that Git
  * cannot inspect or whose checkout a setting hides. False for incomplete evidence. */
 bool worktree_absent(struct output *o);
-/* Call only after Git could not open a worktree. True if a version probe with the
- * flags of every Git call finds no Git or exits 129, as for an unknown option.
- * Any other failure, such as a broken user configuration, a timeout or a kill,
- * proves nothing about the version. After a timeout, Git does not run again. */
-bool git_unsupported(struct output *o);
+/* Call only after Git could not open a worktree. Runs a version probe with the flags
+ * of every Git call. UNSUPPORTED if it finds no Git or exits 129, as for an unknown
+ * option. BROKEN if it exits with another failure, as for a broken user configuration
+ * or the macOS wrapper without its tools. A timeout or a kill proves neither. After a
+ * timeout, Git does not run again. */
+enum git_start { GIT_STARTS, GIT_UNSUPPORTED, GIT_BROKEN };
+enum git_start probe_git(struct output *o);
+/* The same as a fixed sentence that names j doctor, or NULL for GIT_STARTS. */
+const char *git_start_problem(struct output *o);
 /* Fixed text if the latest Git call timed out, was killed or could not start, else
  * NULL. Ask before any other Git call. NULL also for a missing or older Git, which
- * git_unsupported names. Only a Git that did not start is probed again. */
+ * probe_git names. Only a Git that did not start is probed again. */
 const char *git_unfinished(struct output *o);
 /* Fixed text if the latest Git call timed out, was killed, could not start or was cut
  * off by the output limit, else otherwise. Runs no Git, so it keeps the reply, but any
@@ -208,6 +212,7 @@ const char *git_problem(const char *otherwise);
 const char *git_probe_failure(int rc);
 #define GIT_REQUIRED "Git 2.45 or newer required, run j doctor"
 #define GIT_REQUIRED_SENTENCE "Git 2.45 or newer is required. Run j doctor."
+#define GIT_CANNOT_START "Git cannot start, run j doctor"
 /* Call only after Git could not open a worktree. True if a .git entry is there
  * and Git completed with its refusal. A timeout or an older Git proves neither,
  * and Git does not run again after a timeout. A negative dirfd means the current
@@ -227,19 +232,19 @@ bool folder_gone(void);
 #define GONE_HINT "current folder deleted or replaced, enter the project folder again"
 #define GONE_SENTENCE \
     "The current folder was deleted or replaced. Enter the project folder again."
-/* Returns the same values as snapshot_at_fd below. */
-int snapshot_at(struct session *s, struct output *o, const char *path);
 /* True if Git, run from the pinned saved root, reports that root and uses its own
  * .git. A repository above a damaged one can name root as its core.worktree. */
 bool saved_root_selected(struct output *o, int dirfd, const char *root);
-/* Inspect the saved root through a directory descriptor pinned by the caller.
- * The first stops at the branch and commit: it leaves every count at -1.
- * Both return 0 on success, SNAPSHOT_COMMIT_UNREADABLE when HEAD names an ID
- * that Git cannot read as a commit, and -1 on other failures. */
-enum { SNAPSHOT_COMMIT_UNREADABLE = -2 };
+/* Read the branch and commit of the saved root through a directory descriptor pinned
+ * by the caller. Every count stays at -1. 0 on success, SNAPSHOT_COMMIT_UNREADABLE
+ * when HEAD names an ID that Git cannot read as a commit, -1 on other failures. */
+enum { SNAPSHOT_COMMIT_UNREADABLE = -2, SNAPSHOT_MOVED = -3 };
 struct inspection;
 int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
-int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
+/* Ask again for the branch and commit, usually in one short Git call. 0 if they are those
+ * of s, so that everything read in between belongs to them unless HEAD left and came back.
+ * SNAPSHOT_MOVED if not, else a failure as above. Uses dirfd unless it is negative. */
+int revision_again(const struct session *s, struct output *o, int dirfd);
 /* Look for index links whose folder holds files although Git cannot open a
  * repository there. Git reports nothing about those files, and a command started
  * in such a folder can describe the outer repository instead. Git also reports
@@ -287,8 +292,8 @@ int modified_submodules(struct output *o, int dirfd, const char *path,
 int inside_unusable_submodule(struct output *o, const char *root);
 /* The same when the caller has no root. Also 0 outside any worktree. */
 int started_in_unusable_submodule(struct output *o);
-/* As snapshot_at_fd, or as snapshot when dirfd is negative. Also sets s->submodules to
- * what unusable_submodules finds, commits included, from the index listing of the scan.
+/* As inspect_at_fd, without its facts. Also sets s->submodules to what
+ * unusable_submodules finds, commits included, from the index listing of the scan.
  * If the scan gave no complete listing, a project that shows no sign of submodules
  * stays unchecked instead of costing another Git process. root is unused with a
  * negative dirfd. */
@@ -301,29 +306,32 @@ const char *submodule_warning(const struct session *s, int room);
 #define OUTER_PROJECT_ONLY \
     "submodule folder without a usable .git, Git only sees the outer project"
 
-/* Facts about one saved worktree that a single rev-parse returned, plus the index
+/* Facts about one worktree that a single rev-parse returned, plus the index
  * links listed by its scan. Each inspected_ function below uses them, or runs the
  * separate query when they are missing. The pointers lead into text. */
 struct inspection {
-    bool known, files, shallow;
+    bool known, files, reftable, shallow;
     bool listed; /* links is complete. */
-    const char *cdup, *objects, *directory;
-    const char *upstream; /* Full name of a remote-tracking ref, or NULL. */
+    const char *cdup, *objects, *directory, *common;
+    const char *upstream; /* Full name of a remote-tracking ref, or NULL. Only with dirfd. */
     size_t stable; /* Length of the part of text before the commit and names. */
     struct link_scan *links;
-    char text[5 * 4096];
+    char text[6 * 4096];
 };
 
 /* Set the root, branch and commit of s, with unknown counts. 1 on success, 0 if the
- * reply proves nothing and separate queries must decide, -1 if Git did not finish. */
+ * reply proves nothing and separate queries must decide, -1 after a timeout. A
+ * negative dirfd means the current directory, with any root and without its upstream. */
 int inspect_revision(struct session *s, struct output *o, int dirfd, const char *root,
                      struct inspection *in);
-/* As snapshot_at_fd. Call inspection_close afterwards, even on failure. */
+/* Then also count the changes. Returns the same values as revision_at_fd. The descriptor
+ * is that of a saved root, or negative for the current directory. Call inspection_close
+ * afterwards, even on failure. */
 int inspect_at_fd(struct session *s, struct output *o, int dirfd, const char *root,
                   struct inspection *in);
-/* For a caller without a scan: list the links of the index once, for the inspected_
- * functions and visit_submodules. in starts as {0}. False if the listing failed. Those
- * functions then make their own. */
+/* For a caller without the links of a scan: list those of the index once, for the
+ * inspected_ functions and visit_submodules. in starts as {0} or comes from a scan
+ * without a listing. False if the listing failed. Those functions then make their own. */
 bool inspection_list(struct inspection *in, struct output *o, int dirfd);
 /* Whether a complete listing has no link, so that no change can be a submodule. */
 bool inspection_no_links(const struct inspection *in);
@@ -357,15 +365,23 @@ bool operation_pending(const struct operation *op);
 void operation_text(const struct operation *op, int room, char text[80]);
 /* While disabled, snapshots leave staged, modified and untracked unknown. */
 void snapshot_set_scan(bool enabled);
-/* List the clean and process filter keys, one per line: 0 with a list, which is empty if
- * the reply is malformed, 1 without any, else the failure of Git. The same call sets
+/* List the clean and process filter keys, one per line: 0 with a list, 1 without any, -1
+ * for a malformed reply, else the failure of Git. The same call sets
  * no_exclusion if it shows that no remote has a negative fetch refspec. Uses dirfd
  * unless it is negative, else path. */
 int configured_filters(struct output *o, int dirfd, const char *path, bool *no_exclusion);
+/* The proof that lets a scan run although filters are configured. Call it in the current
+ * directory, while o still holds their list. FILTERS_UNUSED only if no tracked or untracked
+ * path of the worktree selects one. FILTERS_UNPROVEN also for missing evidence. No filter
+ * runs. The tracked and the untracked paths have the same limit, each on its own. */
+enum filter_proof { FILTERS_UNPROVEN, FILTERS_UNUSED, PATHS_OVER_LIMIT };
+#define PATHS_OVER_TEXT "path list over 8 MiB"
+enum filter_proof filters_unused(struct output *o);
 /* 0 on success, 1 for configured filters unless no path selects them, 2 for
  * index flags that can hide edits, 3 for staged changes with files outside a
- * sparse checkout, -2 after a timeout, -3 if Git was killed, -4 if it could not
- * start, -1 if unavailable for another reason. path can be nested in the worktree at root. */
+ * sparse checkout, 4 for too many paths to look for such a filter, -2 after a
+ * timeout, -3 if Git was killed, -4 if it could not start, -1 if unavailable for
+ * another reason. path can be nested in the worktree at root. */
 int scan_changes(struct session *s, struct output *o, const char *path, const char *root);
 /* Why evidence is missing: a value from codes.h for JSON and the same cause in
  * words for the plain report, NULL when there is nothing to add. */

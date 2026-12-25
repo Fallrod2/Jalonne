@@ -10,6 +10,8 @@ A failed `--json` command names its cause with a short code. Match the code in s
 
 Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNOWN, and otherwise a code from the same list. When several causes apply, it names the first of these: the worktree itself, an unavailable object store, unknown changes, a submodule folder without a usable `.git` or a readable commit, unknown upstream counts, an unclear submodule address, submodule commits that were not compared, an unknown operation, upstream address, embedded repository or submodule folder (`query_failed`). The plain report names the same causes in words.
 
+`pause --json` and ordinary `resume --json` have a [`changes_reason`](../workspace.md#automation). It is null unless the changes could not be counted, and otherwise one of the codes that sweep gives for unknown changes: `git_filters`, `index_flags`, `sparse_files`, `changes_unknown` or `changed_during_inspection`.
+
 **Scripts must accept codes that are not in this list.** A later version can add one, even for a case that is `other` today. Treat an unknown code like `other`. A listed code is never renamed, removed or given another meaning. Check the exit status first: a code never changes it.
 
 | Code | Meaning | What to do |
@@ -24,12 +26,12 @@ Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNO
 | `state_location` | `HOME` and `XDG_STATE_HOME` give no usable location, or the state directory is inside the worktree or scan root. | Set `XDG_STATE_HOME` to an absolute directory outside it. |
 | `git_override` | An inherited Git variable could select another repository. | Unset the variable that the message names. See [Git overrides](../privacy.md#saved-sessions). |
 | `no_unique_project` | No saved project has this number or name, or several match the name. The exit status is 1. | Choose from `j recent`. |
-| `worktree_unavailable` | The saved worktree is missing, moved or cannot be opened. For `pause` and `resume --changes`, also when Git refuses it, or when Git is missing or older than 2.45. | Check the path and run `git status` there. If the message names Git 2.45, run `j doctor`. |
+| `worktree_unavailable` | The saved worktree is missing, moved or cannot be opened. For `pause` and `resume --changes`, also when Git refuses it, or when Git is missing, older than 2.45 or cannot start. | Check the path and run `git status` there. If the message names Git 2.45 or says that Git cannot start, run `j doctor`. |
 | `changed_during_inspection` | The worktree, its repository, its HEAD or its files changed or became unavailable while the command ran. | Run the command again. |
 | `git_filters` | Configured Git filters prevent a passive scan, so the changes were not counted. | If you trust the filter, run `git status` there. |
 | `index_flags` | An index flag may hide an edit, so the changes were not counted. | Review `git ls-files -v :/` there. |
 | `sparse_files` | Staged changes and files outside the sparse checkout prevent a passive scan. | Run `git status` there. |
-| `changes_unknown` | The scan for local changes failed or timed out. | Run `git status` there. After a timeout, raise the [Git time limit](../commands.md#git-time-limit). |
+| `changes_unknown` | The scan for local changes failed or timed out, or a filter is configured and the list of paths to check for it exceeds 8 MiB. | Run `git status` there, in the second case only if you trust your filters. After a timeout, raise the [Git time limit](../commands.md#git-time-limit). |
 | `submodule_unusable` | A [submodule folder](../departure.md#submodule-folders-without-a-usable-git) holds files but no usable `.git`, so Git never compares them. For `pause`, the command started inside it. | Copy the folder before any repair. |
 | `submodule_no_commit` | A submodule repository has [no commit that Git can read](../departure.md#submodule-repositories-without-a-commit), so Git reports no change for it. | Run `git log -1` in each submodule. Copy the folder before any repair. |
 | `submodule_address` | A `../` submodule url leads to this machine or elsewhere depending on the remote, or the remotes cannot be read. | Review the url with `git remote -v` and `.gitmodules`. |
@@ -41,7 +43,7 @@ Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNO
 | `shallow_history` | The clone is shallow, so ahead and behind counts would be unreliable. | Run `git fetch --unshallow`. |
 | `objects_unavailable` | The clone [borrows history](../departure.md#borrowed-history) from an object store that is unavailable, so its commits may be unreadable. | Run `j doctor` there. Restore the store before you copy or delete the clone. |
 | `no_cached_upstream` | The branch has no remote upstream, the remote-tracking ref of its upstream is not in this clone, or a negative fetch refspec keeps that ref from being updated. | Run `git fetch`, or set an upstream with `git branch --set-upstream-to`. If neither helps, [the clone does not fetch that branch](../departure.md#branches-that-a-clone-does-not-cache). |
-| `query_failed` | A Git query or file check failed, timed out or gave an unusable reply. This includes a Git that was killed or could not start, and a list of changed paths over 1 MiB. For `sweep`, also when Git is missing or older than 2.45. | Run the command again, then try `git status` there and `j doctor`. |
+| `query_failed` | A Git query or file check failed, timed out or gave an unusable reply. This includes a Git that was killed or could not start, and a list of changed paths over 1 MiB. For `sweep`, also when Git is missing, older than 2.45 or cannot start. | Run the command again, then try `git status` there and `j doctor`. |
 | `other` | No more specific cause was established. | Read the message. `scan`, `find` and `sweep` print it on standard error. |
 
 After a failed `pause`, only `saved_unconfirmed` means that the entry was saved. `other` does not settle it, so check `j recent`. With any other listed code, the saved history did not change.

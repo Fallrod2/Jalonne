@@ -19,6 +19,7 @@ static const struct sweep_cause
     unreadable = {{CODE_QUERY_FAILED, "worktree unavailable (Git query failed)"},
                   "Git query failed", "j doctor"},
     no_git = {{CODE_QUERY_FAILED, GIT_REQUIRED}, "Git 2.45+ required", "j doctor"},
+    no_start = {{CODE_QUERY_FAILED, GIT_CANNOT_START}, "Git cannot start", "j doctor"},
     commit_unreadable = {{CODE_COMMIT_UNREADABLE, "current commit unreadable"},
                          "commit unreadable", "git fsck"},
     replaced = {{CODE_CHANGED, "worktree changed during inspection"}, "worktree changed", NULL},
@@ -57,6 +58,39 @@ static const struct {
     [GAP_OUTSIDE] = {&outside, "Fetch settings write nothing below refs/remotes"},
     [GAP_MIRROR] = {&mirror, "Fetch settings of a mirror clone write nothing below refs/remotes"},
 };
+
+/* NULL when the last Git call finished. Ask before another call hides why it did not.
+ * The words are those of git_unfinished and of an unfinished scan. */
+static const struct sweep_cause *unfinished_cause(struct output *o)
+{
+    static struct sweep_cause
+        stalled = {{CODE_QUERY_FAILED, NULL}, NULL, NULL},
+        killed = {{CODE_QUERY_FAILED, NULL}, NULL, NULL},
+        unstarted = {{CODE_QUERY_FAILED, NULL}, NULL, "j doctor"};
+    enum git_failure failure = git_last_failure();
+    const char *text = git_unfinished(o);
+    if (!text)
+        return NULL;
+    struct sweep_cause *cause = &unstarted;
+    struct session scan = {.staged = -1, .scan = -4};
+    if (failure == GIT_TIMEOUT) {
+        cause = &stalled;
+        scan.scan = -2;
+    } else if (failure == GIT_KILLED) {
+        cause = &killed;
+        scan.scan = -3;
+    }
+    cause->why.text = text;
+    cause->brief = scan_cause(&scan)->brief;
+    return cause;
+}
+
+/* Why the last checks cannot vouch for the repository. */
+static const struct sweep_cause *unsure_cause(struct output *o)
+{
+    const struct sweep_cause *cause = unfinished_cause(o);
+    return cause ? cause : &moved;
+}
 
 static const struct sweep_cause *gap_cause(enum fetch_gap gap)
 {
@@ -144,8 +178,11 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     if (!obs->available) {
         if (snapshot == SNAPSHOT_COMMIT_UNREADABLE)
             obs->worktree = &commit_unreadable;
-        else
-            obs->worktree = git_unsupported(o) ? &no_git : &unreadable;
+        else {
+            enum git_start start = probe_git(o);
+            obs->worktree = start == GIT_UNSUPPORTED ? &no_git :
+                            start == GIT_BROKEN ? &no_start : &unreadable;
+        }
         goto done;
     }
     const struct session *s = &obs->now;
@@ -190,6 +227,8 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
      * checks below follow it to cover this scan as well. */
     struct session again;
     int failed = inspect_at_fd(&again, o, worktree.fd, saved->root, &last);
+    if (failed && (mixed = unfinished_cause(o)))
+        goto done;
     /* A folder can lose its .git or commit at any time, so look again after this scan. */
     obs->submodules = inspected_submodules(&last, o, worktree.fd, saved->root, true);
     if (failed || again.staged || again.modified || again.untracked ||
@@ -199,7 +238,7 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         obs->now.scan = failed ? -1 : again.scan;
         obs->changes = changes_cause(s);
         if (failed && !saved_root_selected(o, worktree.fd, saved->root))
-            mixed = &moved;
+            mixed = unsure_cause(o);
         goto done;
     }
     /* Never report a clean result across a branch or commit transition. The check of
@@ -207,6 +246,9 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
      * meanwhile, Git gave them from a repository above it. One reply names the
      * repository, branch, commit and upstream. Without it, ask separately. */
     int final = first.known ? inspect_revision(&again, o, worktree.fd, saved->root, &last) : 0;
+    /* The separate queries can name a change, but not vouch for the other facts of the
+     * first reply, such as the upstream and the shallow state. */
+    const struct sweep_cause *unproven = first.known && !final ? unsure_cause(o) : NULL;
     bool selected;
     if (final) {
         selected = final > 0 && inspection_same(&first, &last);
@@ -215,16 +257,21 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         else if (selected) /* Otherwise the counts describe another upstream. */
             selected = inspection_same_upstream(&first, &last);
     } else {
-        if (!obs->submodules)
+        if (!obs->submodules) {
             obs->upstream = revision_cause(s, o, worktree.fd);
+            if (obs->upstream == &query_failed && (mixed = unfinished_cause(o)))
+                goto done;
+        }
         selected = saved_root_selected(o, worktree.fd, saved->root);
     }
     if (!selected)
-        mixed = &moved;
+        mixed = unsure_cause(o);
     else if (obs->submodules) /* Damaged since the first look. */
         goto done;
     else if (obs->upstream)
         obs->tracked = false;
+    else if (unproven)
+        mixed = unproven;
     else
         result = 0;
 done:

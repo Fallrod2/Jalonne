@@ -1,12 +1,70 @@
 # Changelog
 
-## Unreleased
+## [0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) — 2026-12-25
+
+### What you will notice
+
+- **Mistakes named earlier.** Receipt says when your tag stayed behind your last commits, when a name is a tag and not a branch, and when a script that your rules require as `executable` was saved on Windows and may not start on Linux or macOS.
+- **A next step almost everywhere.** Receipt advises on submodules and links, and `j departure --json` has the advice of the plain report. For tags already on the server and for a branch that follows a pull request, the advice says how to end the alert without a risky push.
+- **Fewer false alarms.** An unused Git LFS setup, also in a project with a very long file list, or a `.DS_Store` file no longer causes an alert or an incomplete check.
+- **Steadier when something else runs.** Departure, pause and resume no longer mix two states when a branch, a commit or a tag changes during the command.
+
+### Compatibility changes
+
+Schema 1 stays, and members are only added. A script that compares whole check objects must accept `hint`. Exit codes change in these cases:
+
+- `j departure` and `j sweep`: a remote or push address that is this same repository no longer passes when Git refuses to open its folder. Both exit 1, or 2 if the files of the folder do not decide ([#649](https://github.com/Fallrod2/Jalonne/issues/649)).
+- `j departure` exits 2 instead of 0 when a branch names no commit ([#657](https://github.com/Fallrod2/Jalonne/issues/657)), or when refs, the shallow state or submodules change in certain ways during the check ([#645](https://github.com/Fallrod2/Jalonne/issues/645), [#656](https://github.com/Fallrod2/Jalonne/issues/656)).
+- `j departure` exits 0 or 1 instead of 2 in a project whose only problem was more than about 25,000 unpublished commits ([#647](https://github.com/Fallrod2/Jalonne/issues/647)) or a tag created during the check ([#643](https://github.com/Fallrod2/Jalonne/issues/643)).
+- Departure, receipt and sweep return their usual code instead of 2 when the only problem was a `.DS_Store` file in a submodule folder ([#624](https://github.com/Fallrod2/Jalonne/issues/624)). So do they and `j resume` when it was an unused filter with a path list over 1 MiB ([#646](https://github.com/Fallrod2/Jalonne/issues/646)), and they, resume and doctor when it was an invalid trace2 target that Git ignores ([#574](https://github.com/Fallrod2/Jalonne/issues/574)).
+- `j departure` can exit 0 instead of 1 in the only linked worktree of a bare repository when Git recorded another spelling of its path ([#626](https://github.com/Fallrod2/Jalonne/issues/626)).
+- `j doctor` exits 0 instead of 1 when no file selects a configured Git filter ([#640](https://github.com/Fallrod2/Jalonne/issues/640)). It exits 1 instead of 0 when the remote has several or different fetch and push addresses, or is only configured globally ([#638](https://github.com/Fallrod2/Jalonne/issues/638)).
+- `j pause` and `j resume` exit 2 when the branch or commit keeps changing during the command ([#641](https://github.com/Fallrod2/Jalonne/issues/641)).
+- Doctor, departure, sweep and receipt exit 2 when a Git reply about settings, addresses or hidden files lost its end ([#650](https://github.com/Fallrod2/Jalonne/issues/650)).
+- In `j sweep --json`, a Git that did not finish the short checks around the second scan gives the reason `query_failed`, not `changed_during_inspection`, and a null `current` ([#651](https://github.com/Fallrod2/Jalonne/issues/651)).
+
+### Added
+
+- `j spec check` and `j receipt --spec` add a hint when a script required with `executable` has a first line that ends with a carriage return, because it may not start on Linux or macOS. They also say when the first line was not checked, because the file is 64 KiB or larger or a Git object cannot be read. Results and exit codes do not change ([#622](https://github.com/Fallrod2/Jalonne/issues/622)).
+- `j receipt` without `--tag` says when a local tag is on one of the five commits before HEAD but none is on HEAD, as after a last fix. The line is SKIPPED and does not change the exit code ([#620](https://github.com/Fallrod2/Jalonne/issues/620)).
+- `pause --json` has `directory_ignored`: true when the surrounding repository ignores the current directory, so only that repository was paused, and null when Git cannot tell ([#631](https://github.com/Fallrod2/Jalonne/issues/631)).
+- `pause --json` and `resume --json` have `changes_reason`, the code of the cause when the changes could not be counted ([#631](https://github.com/Fallrod2/Jalonne/issues/631)).
+- `j receipt` names the next step for submodule folders without a usable `.git` or commit, embedded repositories, local submodule urls and links that leave the repository, in text and JSON. It says to copy a submodule folder before any repair ([#629](https://github.com/Fallrod2/Jalonne/issues/629)).
+- `j departure --json` has the advice of the plain report in an optional `hint`, as receipt and doctor do. Several lines are separated by a newline. Schema 1 stays, but a script that accepts only `id`, `status` and `detail` in a check must accept `hint` ([#630](https://github.com/Fallrod2/Jalonne/issues/630)).
+- Departure says how to end the tags alert for tags that are already on the server ([#636](https://github.com/Fallrod2/Jalonne/issues/636)).
+- The dashboard and interactive sweep now suggest `git status --short -uall` so Git lists new files even when configured to hide them ([#592](https://github.com/Fallrod2/Jalonne/issues/592)).
 
 ### Fixed
 
-- Keep checks complete when Git ignores an invalid trace2 target, as for other disabled traces (#574).
-- The dashboard and interactive sweep now suggest `git status --short -uall` so Git lists new files even when configured to hide them (#592).
-- After `j pause` without a note, the dashboard's NEXT line says `j resume N` alone instead of pointing to a note that does not exist (#602).
+- After `ref not advertised`, `j receipt` no longer suggests a push that cannot help when `--branch` names a local tag, `--tag` names a local branch, or the local tag has different letter case ([#621](https://github.com/Fallrod2/Jalonne/issues/621)).
+- Departure, receipt and sweep ignore a `.DS_Store` file left by Finder in a submodule folder without a repository. They return their usual result instead of exit 2 when it is the only file there, and pause, resume and the dashboard no longer warn ([#624](https://github.com/Fallrod2/Jalonne/issues/624)).
+- Pause, resume, departure, sweep and the dashboard say that Git cannot start and name `j doctor` when `git version` itself fails, for example without the macOS command line tools or with a broken user configuration. Exit codes and JSON codes do not change ([#625](https://github.com/Fallrod2/Jalonne/issues/625)).
+- Departure recognizes the current linked worktree when Git recorded another spelling of its path. It can exit 0 instead of 1 in the only linked worktree of a bare repository ([#626](https://github.com/Fallrod2/Jalonne/issues/626)).
+- `j pause` and `j resume` no longer join the branch, commit and counts of two moments when another program switches or commits meanwhile. They look again once, then exit 2 if the branch or commit keeps changing; pause keeps the previous entry and note ([#641](https://github.com/Fallrod2/Jalonne/issues/641)).
+- `j doctor` no longer counts remotes without a URL. It warns when receipt would refuse the remote, because of several or different fetch and push addresses or because the remote is only configured globally ([#638](https://github.com/Fallrod2/Jalonne/issues/638)).
+- `j doctor` no longer warns about Git filters, such as a global Git LFS setup, that no file in the clone selects ([#640](https://github.com/Fallrod2/Jalonne/issues/640)).
+- Departure no longer passes another branch or a tag that is amended, rebased or moved during the check. It judges exactly the commits that it listed ([#642](https://github.com/Fallrod2/Jalonne/issues/642)).
+- Departure no longer reports `list incomplete` when a fetch or another command creates a tag or branch during the check ([#643](https://github.com/Fallrod2/Jalonne/issues/643)).
+- When Git times out, is killed or cannot start in the short checks around the second scan of a clean project, `j sweep` names that cause instead of reporting a change or a failed scan. The JSON reason is `query_failed` and the row has no current observation. A second scan that is stopped itself keeps `changes_unknown`. Status and exit code do not change ([#651](https://github.com/Fallrod2/Jalonne/issues/651)).
+- Departure and sweep recognize a remote or push address that is this same repository even when Git refuses to open its folder or its reply is cut. Departure returned 0 and sweep said CLEAN. If the files of the folder do not decide, the result is UNKNOWN with exit 2 ([#649](https://github.com/Fallrod2/Jalonne/issues/649)).
+- A cut Git reply about a folder inside this repository no longer makes departure count that folder as another copy ([#649](https://github.com/Fallrod2/Jalonne/issues/649)).
+- Departure no longer leads to a push of a reviewed branch whose upstream is a pull or merge request, such as `refs/pull/7/head`, and names the fetch setting to compare it. The guide covers the other reviewed branches ([#637](https://github.com/Fallrod2/Jalonne/issues/637)).
+- The hint about an old branch's submodule commit also offers to delete the branch, after a check ([#639](https://github.com/Fallrod2/Jalonne/issues/639)).
+- The review that departure and its guide ask for before you delete a branch names the branch in full. With a tag of the same name, Git showed the tag, so unpublished commits could go unnoticed ([#661](https://github.com/Fallrod2/Jalonne/issues/661)).
+- Changes are counted in projects with an unused Git filter, such as a global Git LFS setup, when the path list exceeds 1 MiB. The new limit is 8 MiB, and beyond it the text names the limit instead of a filter ([#646](https://github.com/Fallrod2/Jalonne/issues/646)).
+- Doctor, departure, sweep and receipt treat Git settings, remote addresses, submodule settings and hidden file lists that lost their end as unknown evidence ([#650](https://github.com/Fallrod2/Jalonne/issues/650)).
+- `j departure` starts 19 Git processes instead of 26 in an ordinary clone, the dashboard 7 instead of 9 and `j pause` 7 instead of 8. `j resume` starts 6 instead of 5, to recheck the branch and commit. Departure is also UNKNOWN when the shallow state or the submodules in the index change during the check ([#645](https://github.com/Fallrod2/Jalonne/issues/645)).
+- Departure compares branches when more than about 25,000 commits are unpublished. Git output limits no longer apply to that list ([#647](https://github.com/Fallrod2/Jalonne/issues/647)).
+- Departure no longer passes when a branch takes over the only copy of a commit from a tag during the check. It lists the branches again after the tags ([#656](https://github.com/Fallrod2/Jalonne/issues/656)).
+- Departure reports a branch whose ref names a tag, a tree or a file instead of a commit as UNKNOWN, and compares the commits of a branch named `HEAD` ([#657](https://github.com/Fallrod2/Jalonne/issues/657)).
+- `j doctor` warns when the current branch follows a remote without a URL and has no cached upstream, because plain `j receipt` refuses it ([#658](https://github.com/Fallrod2/Jalonne/issues/658)).
+- Keep checks complete when Git ignores an invalid trace2 target, as for other disabled traces ([#574](https://github.com/Fallrod2/Jalonne/issues/574)).
+- After `j pause` without a note, the dashboard's NEXT line says `j resume N` alone instead of pointing to a note that does not exist ([#602](https://github.com/Fallrod2/Jalonne/issues/602)).
+
+### Tests
+
+- The compact view test no longer fails when the minute changes between two runs ([#635](https://github.com/Fallrod2/Jalonne/issues/635)).
+- The tests compare check IDs, statuses and JSON codes in the sources with the guides, and the `j spec check` reference has a table of its checks ([#634](https://github.com/Fallrod2/Jalonne/issues/634)).
 
 ## [0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) — 2026-12-25
 

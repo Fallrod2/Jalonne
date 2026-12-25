@@ -105,6 +105,15 @@ with tempfile.TemporaryDirectory(prefix="jalonne-links-") as directory:
     git(repo, "rm", "-q", "--cached", "libft")
     git(repo, "commit", "-qm", "removed locally")
     assert rows(repo, "receipt", 1) == ["WARNING"] and rows(repo, "departure", 1) == []
+    # So the hint of receipt names the submitted commit, not HEAD or the index.
+    proc = sp.run([binary, "receipt", "--json"], cwd=repo, env=env, capture_output=True, timeout=30)
+    checks = {c["id"]: c for c in json.loads(proc.stdout)["checks"]}
+    hint = "with the remote_commit ID, find mode 120000 with git ls-tree -r --full-tree ID"
+    assert checks["outside_links"]["hint"] == hint, checks["outside_links"]
+    plain = sp.run([binary, "receipt"], cwd=repo, env=env, capture_output=True, timeout=30).stdout
+    assert f"  hint: {hint}\n".encode() in plain, plain
+    command = hint[hint.index("git "):].replace("ID", checks["remote_commit"]["detail"]).split()
+    assert b"120000 blob" in git(repo, *command[1:]) and b"120000" not in git(repo, "ls-tree", "-r", "HEAD")
     git(repo, "push", "-q", "origin", "main")
     both([], 0)
     print("ok links are judged in the submitted or current commit")

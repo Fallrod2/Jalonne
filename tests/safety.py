@@ -48,7 +48,7 @@ def make_stale(repo):
     return (repo / ".git" / "index").read_bytes()
 
 
-def passive_checks(repo, filtered=False, refresh=False, unused=False):
+def passive_checks(repo, filtered=False, refresh=False):
     """Run each passive command. No configured program may start."""
     commands = {
         "pause": (("pause",), 0),
@@ -56,7 +56,7 @@ def passive_checks(repo, filtered=False, refresh=False, unused=False):
         "departure": (("departure",), 2 if filtered else 0),
         "named departure": (("departure", "--project", repo.name), 2 if filtered else 0),
         "sweep": (("sweep",), 2 if filtered else 0),
-        "doctor": (("doctor",), 1 if filtered or unused else 0),
+        "doctor": (("doctor",), 1 if filtered else 0),
         "offline receipt": (("receipt", "--offline"), 2),
     }
     for name, (args, code) in commands.items():
@@ -163,7 +163,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-safety-") as directory:
     # A filter that no path selects does not stop the scan. Status still starts nothing.
     for kind in ("clean", "process"):
         git("-C", hostile, "config", f"filter.unused.{kind}", program(kind))
-    passive_checks(hostile, unused=True)
+    passive_checks(hostile)
     git("-C", hostile, "config", "--remove-section", "filter.unused")
 
     # Without an index write there is no hook to block. Drop --no-optional-locks in
@@ -286,6 +286,8 @@ exec "$REAL_GIT" "$@"
             ("get-url", "exit 128", "remote", "origin"),
             ("for-each-ref", "kill -9 $$", "head_tag", "Git process was killed"),
             ("for-each-ref", "exit 128", "head_tag", "local tags unreadable"),
+            ("log", "kill -9 $$", "head_tag", "Git process was killed"),
+            ("log", "exit 128", "head_tag", "local tags unreadable"),
             # Git answered, so a malformed stream is not a process failure.
             ("status", "printf '??xa\\0'; exit 0", "worktree", "Git scan failed, check git status")):
         helper.write_text(f'#!/bin/sh\nfor a; do [ "$a" = {command} ] && {{ {body}; }}; done\n'

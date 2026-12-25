@@ -180,7 +180,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
         assert b"PRIVATE" not in raw
         obj = json.loads(raw)
         assert set(obj) == {"schema", "session", "note_cleared", "project_dropped", "operation",
-                            "submodule_files", "submodule_no_commit"}
+                            "submodule_files", "submodule_no_commit", "changes_reason",
+                            "directory_ignored"}
         assert type(obj["note_cleared"]) is type(obj["project_dropped"]) is bool
         return obj["note_cleared"], obj["project_dropped"]
 

@@ -42,11 +42,13 @@ unit: j-mock
 # tests/distribution.py, which fails if anything changes the checkout meanwhile.
 TEST_SCRIPTS = \
 	tests/check_reference.py \
+	tests/cut_replies.py \
 	tests/receipt.py \
 	tests/receipt_branch_remote.py \
 	tests/receipt_next_step.py \
 	tests/receipt_operation.py \
 	tests/lfs_pointer.py \
+	tests/script_line_end.py \
 	tests/outside_links.py \
 	tests/idle_filters.py \
 	tests/advertisement_validation.py \
@@ -65,6 +67,7 @@ TEST_SCRIPTS = \
 	tests/git_settings.py \
 	tests/changes.py \
 	tests/resume_drift.py \
+	tests/pause_drift.py \
 	tests/resume_inspection.py \
 	tests/unfinished.py \
 	tests/linked_git.py \
@@ -90,7 +93,9 @@ TEST_SCRIPTS = \
 	tests/named_departure.py \
 	tests/nested_damage.py \
 	tests/departure_transition.py \
+	tests/departure_advice.py \
 	tests/departure_drift.py \
+	tests/departure_processes.py \
 	tests/ignored_directory.py \
 	tests/shallow.py \
 	tests/local_upstream.py \

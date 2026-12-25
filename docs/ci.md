@@ -1,6 +1,6 @@
 # Verification and candidate builds
 
-[Verify Jalonne](../.github/workflows/ci.yml) runs on pull requests, pushes to main and manual dispatch. Test jobs have a limit of 25 minutes and the others 15. A newer run for the same event and ref supersedes an older one.
+[Verify Jalonne](../.github/workflows/ci.yml) runs on pull requests, pushes to main and manual dispatch. The test and quality jobs have a limit of 25 minutes and the others 15. A newer run for the same event and ref supersedes an older one.
 
 ## Checks
 

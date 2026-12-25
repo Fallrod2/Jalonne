@@ -8,6 +8,8 @@ import subprocess as sp
 import sys
 import tempfile
 
+from pty_checks import browse
+
 binary = Path(sys.argv[1]).resolve()
 COUNT_MARKER = b"PRIVATE_COUNT_MARKER"
 if not __debug__:
@@ -78,6 +80,87 @@ def operations(repo):
     run(repo, "git", "branch", "-D", "topic")
 
 
+def unfinished(repo):
+    """A second look that Git does not finish is not a change of the project."""
+    shim_dir = tmp / "unfinished"
+    shim_dir.mkdir()
+    shim = shim_dir / "git"
+    # Spoil the NTH call that holds QUERY. A Git that cannot start stays that way.
+    # DAMAGE makes the combined reply unusable.
+    shim.write_text(
+        "#!/bin/sh\n"
+        '[ ! -e "$CALLS.gone" ] || exit 125\n'
+        'case " $* " in *"$QUERY"*)\n'
+        '    echo call >>"$CALLS"\n'
+        '    if [ "$(grep -c call "$CALLS")" -eq "$NTH" ]; then\n'
+        '        case "$MODE" in\n'
+        "            stall) exec sleep 30 ;;\n"
+        "            kill) kill -9 $$ ;;\n"
+        '            unstarted) : >"$CALLS.gone"; exit 125 ;;\n'
+        "        esac\n"
+        "    fi ;;\n"
+        "esac\n"
+        'case "$DAMAGE $*" in "1 "*"--is-shallow-repository HEAD"*) echo damaged; exit 0 ;; esac\n'
+        'exec "$REAL_GIT" "$@"\n')
+    shim.chmod(0o700)
+    calls = tmp / "unfinished-calls"
+    base = dict(env)
+    env.update(PATH=f"{shim_dir}{os.pathsep}{env['PATH']}", REAL_GIT=shutil.which("git"),
+               CALLS=str(calls))
+
+    folder = "--show-toplevel --absolute-git-dir --show-cdup"
+
+    def check(query, nth, mode, damage=""):
+        causes = {"stall": "Git timed out, see JALONNE_GIT_TIMEOUT",
+                  "kill": "Git was killed before it finished",
+                  "unstarted": "Git could not start, retry or run j doctor"}
+        env.update(QUERY=query, NTH=str(nth), MODE=mode, DAMAGE=damage,
+                   JALONNE_GIT_TIMEOUT="2" if mode == "stall" else "20")
+        gone = tmp / "unfinished-calls.gone"
+        calls.write_text("")
+        row = sweep(2)[0]
+        assert (row["status"], row["reason"], row["current"]) == (
+            "UNKNOWN", "query_failed", None), (query, nth, mode, row)
+        gone.unlink(missing_ok=True)
+        calls.write_text("")
+        plain = run(tmp, binary, "sweep", code=2)
+        gone.unlink(missing_ok=True)
+        assert f"   {repo.name}   {causes[mode]}\n".encode() in plain, (query, nth, mode, plain)
+        gone.unlink(missing_ok=True)
+        calls.write_text("")
+        # The panel of j -i has short words and a next step for the same cause.
+        # The dashboard asks the combined query once before the sweep starts.
+        env.update(NTH=str(nth + (query == folder)))
+        brief, following = {"stall": ("Git timed out", "Press r to sweep again"),
+                            "kill": ("Git killed", "Press r to sweep again"),
+                            "unstarted": ("Git not run", "j doctor")}[mode]
+        lines, _ = browse([binary, "-i"], tmp, {**env, "TERM": "xterm", "NO_COLOR": "1"},
+                          24, 80, [b"s"])[1]
+        panel = "\n".join(lines)
+        assert brief in panel and following in panel, (query, nth, mode, panel)
+        gone.unlink(missing_ok=True)
+
+    # The query before the second scan, then the last one.
+    for nth in (2, 3):
+        for mode in ("stall", "unstarted"):
+            check(folder, nth, mode)
+    # After a Git that dies only on the second scan, the last query still compares every fact.
+    env.update(QUERY=folder, NTH="2", MODE="kill", DAMAGE="", JALONNE_GIT_TIMEOUT="20")
+    calls.write_text("")
+    assert sweep(0)[0]["status"] == "CLEAN"
+    assert calls.read_text().count("call") == 3
+    # Nothing replaces the last one: the upstream or the shallow state could have changed.
+    check(folder, 3, "kill")
+    # Without a usable combined reply, the last checks ask one question at a time.
+    for query, nth in (("symbolic-ref --quiet HEAD", 3), ("rev-parse --verify HEAD^{commit}", 1),
+                       ("rev-parse --show-toplevel --absolute-git-dir ", 2),
+                       ("rev-parse --show-toplevel --absolute-git-dir ", 3)):
+        check(query, nth, "kill", damage="1")
+    env.clear()
+    env.update(base)
+    calls.unlink()
+
+
 with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     tmp = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_GLOBAL=os.devnull,
@@ -140,6 +223,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         shutil.rmtree(hidden)
         assert sweep(0)[0]["status"] == "CLEAN"
     operations(peer)
+    unfinished(peer)
     assert sweep(0)[0]["status"] == "CLEAN"
     # A tag alone can keep unpublished work. Sweep says it did not look.
     run(peer, "git", "switch", "--detach")

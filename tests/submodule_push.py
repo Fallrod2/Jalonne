@@ -595,8 +595,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
     modified(1, 1)
     (root / "away").rename(mod)
     git(mod, "checkout", "-q", "HEAD~")
-    # One listing of the index serves every check before the closing scan. Without a
-    # link in it, no second scan has to look for submodules.
+    # One listing of the index serves every check before the closing scan: in departure,
+    # that of its first scan. Without a link in it, no second scan looks for submodules.
     simple = root / "simple"
     git(root, "init", "-q", "-b", "main", simple)
     (simple / "file").write_text("text\n")
@@ -605,13 +605,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
     (simple / "file").write_text("edit\n")
     shim.write_text(f"#!/bin/sh\necho \" $* \" >> '{log}'\nexec '{real_git}' \"$@\"\n")
     for cwd, scans in ((simple, 0), (top, 1)):
-        for command in (("departure", "--json"), ("receipt", "--offline", "--json")):
+        for lists, *command in ((1, "departure", "--json"),
+                                (2, "receipt", "--offline", "--json")):
             log.write_text("")
             found = json.loads(sp.run([binary, *command], cwd=cwd, env={**env, **slow},
                                       capture_output=True, timeout=60).stdout)["checks"]
             asked = log.read_text()
             assert (asked.count("--format=%(objectmode)"), asked.count(" diff-files ")) == (
-                2, scans), asked
+                lists, scans), asked
             rows = {item["id"]: item["detail"] for item in found}
             assert ("submodule_changes" in rows) == bool(scans), rows
     shim.write_text("#!/bin/sh\n"

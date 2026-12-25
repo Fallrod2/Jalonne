@@ -495,7 +495,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         assert plain.count(b"head_tag") == (status is not None) and b"handin" not in plain
         return checks.get("head_tag", {}).get("detail")
 
-    on_head(None)
+    # A tag stays behind when a last fix follows it. HEAD has none here.
+    behind = ("local tag on a recent commit, not on HEAD; "
+              "if you submit a tag, run j receipt --tag NAME")
+    assert on_head("SKIPPED", revision="synchronized") == behind
     unchecked = "local tag on HEAD not checked; run j receipt --tag NAME"
     for kind in ((), ("-a", "-m", "note")):
         git(tagged, "tag", *kind, "handin")
@@ -520,6 +523,63 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     # A failed listing is not an absence of tags, but the branch is still fine.
     (tagged / ".git/refs/tags/damaged").write_text("1" * len(head) + "\n")
     assert on_head("SKIPPED", revision="synchronized") == "local tags unreadable"
+
+    # Only a tag on one of the five commits before HEAD counts. Others are history.
+    server, fixed = tmp / "fixed.git", tmp / "fixed"
+    git(tmp, "init", "--bare", "-b", "main", server)
+    git(tmp, "clone", server, fixed)
+    git(fixed, "commit", "--allow-empty", "-m", "first")
+    # Settings that hide tags from git log, or make it check signatures.
+    git(fixed, "config", "log.excludeDecoration", "refs/tags/*")
+    git(fixed, "config", "log.showSignature", "true")
+
+    def late(expected, *args, code=0, cwd=fixed):
+        row = receipt(code, *args, cwd=cwd).get("head_tag")
+        assert row == (expected and {"id": "head_tag", "status": "SKIPPED",
+                                     "detail": expected}), row
+
+    git(fixed, "push", "-u", "origin", "main")
+    late(None)
+    git(fixed, "switch", "-c", "side")
+    git(fixed, "commit", "--allow-empty", "-m", "side")
+    git(fixed, "tag", "elsewhere")
+    git(fixed, "switch", "main")
+    late(None)  # That tag does not lead to an ancestor.
+    for kind in ((), ("-a", "-m", "note")):
+        git(fixed, "tag", *kind, "handin")
+        late(unchecked)
+        for step in range(1, 7):
+            git(fixed, "commit", "--allow-empty", "-m", "fix")
+            git(fixed, "push", "origin", "main")
+            late(behind if step <= 5 else None)
+            if step == 1:
+                late(behind, "--offline", code=2)
+                git(fixed, "tag", "now")
+                late(unchecked)  # A tag on HEAD comes first.
+                git(fixed, "tag", "-d", "now")
+        git(fixed, "tag", "-d", "handin")
+    # The cut commit of a shallow clone carries a mark of its own, but no tag.
+    git(tmp, "clone", "--depth", "2", server.as_uri(), tmp / "cut")
+    late(None, cwd=tmp / "cut")
+    git(tmp / "cut", "tag", "handin", "HEAD~1")
+    late(behind, cwd=tmp / "cut")
+    # The number of Git processes and the size of a reply do not follow the tags.
+    shim, calls, usual_path = tmp / "count/git", tmp / "calls", env["PATH"]
+    shim.parent.mkdir()
+    shim.write_text(f"#!/bin/sh\necho >>'{calls}'\nexec '{shutil.which('git')}' \"$@\"\n")
+    shim.chmod(0o700)
+    counts = []
+    for amount in (1, 300):
+        older = git(fixed, "rev-parse", "HEAD~1")
+        many = "".join(f"update refs/tags/{amount}-{i} {older}\n" for i in range(amount))
+        sp.run(["git", "update-ref", "--stdin"], cwd=fixed, env=env, input=many.encode(),
+               check=True)
+        calls.write_text("")
+        env["PATH"] = f"{shim.parent}{os.pathsep}{usual_path}"
+        assert behind.encode() in run(fixed, BIN, "receipt").stdout
+        env["PATH"] = usual_path
+        counts.append(len(calls.read_text().splitlines()))
+    assert counts[0] == counts[1] > 0, counts
 
     # While HEAD is elsewhere, the local target branch can still hold unpushed work.
     server, away, mate = tmp / "branches.git", tmp / "away", tmp / "away-mate"
@@ -1052,7 +1112,21 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     declare("".join(map(entry, many[:-1])) + entry(many[-1], "/srv/lib"), *many)
     leads(1, "WARNING")
     declare(entry("root", "/srv/lib"), "root", "undeclared")
-    receipt(1, cwd=links, embedded_repos="WARNING", local_submodules="WARNING")
+    checks = receipt(1, cwd=links, embedded_repos="WARNING", local_submodules="WARNING")
+    # The hints describe the advertised commit, also when HEAD has none of this.
+    target, wanted = checks["remote_commit"]["detail"], {
+        "embedded_repos": "with the remote_commit ID, find mode 160000 with git ls-tree -r --full-tree ID",
+        "local_submodules": "with the remote_commit ID, review the urls in git show ID:.gitmodules"}
+    git(links, "checkout", "--detach", plain_commit)
+    checks = receipt(1, "--remote", "origin", "--branch", "main", cwd=links,
+                     embedded_repos="WARNING", local_submodules="WARNING")
+    plain = run(links, BIN, "receipt", "--remote", "origin", "--branch", "main").stdout.decode()
+    for name, hint in wanted.items():
+        assert checks[name]["hint"] == hint and f"  hint: {hint}\n" in plain, checks[name]
+        command = hint[hint.index("git "):].replace("ID", target).split()
+        shown = git(links, *command[1:])
+        assert ("/srv/lib" if name == "local_submodules" else "\tundeclared") in shown, shown
+    git(links, "checkout", "main")
     # Local edits to .gitmodules cannot declare what the commit does not.
     (links / ".gitmodules").write_text(entry("root"))
     assert receipt(1, cwd=links, embedded_repos="WARNING")["unstaged"]["status"] == "WARNING"

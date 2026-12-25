@@ -2,6 +2,12 @@
 
 Help someone return to work and decide what needs attention before leaving a machine. A misleading success near a deadline blocks the affected feature. The [research and prioritization matrix](docs/research/ecosystem.md) explains the choices and what could change them.
 
+## Shipped in [0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0)
+
+- Notice a tag left behind and a script with Windows line ends before the hand-in.
+- Give the next step in receipt and in the JSON of departure.
+- Keep a check consistent when branches, tags or commits change while it runs.
+
 ## Shipped in [0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1)
 
 - Take the remote of a named branch or tag from your settings, or ask when several could apply.

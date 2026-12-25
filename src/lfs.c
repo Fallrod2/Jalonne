@@ -2,12 +2,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Git LFS never reads a larger file as a pointer. */
-enum { BATCH = 16, POINTER_LIMIT = 1024 };
+/* Git LFS never reads a larger file as a pointer. A full batch of scripts fits in
+ * one reply of Git. */
+enum { BATCH = 16, POINTER_LIMIT = 1024, SCRIPT_LIMIT = 64 * 1024 };
+_Static_assert((int)BATCH * (int)SCRIPT_LIMIT <= (int)CAP, "a batch fits in one reply");
 static const char digits[] = "0123456789";
 
 struct blob {
-    size_t size;
+    size_t size, index;
     char oid[65];
     char *path;
 };
@@ -52,8 +54,10 @@ static bool pointer(const char *p, size_t left)
 
 /* Read one record of ls-tree -l at pos. Return its length, or 0 when it is
  * malformed or the size of a file is unknown, as for an object missing here.
- * Leave blob->path NULL for anything but a regular file small enough. */
-static size_t sized_record(struct output *o, size_t pos, size_t width, struct blob *blob)
+ * Leave blob->path NULL for anything but a regular file. A size of limit stands
+ * for any larger one. */
+static size_t sized_record(struct output *o, size_t pos, size_t width, size_t limit,
+                           struct blob *blob)
 {
     char *record = o->data + pos, *tab = strchr(record, '\t');
     size_t n = strlen(record);
@@ -69,18 +73,22 @@ static size_t sized_record(struct output *o, size_t pos, size_t width, struct bl
     size_t length = strspn(size, digits);
     if (!length || size + length != tab)
         return 0;
-    blob->size = length > 4 ? POINTER_LIMIT : strtoul(size, NULL, 10);
-    if (blob->size && blob->size < POINTER_LIMIT) {
-        memcpy(blob->oid, oid, width);
-        blob->oid[width] = 0;
-        blob->path = tab + 1;
-    }
+    blob->size = length > 8 ? limit : strtoul(size, NULL, 10);
+    if (blob->size > limit)
+        blob->size = limit;
+    memcpy(blob->oid, oid, width);
+    blob->oid[width] = 0;
+    blob->path = tab + 1;
     return n;
 }
 
-/* Return false when a file could not be read. */
-static bool inspect(struct report *r, struct output *o, char *commit,
-                    char *const paths[], size_t count)
+/* Receives the complete content of paths[index], valid only during the call. */
+typedef void (*content_visitor)(void *context, size_t index, const char *data, size_t size);
+
+/* Pass each regular file of at most BATCH paths that is smaller than limit to visit.
+ * Return false when a file could not be read. */
+static bool inspect(struct output *o, char *commit, char *const paths[], size_t count,
+                    size_t limit, content_visitor visit, void *context)
 {
     char *list[BATCH + 7] = {"ls-tree", "-z", "-l", "--full-tree", commit, "--"};
     char *show[BATCH + 2] = {"show"};
@@ -91,42 +99,77 @@ static bool inspect(struct report *r, struct output *o, char *commit,
         return false;
     for (size_t pos = 0, n; pos < o->len; pos += n + 1) {
         struct blob blob;
-        n = sized_record(o, pos, width, &blob);
+        n = sized_record(o, pos, width, limit, &blob);
         if (!n)
             return false;
-        /* Report the caller's spelling, which outlives this reply. */
-        for (size_t i = 0; blob.path && i < count; i++)
+        for (size_t i = 0; blob.path && blob.size < limit && i < count; i++)
             if (!strcmp(paths[i], blob.path) && found < BATCH) {
                 blobs[found] = blob;
-                blobs[found++].path = paths[i];
+                blobs[found++].index = i;
                 break;
             }
     }
-    if (!found)
-        return true;
     for (size_t i = 0; i < found; i++) {
         show[1 + i] = blobs[i].oid;
         total += blobs[i].size;
     }
     /* Git writes blobs one after the other, without a separator. */
-    if (git_run(o, show) || o->len != total)
+    if (total && (git_run(o, show) || o->len != total))
         return false;
     const char *data = o->data;
     for (size_t i = 0; i < found; data += blobs[i++].size)
-        if (pointer(data, blobs[i].size)) {
-            r->hint = "only a Git LFS pointer is in this commit; its content was not verified";
-            check(r, "lfs_content", SKIPPED, blobs[i].path);
-        }
+        visit(context, blobs[i].index, data, blobs[i].size);
     return true;
+}
+
+struct pointer_search {
+    struct report *r;
+    char *const *paths;
+};
+
+static void report_pointer(void *context, size_t index, const char *data, size_t size)
+{
+    const struct pointer_search *search = context;
+    struct report *r = search->r;
+    if (!pointer(data, size))
+        return;
+    /* Report the caller's spelling, which outlives the reply of Git. */
+    r->hint = "only a Git LFS pointer is in this commit; its content was not verified";
+    check(r, "lfs_content", SKIPPED, search->paths[index]);
 }
 
 void lfs_pointers(struct report *r, struct output *o, char *commit,
                   char *const paths[], size_t count)
 {
     bool complete = true;
-    for (size_t first = 0; complete && first < count; first += BATCH)
-        complete = inspect(r, o, commit, paths + first,
-                           count - first < BATCH ? count - first : BATCH);
+    for (size_t first = 0; complete && first < count; first += BATCH) {
+        struct pointer_search search = {r, paths + first};
+        complete = inspect(o, commit, paths + first,
+                           count - first < BATCH ? count - first : BATCH,
+                           POINTER_LIMIT, report_pointer, &search);
+    }
     if (!complete)
         check(r, "lfs_content", SKIPPED, "some required files not checked for Git LFS pointers");
+}
+
+static void note_line_end(void *context, size_t index, const char *data, size_t size)
+{
+    const char **notes = context;
+    const char *end = size > 2 && !memcmp(data, "#!", 2) ? memchr(data, '\n', size) : NULL;
+    notes[index] = end && end[-1] == '\r' ?
+        "first line ends with a carriage return; the script may not start on Linux or macOS" :
+        NULL;
+}
+
+void script_line_ends(struct output *o, char *commit, char *const paths[],
+                      const char *notes[], size_t count)
+{
+    for (size_t i = 0; i < count; i++)
+        notes[i] = "first line not checked for a carriage return: "
+                   "file too large, or a Git object unreadable";
+    bool complete = true;
+    for (size_t first = 0; complete && first < count; first += BATCH)
+        complete = inspect(o, commit, paths + first,
+                           count - first < BATCH ? count - first : BATCH,
+                           SCRIPT_LIMIT, note_line_end, notes + first);
 }

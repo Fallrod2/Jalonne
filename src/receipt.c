@@ -464,14 +464,42 @@ static bool refs_identity(struct output *o, struct stat *st)
     return !stat(path, st);
 }
 
+/* What a directory is. REFUSED and HOLLOW come from its files alone, because Git
+ * refused it or cut its reply: HOLLOW has no refs, so Git tries its next path. */
+enum { SILENT = -2, UNOPENED, NO_REPOSITORY, REPOSITORY, REFUSED, HOLLOW };
+
+/* The identity that refs_identity finds, without Git. A linked worktree names its
+ * common directory in a file. SILENT when the files do not decide. */
+static int stored_identity(int dir, struct stat *st)
+{
+    char common[WIDTH + sizeof "/refs"] = ".";
+    int fd = openat(dir, "commondir", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0 && errno != ENOENT)
+        return SILENT;
+    if (fd >= 0) {
+        ssize_t n = read(fd, common, WIDTH);
+        close(fd);
+        if (n <= 0 || n == WIDTH || memchr(common, 0, (size_t)n))
+            return SILENT;
+        while (n && (common[n - 1] == '\n' || common[n - 1] == '\r'))
+            n--;
+        if (!n)
+            return SILENT;
+        common[n] = 0;
+    }
+    strcat(common, "/refs");
+    if (!fstatat(dir, common, st, 0))
+        return REFUSED;
+    return errno == ENOENT ? HOLLOW : SILENT;
+}
+
 /* Git resolves linked worktrees. A pinned directory keeps the path out of argv.
- * Return 0 when the directory is not a repository, -1 when unknown and -2 when
- * Git gave no answer. */
+ * The files decide only after a complete run of Git without a usable answer. */
 static int common_directory(struct output *o, const char *path, struct stat *st)
 {
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0)
-        return -1;
+        return UNOPENED;
     /* Like upload-pack, ignore an inherited common directory and any work tree
      * setting. A missing work tree must not hide a repository. */
     const char *inherited = getenv("GIT_COMMON_DIR");
@@ -486,10 +514,13 @@ static int common_directory(struct output *o, const char *path, struct stat *st)
     /* Git can also refuse a real repository, for example over an extension. */
     bool missing = rc == 128 && fstatat(fd, "HEAD", st, AT_SYMLINK_NOFOLLOW) &&
                    errno == ENOENT;
+    int found = missing ? NO_REPOSITORY : SILENT;
+    if (!rc && refs_identity(o, st))
+        found = REPOSITORY;
+    else if (!missing && rc >= 0 && git_last_failure() == GIT_COMPLETED)
+        found = stored_identity(fd, st);
     close(fd);
-    if (rc)
-        return missing ? 0 : rc < 0 || git_last_failure() != GIT_COMPLETED ? -2 : -1;
-    return refs_identity(o, st) ? 1 : -1;
+    return found;
 }
 
 /* A remote that shares the inspected refs advertises local refs, so
@@ -499,6 +530,7 @@ static enum identity identify(struct output *o, int dirfd, const char *root, con
     static const char *const suffixes[] = {"/.git", "", ".git/.git", ".git"};
     char path[LOCAL_PATH], candidate[LOCAL_PATH + 16];
     struct stat st, own;
+    enum identity other = DISTINCT;
     int local = local_path(root, url, path);
     if (local <= 0)
         return local ? UNVERIFIED : DISTINCT;
@@ -518,19 +550,23 @@ static enum identity identify(struct output *o, int dirfd, const char *root, con
         if (found > 0)
             found = common_directory(o, candidate, &st);
         if (found < 0)
-            return found < -1 ? FAILED : UNVERIFIED;
-        if (found) {
+            return found == SILENT ? FAILED : UNVERIFIED;
+        if (found == HOLLOW)
+            other = UNVERIFIED;
+        else if (found) {
             char *const own_directory[] = {"rev-parse", "--path-format=absolute",
                                            "--git-common-dir", NULL};
             if ((dirfd < 0 ? git_run(o, own_directory) : git_run_at(o, dirfd, own_directory)) ||
                 !refs_identity(o, &own))
                 return FAILED;
-            return st.st_dev == own.st_dev && st.st_ino == own.st_ino ? INSPECTED : DISTINCT;
+            if (st.st_dev == own.st_dev && st.st_ino == own.st_ino)
+                return INSPECTED;
+            return found == REFUSED ? UNVERIFIED : DISTINCT;
         }
         if (file)
             break; /* Git reads a bundle here or fails. */
     }
-    return DISTINCT;
+    return other;
 }
 
 /* Every worktree shares the cached refs, but Git resolves a relative address from
@@ -726,6 +762,41 @@ static bool known_before(struct output *o, const char *remote, const char *ref,
     return false;
 }
 
+/* Why pushing the requested name cannot help: this clone has it only as the other
+ * kind of ref, or has the tag in another letter case. NULL if it has the ref itself,
+ * if nothing explains it or if the refs cannot be read. */
+static const char *misnamed(struct output *o, const char *ref, bool tag)
+{
+    const char *name = ref + (tag ? sizeof "refs/tags/" : sizeof "refs/heads/") - 1;
+    char other[WIDTH + 16];
+    snprintf(other, sizeof other, "%s%s", tag ? "refs/heads/" : "refs/tags/", name);
+    /* A pattern also matches the refs below it, which the comparisons skip. */
+    if (GIT(o, "for-each-ref", "--ignore-case", "--format=%(refname)", (char *)ref, other) ||
+        o->warned)
+        return NULL;
+    bool swapped = false;
+    size_t variants = 0;
+    char *save = NULL;
+    for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
+        if (!strcmp(p, ref))
+            return NULL;
+        swapped = swapped || !strcmp(p, other);
+        variants += tag && case_variant(p, ref);
+    }
+    if (variants == 1)
+        return swapped ?
+               "this clone has a branch of that name, and a tag in different letter case; "
+               "check the instructions, then run receipt again with --branch NAME or the "
+               "exact tag name" :
+               "the local tag has different letter case; compare git tag with the "
+               "instructions before you create or push a tag";
+    return !swapped ? NULL : tag ?
+           "this clone has a branch of that name but no such tag; if you meant the branch, "
+           "run receipt again with --branch NAME" :
+           "this clone has a tag of that name but no such branch; if you meant the tag, "
+           "run receipt again with --tag NAME";
+}
+
 /* What a push to a remote does when remote.NAME.mirror is true. Then git push refuses
  * a branch name, so name the setting first. */
 #define MIRRORS "git push mirrors all refs here and can delete branches on the server; "
@@ -775,6 +846,12 @@ static void unadvertised(struct report *r, struct output *o, const char *remote,
                     "the branch may have been merged and deleted; check the main branch, "
                     "and push it again only if its work is missing there" :
                     "check the branch name, push that branch, then run receipt again";
+    /* A mirror and a branch that was there before have more urgent advice. */
+    if (read && !mirror && (tag || !known_before(o, remote, ref, branch))) {
+        const char *reason = misnamed(o, ref, tag);
+        if (reason)
+            r->hint = reason;
+    }
     check(r, "remote_commit", FAIL, "ref not advertised");
 }
 
@@ -1114,8 +1191,10 @@ static void local_branch(struct report *r, struct output *o, const struct destin
 
 /* A plain git push sends no tag, so a tagged hand-in can be missing while its
  * branch is fine. Ask whether any local tag leads to HEAD, never for its name.
+ * After a last fix the tag stays behind, so without one on HEAD look at the last
+ * few commits too. Older tags are taken for release history and add no row.
  * An unreadable tag can only hide this row, so it leaves the exit code alone. */
-static void head_tag(struct report *r, struct output *o, const char *local)
+static void head_tag(struct report *r, struct output *o, char *local)
 {
     char at[80];
     snprintf(at, sizeof at, "--points-at=%s", local);
@@ -1125,6 +1204,15 @@ static void head_tag(struct report *r, struct output *o, const char *local)
     else if (o->len)
         check(r, "head_tag", SKIPPED,
               "local tag on HEAD not checked; run j receipt --tag NAME");
+    /* HEAD and the five commits before it. The width keeps the reply short whatever the
+     * number of tags, with room for the marks of a cut or replaced commit before one. */
+    else if (GIT(o, "log", "--max-count=6", "--no-show-signature", "--no-patch",
+                 "--decorate-refs=refs/tags/", "--format=%<(32,trunc)%D", local, "--") ||
+             (!strstr(o->data, "tag: ") && o->warned))
+        check(r, "head_tag", SKIPPED, why("local tags unreadable"));
+    else if (strstr(o->data, "tag: "))
+        check(r, "head_tag", SKIPPED, "local tag on a recent commit, not on HEAD; "
+              "if you submit a tag, run j receipt --tag NAME");
 }
 
 /* Whether a push refspec, or push.default=upstream, sends the current branch to a
@@ -1474,12 +1562,16 @@ static void submodule_links(struct report *r, struct output *o, char *live, cons
     } else if (embedded < 0)
         check(r, "embedded_repos", UNKNOWN, why(detail == unknown ? unknown :
               ".gitmodules of the target commit unreadable"));
-    else if (embedded)
+    else if (embedded) {
+        r->hint = "with the remote_commit ID, find mode 160000 with git ls-tree -r --full-tree ID";
         check(r, "embedded_repos", WARNING,
               "embedded Git repository; files not in the submission");
-    if (embedded >= 0 && local_sources(sources, remote))
+    }
+    if (embedded >= 0 && local_sources(sources, remote)) {
+        r->hint = "with the remote_commit ID, review the urls in git show ID:.gitmodules";
         check(r, "local_submodules", WARNING,
               "submodule url leads to a local path or inside this repository");
+    }
 }
 
 /* The commit holds only the text of a link. A clone cannot follow one that leads
@@ -1493,9 +1585,11 @@ static void symbolic_links(struct report *r, struct output *o, const char *live)
         check(r, "outside_links", UNKNOWN, "symbolic links not fetched by this partial clone");
     } else if (found & LINKS_UNREAD)
         check(r, "outside_links", UNKNOWN, why("symbolic links of the target commit unreadable"));
-    if (found & LINKS_OUTSIDE)
+    if (found & LINKS_OUTSIDE) {
+        r->hint = "with the remote_commit ID, find mode 120000 with git ls-tree -r --full-tree ID";
         check(r, "outside_links", WARNING,
               "symbolic link leads outside the repository; its target is not in the submission");
+    }
 }
 
 /* The checkouts here tell whether others can fetch what the target commit records. */
@@ -1537,6 +1631,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     const char *unread = folders == SUBMODULES_UNKNOWN ? why("submodule folders unavailable") :
                          "files in a submodule folder without a usable .git";
     if (folders == SUBMODULE_HERE) {
+        r->hint = COPY_FOLDER_HINT;
         check(r, "repository", UNKNOWN, "submodule folder without a usable .git");
         inspection_close(&in);
         return;
@@ -1555,8 +1650,10 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     inspection_close(&in);
     unfinished(r, o);
     check(r, "submodules", SKIPPED, "not inspected");
-    if (folders)
+    if (folders) {
+        r->hint = folders == SUBMODULE_UNUSABLE ? LOOSE_FILES_HINT : NULL;
         check(r, "submodule_files", UNKNOWN, unread);
+    }
     check(r, "ignored_files", SKIPPED, "not inspected");
     bool known = false, typed = false, commit = false, queried = false;
     bool absent = false; /* The remote answered without the requested ref. */
@@ -1702,9 +1799,10 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     if (!folders) {
         /* After every scan, so that one pass over the commits covers them all. */
         folders = unusable_submodules(o, -1, root, true);
-        if (folders == SUBMODULE_NO_COMMIT)
+        if (folders == SUBMODULE_NO_COMMIT) {
+            r->hint = NO_COMMIT_HINT;
             check(r, "submodule_commit", UNKNOWN, NO_SUBMODULE_COMMIT);
-        else if (folders == SUBMODULES_UNKNOWN)
+        } else if (folders == SUBMODULES_UNKNOWN)
             check(r, "submodule_files", UNKNOWN, why("submodule folders unavailable"));
         else if (folders && !snapshot_error)
             snapshot_error = "worktree changed or unavailable during inspection";
@@ -1840,8 +1938,8 @@ static int compare_key(const void *a, const void *b)
 
 /* Whether a setting is present that can make target() refuse a branch with an
  * upstream. True also when that is unclear: this only saves the questions of
- * target(), which decides. */
-static bool unusual_settings(struct output *o)
+ * target(), which decides. Set others when a branch names another remote than this one. */
+static bool unusual_settings(struct output *o, const char *only, bool *others)
 {
     int rc = GIT(o, "config", "--null", "--get-regexp",
                  "\\.(push|pushdefault|pushremote|merge)$|^branch\\..*\\.remote$|^push\\.default$");
@@ -1874,6 +1972,7 @@ static bool unusual_settings(struct output *o)
                 unusual = true;
                 goto done;
             }
+            *others |= strcmp(value, ".") && strcmp(value, only);
         } else if (!strncmp(key, "branch.", 7) && merge) {
             if (strncmp(value, "refs/heads/", 11)) {
                 unusual = true;
@@ -1912,10 +2011,11 @@ done:
     return unusual;
 }
 
-int receipt_chooses(struct output *o)
+int receipt_chooses(struct output *o, const char *only, bool *others)
 {
-    if (!unusual_settings(o))
+    if (!unusual_settings(o, only, others))
         return 1;
+    *others = true; /* Not every setting was read. */
     struct options opt = {0};
     struct destination dst = {0};
     return target(o, &opt, &dst) ? 1 : dst.unread ? -1 : 0;

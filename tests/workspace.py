@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess as sp
 import sys
@@ -555,3 +556,63 @@ with tempfile.TemporaryDirectory(prefix="jarvis-presence-") as directory:
             failed = report(name, cwd=repo, code=2)
             assert "error_code" in failed and "state_exists" not in failed, (damage, failed)
     print("ok JSON separates a missing state directory from an empty history")
+
+# Pause and resume name the cause of unknown counts with the code that sweep uses.
+with tempfile.TemporaryDirectory(prefix="jarvis-reason-") as directory:
+    home = Path(directory).resolve()
+    repo, tools = home / "repo", home / "tools"
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C",
+               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="test@example.invalid",
+               GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
+    git(home, "init", "-q", "-b", "main", repo)
+    for name in ("kept", "out"):
+        (repo / name).mkdir()
+    for name in ("top", "kept/file", "out/file"):
+        (repo / name).write_text("base")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "base")
+    attributes = repo / ".git/info/attributes"
+    attributes.parent.mkdir(exist_ok=True)
+    tools.mkdir()
+    real = shutil.which("git", path=env["PATH"])
+    (tools / "git").write_text(f'''#!/bin/sh
+case " $* " in *" status "*) echo PRIVATE_REPLY >&2; exit 77 ;; esac
+exec "{real}" "$@"
+''')
+    (tools / "git").chmod(0o755)
+
+    def reason(expected):
+        code = 0 if expected is None else 2
+        saved, now = report("pause", cwd=repo), report("resume", code=code)
+        assert saved["changes_reason"] == now["changes_reason"] == expected, (saved, now)
+        for counts in (saved["session"], now["current"]):
+            assert (counts["staged"] == -1) is (expected is not None), counts
+        assert "error_code" not in saved and "error_code" not in now
+        assert "PRIVATE" not in json.dumps([saved, now])
+        row, = report("sweep", code=2)["projects"]
+        # Without a remote, sweep has another reason once the changes are counted.
+        assert row["reason"] == (expected or "no_cached_upstream"), row
+
+    reason(None)
+    git(repo, "config", "filter.PRIVATE_FILTER.clean", "false")
+    attributes.write_text("* filter=PRIVATE_FILTER\n")
+    (repo / "PRIVATE_FILE").touch()
+    reason("git_filters")
+    attributes.unlink()
+    (repo / "PRIVATE_FILE").unlink()
+    git(repo, "config", "--unset", "filter.PRIVATE_FILTER.clean")
+    git(repo, "update-index", "--assume-unchanged", "top")
+    reason("index_flags")
+    git(repo, "update-index", "--no-assume-unchanged", "top")
+    env["PATH"] = f"{tools}{os.pathsep}{env['PATH']}"
+    reason("changes_unknown")
+    env["PATH"] = env["PATH"].split(os.pathsep, 1)[1]
+    git(repo, "sparse-checkout", "set", "--cone", "--sparse-index", "kept")
+    reason(None)
+    (repo / "kept/file").write_text("staged")
+    git(repo, "add", "kept/file")
+    (repo / "out").mkdir()
+    (repo / "out/file").write_text("draft")
+    reason("sparse_files")
+    print("ok pause and resume JSON name why changes are unknown")

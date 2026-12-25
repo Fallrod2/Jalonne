@@ -52,6 +52,8 @@ struct declaration *submodule_declarations(struct output *o, size_t *count)
 {
     static const char *const text[] = {"path", "url", "update", "branch", "ignore"};
     size_t lines = 1, used = 0;
+    if (o->len && o->data[o->len - 1])
+        return NULL; /* The end is missing, so the last value can be cut. */
     for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1)
         lines++;
     struct setting *settings = malloc(lines * sizeof *settings);

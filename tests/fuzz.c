@@ -176,7 +176,7 @@ static const struct input *filter_reply, *attribute_reply;
 static const struct input *links_reply, *raw_links_reply;
 /* Without a reply under test, every link leads to Makefile beside it. */
 static const struct input *batch_reply;
-/* The combined rev-parse reply and the staged index listing of a sweep. */
+/* The combined rev-parse reply and the staged index listing of a scan. */
 static const struct input *revision_reply, *entry_reply;
 
 void git_set_cancel(int (*requested)(void))
@@ -286,7 +286,9 @@ int git_run(struct output *o, char *const args[])
     else if (!strcmp(command, "check-attr"))
         raw = attribute_reply;
     else if (!strcmp(command, "rev-parse") && !strcmp(args[1], "--show-toplevel"))
-        raw = args[3] && revision_reply ? revision_reply : &nothing;
+        raw = &nothing;
+    else if (!strcmp(command, "rev-parse") && revision_reply && args[2] && args[3] && args[4])
+        raw = revision_reply; /* Every shorter question gets the replies below. */
     else if (!strcmp(command, "rev-parse"))
         text = !strcmp(args[1], "--is-inside-work-tree") ?
                    access(".git", F_OK) ? "true\n/example/demo\n.\n" :
@@ -552,7 +554,8 @@ static bool fuzz_tree(struct input *in, bool mutated)
     return report.code != 2;
 }
 
-/* A sized listing and the small file that it names, read to find LFS pointers. */
+/* A sized listing and the small file that it names, read to find LFS pointers
+ * and scripts with a Windows line end. */
 static const struct seed pointer_seeds[] = {
     SEED("version https://git-lfs.github.com/spec/v1\noid sha256:" A64 "\nsize 5242880\n"),
     SEED("version https://git-lfs.github.com/spec/v1\next-0-x sha256:" A64 "\n"
@@ -588,6 +591,10 @@ static bool fuzz_pointer(struct input *in, bool mutated)
     char commit[] = A, path[] = "Makefile", *paths[] = {path};
     pointer_rows = 0;
     lfs_pointers(&found, out, commit, paths, 1);
+    const char *note = NULL;
+    script_line_ends(out, commit, paths, &note, 1);
+    REQUIRE_THAT(mutated || !note);
+    REQUIRE_THAT(!note || strncmp(note, "first line ends", 15) || !memcmp(blob.data, "#!", 2));
     free(out);
     blob_reply = NULL;
     REQUIRE_THAT(!found.code && pointer_rows <= 1 && (mutated || pointer_rows));
@@ -685,13 +692,15 @@ static bool fuzz_modules(struct input *in, bool mutated)
     size_t count;
     unsigned sources = 0;
     struct declaration *found = submodule_declarations(out, &count);
-    REQUIRE_THAT(found);
-    for (size_t i = 0; i < count; i++) {
+    /* Only a reply that lost its end is refused, like that of git remote -v here. */
+    bool cut = in->len && in->data[in->len - 1];
+    REQUIRE_THAT(!found == cut);
+    for (size_t i = 0; found && i < count; i++) {
         REQUIRE_THAT(!i || strcmp(found[i - 1].path, found[i].path) <= 0);
         REQUIRE_THAT(!found[i].url || *found[i].url);
         sources |= found[i].url ? submodule_source(found[i].url) : 0;
     }
-    REQUIRE_THAT(mutated || count == (which < 2 ? 2 : 0));
+    REQUIRE_THAT(mutated || (which < 2 ? found && count == 2 : !found));
     REQUIRE_THAT(mutated || sources == (which == 0 ? SOURCE_BESIDE | SOURCE_LOCAL :
                                         which == 1 ? SOURCE_LOCAL : 0));
     free(found);
@@ -794,7 +803,7 @@ static bool fuzz_filters(struct input *in, bool mutated)
     int rc = scan_changes(&session, out, ".", ".");
     free(out);
     filter_reply = attribute_reply = NULL;
-    REQUIRE_THAT(rc == 0 || (rc == 1 && session.staged == -1));
+    REQUIRE_THAT(rc == 0 || ((rc == 1 || rc == -1) && session.staged == -1));
     if (rc)
         return false;
     /* An accepted reply is complete and selects no configured filter. */
@@ -858,7 +867,7 @@ static bool fuzz_links(struct input *in, bool mutated)
     return result != SUBMODULES_UNKNOWN;
 }
 
-/* One saved worktree at base, as a sweep first reads it. */
+/* One saved worktree at base, as every scan first reads it. */
 static bool fuzz_inspection(struct input *in, bool mutated)
 {
     static const struct seed entries = SEED(
@@ -870,7 +879,7 @@ static bool fuzz_inspection(struct input *in, bool mutated)
     bool listing = pick(2);
     struct input *revision = listing ? &fixed : in;
     int n = snprintf((char *)revision->data, INPUT_CAP,
-                     "%s\n%s/.git\n\n.git/objects\nfiles\n.git\nfalse\n" A
+                     "true\n%s\n%s/.git\n\n.git/objects\nfiles\n.git\n.git\nfalse\n" A
                      "\nrefs/heads/main\nrefs/remotes/origin/main\n", base, base);
     REQUIRE_THAT(n > 0 && n < INPUT_CAP);
     revision->len = (size_t)n;
@@ -898,8 +907,9 @@ static bool fuzz_inspection(struct input *in, bool mutated)
     size_t lines = 0;
     for (size_t i = 0; i < in->len; i++)
         lines += in->data[i] == '\n';
-    REQUIRE_THAT(lines == 10 && in->data[in->len - 1] == '\n' &&
-                 !memchr(in->data, 0, in->len) && !memcmp(in->data, base, strlen(base)));
+    REQUIRE_THAT(lines == 12 && in->data[in->len - 1] == '\n' &&
+                 !memchr(in->data, 0, in->len) && !memcmp(in->data, "true\n", 5) &&
+                 !memcmp(in->data + 5, base, strlen(base)));
     REQUIRE_THAT(valid_oid(session.head) && !strcmp(session.root, base));
     return true;
 }

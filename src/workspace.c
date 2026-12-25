@@ -173,6 +173,16 @@ void submodules_json(int folders)
     printf(",\"submodule_no_commit\":%s", !known || loose ? "null" : bare ? "true" : "false");
 }
 
+/* Why the counts are -1, in the words of sweep. Without a snapshot there are none to explain. */
+static void changes_json(const struct session *s)
+{
+    const struct scan_cause *cause = s ? scan_cause(s) : NULL;
+    if (cause)
+        printf(",\"changes_reason\":\"%s\"", cause->why.code);
+    else
+        fputs(",\"changes_reason\":null", stdout);
+}
+
 /* Silent only when no operation is known to be unfinished. */
 static void operation_warning(const struct operation *op)
 {
@@ -322,6 +332,27 @@ static bool branch_gone(struct output *o, int dirfd, const char *name)
     return gone && refs_readable(o, dirfd);
 }
 
+#define HEAD_MOVED "Branch or commit changed during the check."
+
+/* As snapshot_folders, with the operation. HEAD must be the same before and after, or a
+ * switch or commit could join the branch, commit and counts of two moments. A new HEAD
+ * gets one more attempt, also when it made the first commit look unreadable. */
+static int settled_snapshot(struct session *s, struct output *o, int dirfd, const char *root,
+                            struct operation *op)
+{
+    int rc = SNAPSHOT_MOVED;
+    for (int i = 0; i < 2 && (rc == SNAPSHOT_MOVED || rc == SNAPSHOT_COMMIT_UNREADABLE); i++) {
+        rc = snapshot_folders(s, o, dirfd, root);
+        if (!rc) {
+            pending_operation(op, o, dirfd);
+            rc = revision_again(s, o, dirfd);
+        }
+    }
+    if (rc)
+        *op = (struct operation){0};
+    return rc;
+}
+
 enum saved_worktree_state session_now(const struct session *s, struct session *now,
                                      struct output *o, struct operation *op,
                                      enum saved_commit *commit, struct saved_names *names)
@@ -336,9 +367,8 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
     if (names)
         *names = (struct saved_names){0};
     if (state == SAVED_WORKTREE_AVAILABLE) {
-        int inspected = (op ? snapshot_folders : revision_at_fd)(now, o, worktree.fd, s->root);
-        if (op && !inspected)
-            pending_operation(op, o, worktree.fd);
+        int inspected = op ? settled_snapshot(now, o, worktree.fd, s->root, op) :
+                             revision_at_fd(now, o, worktree.fd, s->root);
         if (commit && !inspected)
             *commit = saved_commit_at_fd(o, worktree.fd, s->head, now->head);
         if (names && !inspected && *s->branch && strcmp(s->branch, now->branch))
@@ -349,6 +379,7 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
             names->commit_named = commit_named_at_fd(o, worktree.fd, s->head, NULL) > 0;
         enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
         state = after != SAVED_WORKTREE_AVAILABLE ? after :
+                inspected == SNAPSHOT_MOVED ? SAVED_WORKTREE_MOVING :
                 inspected ? SAVED_WORKTREE_ERROR : SAVED_WORKTREE_AVAILABLE;
         if (after != SAVED_WORKTREE_AVAILABLE) {
             *now->root = 0;
@@ -410,10 +441,12 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
                                                   path_only ? NULL : &commit,
                                                   path_only || json ? NULL : &names);
     const char *unfinished = state == SAVED_WORKTREE_ERROR ? git_unfinished(o) : NULL;
+    const char *problem = state == SAVED_WORKTREE_ERROR && !unfinished && !*now.root ?
+                          git_start_problem(o) : NULL;
     char cause[80];
     snprintf(cause, sizeof cause, "%s%s", unfinished ? unfinished :
-             state == SAVED_WORKTREE_ERROR && !*now.root && git_unsupported(o) ?
-             GIT_REQUIRED_SENTENCE : "Saved worktree unavailable.", unfinished ? "." : "");
+             state == SAVED_WORKTREE_MOVING ? HEAD_MOVED " Try again." :
+             problem ? problem : "Saved worktree unavailable.", unfinished ? "." : "");
     free(o);
     bool available = state == SAVED_WORKTREE_AVAILABLE;
     int unavailable = state == SAVED_WORKTREE_UNAVAILABLE;
@@ -440,6 +473,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
         saved_commit_json(commit);
         operation_json(&op);
         submodules_json(available ? now.submodules : SUBMODULES_UNKNOWN);
+        changes_json(available ? &now : NULL);
         puts("}");
     } else {
         char date[32];
@@ -490,10 +524,10 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
                          "         This replaces the saved branch and commit.");
             }
         } else {
-            printf("\nWarning  %s\n", *now.root && !unfinished ?
+            printf("\nWarning  %s\n", *now.root && !unfinished && state == SAVED_WORKTREE_ERROR ?
                    "Current branch or commit unreadable. Try git fsck there." : cause);
             if (!*now.root && !unfinished)
-                path_advice(s, state, strcmp(cause, GIT_REQUIRED_SENTENCE));
+                path_advice(s, state, !problem);
         }
         if (*s->note) {
             fputs("Note     ", stdout);
@@ -643,29 +677,27 @@ static int pause_project(const char *note, bool json, bool keep_note)
     const char *override = pause_override(o);
     if (override) {
         char message[200];
-        const char *cause = git_unfinished(o);
+        const char *cause = git_unfinished(o), *problem;
         if (cause)
             snprintf(message, sizeof message, "Cannot verify the %s override. %s. "
                      "Saved context is unchanged.", override, cause);
+        else if ((problem = git_start_problem(o)))
+            snprintf(message, sizeof message, "Cannot verify the %s override. %s "
+                     "Saved context is unchanged.", override, problem);
         else
-            snprintf(message, sizeof message, git_unsupported(o) ?
-                     "Cannot verify the %s override. " GIT_REQUIRED_SENTENCE
-                     " Saved context is unchanged." :
-                     "%s override does not match this worktree. Saved context is unchanged.",
-                     override);
+            snprintf(message, sizeof message, "%s override does not match this worktree. "
+                     "Saved context is unchanged.", override);
         free(o);
         return error_result(json, 2, cause ? CODE_QUERY_FAILED : CODE_GIT_OVERRIDE, message);
     }
-    int rc = snapshot_folders(&s, o, -1, NULL);
-    const char *cause = rc ? git_unfinished(o) : NULL;
     struct operation op = {0};
-    if (!rc)
-        pending_operation(&op, o, -1);
-    bool ignored = !rc && !json && directory_ignored(o, s.root) > 0;
+    int rc = settled_snapshot(&s, o, -1, NULL, &op);
+    const char *cause = rc && rc != SNAPSHOT_MOVED ? git_unfinished(o) : NULL;
+    int ignored = rc ? -1 : directory_ignored(o, s.root);
     bool outer = !rc && inside_unusable_submodule(o, s.root) > 0;
-    bool unsupported = rc && !cause && !*s.root && git_unsupported(o);
+    const char *problem = rc && !cause && !*s.root ? git_start_problem(o) : NULL;
     bool gone = rc && !cause && !*s.root && folder_gone();
-    bool refused = rc && !cause && !*s.root && !gone && !unsupported && repository_refused(o, -1);
+    bool refused = rc && !cause && !*s.root && !gone && !problem && repository_refused(o, -1);
     free(o);
     if (outer)
         return error_result(json, 2, CODE_SUBMODULE, "This submodule folder has no usable .git. "
@@ -675,11 +707,18 @@ static int pause_project(const char *note, bool json, bool keep_note)
         snprintf(message, sizeof message, "%s. Saved context is unchanged.", cause);
         return error_result(json, 2, CODE_QUERY_FAILED, message);
     }
+    if (rc == SNAPSHOT_MOVED)
+        return error_result(json, 2, CODE_CHANGED,
+                            HEAD_MOVED " Saved context is unchanged. Try again.");
+    if (problem && !gone) {
+        char message[120];
+        snprintf(message, sizeof message, "%s Saved context is unchanged.", problem);
+        return error_result(json, 2, CODE_WORKTREE_UNAVAILABLE, message);
+    }
     if (rc)
         return error_result(json, 2, CODE_WORKTREE_UNAVAILABLE, *s.root ?
             "Cannot read the current branch or commit. Saved context is unchanged." :
             gone ? GONE_SENTENCE " Saved context is unchanged." :
-            unsupported ? GIT_REQUIRED_SENTENCE " Saved context is unchanged." :
             refused ? REFUSED_SENTENCE " Saved context is unchanged." :
             "Run j pause in a trusted Git worktree.");
     strcpy(s.note, note);
@@ -696,7 +735,8 @@ static int pause_project(const char *note, bool json, bool keep_note)
                effect.note_cleared ? "true" : "false", effect.evicted ? "true" : "false");
         operation_json(&op);
         submodules_json(s.submodules);
-        puts("}");
+        changes_json(&s);
+        printf(",\"directory_ignored\":%s}\n", ignored < 0 ? "null" : ignored ? "true" : "false");
     } else {
         fputs("Paused   ", stdout);
         write_string(project_name(&s), false);
@@ -714,7 +754,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
                  "         find its old entry with j recent before you forget it.");
         if (effect.evicted)
             puts("Warning  Project limit reached. Dropped the oldest entry and any note it had.");
-        if (ignored)
+        if (ignored > 0)
             puts("Warning  Git ignores this directory. Only the repository around it was paused.\n"
                  "         Run j departure here for the next step.");
     }

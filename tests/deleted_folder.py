@@ -55,7 +55,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-deleted-") as directory:
             plain = removed(folder, replace, args)
             assert HINT in plain and "Git worktree unavailable" in plain, plain
             report = json.loads(removed(folder, replace, (*args, "--json")))
-            assert HINT not in json.dumps(report), report
+            # Only departure has this advice in JSON too.
+            advised = [row["hint"] for row in report["checks"] if "hint" in row]
+            assert advised == ([HINT] if args == ("departure",) else []), report
+            assert json.dumps(report).count(HINT) == len(advised), report
             assert any(row["status"] == "UNKNOWN" for row in report["checks"]), report
         message = SENTENCE + " Saved context is unchanged."
         assert removed(folder, replace, ("pause",)) == f"j: {message}\n"
