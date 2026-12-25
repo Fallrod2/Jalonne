@@ -1931,6 +1931,11 @@ bool receipt_remote(struct output *o, char remote[RECEIPT_REMOTE])
     return true;
 }
 
+static int compare_key(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
 /* Whether a setting is present that can make target() refuse a branch with an
  * upstream. True also when that is unclear: this only saves the questions of
  * target(), which decides. Set others when a branch names another remote than this one. */
@@ -1943,35 +1948,67 @@ static bool unusual_settings(struct output *o, const char *only, bool *others)
     if (!o->len || o->data[o->len - 1])
         return true;
     const char *end = o->data + o->len;
+    const char **merges = NULL;
+    size_t count = 0, cap = 0;
+    bool unusual = false;
     for (char *key = o->data, *next; key < end; key = next) {
         next = key + strlen(key) + 1;
         char *value = strchr(key, '\n');
-        if (!value)
-            return true;
+        if (!value) {
+            unusual = true;
+            goto done;
+        }
         *value++ = 0; /* Only keys stay comparable below. */
         size_t length = strlen(key);
         bool merge = length > 6 && !strcmp(key + length - 6, ".merge");
         bool remote = length > 7 && !strcmp(key + length - 7, ".remote");
         if (!strcmp(key, "push.default")) {
-            if (pushes_by_name(value))
-                return true;
+            if (pushes_by_name(value)) {
+                unusual = true;
+                goto done;
+            }
         } else if (!strncmp(key, "branch.", 7) && remote) {
-            if (strcmp(value, ".") && !name_ok(value))
-                return true;
+            if (strcmp(value, ".") && !name_ok(value)) {
+                unusual = true;
+                goto done;
+            }
             *others |= strcmp(value, ".") && strcmp(value, only);
         } else if (!strncmp(key, "branch.", 7) && merge) {
-            if (strncmp(value, "refs/heads/", 11))
-                return true;
-            for (const char *seen = o->data; seen < key;) {
-                if (!strcmp(seen, key))
-                    return true;
-                seen += strlen(seen) + 1; /* Skip the key, then its value. */
-                seen += strlen(seen) + 1;
+            if (strncmp(value, "refs/heads/", 11)) {
+                unusual = true;
+                goto done;
             }
-        } else if (!strncmp(key, "remote.", 7) || !strncmp(key, "branch.", 7))
-            return true;
+            if (count == cap) {
+                size_t next_cap = cap ? cap * 2 : 64;
+                if (next_cap <= cap || next_cap > (size_t)-1 / sizeof *merges) {
+                    unusual = true;
+                    goto done;
+                }
+                const char **grown = realloc(merges, next_cap * sizeof *merges);
+                if (!grown) {
+                    unusual = true;
+                    goto done;
+                }
+                merges = grown;
+                cap = next_cap;
+            }
+            merges[count++] = key;
+        } else if (!strncmp(key, "remote.", 7) || !strncmp(key, "branch.", 7)) {
+            unusual = true;
+            goto done;
+        }
     }
-    return false;
+    if (count > 1) {
+        qsort(merges, count, sizeof *merges, compare_key);
+        for (size_t i = 1; i < count; i++)
+            if (!strcmp(merges[i - 1], merges[i])) {
+                unusual = true;
+                break;
+            }
+    }
+done:
+    free(merges);
+    return unusual;
 }
 
 int receipt_chooses(struct output *o, const char *only, bool *others)

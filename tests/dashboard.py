@@ -374,6 +374,30 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
     run(clone, "git", "config", "--unset-all", "remote.origin.fetch", "^\\^")
     assert cached(FAULT="clean|process")[2]["cached_upstream"] == level
 
+    # Point to the note only when the pause saved one. A changed revision comes first.
+    paused = home / "paused"
+    run(home, "git", "init", "-b", "main", paused)
+    run(paused, "git", "commit", "--allow-empty", "-m", "baseline")
+
+    def following(columns):
+        number = 1 + [s["root"] for s in dashboard(paused, "--json")["sessions"]].index(str(paused))
+        lines = terminal_lines(paused, columns)
+        assert not any(NOTE in line for line in lines), lines
+        assert max(map(len, lines)) <= columns, (columns, lines)
+        return next(line for line in lines if "NEXT" in line).split("NEXT", 1)[1].strip(), number
+
+    for note, wide, narrow in ((NOTE, "   /   read note", "  /  note"), (None, "", "")):
+        run(paused, BIN, "pause", *([note] if note else []))
+        for columns in (38, 47, 48, 92):
+            shown, number = following(columns)
+            assert shown == f"j resume {number}{wide if columns >= 48 else narrow}", (note, columns, shown)
+    run(paused, BIN, "pause")
+    run(paused, "git", "commit", "--allow-empty", "-m", "later")
+    for columns in (38, 47, 48, 92):
+        shown, number = following(columns)
+        expected = "   /   revision changed" if columns >= 48 else "  /  changed"
+        assert shown == f"j resume {number}{expected}", (columns, shown)
+
     # Trace the synthetic dashboard commands only. A blocked request is also a failure.
     names = {event["name"] for event in map(json.loads, trace.read_text().splitlines())
              if event["event"] == "cmd_name"}

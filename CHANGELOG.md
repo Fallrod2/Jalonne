@@ -32,6 +32,9 @@
 - Departure no longer passes when a branch takes over the only copy of a commit from a tag during the check. It lists the branches again after the tags ([#656](https://github.com/Fallrod2/Jalonne/issues/656)).
 - Departure reports a branch whose ref names a tag, a tree or a file instead of a commit as UNKNOWN, and compares the commits of a branch named `HEAD` ([#657](https://github.com/Fallrod2/Jalonne/issues/657)).
 - `j doctor` warns when the current branch follows a remote without a URL and has no cached upstream, because plain `j receipt` refuses it ([#658](https://github.com/Fallrod2/Jalonne/issues/658)).
+- Keep checks complete when Git ignores an invalid trace2 target, as for other disabled traces ([#574](https://github.com/Fallrod2/Jalonne/issues/574)).
+- The dashboard and interactive sweep now suggest `git status --short -uall` so Git lists new files even when configured to hide them ([#592](https://github.com/Fallrod2/Jalonne/issues/592)).
+- After `j pause` without a note, the dashboard's NEXT line says `j resume N` alone instead of pointing to a note that does not exist ([#602](https://github.com/Fallrod2/Jalonne/issues/602)).
 
 ## [0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) — 2026-12-25
 

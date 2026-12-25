@@ -95,6 +95,22 @@ with tempfile.TemporaryDirectory(prefix="jalonne-advice-") as home:
     git(repo, "push", "-qu", "origin", "main")
     run(repo, "pause", "note")
 
+    # Even when Git hides untracked files, the suggested command must list them.
+    git(repo, "config", "status.showUntrackedFiles", "no")
+    new = repo / "nested/new.c"
+    new.touch()
+    assert not git(repo, "status", "--short")
+    plain = run(repo, "--plain")
+    assert "1 new" in plain, plain
+    command = value(plain, "NEXT")
+    assert command.startswith("git status "), plain
+    assert git(repo, *command.split()[1:]) == "?? nested/new.c\n"
+    for columns in (80, 38):
+        board, sweep, _ = frames(repo, columns)
+        assert value(board, "NEXT") == value(sweep, "IN REPO") == command, (board, sweep)
+    new.unlink()
+    git(repo, "config", "--unset", "status.showUntrackedFiles")
+
     attributes = repo / ".git/info/attributes"
     attributes.write_text("* filter=PRIVATE\n")
     git(repo, "config", "filter.PRIVATE.clean", "cat")
@@ -122,7 +138,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-advice-") as home:
         assert value(sweep, "IN REPO") == listing, sweep
     assert "S ../top" in git(repo / "nested", *listing.split()[1:])
     git(repo, "update-index", "--no-skip-worktree", "top")
-    assert value(run(repo, "--plain"), "NEXT") == "git status --short"
+    assert value(run(repo, "--plain"), "NEXT") == "git status --short -uall"
     git(repo, "restore", "top")
 
     index = repo / ".git/index"

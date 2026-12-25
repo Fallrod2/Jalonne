@@ -421,7 +421,7 @@ static void draw(const struct board *b, const struct screen *v)
     else if (b->here.hidden)
         puts("git ls-files -v :/");
     else if (b->here.staged || b->here.modified || b->here.untracked)
-        puts("git status --short");
+        puts("git status --short -uall");
     else if (b->cause)
         unfinished_next(b, v, NULL);
     else if (b->gap != GAP_NONE) /* Departure explains the setting. */
@@ -437,7 +437,10 @@ static void draw(const struct board *b, const struct screen *v)
         else {
             const struct session *saved = &b->history.items[i];
             bool changed = strcmp(saved->head, b->here.head) || strcmp(saved->branch, b->here.branch);
-            if (v->width >= 48)
+            /* Without a change or a note, resume has nothing more to point to. */
+            if (!changed && !*saved->note)
+                printf("j resume %zu\n", i + 1);
+            else if (v->width >= 48)
                 printf("j resume %zu   /   %s\n", i + 1, changed ? "revision changed" : "read note");
             else
                 printf("j resume %zu  /  %s\n", i + 1, changed ? "changed" : "note");
