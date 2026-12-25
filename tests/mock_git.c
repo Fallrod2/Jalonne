@@ -50,17 +50,28 @@ int git_version(struct output *out)
     return -1;
 }
 
+/* Name the missing reply: an abort alone does not lead back to this file. */
+static _Noreturn void unscripted(char *const args[])
+{
+    const char *scenario = getenv("SCENARIO");
+    fputs("tests/mock_git.c: no scripted reply for: git", stderr);
+    for (size_t i = 0; args[i]; i++)
+        fprintf(stderr, " %s", args[i]);
+    fprintf(stderr, "\nscenario: %s\n", scenario ? scenario : "SCENARIO is not set");
+    abort();
+}
+
 int git_run(struct output *o, char *const args[])
 {
     const char *scenario = getenv("SCENARIO");
-    if (!scenario) abort();
+    if (!scenario) unscripted(args);
     o->warned = false;
     while (*args[0] == '-')
         args += !strncmp(args[0], "--", 2) ? 1 : 2;
     const char *cmd = args[0];
     const char *v = "";
     if (!strncmp(scenario, "local-", 6) && strcmp(cmd, "rev-parse") && strcmp(cmd, "ls-tree"))
-        abort();
+        unscripted(args);
     if (!strcmp(cmd,"version")) return 0;
     if (!strcmp(cmd,"rev-parse")) {
         static int heads;
@@ -149,11 +160,11 @@ int git_run(struct output *o, char *const args[])
         return 1;
     } else if (!strcmp(cmd,"ls-tree")) {
         if (!strncmp(scenario, "local-", 6)) {
-            if (strcmp(args[5], A)) abort();
+            if (strcmp(args[5], A)) unscripted(args);
             if (SAME("local-corrupt")) v="100644 blob bad\tMakefile";
             else v="100644 blob " B "\tMakefile";
         } else if (args[5] && !strcmp(args[5],"Makefile")) v="100644 blob " B "\tMakefile";
-    } else abort();
+    } else unscripted(args);
     strcpy(o->data,v);
     o->len = strlen(v) + ((!strcmp(cmd, "ls-tree") || !strcmp(cmd, "ls-files")) && *v);
     return 0;
@@ -180,7 +191,7 @@ int git_stream(struct output *o, int dirfd, char *const args[],
 int git_feed(struct output *o, int dirfd, char *const args[], const char *lines,
              size_t len, size_t *sent, git_consumer consume, void *context)
 {
-    (void)o, (void)dirfd, (void)args, (void)lines, (void)len, (void)sent;
+    (void)o, (void)dirfd, (void)lines, (void)len, (void)sent;
     (void)consume, (void)context;
-    abort();
+    unscripted(args);
 }
