@@ -128,6 +128,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
             assert b"private-marker" not in plain.stdout and not plain.stderr
         else:
             assert detail == "no accessible worktree, retry in a trusted clone", detail
+        # The dashboard follows the same rule. It keeps a worktree that a variable
+        # places elsewhere unreadable, although no setting hides a checkout.
+        if "GIT_DIR" not in env and "GIT_WORK_TREE" not in env:
+            data = json.loads(run(binary, "--json", code=2 if setting else 0).stdout)
+            assert data["repository_unreadable"] is bool(setting), data
 
     def copy(name):
         target = root / f"private-marker-{name}"

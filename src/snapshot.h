@@ -78,8 +78,12 @@ struct remotes {
     struct refspec { /* +source:ref */
         char *name, *source, *ref;
     } *specs;
+    struct remote_rule { /* A setting that is no such refspec. */
+        char *name, *value;
+        enum { RULE_MIRROR, RULE_EXCLUDE /* ^source */, RULE_UNSTORED /* source */ } kind;
+    } *rules;
     struct branch_setting *tracked; /* Sorted. See upstream_gap. */
-    size_t count, spec_count, tracked_count;
+    size_t count, spec_count, rule_count, tracked_count;
     bool listed, unlisted;   /* The addresses were read, or could not be. */
     bool specs_read, specs_known;
     bool tracked_read, tracked_known;
@@ -98,23 +102,52 @@ int remote_place(struct remotes *b, int dirfd, const char *path, const char *roo
  * with every other remote that writes that ref. The only place that decides this. */
 int cached_ref_place(struct remotes *b, int dirfd, const char *path, const char *root,
                      const char *remote, const char *ref);
-/* Fill specs with the fetch refspecs that name a target. False if unreadable. */
+/* Fill specs with the fetch refspecs that name a target, and rules with the settings
+ * that change what a push does or leave refs out. False if unreadable. */
 bool remote_refspecs(struct remotes *b, int dirfd, const char *path);
+/* Whether remote.NAME.mirror makes git push send every ref to this remote and delete
+ * there those that are not here. Call it after remote_refspecs succeeded. */
+bool push_mirrors(const struct remotes *b, const char *remote);
+/* Whether a fetch without --refmap= can write over local branches, as in a mirror clone.
+ * -1 if the settings are unreadable. */
+int fetch_writes_branches(struct remotes *b, int dirfd, const char *path);
 /* Whether the fetch settings of a remote leave out a branch, given by its full name
- * there, so that no fetch or push gives it a cached ref. Call it after
- * remote_refspecs succeeded. */
+ * there, so that no fetch or push gives it a cached ref that later fetches update.
+ * Call it after remote_refspecs succeeded. */
 enum fetch_gap {
     GAP_UNREAD = -1, /* A query failed. */
     GAP_NONE,        /* Fetched, or nothing shows the opposite. */
     GAP_BRANCH,      /* The remote fetches other branches only. */
     GAP_REMOTE,      /* The remote has no fetch refspec, as in a bare clone. */
+    GAP_EXCLUDED,    /* A negative refspec. A push can still write a cached ref. */
+    GAP_OUTSIDE,     /* It is fetched, but not to a ref below refs/remotes. */
+    GAP_MIRROR,      /* The same, and a push to this remote mirrors every ref. */
+    GAP_COUNT
 };
 enum fetch_gap fetch_gap(const struct remotes *b, const char *remote, const char *ref);
-/* The same for the configured upstream of a local branch for which Git reports none.
+/* The same for the configured upstream of a local branch for which Git reports none
+ * below refs/remotes. Without a configured one, only GAP_OUTSIDE and GAP_MIRROR are
+ * reported, for the branch of the same name on the default remote.
  * It needs one more Git call for all branches, and none when the addresses were
  * listed and every remote fetches all branches. */
 enum fetch_gap upstream_gap(struct remotes *b, int dirfd, const char *path,
                             const char *branch);
+/* For a branch whose upstream Git reports as cached, which may be empty: GAP_EXCLUDED if
+ * a negative refspec excludes the branch or freezes that ref, GAP_UNREAD if that is
+ * unknown, else GAP_NONE. The branch settings are read only if some remote has a
+ * negative refspec. */
+enum fetch_gap upstream_exclusion(struct remotes *b, int dirfd, const char *path,
+                                  const char *branch, const char *cached);
+/* Give add every ref below refs/remotes that a negative refspec can leave outdated: a
+ * full name or a pattern with one star, which stands for any text, as in a refspec and
+ * in rev-list --exclude. A ref that another refspec or remote also writes is included,
+ * because nothing tells who wrote it last or whether a fetch prunes it. The HEAD of any
+ * remote can point to one, so it is added after them. False if add returns false or a
+ * setting cannot be mapped. Runs no Git: call it after remote_refspecs succeeded. */
+bool frozen_refs(const struct remotes *b, bool (*add)(void *context, const char *ref),
+                 void *context);
+/* Whether this full ref name is, or may be, one of them. */
+bool cached_ref_frozen(const struct remotes *b, const char *ref);
 /* The commands that end such a gap, or NULL. */
 const char *fetch_gap_hint(enum fetch_gap gap);
 void remotes_free(struct remotes *b);
@@ -129,12 +162,22 @@ int combined_place(int a, int b);
  * refs/remotes. A mirror of this repository copies each ref onto itself. */
 bool refspec_caches(const char *spec, const char *ref);
 /* cached_ref_place for the upstream of a branch, or -1 without one. several receives
- * several_push_addresses for its remote. */
+ * several_push_addresses for its remote, and gap its upstream_exclusion. */
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
-                      const char *branch, int *several);
+                      const char *branch, int *several, enum fetch_gap *gap);
 int snapshot(struct session *s, struct output *o);
+/* Why Git opened a repository and puts the current directory in no worktree. */
+enum no_worktree {
+    NO_WORKTREE_EXPECTED, /* A Git directory, a bare repository or a variable. */
+    HIDDEN_BY_WORKTREE,   /* core.worktree names another directory. */
+    HIDDEN_BY_BARE,       /* core.bare is true beside an index. */
+    BARE_INDEX_UNKNOWN,
+    NO_WORKTREE_UNKNOWN,  /* The query did not give a complete answer. */
+};
+/* Call only after Git said that the current directory is not inside a worktree. */
+enum no_worktree classify_no_worktree(struct output *o);
 /* After snapshot fails, tell a directory without a worktree from one that Git
- * cannot inspect. False for incomplete evidence. */
+ * cannot inspect or whose checkout a setting hides. False for incomplete evidence. */
 bool worktree_absent(struct output *o);
 /* Call only after Git could not open a worktree. True if a version probe with the
  * flags of every Git call finds no Git or exits 129, as for an unknown option.

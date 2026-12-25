@@ -24,6 +24,9 @@ STALLED = ("UNKNOWN", "Git check timed out, see JALONNE_GIT_TIMEOUT")
 HINTS = {UNCACHED: "Push the commit listed by git submodule status --cached from that submodule",
          SHALLOW: "Run git fetch --unshallow inside each shallow submodule",
          ABSENT: "Check git remote -v inside each submodule, then run git fetch there"}
+LEFT_OUT = ("Find the commit with git submodule status --cached. In that submodule, run "
+            "git remote set-branches REMOTE '*', then git fetch REMOTE. If this line stays, "
+            "push the commit from there")
 ELSEWHERE = ("SKIPPED", "recorded submodule commit not in its checkout, not compared")
 
 
@@ -276,6 +279,24 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
     every(0)
     git(mod, "update-ref", "-d", "refs/remotes/fork/main")
     (store / "config").write_bytes(config)
+    # A global fetch setting for a remote that the submodule does not have.
+    absent = root / "absent-remote"
+    absent.write_text('[remote "upstream"]\n'
+                      "\tfetch = +refs/pull/*/head:refs/remotes/upstream/pr/*\n")
+    env["GIT_CONFIG_GLOBAL"] = str(absent)
+    every(1, UNCACHED)
+    git(mod, "update-ref", "refs/remotes/upstream/pr/7", "HEAD")
+    every(2, FAILED)
+    # A counted branch decides, whatever that remote holds.
+    git(mod, "update-ref", "refs/remotes/origin/seven", "HEAD")
+    every(0)
+    git(mod, "update-ref", "-d", "refs/remotes/origin/seven")
+    git(mod, "update-ref", "-d", "refs/remotes/upstream/pr/7")
+    every(1, UNCACHED)
+    git(mod, "config", "remote.upstream.pushurl", "git@example.invalid:x")
+    every(2, FAILED)
+    (store / "config").write_bytes(config)
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
     print("ok submodules without usable cached branches")
 
     # A cut history can still show that a commit is there, never that it is not.
@@ -304,6 +325,13 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
     inner = clone / "libs/mod-marker"
     for command in ("departure", "receipt"):
         assert row(checks(clone, command, code=0)) is None
+    # The same with a global fetch setting for an absent remote, unless it left a ref.
+    env["GIT_CONFIG_GLOBAL"] = str(absent)
+    assert row(checks(clone, "departure", code=0)) is None
+    git(inner, "update-ref", "refs/remotes/upstream/pr/7", "HEAD")
+    assert row(checks(clone, "departure", code=2)) == SHALLOW
+    git(inner, "update-ref", "-d", "refs/remotes/upstream/pr/7")
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
     # Without a usable remote or a regular list, the file proves nothing.
     settings = Path(git(inner, "rev-parse", "--absolute-git-dir")) / "config"
     kept = settings.read_bytes()
@@ -436,7 +464,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
     git(mod, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     log.write_text("")
     assert row(checks(top, "departure", code=1, **slow)) == UNCACHED
-    assert len(log.read_text().splitlines()) == 5
+    assert len(log.read_text().splitlines()) == 6 # One more confirms the finding.
     for name in names:
         shutil.rmtree(top / name)
     git(top, "rm", "-q", "--cached", *names)
@@ -452,6 +480,79 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
         assert len(log.read_text().splitlines()) <= 32
     (store / "config").write_bytes(config)
     print("ok bounded number of Git processes")
+
+    # A clone limited to one branch has submodules limited to one, and the project here
+    # records a published commit of another. Following the hint is enough.
+    library, project = root / "library", root / "project"
+    for path in (library, project):
+        git(root, "init", "-q", "-b", "main", path)
+        git(path, "commit", "-q", "--allow-empty", "-m", "base")
+        git(root, "init", "-q", "--bare", "-b", "main", f"{path}.git")
+        git(path, "remote", "add", "origin", f"{path}.git")
+    git(library, "switch", "-q", "-c", "dev")
+    git(library, "commit", "-q", "--allow-empty", "-m", "dev")
+    git(library, "push", "-q", "origin", "main", "dev")
+    git(project, "submodule", "add", "-q", "-b", "dev", (root / "library.git").as_uri(), "lib")
+    git(project, "commit", "-qm", "lib")
+    git(project, "push", "-q", "-u", "origin", "main")
+    recorded = git(project, "rev-parse", "HEAD:lib")
+
+    def advice(copy, wanted):
+        """Both reports give the same row and hint."""
+        # The library has a file:// address, which is a WARNING of its own. Departure
+        # also exits 2 in a shallow project.
+        found = checks(copy, "receipt", code=1)
+        assert row(found) == (UNCACHED if wanted else None), found
+        assert found.get("submodule_uncached", {}).get("hint") == wanted, found
+        lines = sp.run([binary, "departure"], cwd=copy, env=env, capture_output=True,
+                       timeout=60).stdout.decode().splitlines()
+        shown = [after.strip() for line, after in zip(lines, lines[1:])
+                 if " submodule_uncached " in line]
+        assert shown == ([wanted] if wanted else []), lines
+
+    for options in (("--depth", "1"), ("--single-branch",), ("--depth", "1", "--shallow-submodules")):
+        copy = root / "copy"
+        git(root, "clone", "-q", *options, "--recurse-submodules",
+            (root / "project.git").as_uri(), copy)
+        inner = copy / "lib"
+        if "--shallow-submodules" in options:
+            advice(copy, None)
+            git(inner, "fetch", "-q", "--unshallow")
+        advice(copy, LEFT_OUT)
+        # Neither a push nor a plain fetch helps.
+        git(inner, "push", "-q", "origin", "HEAD:dev")
+        git(inner, "fetch", "-q")
+        advice(copy, LEFT_OUT)
+        # A remote that is the submodule itself changes nothing, limited or not.
+        settings = Path(git(inner, "rev-parse", "--absolute-git-dir")) / "config"
+        kept = settings.read_bytes()
+        git(inner, "remote", "add", "-t", "main", "self", ".")
+        advice(copy, LEFT_OUT)
+        git(inner, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+        advice(copy, HINTS[UNCACHED])
+        settings.write_bytes(kept)
+        git(inner, "remote", "set-branches", "origin", "*")
+        git(inner, "fetch", "-q", "origin")
+        advice(copy, None)
+        # A commit that nobody pushed keeps the line until the push that the hint ends with.
+        git(inner, "remote", "set-branches", "origin", "main")
+        git(inner, "update-ref", "-d", "refs/remotes/origin/dev")
+        git(inner, "commit", "-q", "--allow-empty", "-m", "local")
+        git(copy, "commit", "-qam", "local")
+        git(copy, "push", "-q", "origin", "HEAD:main")
+        advice(copy, LEFT_OUT)
+        git(inner, "remote", "set-branches", "origin", "*")
+        git(inner, "fetch", "-q", "origin")
+        advice(copy, HINTS[UNCACHED])
+        listed, = git(copy, "submodule", "status", "--cached").splitlines()
+        local = listed.split()[0].lstrip("+-")
+        assert local != recorded
+        git(inner, "push", "-q", "origin", f"{local}:refs/heads/fresh")
+        advice(copy, None)
+        git(inner, "push", "-q", "origin", ":refs/heads/fresh")
+        git(project, "push", "-q", "--force", "origin", "main")
+        shutil.rmtree(copy)
+    print("ok submodules limited to some branches")
 
     # How many of the modified entries are submodules, without a name.
     git(mod, "fetch", "-q", "origin")

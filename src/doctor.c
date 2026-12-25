@@ -283,68 +283,28 @@ static bool upstream_selects(struct output *o)
            usable_remotes(o, remote, &listed, &usable) && usable;
 }
 
-static bool answer(const char **cursor, bool *value)
-{
-    *value = !strncmp(*cursor, "true\n", 5);
-    if (!*value && strncmp(*cursor, "false\n", 6))
-        return false;
-    *cursor += *value ? 5 : 6;
-    return true;
-}
-
-/* Git opened a repository and says the current directory is in no worktree.
- * That is expected in a Git directory or a bare repository, but not when a
- * setting hides a checkout. */
 static void outside_worktree(struct report *r, struct output *o)
 {
     static const char expected[] = "no accessible worktree, retry in a trusted clone";
-    /* A hook or the user chose the repository or the worktree. */
-    if (getenv("GIT_DIR") || getenv("GIT_WORK_TREE")) {
+    switch (classify_no_worktree(o)) {
+    case NO_WORKTREE_EXPECTED:
         check(r, "worktree", SKIPPED, expected);
-        return;
-    }
-    bool bare = false, in_git_dir = false;
-    const char *cursor = o->data;
-    char cwd[4096], *dir = NULL;
-    size_t n = 0;
-    if (!GIT(o, "rev-parse", "--is-bare-repository", "--is-inside-git-dir",
-             "--absolute-git-dir") &&
-        o->len && o->len < CAP - sizeof "/index" && o->data[o->len - 1] == '\n' &&
-        !memchr(o->data, '\0', o->len)) {
-        o->data[o->len - 1] = '\0';
-        if (answer(&cursor, &bare) && answer(&cursor, &in_git_dir) && *cursor == '/') {
-            dir = o->data + (cursor - o->data);
-            n = strlen(dir);
-        }
-    }
-    if (!dir || !getcwd(cwd, sizeof cwd)) {
-        check(r, "worktree", UNKNOWN, git_problem("cannot tell why there is no worktree here"));
-        return;
-    }
-    /* With core.worktree set, Git can deny being inside its own directory. */
-    if (in_git_dir || (!strncmp(cwd, dir, n) && (!cwd[n] || cwd[n] == '/'))) {
-        check(r, "worktree", SKIPPED, expected);
-        return;
-    }
-    if (!bare) {
+        break;
+    case HIDDEN_BY_WORKTREE:
         check(r, "worktree", UNKNOWN,
               "core.worktree names another directory, see git config --show-origin core.worktree");
-        return;
-    }
-    /* A bare repository has no index. A clone converted to the .bare layout
-     * can keep its old one. */
-    if (n >= sizeof "/.bare" - 1 && !strcmp(dir + n - (sizeof "/.bare" - 1), "/.bare")) {
-        check(r, "worktree", SKIPPED, expected);
-        return;
-    }
-    memcpy(dir + n, "/index", sizeof "/index");
-    if (!access(dir, F_OK))
+        break;
+    case HIDDEN_BY_BARE:
         check(r, "worktree", UNKNOWN,
               "core.bare is true but an index exists, see git config --show-origin core.bare");
-    else if (errno == ENOENT)
-        check(r, "worktree", SKIPPED, expected);
-    else
+        break;
+    case BARE_INDEX_UNKNOWN:
         check(r, "worktree", UNKNOWN, "cannot tell whether this bare repository has an index");
+        break;
+    case NO_WORKTREE_UNKNOWN:
+        check(r, "worktree", UNKNOWN, git_problem("cannot tell why there is no worktree here"));
+        break;
+    }
 }
 
 /* Return whether Git confirmed that the current directory is in a worktree of
@@ -403,9 +363,17 @@ static bool worktree_checks(struct report *r, struct output *o)
     /* A row appears only when history is not known to be complete. */
     rc = GIT(o, "rev-parse", "--is-shallow-repository");
     line = !rc && complete_line(o, &length);
-    if (line && length == 4 && !memcmp(o->data, "true", length))
-        check(r, "clone", WARNING, "shallow clone, ahead or behind counts unavailable");
-    else if (!line || length != 5 || memcmp(o->data, "false", length))
+    if (line && length == 4 && !memcmp(o->data, "true", length)) {
+        struct remotes settings = {0};
+        int writes = fetch_writes_branches(&settings, -1, ".");
+        remotes_free(&settings);
+        check(r, "clone", WARNING, writes < 0 ?
+              "shallow clone, ahead or behind counts unavailable" : writes ?
+              "shallow clone, ahead or behind counts unavailable, run git fetch --refmap= "
+              "--unshallow REMOTE BRANCH, a plain fetch can overwrite local branches here" :
+              "shallow clone, ahead or behind counts unavailable, "
+              "run git fetch --unshallow");
+    } else if (!line || length != 5 || memcmp(o->data, "false", length))
         check(r, "clone", UNKNOWN, git_problem("cannot tell whether history is complete"));
 
     rc = GIT(o, "remote", "-v");

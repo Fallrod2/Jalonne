@@ -130,8 +130,11 @@ source "$HOME/comp"; j() { print -r -- "$*" >"$HOME/line" }''',
             check("go ch", "go child/X")
     finally:
         os.kill(pid, signal.SIGKILL)
-        os.waitpid(pid, 0)
-        os.close(fd)
+        os.close(fd) # On macOS, a shell with unread output exits only after this.
+        deadline = time.monotonic() + 15
+        while not os.waitpid(pid, os.WNOHANG)[0]:
+            assert time.monotonic() < deadline, (shell, "still running", seen)
+            time.sleep(0.02)
 
 
 def exercise(shell, flags):

@@ -4,7 +4,7 @@
 
 [Accueil du projet](../../README.md) · [Commandes](../commands.md) · [Confidentialité](../privacy.md) · [Contribuer](../../CONTRIBUTING.md)
 
-La [version 0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) prévient quand le projet enregistre un commit de sous-module que personne d’autre ne peut récupérer, et dit quand Git n’a pas terminé une vérification. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
+La [version 0.8.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.0) ne se fie plus à une copie en cache que tes réglages de fetch ne mettent plus à jour, et ne conseille plus un simple `git push` depuis un clone miroir, où il peut effacer les branches de tes camarades. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
 
 ## Essayer Jalonne en deux minutes
 
@@ -227,7 +227,7 @@ Depuis la version 0.6.0, `j forget --project api` efface la session et la note d
 
 ### Les lignes qui demandent une action
 
-La plupart de ces lignes n’apparaissent que s’il y a quelque chose à signaler. `ignored_files` est toujours présente dans un reçu. `current_branch`, `stash`, `operation`, `tags` et `worktrees` figurent normalement dans chaque `j departure`, avec `PASS` quand il n’y a rien à signaler. Plusieurs lignes datent de la version 0.6.0, et celles des commits de sous-modules de la 0.7.0. `push_addresses` et le détail sur les [branches absentes du cache](#branche-absente-du-cache) ne font pas partie de la version 0.7.0. Les lignes `SKIPPED` ne changent pas le code de sortie : il peut rester **0**. `WARNING` donne le code 1 et `UNKNOWN` le code 2.
+La plupart de ces lignes n’apparaissent que s’il y a quelque chose à signaler. `ignored_files` est toujours présente dans un reçu. `current_branch`, `stash`, `operation`, `tags` et `worktrees` figurent normalement dans chaque `j departure`, avec `PASS` quand il n’y a rien à signaler. Plusieurs lignes datent de la version 0.6.0, et celles des commits de sous-modules de la 0.7.0. `push_addresses` et le détail sur les [branches absentes du cache](#branche-absente-du-cache) datent de la 0.8.0. Les lignes `SKIPPED` ne changent pas le code de sortie : il peut rester **0**. `WARNING` donne le code 1 et `UNKNOWN` le code 2.
 
 | Ligne | Commande et résultat | Signification et prochaine étape |
 | --- | --- | --- |
@@ -296,7 +296,7 @@ Dans un clone superficiel (shallow), la ligne `history` reste `UNKNOWN` tant que
 
 ### Sous-modules
 
-Un commit fait dans un sous-module se pousse depuis ce sous-module. Si tu ne pousses que le projet principal, le rendu désigne un commit qui n’existe que sur ta machine et un clone récursif échoue. `submodule_uncached` le signale à partir des branches distantes en cache, sans contacter de serveur. Si un camarade a poussé ce commit, lance d’abord `git fetch` dans le sous-module. Dans un sous-module limité à une seule branche (`--single-branch` ou `--depth`), lance avant cela `git remote set-branches origin '*'`. Un sous-module superficiel (shallow) donne souvent `UNKNOWN` sans erreur de ta part : `git fetch --unshallow` récupère son historique. Une branche de ton propre fork suffit à ce contrôle : vérifie que l’adresse dans `.gitmodules` mène bien à un dépôt qui contient le commit.
+Un commit fait dans un sous-module se pousse depuis ce sous-module. Si tu ne pousses que le projet principal, le rendu désigne un commit qui n’existe que sur ta machine et un clone récursif échoue. `submodule_uncached` le signale à partir des branches distantes en cache, sans contacter de serveur. Si un camarade a poussé ce commit, lance d’abord `git fetch` dans le sous-module. Dans un sous-module limité à une seule branche (`--single-branch` ou `--depth`), lance avant cela `git remote set-branches origin '*'` : l’indication affichée sous la ligne commence alors par ces deux commandes. Un sous-module superficiel (shallow) donne souvent `UNKNOWN` sans erreur de ta part : `git fetch --unshallow` récupère son historique. Une branche de ton propre fork suffit à ce contrôle : vérifie que l’adresse dans `.gitmodules` mène bien à un dépôt qui contient le commit.
 
 Le commit enregistré peut être différent de celui que le sous-module a sous la main, par exemple après un `git checkout main`. Trouve-le depuis le projet principal, puis publie-le sous un nouveau nom de branche :
 
@@ -411,7 +411,7 @@ Avec `ahead`, la ligne `unpushed` est aussi en `FAIL`, même si ta branche est d
 
 ## Noms, variables Git et codes de sortie
 
-Cette partie décrit la version 0.7.0.
+Cette partie décrit la version 0.8.0.
 
 ### Un nom qui commence par un tiret
 

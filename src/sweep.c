@@ -34,10 +34,34 @@ static const struct sweep_cause
                    "no cached upstream", "j departure"},
     left_out = {{CODE_NO_UPSTREAM, "upstream left out by the fetch settings"},
                 "upstream left out", "j departure"},
+    excluded = {{CODE_NO_UPSTREAM, "upstream left out by a negative fetch refspec"},
+                "upstream excluded", "j departure"},
     no_refspec = {{CODE_NO_UPSTREAM, "remote without fetch settings"},
                   "no fetch settings", "j departure"},
+    outside = {{CODE_NO_UPSTREAM, "fetch settings write nothing below refs/remotes"},
+               "no cached copies", "j departure"},
+    mirror = {{CODE_NO_UPSTREAM, "fetch settings write nothing below refs/remotes"},
+              "no cached copies", "j departure"},
     query_failed = {{CODE_QUERY_FAILED, "Git query failed"}, "Git query failed", NULL},
     not_established = {{CODE_OTHER, NULL}, NULL, NULL};
+
+/* What to say, with fetch_gap_hint, about each gap in the fetch settings. */
+static const struct {
+    const struct sweep_cause *cause;
+    const char *note;
+} gaps[GAP_COUNT] = {
+    [GAP_NONE] = {&no_upstream, NULL},
+    [GAP_BRANCH] = {&left_out, "Upstream left out by the fetch settings"},
+    [GAP_REMOTE] = {&no_refspec, "Remote without fetch settings"},
+    [GAP_EXCLUDED] = {&excluded, "Upstream left out by a negative fetch refspec"},
+    [GAP_OUTSIDE] = {&outside, "Fetch settings write nothing below refs/remotes"},
+    [GAP_MIRROR] = {&mirror, "Fetch settings of a mirror clone write nothing below refs/remotes"},
+};
+
+static const struct sweep_cause *gap_cause(enum fetch_gap gap)
+{
+    return gap == GAP_UNREAD ? &query_failed : gaps[gap].cause;
+}
 
 /* The row already names this evidence. */
 static const struct cause
@@ -76,16 +100,15 @@ static const struct sweep_cause *upstream_cause(const struct session *s, struct 
         return &query_failed;
     if (!o->len || o->len > sizeof ref) /* The branch itself disappeared. */
         return &not_established;
-    if (strncmp(o->data, "refs/remotes/", 13)) {
-        struct remotes remotes = {0};
-        enum fetch_gap gap = *o->data != '\n' ? GAP_NONE :
-                             upstream_gap(&remotes, dirfd, NULL, s->branch);
-        remotes_free(&remotes);
-        return gap == GAP_BRANCH ? &left_out : gap == GAP_REMOTE ? &no_refspec :
-               gap == GAP_UNREAD ? &query_failed : &no_upstream;
-    }
+    bool named = !strncmp(o->data, "refs/remotes/", 13);
     memcpy(ref, o->data, o->len);
     ref[o->len - 1] = 0;
+    struct remotes remotes = {0};
+    enum fetch_gap gap = named ? upstream_exclusion(&remotes, dirfd, NULL, s->branch, ref) :
+                         upstream_gap(&remotes, dirfd, NULL, s->branch);
+    remotes_free(&remotes);
+    if (!named || gap)
+        return gap_cause(gap);
     /* The ref is there, so a query failed instead of finding nothing. */
     return missing_ref(o, dirfd, ref) ? &no_upstream : &query_failed;
 }
@@ -135,13 +158,17 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         alternates_available(o, worktree.fd);
     obs->tracked = stores && *s->head && *s->branch &&
         !inspected_counts(&first, o, worktree.fd, &obs->ahead, &obs->behind);
-    if (obs->tracked)
+    if (obs->tracked) {
+        enum fetch_gap gap;
         obs->local = upstream_is_local(o, worktree.fd, NULL, saved->root, s->branch,
-                                       &obs->several);
-    else
+                                       &obs->several, &gap);
+        /* No fetch updates this cached ref, so the counts say nothing. */
+        obs->tracked = gap == GAP_NONE;
+        obs->upstream = obs->tracked ? NULL : gap_cause(gap);
+    } else
         obs->upstream = stores ? upstream_cause(s, o, worktree.fd) : &no_store;
     obs->embedded = inspected_embedded(&first, o, worktree.fd, saved->root, &obs->local_modules);
-    obs->refs = *s->head ? submodule_refs(&first, o, worktree.fd, saved->root, s->head) :
+    obs->refs = *s->head ? submodule_refs(&first, o, worktree.fd, saved->root, s->head, NULL) :
                            SUBMODULE_REFS_FOUND; /* Nothing is recorded yet. */
     bool blocked = inspected_operation(&first, &obs->operation, o, worktree.fd) ||
         s->staged < 0 || !obs->tracked || obs->local < 0 || obs->embedded < 0 ||
@@ -410,7 +437,8 @@ int sweep(int argc, char **argv)
     else
         puts("JALONNE   /   PAUSED PROJECTS   /   cached upstreams may be stale");
     int result = 0;
-    bool absent = false, unfetched = false, narrow = false, bare = false, changed = false, comparable = false;
+    bool absent = false, unfetched = false, changed = false, comparable = false;
+    bool gap[GAP_COUNT] = {false};
     bool commits[SAVED_COMMIT_UNKNOWN + 1] = {false};
     for (size_t i = 0; i < h->count; i++) {
         struct observation obs = {0};
@@ -418,8 +446,8 @@ int sweep(int argc, char **argv)
         row(&h->items[i], &obs, i + 1, code, json);
         absent |= obs.worktree == &unavailable;
         unfetched |= obs.embedded == MODULES_NOT_FETCHED;
-        narrow |= obs.upstream == &left_out;
-        bare |= obs.upstream == &no_refspec;
+        for (size_t j = GAP_NONE + 1; j < GAP_COUNT; j++)
+            gap[j] |= obs.upstream == gaps[j].cause;
         changed |= obs.available && obs.changed;
         /* A comparison needs two different commits. */
         comparable |= obs.available && *h->items[i].head && *obs.now.head &&
@@ -451,12 +479,9 @@ int sweep(int argc, char **argv)
         if (unfetched)
             puts(".gitmodules not fetched: run git show HEAD:.gitmodules in that partial clone, then\n"
                  "sweep again.");
-        if (narrow)
-            printf("Upstream left out by the fetch settings, in that project:\n%s.\n",
-                   fetch_gap_hint(GAP_BRANCH));
-        if (bare)
-            printf("Remote without fetch settings, in that project:\n%s.\n",
-                   fetch_gap_hint(GAP_REMOTE));
+        for (int j = GAP_NONE + 1; j < GAP_COUNT; j++)
+            if (gap[j])
+                printf("%s, in that project:\n%s.\n", gaps[j].note, fetch_gap_hint(j));
         if (absent)
             puts("Worktree unavailable: j resume N says what is at the saved path and what to do next.");
         puts("Cached upstream only. Push destination may differ.\n"

@@ -92,7 +92,56 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     text = hint("revision", "FAIL", "different", code=2)
     assert "fetch" in text and "before you push" in text, text
     git(shallow, "fetch", "--depth", "1", "origin", "main")
+    cut = ("this clone is shallow; run git fetch --unshallow REMOTE, then run receipt again "
+           "before you push")
+    assert hint("revision", "FAIL", "different", code=2, cwd=shallow) == cut
+    # An unknown depth keeps the general advice.
+    shim = root / "shim/git"
+    shim.parent.mkdir()
+    shim.write_text("#!/bin/sh\ncase \" $* \" in *' rev-parse --is-shallow-repository '*) exit 3;; "
+                    f"esac\nexec '{shutil.which('git')}' \"$@\"\n")
+    shim.chmod(0o700)
+    usual_path = env["PATH"]
+    env["PATH"] = f"{shim.parent}{os.pathsep}{usual_path}"
     assert hint("revision", "FAIL", "different", code=2, cwd=shallow) == text
+    env["PATH"] = usual_path
+
+    # Follow the advice of a clone that has the server's commit but not its history.
+    line = root / "line"
+    git(root, "clone", server, line)
+    git(line, "switch", "-c", "old", "--no-track", "origin/main~2")
+    git(line, "push", "origin", "old")
+    for result, start, target in (("ahead", "main", "old"), ("behind", "old", "main"),
+                                  ("divergent", "old", "main")):
+        for kind in ("branch", "other", "detached", "tag"):
+            copy = root / "copy"
+            git(root, "clone", "--depth", "1", "--branch", start, server.as_uri(), copy)
+            git(copy, "remote", "rename", "origin", "school")
+            git(copy, "remote", "add", "origin", root / "absent.git")
+            if kind == "branch":
+                git(copy, "branch", "-m", start, target)
+            elif kind == "detached":
+                git(copy, "switch", "--detach")
+            if result == "divergent":
+                git(copy, "commit", "--allow-empty", "-m", "local")
+            args = ("--remote", "school", "--branch", target)
+            ref = f"refs/heads/{target}"
+            if kind == "tag":
+                args = ("--remote", "school", "--tag", "point")
+                ref = "refs/tags/point"
+                git(line, "push", "--force", "origin", f"origin/{target}:{ref}")
+            git(copy, "fetch", "--depth", "1", "school", f"{ref}:refs/kept")
+            text = hint("revision", "FAIL", "different", *args, code=2, cwd=copy)
+            assert "run git fetch --unshallow REMOTE" in text, text
+            assert text.startswith({"other": "another branch is checked out",
+                                    "detached": "HEAD is on no branch"}.get(kind, "this clone")), text
+            assert ("before you push" in text) == (kind == "branch"), text
+            git(copy, "fetch", "--unshallow", "school")
+            text = hint("revision", "FAIL", result, *args, cwd=copy)
+            assert "--unshallow" not in text, text
+            shutil.rmtree(copy)
+    git(line, "push", "origin", ":old", ":refs/tags/point")
+    shutil.rmtree(line)
 
     # The target is not the branch in HEAD, so pushing would send other work or nothing.
     def elsewhere(row, *args, detached=False, **more):

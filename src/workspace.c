@@ -351,7 +351,7 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
         /* Containment by the current HEAD is not enough to drop the advice. */
         if (names && !inspected && !*s->branch && *commit == SAVED_COMMIT_CONTAINED &&
             strcmp(s->head, now->head))
-            names->commit_named = commit_named_at_fd(o, worktree.fd, s->head) > 0;
+            names->commit_named = commit_named_at_fd(o, worktree.fd, s->head, NULL) > 0;
         enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
         state = after != SAVED_WORKTREE_AVAILABLE ? after :
                 inspected ? SAVED_WORKTREE_ERROR : SAVED_WORKTREE_AVAILABLE;
@@ -370,7 +370,8 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
 }
 
 /* Say what is at the saved path now. Only a completed lookup proves absence. */
-static void path_advice(const struct session *s, enum saved_worktree_state state)
+static void path_advice(const struct session *s, enum saved_worktree_state state,
+                        bool suggest_doctor)
 {
     struct stat st;
     if (!lstat(s->root, &st)) {
@@ -378,6 +379,8 @@ static void path_advice(const struct session *s, enum saved_worktree_state state
             if (access(s->root, R_OK | X_OK)) /* Otherwise Git failed, which says nothing about .git. */
                 puts("         The path exists, but its folder cannot be opened.\n"
                      "Next     Check your access to that folder. This saved entry is kept.");
+            else if (suggest_doctor) /* Not named by the warning. */
+                puts("Next     Run j doctor in that folder. This saved entry is kept.");
             return;
         }
         puts("         The path exists, but cannot be opened as the saved repository.\n"
@@ -476,20 +479,26 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
                     printf("Inspect  j resume %zu --changes\n", number);
                 if (commit == SAVED_COMMIT_UNREFERENCED)
                     printf("         git show %s   in that checkout\n", s->head);
-                if (!*s->branch && commit != SAVED_COMMIT_MISSING && strcmp(s->head, now.head) &&
+                /* Git refuses to leave a rebase, and its HEAD is temporary. */
+                bool rebasing = op.kind && !strcmp(op.kind, "rebase");
+                if (rebasing)
+                    puts("First    Finish or abort the rebase, then run j resume again.\n"
+                         "         See git status in that checkout.");
+                else if (!*s->branch && commit != SAVED_COMMIT_MISSING && strcmp(s->head, now.head) &&
                     !names.commit_named)
                     printf("First    Give the saved commit a branch: git branch NEW_NAME %s\n"
                            "         The pause was on a detached HEAD.\n", s->head);
                 else if (*s->branch && strcmp(s->branch, now.branch) && !names.branch_gone)
                     puts("First    Return to the saved branch if the note belongs there.");
-                puts("Record   j pause --keep-note from that checkout (keeps the note)\n"
-                     "         This replaces the saved branch and commit.");
+                if (!rebasing)
+                    puts("Record   j pause --keep-note from that checkout (keeps the note)\n"
+                         "         This replaces the saved branch and commit.");
             }
         } else {
             printf("\nWarning  %s\n", *now.root && !unfinished ?
                    "Current branch or commit unreadable. Try git fsck there." : cause);
             if (!*now.root && !unfinished)
-                path_advice(s, state);
+                path_advice(s, state, strcmp(cause, GIT_REQUIRED_SENTENCE));
         }
         if (*s->note) {
             fputs("Note     ", stdout);

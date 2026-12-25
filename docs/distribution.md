@@ -1,12 +1,12 @@
 # Installation and distribution
 
-Jalonne runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) for seven downloads and their [reviewed manifest](releases/v0.7.0/SHA256SUMS): native archives for Linux x86_64, Linux arm64 and Apple Silicon Macs, two Debian packages, the source archive and the Homebrew formula. There is no native archive for Intel Macs, so [build from source](#install-from-source) there. For a source build, choose `jalonne-0.7.0-source.tar.gz`. GitHub also generates separate source snapshots.
+Jalonne runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.8.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.0) for seven downloads and their reviewed manifest, `docs/releases/v0.8.0/SHA256SUMS`: native archives for Linux x86_64, Linux arm64 and Apple Silicon Macs, two Debian packages, the source archive and the Homebrew formula. There is no native archive for Intel Macs, so [build from source](#install-from-source) there. For a source build, choose `jalonne-0.8.0-source.tar.gz`. GitHub also generates separate source snapshots.
 
 Compare the release checksums with the copy in the signed Git commit from a trusted checkout. This records the reviewed bytes. It does not certify the build environment. The macOS binaries lack Developer ID signing and notarization. Prefer a local source build on macOS. See the [Homebrew instructions](#homebrew) below.
 
 ## Name and compatibility
 
-Jalonne 0.7.0 keeps the `j` command, session and index paths and checklist format. The installer accepts both new native archives and [0.2.0 downloads](https://github.com/Fallrod2/Jalonne/releases/tag/v0.2.0) with their original filenames. Older checksums are available for [0.6.0](releases/v0.6.0/SHA256SUMS), [0.5.0](releases/v0.5.0/SHA256SUMS), [0.4.0](releases/v0.4.0/SHA256SUMS), [0.3.0](releases/v0.3.0/SHA256SUMS) and [0.2.0](releases/v0.2.0/SHA256SUMS).
+Jalonne 0.8.0 keeps the `j` command, session and index paths and checklist format. The installer accepts both new native archives and [0.2.0 downloads](https://github.com/Fallrod2/Jalonne/releases/tag/v0.2.0) with their original filenames. Older checksums are available for [0.7.0](releases/v0.7.0/SHA256SUMS), [0.6.0](releases/v0.6.0/SHA256SUMS), [0.5.0](releases/v0.5.0/SHA256SUMS), [0.4.0](releases/v0.4.0/SHA256SUMS), [0.3.0](releases/v0.3.0/SHA256SUMS) and [0.2.0](releases/v0.2.0/SHA256SUMS).
 
 The Debian package is now `jalonne-cli`. Both packages provide `/usr/bin/j`. If you installed `jarvis-cli` from this project, remove it before installing the new package. Saved sessions stay in your home directory.
 
@@ -43,25 +43,25 @@ Then `command -v j` should print `~/.local/bin/j` as a full path. These commands
 
 ### Upgrade a source install
 
-`make install` never replaces an existing `j`, and it keeps no record of what it installed. Check the old copy yourself and move it aside. In the verified 0.7.0 checkout, run `make` and `make test`. Then inspect the installed command, using the same prefix as before. Run it only if you recognize it as your Jalonne copy. These commands replace version 0.6.0. For an older one, write its number instead.
+`make install` never replaces an existing `j`, and it keeps no record of what it installed. Check the old copy yourself and move it aside. In the verified 0.8.0 checkout, run `make` and `make test`. Then inspect the installed command, using the same prefix as before. Run it only if you recognize it as your Jalonne copy. These commands replace version 0.7.0. For an older one, write its number instead.
 
 ```sh
 prefix="$HOME/.local"
 old="$prefix/bin/j"
-backup="$prefix/bin/j-0.6.0"
+backup="$prefix/bin/j-0.7.0"
 ls -l "$old"
 "$old" --version
 ```
 
-Continue in the same shell only if `$old` is the regular file you installed and it prints `Jalonne 0.6.0`. The next command stops without moving anything if the file is a link, reports another version or the backup name is taken.
+Continue in the same shell only if `$old` is the regular file you installed and it prints `Jalonne 0.7.0`. The next command stops without moving anything if the file is a link, reports another version or the backup name is taken.
 
 ```sh
-test -f "$old" && test ! -L "$old" && test "$("$old" --version)" = "Jalonne 0.6.0" &&
+test -f "$old" && test ! -L "$old" && test "$("$old" --version)" = "Jalonne 0.7.0" &&
     test ! -e "$backup" && test ! -L "$backup" && mv "$old" "$backup" &&
     make install PREFIX="$prefix" && "$old" --version
 ```
 
-It should end with `Jalonne 0.7.0`. Saved sessions and the path index are not touched. If installation fails after the move, the old copy remains at `$backup`. To return to it after a successful upgrade, run this before rebuilding. It restores the backup only after `make uninstall` accepts the installed copy.
+It should end with `Jalonne 0.8.0`. Saved sessions and the path index are not touched. If installation fails after the move, the old copy remains at `$backup`. To return to it after a successful upgrade, run this before rebuilding. It restores the backup only after `make uninstall` accepts the installed copy.
 
 ```sh
 make uninstall PREFIX="$prefix" && mv "$backup" "$old"
@@ -71,13 +71,13 @@ Delete the backup yourself once you no longer need it.
 
 ## Verify and install a native build
 
-Use a reviewed copy of scripts/install.py from the trusted source and an unrenamed local archive for your system. The expected SHA-256 digest is the line for that file in the reviewed manifest, [docs/releases/v0.7.0/SHA256SUMS](releases/v0.7.0/SHA256SUMS), of your trusted checkout. The manifest is added after the release is tagged, so use an up-to-date checkout of `main`. A checkout of the `v0.7.0` tag and the source archive do not contain it.
+Use a reviewed copy of scripts/install.py from the trusted source and an unrenamed local archive for your system. The expected SHA-256 digest is the line for that file in the reviewed manifest, `docs/releases/v0.8.0/SHA256SUMS`, of your trusted checkout. The manifest is added after the release is tagged, so use an up-to-date checkout of `main`. A checkout of the `v0.8.0` tag and the source archive do not contain it.
 
 In Bash, Zsh or another POSIX shell, go to the root of that checkout. Set ARCHIVE to the path of your download, then run these commands.
 
 ```sh
-ARCHIVE="$HOME/Downloads/jalonne-0.7.0-linux-x86_64.tar.gz"
-DIGEST=$(awk -v name="${ARCHIVE##*/}" '$2 == name { print $1 }' docs/releases/v0.7.0/SHA256SUMS)
+ARCHIVE="$HOME/Downloads/jalonne-0.8.0-linux-x86_64.tar.gz"
+DIGEST=$(awk -v name="${ARCHIVE##*/}" '$2 == name { print $1 }' docs/releases/v0.8.0/SHA256SUMS)
 python3 scripts/install.py "$ARCHIVE" --sha256 "$DIGEST"
 ```
 
@@ -89,15 +89,15 @@ The installer verifies the archive before processing it and only writes the exec
 
 The `.deb` files are for Debian family systems whose package manager can provide Git 2.45 or newer. `jalonne-cli` depends on the `git` package at that version, so a Git that you built yourself, for example under `$HOME/.local`, does not satisfy it. Run `apt-cache policy git` and check the `Candidate` version. The default packages of Ubuntu 22.04, Ubuntu 24.04 and Debian 12 are [too old](#git-on-ubuntu-lts-and-debian-stable). On those systems, use the [native archive](#verify-and-install-a-native-build) or a [source build](#install-from-source) with a newer Git.
 
-Run `dpkg --print-architecture` and download the file for `amd64` or `arm64`. From the root of an up-to-date trusted checkout, set PACKAGE to its path. The first command compares the file with the [reviewed manifest](releases/v0.7.0/SHA256SUMS), and installation starts only if it prints `OK`.
+Run `dpkg --print-architecture` and download the file for `amd64` or `arm64`. From the root of an up-to-date trusted checkout, set PACKAGE to its path. The first command compares the file with the reviewed manifest, `docs/releases/v0.8.0/SHA256SUMS`, and installation starts only if it prints `OK`.
 
 ```sh
-PACKAGE="$HOME/Downloads/jalonne-cli_0.7.0_amd64.deb"
-DIGEST=$(awk -v name="${PACKAGE##*/}" '$2 == name { print $1 }' docs/releases/v0.7.0/SHA256SUMS)
+PACKAGE="$HOME/Downloads/jalonne-cli_0.8.0_amd64.deb"
+DIGEST=$(awk -v name="${PACKAGE##*/}" '$2 == name { print $1 }' docs/releases/v0.8.0/SHA256SUMS)
 printf '%s  %s\n' "$DIGEST" "$PACKAGE" | sha256sum -c - && sudo apt-get install "$PACKAGE"
 ```
 
-Then check the installed version. The first command should print `Jalonne 0.7.0`. If the second shows another path than `/usr/bin/j`, a different `j` comes first on your PATH.
+Then check the installed version. The first command should print `Jalonne 0.8.0`. If the second shows another path than `/usr/bin/j`, a different `j` comes first on your PATH.
 
 ```sh
 /usr/bin/j --version

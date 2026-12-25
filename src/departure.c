@@ -294,9 +294,10 @@ static int same_repository(struct output *o, struct remotes *places, const char 
 }
 
 /* Refs that configured remotes fetch into, as --glob options, and those written by
- * a remote that is or may be this same repository, or is a path, as --exclude
- * options. Git forgets the latter after each glob, so GLOBS * (EXCLUDES + 1) options must fit
- * the argument limit of git_run, and their text that of the system. */
+ * a remote that is or may be this same repository, or is a path, or that a negative
+ * refspec can leave outdated, as --exclude options. Git forgets the latter after each
+ * glob, so GLOBS * (EXCLUDES + 1) options must fit the argument limit of git_run, and
+ * their text that of the system. */
 enum { GLOBS = 16, EXCLUDES = 100, EXCLUDE_BYTES = 16384 };
 struct evidence {
     struct remotes places;
@@ -304,12 +305,16 @@ struct evidence {
     bool folder[GLOBS]; /* The remote is a path, which others may not reach. */
     size_t count;
     char *excludes[EXCLUDES];
-    int writers[EXCLUDES]; /* Who writes these refs. See remote_place. */
+    int writers[EXCLUDES]; /* Who writes these refs, or -1. See remote_place. */
     size_t excluded, bytes;
     bool read, known, nearby; /* One of the counted remotes is a path. */
     bool unjudged; /* Refs that do not count may come from another repository. */
+    bool unaddressed; /* The same for remotes without any address. See all_judged. */
+    bool frozen; /* Some refs do not count because no fetch updates them. */
+    bool thawed; /* Count those for now. See maybe_frozen. */
     bool several; /* The match of the current branch covers several push addresses. */
     bool malformed; /* Git gave a commit list that is not made of whole lines. */
+    bool unconfirmed; /* A second look for listed commits did not finish. */
 };
 
 /* Too many excluded refs leave the evidence unknown. */
@@ -347,6 +352,31 @@ static void exclude_target(struct evidence *e, int place, const char *remote,
         exclude(e, place, "refs/remotes/", remote, "/HEAD");
 }
 
+static bool exclude_frozen(void *context, const char *ref)
+{
+    struct evidence *e = context;
+    e->frozen = true;
+    exclude(e, -1, "", ref, "");
+    return e->known;
+}
+
+/* Whether Git lists this remote without any address, as when only a global fetch
+ * setting names it. An address on several lines is listed twice. */
+static bool no_address(const struct remotes *b, const char *remote)
+{
+    size_t length = strlen(remote), bare = 0;
+    const char *next;
+    for (const char *p = b->list->data; length && *p; p = next) {
+        size_t n = strcspn(p, "\n");
+        next = p + n + (p[n] == '\n');
+        if (n <= length || strncmp(p, remote, length) || p[length] != '\t')
+            continue;
+        if (n > length + 1 || !p[n] || bare++)
+            return false;
+    }
+    return bare;
+}
+
 /* Any other ref below refs/remotes can be hand-made or left by a removed remote.
  * Skipping one only hides evidence of publication. */
 static void read_evidence(struct evidence *e, const char *path, const char *root, int dirfd)
@@ -361,7 +391,10 @@ static void read_evidence(struct evidence *e, const char *path, const char *root
             int place = remote_place(&e->places, dirfd, path, root, name);
             if (place)
                 exclude_target(e, place, name, ref);
-            e->unjudged |= place < 0;
+            if (place == -1 && no_address(&e->places, name))
+                e->unaddressed = true;
+            else
+                e->unjudged |= place < 0;
             if (place && place != 1)
                 continue;
         }
@@ -388,7 +421,58 @@ static void read_evidence(struct evidence *e, const char *path, const char *root
         e->folder[e->count] = local;
         e->globs[e->count++] = glob;
     }
+    e->known = e->known && frozen_refs(&e->places, exclude_frozen, e);
     free(o);
+}
+
+/* Whether no cached ref exists that this refspec, or the HEAD of its remote, writes.
+ * A pattern counts for its whole directory. */
+static bool nothing_cached(struct evidence *e, struct output *o, const char *path,
+                           int dirfd, int common, bool reftable, const struct refspec *spec)
+{
+    size_t size = strlen(spec->name) + strlen(spec->ref) + sizeof "refs/remotes//HEAD";
+    char *below = malloc(size), *head = malloc(size), *item;
+    struct ref_names names = {.items = &item};
+    bool empty = false;
+    if (below && head) {
+        snprintf(head, size, "refs/remotes/%s/HEAD", spec->name);
+        snprintf(below, size, "%s%s", strncmp(spec->ref, "refs/", 5) ? "refs/" : "", spec->ref);
+        char *star = strchr(below, '*');
+        if (star) {
+            *star = 0;
+            *strrchr(below, '/') = 0;
+        }
+        int rc = DEPARTURE_GIT(o, dirfd, path, "for-each-ref", "--count=1",
+                               "--format=cached", below, head);
+        if (rc)
+            remotes_unfinished(&e->places);
+        empty = !rc && !o->len && !o->warned && refs_complete(&names, below, common, reftable) &&
+                refs_complete(&names, head, common, reftable);
+    }
+    free(below);
+    free(head);
+    return empty;
+}
+
+/* Whether every remote that could hold a commit was compared. One without an address
+ * and without a cached ref cannot. Asks Git only about remotes without an address, and
+ * once. Overwrites o. */
+static bool all_judged(struct evidence *e, struct output *o, const char *path, int dirfd)
+{
+    if (e->unjudged || !e->unaddressed)
+        return !e->unjudged;
+    bool reftable = false, complete;
+    int common = open_common(o, path, dirfd, &reftable, &complete), asked = 0;
+    for (size_t i = 0; !e->unjudged && i < e->places.spec_count; i++) {
+        const struct refspec *spec = &e->places.specs[i];
+        if (refspec_caches(spec->source, spec->ref) && no_address(&e->places, spec->name))
+            e->unjudged = common < 0 || ++asked > GLOBS ||
+                          !nothing_cached(e, o, path, dirfd, common, reftable, spec);
+    }
+    if (common >= 0)
+        close(common);
+    e->unaddressed = false;
+    return !e->unjudged;
 }
 
 static void evidence_free(struct evidence *e)
@@ -422,11 +506,108 @@ static size_t cached_options(const struct evidence *e, bool hosted, char **args,
             continue;
         /* A glob can also match the refs of a remote named below this one. */
         for (size_t k = 0; k < e->excluded; k++)
-            if (hosted || e->writers[k] != 1)
+            if (e->thawed ? e->writers[k] > 1 : hosted || e->writers[k] != 1)
                 args[n++] = e->excludes[k];
         args[n++] = e->globs[i];
     }
     return n;
+}
+
+struct tag {
+    const char *id;
+    bool outside, cached; /* Listed, and then found on a counted ref after all. */
+};
+
+/* Tips of tags or branches sorted by ID, plus the rev-list line being read. */
+struct tag_scan {
+    struct tag *items;
+    size_t count, length;
+    bool confirming;
+    char id[65];
+};
+
+static int compare_tags(const void *a, const void *b)
+{
+    return strcmp(((const struct tag *)a)->id, ((const struct tag *)b)->id);
+}
+
+/* Mark every tip on a listed commit. Other commits need no memory. */
+static int scan_outside(void *context, const char *data, size_t len)
+{
+    struct tag_scan *scan = context;
+    for (size_t i = 0; i < len; i++) {
+        if (data[i] != '\n') {
+            if (scan->length == sizeof scan->id - 1)
+                return -1;
+            scan->id[scan->length++] = data[i];
+            continue;
+        }
+        scan->id[scan->length] = 0;
+        scan->length = 0;
+        if (!valid_oid(scan->id))
+            return -1;
+        size_t low = 0, high = scan->count;
+        while (low < high) {
+            size_t middle = low + (high - low) / 2;
+            if (strcmp(scan->items[middle].id, scan->id) < 0)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+        for (; low < scan->count && !strcmp(scan->items[low].id, scan->id); low++)
+            *(scan->confirming ? &scan->items[low].cached : &scan->items[low].outside) = true;
+    }
+    return 0;
+}
+
+/* Git walks by commit date, so rev-list A --not B can list commits that B contains when
+ * a clock was wrong. Look for the listed tips again from the n options in refs. This
+ * walk excludes at most the parents of the only tip, and so nothing between a ref and
+ * that tip. On any failure the tips stay outside, and later ones are not looked for. */
+static void confirm_outside(struct evidence *e, struct tag_scan *scan, const char *path,
+                            int dirfd, char *const *refs, size_t n)
+{
+    const char *only = NULL;
+    bool several = false;
+    for (size_t i = 0; i < scan->count; i++) {
+        scan->items[i].cached = false;
+        if (!scan->items[i].outside)
+            continue;
+        several |= only && strcmp(only, scan->items[i].id);
+        only = scan->items[i].id;
+    }
+    if (!only || !n || e->unconfirmed)
+        return;
+    char *args[GLOBS * (EXCLUDES + 1) + 8] = {"-C", dirfd >= 0 ? "." : (char *)path, "rev-list"};
+    char parents[65 + sizeof "^@"];
+    size_t k = 3;
+    for (size_t i = 0; i < n; i++)
+        args[k++] = refs[i];
+    if (!several) {
+        snprintf(parents, sizeof parents, "%s^@", only);
+        args[k++] = "--not";
+        args[k++] = parents;
+    }
+    args[k] = "--";
+    struct output *reply = malloc(sizeof *reply);
+    scan->confirming = true;
+    scan->length = 0;
+    e->unconfirmed = !reply || git_stream(reply, dirfd, args, scan_outside, scan) ||
+                     reply->warned || scan->length;
+    scan->confirming = false;
+    free(reply);
+    for (size_t i = 0; e->unconfirmed && i < scan->count; i++)
+        scan->items[i].cached = false;
+}
+
+/* Whether the refs selected by these options contain a commit that Git listed. */
+static bool confirmed_cached(struct evidence *e, const char *path, int dirfd, const char *id,
+                             char *const *refs, size_t n)
+{
+    struct tag tip = {.id = id, .outside = true};
+    struct tag_scan scan = {.items = &tip, .count = 1};
+    confirm_outside(e, &scan, path, dirfd, refs, n);
+    return tip.cached;
 }
 
 /* Commits of local branches, or at most one of head if it is not NULL, that no
@@ -434,10 +615,11 @@ static size_t cached_options(const struct evidence *e, bool hosted, char **args,
  * absent from the list is published, so stay in path: from the root, Git could
  * discover and list another repository. hosted leaves out the remotes that are a
  * path. warned tells that Git skipped something, such as a branch it cannot read,
- * which would then look published, or that its reply is malformed. */
+ * which would then look published, or that its reply is malformed. A tip in tips, or
+ * head without tips, that is on a counted ref after all is taken out of the list. */
 static struct output *unpublished_commits(struct evidence *e, const char *path,
                                           int dirfd, bool hosted, const char *head,
-                                          bool *warned)
+                                          struct tag_scan *tips, bool *warned)
 {
     struct output *list = e->known ? malloc(sizeof *list) : NULL;
     char *args[GLOBS * (EXCLUDES + 1) + 8];
@@ -453,17 +635,76 @@ static struct output *unpublished_commits(struct evidence *e, const char *path,
         args[n++] = "-1";
     args[n++] = head ? (char *)head : "--branches";
     args[n++] = "--not";
+    char **refs = args + n;
     n = cached_options(e, hosted, args, n);
+    size_t count = (size_t)(args + n - refs);
     args[n++] = "--";
     args[n] = NULL;
     bool answered = !(dirfd < 0 ? git_run(list, args) : git_run_at(list, dirfd, args));
     bool malformed = answered && !whole_ids(list);
     e->malformed |= malformed;
     *warned = answered && (list->warned || malformed);
-    if (answered && !*warned)
+    if (!answered || *warned) {
+        free(list);
+        return NULL;
+    }
+    if (!tips) {
+        if (head && list->len && confirmed_cached(e, path, dirfd, head, refs, count))
+            list->data[list->len = 0] = 0;
         return list;
+    }
+    for (size_t i = 0; i < tips->count; i++)
+        tips->items[i].outside = false;
+    tips->length = 0;
+    if (scan_outside(tips, list->data, list->len))
+        return list;
+    confirm_outside(e, tips, path, dirfd, refs, count);
+    for (size_t i = 0; i < tips->count; i++) {
+        char *line = tips->items[i].outside && tips->items[i].cached ?
+                     strstr(list->data, tips->items[i].id) : NULL;
+        if (line) /* No ID has this letter. */
+            memset(line, 'x', strlen(tips->items[i].id));
+    }
+    return list;
+}
+
+/* Whether refs that no fetch updates contain, or may contain, a commit that no counted
+ * ref does. They prove neither that it is published nor that it is not. Needs Git only
+ * in a clone with such refs. */
+static bool maybe_frozen(struct evidence *e, const char *path, int dirfd, const char *id)
+{
+    if (!e->frozen)
+        return false;
+    bool warned;
+    e->thawed = true;
+    struct output *list = unpublished_commits(e, path, dirfd, false, id, NULL, &warned);
+    e->thawed = false;
+    bool absent = list && list->len && !e->unconfirmed;
     free(list);
-    return NULL;
+    return !absent;
+}
+
+/* Collect the tips from the branch list, before it is split. text receives their
+ * storage. Without memory there are none, and then no listed tip is confirmed. */
+static void branch_tips(struct tag_scan *tips, char **text, const char *list, size_t lines)
+{
+    *text = strdup(list);
+    tips->items = malloc((lines + 1) * sizeof *tips->items);
+    if (!*text || !tips->items)
+        return;
+    for (char *p = *text, *next; p && tips->count <= lines; p = next) {
+        if ((next = strchr(p, '\n')))
+            *next++ = 0;
+        for (int field = 0; p && field < 3; field++)
+            p = (p = strchr(p, '\t')) ? p + 1 : NULL;
+        char *end = p ? strchr(p, '\t') : NULL;
+        if (!end)
+            continue;
+        *end = 0;
+        if (valid_oid(p))
+            tips->items[tips->count++] = (struct tag){.id = p};
+    }
+    qsort(tips->items, tips->count, sizeof *tips->items, compare_tags);
 }
 
 #define NEVER_CACHED "remote configured, but no cached remote branch for the current branch"
@@ -567,7 +808,7 @@ static enum upstream_ref listed_upstream(const struct cached_refs *c, int common
 
 /* Say why the current branch has no usable cached upstream, from configuration
  * and cached refs only. They cannot show what a server holds. gap tells whether the
- * fetch settings leave its upstream out. */
+ * fetch settings leave its upstream out, and already does for a cached one. */
 static const char *unpushed(const char *path, int dirfd, const char *branch, char *upstream,
                             const char *remote, struct remotes *places, enum fetch_gap *gap)
 {
@@ -586,8 +827,13 @@ static const char *unpushed(const char *path, int dirfd, const char *branch, cha
         result = "no remote configured";
     if (rc)
         goto done;
-    if (!*upstream && (*gap = upstream_gap(places, dirfd, path, branch))) {
+    if (*gap || (strncmp(upstream, "refs/remotes/", 13) &&
+                 (*gap = upstream_gap(places, dirfd, path, branch)))) {
         result = *gap == GAP_UNREAD ? unread :
+                 *gap == GAP_EXCLUDED ? "this branch is left out by the fetch settings, "
+                                        "its cached copy can be out of date" :
+                 *gap >= GAP_OUTSIDE ? "this clone keeps no cached copy of this branch, its "
+                                       "fetch settings write nothing below refs/remotes" :
                  "this clone keeps no cached copy of this branch, its fetch settings leave it out";
         goto done;
     }
@@ -626,11 +872,13 @@ static const char *detached(struct output *o, const struct session *s, const cha
     if (!evidence->read)
         read_evidence(evidence, path, s->root, dirfd);
     bool warned;
-    struct output *list = unpublished_commits(evidence, path, dirfd, false, s->head, &warned);
+    struct output *list = unpublished_commits(evidence, path, dirfd, false, s->head, NULL,
+                                              &warned);
     *published = list && !list->len;
     /* A remote that was not compared or not counted could hold the commit. */
-    bool certain = list && !evidence->unjudged && listed &&
-                   evidence->count < GLOBS;
+    bool certain = list && list->len && !evidence->unconfirmed && listed &&
+                   evidence->count < GLOBS && all_judged(evidence, o, path, dirfd) &&
+                   !maybe_frozen(evidence, path, dirfd, s->head);
     free(list);
     if (*published)
         return "detached HEAD, commits on a cached remote branch";
@@ -643,9 +891,10 @@ static const char *detached(struct output *o, const struct session *s, const cha
         certain = !DEPARTURE_GIT(o, dirfd, path, "rev-list", "-1", (char *)s->head, "--not",
                                  kinds[i], "--");
         *unsaved = certain && i;
-        if (certain && !o->len)
+        if (certain && (!o->len || confirmed_cached(evidence, path, dirfd, s->head,
+                                                    &kinds[i], 1)))
             return found[i];
-        certain = certain && !o->warned;
+        certain = certain && !o->warned && !evidence->unconfirmed;
     }
     *unsaved = certain;
     return certain ? "detached HEAD, commits on no branch" :
@@ -673,12 +922,16 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     for (const char *p = o->data; (p = strchr(p, '\n')); p++)
         lines++;
     struct ref_names names = {.items = malloc((lines + 1) * sizeof *names.items)};
+    struct tag_scan tips = {0};
+    char *tip_text;
+    branch_tips(&tips, &tip_text, o->data, lines);
     const char *current = NULL, *seen = NULL;
     struct cached_refs cached = {0};
     enum state status = UNKNOWN;
     int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0, circular = 0;
     int folders = 0, unreadable = 0, gone = 0, unfetched = 0;
-    enum fetch_gap gap = GAP_NONE, other_gap = GAP_NONE;
+    enum fetch_gap gap = GAP_NONE;
+    bool other_gaps[GAP_COUNT] = {false};
     struct output *unpublished = NULL, *unhosted = NULL, *reply = NULL;
     bool failed = false, warned = false, compared = false, unjudged = false, cut = !complete;
     enum remote_note note = NO_NOTE;
@@ -706,6 +959,11 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         if (names.items)
             names.items[names.count++] = name;
         bool remote = !strncmp(sep + 1, "refs/remotes/", 13);
+        /* A cached ref that no fetch updates proves nothing, whatever it holds. Git
+         * versions differ on whether they report such an upstream. */
+        enum fetch_gap stale = upstream_exclusion(&evidence->places, dirfd, path, name,
+                                                  sep + 1);
+        remote = remote && !stale;
         bool equal = remote && !strcmp(track, "=");
         bool local = remote && (!strcmp(track, ">") || !strcmp(track, "<>"));
         bool older = remote && !strcmp(track, "<");
@@ -719,12 +977,12 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         unjudged |= *p != '*' && equal && place < -1;
         bool published = false;
         bool review = *p != '*' && equal && place; /* Safe only in a folder? */
-        if (!evidence->read && complete && ((!equal && !older) || review))
+        if (!evidence->read && complete && ((!equal && !older && !stale) || review))
             read_evidence(evidence, path, s->root, dirfd);
-        if (!equal && !older) {
+        if (!equal && !older && !stale) {
             if (!unpublished && complete && evidence->read && !failed) {
                 failed = !(unpublished = unpublished_commits(evidence, path, dirfd, false,
-                                                             NULL, &warned));
+                                                             NULL, &tips, &warned));
                 /* Before another Git call replaces it. */
                 if (failed && evidence->known)
                     cause = git_problem(evidence->malformed ? "unexpected Git reply" : NULL);
@@ -746,7 +1004,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                 doubt = cause;
             review |= published && evidence->nearby;
             if (review && complete && !compared) {
-                unhosted = unpublished_commits(evidence, path, dirfd, true, NULL, &warned);
+                unhosted = unpublished_commits(evidence, path, dirfd, true, NULL, &tips,
+                                               &warned);
                 unjudged |= warned;
                 compared = true;
                 if (!unhosted)
@@ -769,7 +1028,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
              * so it only changes the text. Git gives no relation to an absent ref.
              * There can be many such branches, so do not ask a stalled Git again. */
             enum upstream_ref ref = REF_FAILED;
-            if (!lost && sep[1] && !*track && strncmp(sep + 1, "refs/heads/", 11) &&
+            if (!lost && !stale && sep[1] && !*track && strncmp(sep + 1, "refs/heads/", 11) &&
                 (reply || (reply = malloc(sizeof *reply)))) {
                 if (!cached.read) {
                     read_cached(&cached, path, dirfd);
@@ -783,17 +1042,19 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                         lost = git_problem(NULL);
                 }
             }
-            /* Git reports no upstream that the fetch settings leave out. */
-            enum fetch_gap left_out = lost || sep[1] ? GAP_NONE :
+            /* Git reports none below refs/remotes that the fetch settings leave out. */
+            enum fetch_gap left_out = stale ? stale :
+                                      lost || !strncmp(sep + 1, "refs/remotes/", 13) ? GAP_NONE :
                                       upstream_gap(&evidence->places, dirfd, path, name);
             if (left_out == GAP_UNREAD)
                 lost = evidence->places.cause;
-            gone += ref == REF_GONE;
             if (left_out > GAP_NONE) {
                 unfetched++;
-                other_gap = left_out;
-            } else
-                missing += ref != REF_GONE;
+                other_gaps[left_out] = true;
+            } else if (ref == REF_GONE)
+                gone++;
+            else
+                missing++;
             continue;
         }
         if (published || diverged)
@@ -826,6 +1087,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                                  "behind cached upstream";
             status = WARNING;
         } else {
+            gap = stale;
             current = cause ? cause : unpushed(path, dirfd, name, sep + 1, source,
                                                &evidence->places, &gap);
         }
@@ -888,8 +1150,9 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
              (doubt && evidence->malformed) ? UNKNOWN :
              ahead || behind || circular ? WARNING : clear;
     check(r, "other_branches", status, summary);
-    if (other_gap > GAP_NONE && other_gap != gap)
-        hint(r, status, fetch_gap_hint(other_gap));
+    for (int i = GAP_NONE + 1; i < GAP_COUNT; i++)
+        if (other_gaps[i] && i != (int)gap)
+            hint(r, status, fetch_gap_hint(i));
     if (missing || gone || unfetched || ahead || behind || circular || !all_listed || unjudged)
         hint(r, status, "Review individual branches with git branch -vv");
     /* A path can be a network share, so this never changes the verdict. */
@@ -904,6 +1167,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         check(r, "other_remotes", SKIPPED, unhosted_cause ? unhosted_cause : summary);
     }
 done:
+    free(tips.items);
+    free(tip_text);
     free(unpublished);
     free(unhosted);
     free(reply);
@@ -945,7 +1210,7 @@ static enum submodule_refs recorded_commit(struct output *o, int dirfd, char *id
                                            struct evidence *e)
 {
     bool warned = false;
-    struct output *list = unpublished_commits(e, ".", dirfd, false, id, &warned);
+    struct output *list = unpublished_commits(e, ".", dirfd, false, id, NULL, &warned);
     bool answered = list, found = list && !list->len;
     free(list);
     if (found)
@@ -960,27 +1225,55 @@ static enum submodule_refs recorded_commit(struct output *o, int dirfd, char *id
     if (GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository") ||
         (strcmp(o->data, "true\n") && strcmp(o->data, "false\n")))
         return SUBMODULE_REFS_UNKNOWN;
-    if (*o->data == 't') /* git submodule update --depth fetches a commit by its ID. */
-        return e->count && !e->unjudged && cut_by_remote(o, dirfd, id) ?
+    bool shallow = *o->data == 't';
+    bool judged = all_judged(e, o, ".", dirfd) && !maybe_frozen(e, ".", dirfd, id);
+    if (shallow) /* git submodule update --depth fetches a commit by its ID. */
+        return e->count && judged && cut_by_remote(o, dirfd, id) ?
                SUBMODULE_REFS_FOUND : SUBMODULE_REFS_SHALLOW;
     /* A remote that was not compared or not counted could hold the commit. */
-    if (e->unjudged || e->count == GLOBS)
+    if (!judged || e->unconfirmed || e->count == GLOBS)
         return SUBMODULE_REFS_UNKNOWN;
     char *args[GLOBS * (EXCLUDES + 1) + 4] = {"rev-list", "-1"};
+    e->thawed = e->frozen; /* Those refs exist too. */
     size_t n = cached_options(e, false, args, 2);
+    e->thawed = false;
     args[n++] = "--";
     if (e->count && (git_run_at(o, dirfd, args) || o->warned))
         return SUBMODULE_REFS_UNKNOWN;
     return e->count && o->len ? SUBMODULE_REFS_UNCACHED : SUBMODULE_REFS_ABSENT;
 }
 
+/* Whether a remote that can hold the commit fetches only some of its branches. After
+ * a complete comparison, the place of each such remote is known without Git. */
+static bool branches_left_out(struct evidence *e, int dirfd, const char *root)
+{
+    for (size_t i = 0; i < e->places.spec_count; i++) {
+        const struct refspec *spec = &e->places.specs[i];
+        if (strncmp(spec->ref, "refs/remotes/", 13) ||
+            fetch_gap(&e->places, spec->name, "refs/heads/*") != GAP_BRANCH)
+            continue;
+        int place = remote_place(&e->places, dirfd, ".", root, spec->name);
+        if (place == 0 || place == 1)
+            return true;
+    }
+    return false;
+}
+
+struct recorded {
+    enum submodule_refs refs;
+    bool left_out;
+};
+
 static bool compare_recorded(void *context, struct output *o, int dirfd, const char *root,
                              char *id)
 {
-    enum submodule_refs *all = context;
+    struct recorded *found = context;
+    enum submodule_refs *all = &found->refs;
     struct evidence evidence = {0};
     read_evidence(&evidence, ".", root, dirfd);
     enum submodule_refs refs = recorded_commit(o, dirfd, id, &evidence);
+    if (refs == SUBMODULE_REFS_UNCACHED)
+        found->left_out = branches_left_out(&evidence, dirfd, root);
     evidence_free(&evidence);
     if (refs == SUBMODULE_REFS_UNCACHED || *all == SUBMODULE_REFS_FOUND ||
         (*all == SUBMODULE_REFS_ELSEWHERE && refs < 0))
@@ -990,19 +1283,25 @@ static bool compare_recorded(void *context, struct output *o, int dirfd, const c
 }
 
 enum submodule_refs submodule_refs(const struct inspection *in, struct output *o, int dirfd,
-                                   const char *root, const char *commit)
+                                   const char *root, const char *commit, bool *left_out)
 {
-    enum submodule_refs refs = SUBMODULE_REFS_FOUND;
-    if (visit_submodules(in, o, dirfd, root, commit, compare_recorded, &refs) &&
-        refs != SUBMODULE_REFS_UNCACHED)
-        refs = SUBMODULE_REFS_UNKNOWN;
-    return refs;
+    struct recorded found = {SUBMODULE_REFS_FOUND, false};
+    if (visit_submodules(in, o, dirfd, root, commit, compare_recorded, &found) &&
+        found.refs != SUBMODULE_REFS_UNCACHED)
+        found.refs = SUBMODULE_REFS_UNKNOWN;
+    if (left_out)
+        *left_out = found.left_out;
+    return found.refs;
 }
 
 /* A report from inside the submodule covers its own HEAD, which can be another commit. */
-const char *submodule_refs_hint(enum submodule_refs refs)
+const char *submodule_refs_hint(enum submodule_refs refs, bool left_out)
 {
-    return refs == SUBMODULE_REFS_UNCACHED ?
+    return refs == SUBMODULE_REFS_UNCACHED && left_out ?
+               "Find the commit with git submodule status --cached. In that submodule, run "
+               "git remote set-branches REMOTE '*', then git fetch REMOTE. If this line "
+               "stays, push the commit from there" :
+           refs == SUBMODULE_REFS_UNCACHED ?
                "Push the commit listed by git submodule status --cached from that submodule" :
            refs == SUBMODULE_REFS_SHALLOW ?
                "Run git fetch --unshallow inside each shallow submodule" :
@@ -1052,56 +1351,10 @@ static void operation(struct report *r, struct output *o, int dirfd)
     check(r, "operation", operation_pending(&op) ? WARNING : PASS, detail);
 }
 
-struct tag {
-    const char *id;
-    bool outside;
-};
-
-/* Tagged commits sorted by ID, plus the rev-list line being read. */
-struct tag_scan {
-    struct tag *items;
-    size_t count, length;
-    char id[65];
-};
-
-static int compare_tags(const void *a, const void *b)
-{
-    return strcmp(((const struct tag *)a)->id, ((const struct tag *)b)->id);
-}
-
-/* Mark every tag on a listed commit. Other commits need no memory. */
-static int scan_outside(void *context, const char *data, size_t len)
-{
-    struct tag_scan *scan = context;
-    for (size_t i = 0; i < len; i++) {
-        if (data[i] != '\n') {
-            if (scan->length == sizeof scan->id - 1)
-                return -1;
-            scan->id[scan->length++] = data[i];
-            continue;
-        }
-        scan->id[scan->length] = 0;
-        scan->length = 0;
-        if (!valid_oid(scan->id))
-            return -1;
-        size_t low = 0, high = scan->count;
-        while (low < high) {
-            size_t middle = low + (high - low) / 2;
-            if (strcmp(scan->items[middle].id, scan->id) < 0)
-                low = middle + 1;
-            else
-                high = middle;
-        }
-        for (; low < scan->count && !strcmp(scan->items[low].id, scan->id); low++)
-            scan->items[low].outside = true;
-    }
-    return 0;
-}
-
 /* Mark the tags outside refs/remotes, less the refs of a remote that is this same
  * repository. strict also leaves out those of a remote that cannot be compared. */
 static bool find_outside(struct tag_scan *scan, struct output *reply,
-                         const struct evidence *e, const char *path, int dirfd, bool strict)
+                         struct evidence *e, const char *path, int dirfd, bool strict)
 {
     char *args[EXCLUDES + 8] = {"-C", dirfd >= 0 ? "." : (char *)path, "rev-list",
                                 "--tags", "--not"};
@@ -1114,15 +1367,17 @@ static bool find_outside(struct tag_scan *scan, struct output *reply,
     args[n + 1] = "--";
     for (size_t i = 0; i < scan->count; i++)
         scan->items[i].outside = false;
-    return !git_stream(reply, dirfd, args, scan_outside, scan) && !reply->warned &&
-           !scan->length;
+    if (git_stream(reply, dirfd, args, scan_outside, scan) || reply->warned || scan->length)
+        return false;
+    confirm_outside(e, scan, path, dirfd, args + 5, n - 4);
+    return true;
 }
 
 static int count_outside(const struct tag_scan *scan)
 {
     int count = 0;
     for (size_t i = 0; i < scan->count; i++)
-        count += scan->items[i].outside;
+        count += scan->items[i].outside && !scan->items[i].cached;
     return count;
 }
 
@@ -1165,8 +1420,10 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
             read_evidence(evidence, path, root, dirfd);
         valid = evidence->known && find_outside(&scan, reply, evidence, path, dirfd, true);
         outside = count_outside(&scan);
-        /* A remote that could not be compared matters only if its refs hold a tag. */
-        if (valid && outside && evidence->unjudged)
+        /* A remote that could not be compared, or a ref that no fetch updates, matters
+         * only if it holds a tag. */
+        if (valid && outside &&
+            (evidence->unjudged || evidence->unaddressed || evidence->frozen))
             unjudged = !find_outside(&scan, reply, evidence, path, dirfd, false) ||
                        count_outside(&scan) != outside;
     }
@@ -1354,14 +1611,15 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     if (in.listed)
         git_forget_failure();
     /* A folder without a usable .git has no repository to ask. */
+    bool left_out = false;
     enum submodule_refs refs = folders || damaged || !s.head[0] ? SUBMODULE_REFS_FOUND :
-                               submodule_refs(&in, o, dirfd, s.root, s.head);
+                               submodule_refs(&in, o, dirfd, s.root, s.head, &left_out);
     inspection_close(&in);
     if (refs) {
         const char *detail;
         enum state state = submodule_refs_row(refs, &detail);
         check(r, "submodule_uncached", state, detail);
-        hint(r, state, submodule_refs_hint(refs));
+        hint(r, state, submodule_refs_hint(refs, left_out));
     }
 
     /* Without a readable commit, another check already says so. */
@@ -1381,6 +1639,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     bool reftable = false, complete = false;
     int common = open_common(o, path, dirfd, &reftable, &complete);
     const char *cut = complete ? NULL : git_problem("history may be incomplete");
+    bool shallow = common >= 0 && !strcmp(o->data, "true");
     struct evidence evidence = {0};
     enum remote_note note = branches(r, o, &s, path, dirfd, damaged, complete, common,
                                      reftable, &evidence);
@@ -1401,6 +1660,12 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     }
     if (!complete)
         check(r, "history", UNKNOWN, cut);
+    int writes = shallow ? fetch_writes_branches(&evidence.places, dirfd, path) : -1;
+    if (writes >= 0)
+        hint(r, UNKNOWN, writes ?
+             "Run git fetch --refmap= --unshallow REMOTE BRANCH to retrieve the full history. "
+             "A plain git fetch can overwrite local branches here" :
+             "Run git fetch --unshallow to retrieve the full history");
     if (!alternates_available(o, dirfd))
         check(r, "objects", UNKNOWN, git_problem(ALTERNATES_UNAVAILABLE));
 

@@ -637,6 +637,26 @@ static bool known_before(struct output *o, const char *remote, const char *ref,
     return false;
 }
 
+/* What a push to a remote does when remote.NAME.mirror is true. Then git push refuses
+ * a branch name, so name the setting first. */
+#define MIRRORS "git push mirrors all refs here and can delete branches on the server; "
+#define MIRROR_OFF "run git config remote.REMOTE.mirror false, then git push REMOTE "
+static const char mirror_unread[] = "could not check whether git push mirrors all refs; check "
+                                    "git config remote.REMOTE.mirror before you push";
+
+/* A plain git push can go to another remote than the target, for example to the
+ * origin of a mirror clone, so name both when any remote mirrors. */
+#define NAMED_PUSH "run git push REMOTE BRANCH, then run receipt again; a plain git push " \
+                   "can mirror all refs to another remote and delete branches there"
+
+static bool any_mirror(const struct remotes *b)
+{
+    size_t i = 0;
+    while (i < b->rule_count && !push_mirrors(b, b->rules[i].name))
+        i++;
+    return i < b->rule_count;
+}
+
 /* Report that the remote has no such ref. Pushing a branch sends no tag.
  * branch is the full ref in HEAD: under a wrong name, pushing it is no help. */
 static void unadvertised(struct report *r, struct output *o, const char *remote,
@@ -646,7 +666,22 @@ static void unadvertised(struct report *r, struct output *o, const char *remote,
         check(r, "remote_commit", FAIL, "ref not advertised; " CASE_DIFFERS);
         return;
     }
-    r->hint = tag ? "check the tag name, push that tag by name, then run receipt again" :
+    struct remotes remotes = {0};
+    bool read = remote_refspecs(&remotes, -1, "."), mirror = push_mirrors(&remotes, remote);
+    bool named = any_mirror(&remotes);
+    remotes_free(&remotes);
+    r->hint = !read ? mirror_unread :
+              mirror && tag ? MIRRORS "check the tag name, then " MIRROR_OFF "TAG" :
+              mirror && known_before(o, remote, ref, branch) ?
+                    MIRRORS "the branch may have been merged and deleted, so check the main "
+                    "branch; if its work is missing there, " MIRROR_OFF "BRANCH" :
+              mirror ? MIRRORS "check the branch name, then " MIRROR_OFF "BRANCH" :
+              named && !tag ?
+                    known_before(o, remote, ref, branch) ?
+                    "the branch may have been merged and deleted; check the main branch, and "
+                    "only if its work is missing there " NAMED_PUSH :
+                    "check the branch name, then " NAMED_PUSH :
+              tag ? "check the tag name, push that tag by name, then run receipt again" :
               known_before(o, remote, ref, branch) ?
                     "the branch may have been merged and deleted; check the main branch, "
                     "and push it again only if its work is missing there" :
@@ -788,7 +823,8 @@ static void local_tag(struct report *r, struct output *o, const char *ref, const
         check(r, "local_tag", WARNING, "local tag is not the advertised revision");
 }
 
-enum relation { BEHIND, AHEAD, DIVERGENT, UNCLEAR };
+/* CUT is as unclear, and only because the clone is shallow. */
+enum relation { BEHIND, AHEAD, DIVERGENT, UNCLEAR, CUT };
 
 /* Relate two different revisions. Shallow history cannot prove divergence. If the
  * relation is unclear because a query did not finish, cause says so, else it is NULL. */
@@ -804,7 +840,8 @@ static enum relation relate(struct output *o, char *local, char *live, const cha
         return UNCLEAR;
     int rc = GIT(o, "rev-parse", "--is-shallow-repository");
     *cause = why(NULL);
-    return !rc && !strcmp(o->data, "false\n") ? DIVERGENT : UNCLEAR;
+    return rc ? UNCLEAR : !strcmp(o->data, "false\n") ? DIVERGENT :
+           !strcmp(o->data, "true\n") ? CUT : UNCLEAR;
 }
 
 struct upstream {
@@ -970,7 +1007,7 @@ static void local_branch(struct report *r, struct output *o, const struct destin
     if (rc != 2 && (rc || strcmp(local, live))) {
         const char *cause = rc ? why("local branch unreadable") : NULL;
         enum relation relation = rc ? UNCLEAR : relate(o, local, live, &cause);
-        if (relation == UNCLEAR)
+        if (relation >= UNCLEAR)
             problem = cause ? cause : "insufficient history for the local branch";
         else if (relation != BEHIND) {
             check(r, "local_branch", WARNING, "local branch has commits absent from the target");
@@ -1023,16 +1060,15 @@ static bool pushes_to(struct output *o, struct destination *dst)
  * if not, -1 when a failed query or an unreadable ref leaves it open. The refs of a
  * remote that is this same repository are copies of local branches and prove nothing.
  * root is the top level. */
-static int held_elsewhere(struct output *o, const char *remote, const char *local,
-                          const char *root)
+static int held_elsewhere(struct output *o, struct remotes *remotes, const char *remote,
+                          const char *local, const char *root)
 {
     char contains[80], own[WIDTH + 16];
-    struct remotes remotes = {0};
-    bool held = false, known = remote_refspecs(&remotes, -1, "."), unchecked = !known;
+    bool held = false, known = remote_refspecs(remotes, -1, "."), unchecked = !known;
     snprintf(contains, sizeof contains, "--contains=%s", local);
     snprintf(own, sizeof own, "refs/remotes/%s/", remote);
-    for (size_t i = 0; known && !held && i < remotes.spec_count; i++) {
-        const struct refspec *spec = &remotes.specs[i];
+    for (size_t i = 0; known && !held && i < remotes->spec_count; i++) {
+        const struct refspec *spec = &remotes->specs[i];
         size_t length = strcspn(spec->ref, "*");
         char prefix[WIDTH];
         /* A pattern that ends with a slash lists every ref below it. */
@@ -1052,13 +1088,17 @@ static int held_elsewhere(struct output *o, const char *remote, const char *loca
         char *save = NULL;
         for (char *ref = strtok_r(o->data, "\n", &save); ref && !held;
              ref = strtok_r(NULL, "\n", &save)) {
-            int place = strncmp(ref, own, strlen(own)) ?
-                        cached_ref_place(&remotes, -1, ".", root, spec->name, ref) : -1;
+            if (!strncmp(ref, own, strlen(own)))
+                continue;
+            if (cached_ref_frozen(remotes, ref)) {
+                unchecked = true; /* No fetch updates it, so it can be out of date. */
+                continue;
+            }
+            int place = cached_ref_place(remotes, -1, ".", root, spec->name, ref);
             held = place == 0 || place == 1;
             unchecked |= place == -2; /* A query about that remote failed. */
         }
     }
-    remotes_free(&remotes);
     return held ? 1 : unchecked ? -1 : 0;
 }
 
@@ -1069,8 +1109,9 @@ static const char fetch_first[] = "fetch missing history and review the server's
 static const char *fetch_step(const struct destination *dst)
 {
     struct remotes remotes = {0};
-    bool left_out = remote_refspecs(&remotes, -1, ".") &&
-                    fetch_gap(&remotes, dst->remote, dst->ref) > GAP_NONE;
+    enum fetch_gap gap = remote_refspecs(&remotes, -1, ".") ?
+                         fetch_gap(&remotes, dst->remote, dst->ref) : GAP_UNREAD;
+    bool left_out = gap > GAP_NONE && gap < GAP_OUTSIDE;
     remotes_free(&remotes);
     return left_out ? "a plain git fetch leaves this branch out; run git fetch with the remote "
                       "and branch names, then run receipt again" : fetch_first;
@@ -1095,6 +1136,10 @@ static const char *next_step(struct output *o, struct destination *dst,
         [AHEAD] = {merge_first, keep_first},
         [DIVERGENT] = {merge_first, keep_first},
         [UNCLEAR] = {switch_first, keep_first},
+        [CUT] = {"another branch is checked out; run git fetch --unshallow REMOTE to compare "
+                 "it with the target, then run receipt again",
+                 "HEAD is on no branch; run git fetch --unshallow REMOTE to compare it with "
+                 "the target, then run receipt again"},
     };
     static const char *const steps[][2] = {
         [BEHIND] = {"review the server's commits, then update your branch",
@@ -1105,20 +1150,61 @@ static const char *next_step(struct output *o, struct destination *dst,
                        "HEAD and the tag have different commits; review both first"},
         [UNCLEAR] = {fetch_first,
                      "fetch missing history and review the tagged commit first"},
+        [CUT] = {"this clone is shallow; run git fetch --unshallow REMOTE, then run receipt "
+                 "again before you push",
+                 "this clone is shallow; run git fetch --unshallow REMOTE, then run receipt "
+                 "again"},
     };
     bool tag = !strncmp(dst->ref, "refs/tags/", sizeof "refs/tags/" - 1);
     bool detached = !*dst->branch;
-    if (!tag && strcmp(dst->branch, dst->ref) && (detached || !pushes_to(o, dst)))
+    bool other = !tag && strcmp(dst->branch, dst->ref) && (detached || !pushes_to(o, dst));
+    if (relation == CUT) {
+        struct remotes settings = {0};
+        bool writes = fetch_writes_branches(&settings, -1, ".") != 0;
+        writes &= other || tag || !push_mirrors(&settings, dst->remote);
+        remotes_free(&settings);
+        if (writes)
+            return "this clone is shallow, and a plain git fetch can overwrite local branches; "
+                   "run git fetch --refmap= --unshallow REMOTE NAME with the name of the target "
+                   "on the server, then run receipt again before you push";
+    }
+    if (other)
         return elsewhere[relation][detached];
+    if (tag || relation == BEHIND)
+        return steps[relation][tag];
+    struct remotes remotes = {0};
+    bool read = remote_refspecs(&remotes, -1, "."), mirror = push_mirrors(&remotes, dst->remote);
+    bool named = any_mirror(&remotes);
     /* The default can be the repository of the course, where answers do not belong. */
-    if (!tag && relation == AHEAD && root) {
-        int held = held_elsewhere(o, dst->remote, local, root);
+    int held = relation == AHEAD && root ?
+               held_elsewhere(o, &remotes, dst->remote, local, root) : 0;
+    remotes_free(&remotes);
+    if (mirror)
+        return relation == DIVERGENT ?
+                   MIRRORS "integrate the server's commits, then run receipt again" :
+               relation == CUT ?
+                   MIRRORS "this clone is shallow; run git fetch --refmap= --unshallow REMOTE "
+                   "BRANCH with its name on the server, then run receipt again" :
+               relation == UNCLEAR ? /* A mirror fetch would write over local branches. */
+                   MIRRORS "run git fetch --refmap= REMOTE BRANCH with its name on the server, "
+                   "then run receipt again" :
+               held ? MIRRORS "other remotes may already have these commits; choose the "
+                      "submission remote with --remote NAME" :
+                      MIRRORS "to send only this branch, " MIRROR_OFF "BRANCH";
+    if (relation == AHEAD) {
         if (held > 0)
             return "another remote already has these commits, as last seen; choose the "
                    "submission remote with --remote NAME before you push";
+        if (held < 0 && !read)
+            return "could not read your remote settings; check git remote -v and git config "
+                   "remote.REMOTE.mirror before you push";
         if (held < 0)
             return "could not check your other remotes; check the submission remote with "
                    "git remote -v before you push";
+        if (!read)
+            return mirror_unread;
+        if (named)
+            return NAMED_PUSH;
     }
     return steps[relation][tag];
 }
@@ -1137,7 +1223,7 @@ static void compare(struct report *r, struct output *o, char *local, char *live,
     if (relation == BEHIND) {
         check(r, "revision", FAIL, "behind");
         check(r, "unpushed", PASS, "none");
-    } else if (relation != UNCLEAR) {
+    } else if (relation < UNCLEAR) {
         check(r, "revision", FAIL, relation == AHEAD ? "ahead" : "divergent");
         check(r, "unpushed", FAIL, "HEAD absent from target history");
     } else {
@@ -1327,12 +1413,13 @@ static void symbolic_links(struct report *r, struct output *o, const char *live)
 static void submodule_commits(struct report *r, struct output *o, const char *root,
                               const char *live)
 {
-    enum submodule_refs refs = submodule_refs(NULL, o, -1, root, live);
+    bool left_out;
+    enum submodule_refs refs = submodule_refs(NULL, o, -1, root, live, &left_out);
     if (!refs)
         return;
     const char *detail;
     enum state state = submodule_refs_row(refs, &detail);
-    r->hint = submodule_refs_hint(refs);
+    r->hint = submodule_refs_hint(refs, left_out);
     check(r, "submodule_uncached", state, detail);
 }
 

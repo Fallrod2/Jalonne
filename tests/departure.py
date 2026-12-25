@@ -3,6 +3,8 @@ import errno
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import shutil
 import subprocess as sp
 import sys
@@ -1202,6 +1204,41 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     broken.write_text("")
     loose("detached HEAD", other_branches="UNKNOWN")
     broken.unlink()
+    # A global fetch setting names a remote that this clone does not have.
+    absent = root / "absent-remote"
+    env["GIT_CONFIG_GLOBAL"] = str(absent)
+    kept = (repo / ".git/config").read_bytes()
+    for target in ("refs/remotes/upstream/pr/*", "refs/remotes/upstream/one",
+                   "remotes/upstream/one"):
+        source = "refs/pull/*/head" if "*" in target else "refs/heads/one"
+        absent.write_text(f'[remote "upstream"]\n\tfetch = +{source}:{target}\n')
+        loose(on_none, True)
+        # Its cached refs may come from anywhere, so they still count against certainty.
+        ref = target.replace("*", "7").replace("refs/", "", 1)
+        for name in (f"refs/{ref}", "refs/remotes/upstream/HEAD"):
+            git("update-ref", name, "HEAD")
+            loose("detached HEAD")
+            git("pack-refs", "--all")
+            loose("detached HEAD")
+            git("update-ref", "-d", name)
+        # Git leaves out this file without an error.
+        odd = repo / ".git/refs/remotes/upstream/HEAD"
+        odd.parent.mkdir(exist_ok=True)
+        odd.write_text("ref: refs/remotes/upstream/nowhere\n")
+        loose("detached HEAD")
+        odd.unlink()
+        loose(on_none, True)
+    # A failed look, or any address, even one that cannot be read.
+    env["PATH"] = f"{shim}{os.pathsep}{path}"
+    env["FAIL_ON"] = " --format=cached refs/remotes/upstream"
+    loose("detached HEAD")
+    del env["FAIL_ON"]
+    env["PATH"] = path
+    for key, value in (("pushurl", "git@example.invalid:x"), ("url", "\nx"), ("url", "x\ny")):
+        config(f"remote.upstream.{key}", value)
+        loose("detached HEAD")
+        (repo / ".git/config").write_bytes(kept)
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
     # An unfinished rebase has its own line.
     stop("rebase", "--exec", "false", "origin/main")
     loose("detached HEAD", operation="WARNING")
@@ -1338,7 +1375,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     git("pack-refs", "--all")
     tip = git("rev-parse", "HEAD").decode().strip()
     packed.write_text(packed.read_text().replace(f"{tip} refs/mirror/", "1" * 40 + " refs/mirror/"))
-    assert asked(finished(22, missing=1, elsewhere=1))[1] == 1
+    kept = finished(22, missing=1, elsewhere=1).replace("1 without", "0 without").replace(
+        ", 1 on a", ", 1 left out by the fetch settings of this clone, 1 on a")
+    assert asked(kept)[1] == 1
 
     # Shallow history never relaxes a verdict.
     repo = root
@@ -1355,7 +1394,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     # A clone limited to some branches caches no other one, even after a push.
     hidden = "file://" + str(server)
     left_out = "this clone keeps no cached copy of this branch, its fetch settings leave it out"
-    add = "run git remote set-branches --add REMOTE BRANCH, then git fetch REMOTE"
+    add = ("run git remote set-branches --add REMOTE BRANCH, then git fetch REMOTE. "
+           "BRANCH is the name on the server")
     configure = ("run git config remote.REMOTE.fetch '+refs/heads/*:refs/remotes/REMOTE/*', "
                  "then git fetch REMOTE")
 
@@ -1436,6 +1476,144 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     git("fetch", "origin")
     details(0, current_branch="matches cached upstream")
     advice()
+
+    # The branch can have another name on the server. Git fetches only that one.
+    repo = root
+    git("clone", "--single-branch", hidden, root / "renamed")
+    repo = root / "renamed"
+    git("switch", "-c", "narrow-local")
+    commit("renamed")
+    git("push", "-u", "origin", "narrow-local:handin")
+    details(2, current_branch=left_out)
+    advice(add)
+    git("remote", "set-branches", "--add", "origin", "handin")
+    git("fetch", "origin")
+    details(0, current_branch="matches cached upstream")
+    advice()
+
+    # A push still writes the cached copy of a branch that a negative refspec excludes,
+    # but no fetch updates it any more. git fetch runs before each check.
+    excluded = "this branch is left out by the fetch settings, its cached copy can be out of date"
+
+    def follow(remote, branch, value=None):
+        """Run each command of the fetch hint, as a reader would."""
+        out = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True,
+                     timeout=15).stdout.decode()
+        text, = {line for line in out.splitlines() if "git fetch" in line}
+        assert "force" not in text, text
+        steps = re.findall(r"(git (?:config|remote|fetch) .*?)(?:, then |, run |$)", text)
+        assert len(steps) >= 2, text
+        for step in steps:
+            for name, word in (("REMOTE", remote), ("BRANCH", branch), ("VALUE", value)):
+                step = step.replace(name, word or name)
+            git(*shlex.split(step)[1:])
+
+    shared = root / "excluding.git"
+    git("clone", "--bare", server, shared)
+    for value, name in (("^refs/heads/wip", "wip"), ("^refs/heads/draft/*", "draft/one"),
+                        ("^refs/heads/w*k", "work")):
+        for gone in (False, True):
+            repo = root
+            folder = f"excluding-{name.replace('/', '-')}-{gone}"
+            git("clone", "file://" + str(shared), root / folder)
+            repo = root / folder
+            git("switch", "-c", name)
+            commit(folder)
+            git("push", "-u", "origin", name)
+            details(0, current_branch="matches cached upstream")
+            git("config", "--add", "remote.origin.fetch", value)
+            details(2, current_branch=excluded)
+            git("switch", "main")
+            details(2, current_branch="matches cached upstream", other_branches=limited(1, 1))
+            git("switch", name)
+            head = git("rev-parse", "HEAD").decode().strip()
+            if gone:
+                repo = shared
+                git("branch", "-D", name)
+            else:
+                repo = root
+                git("clone", "-b", name, shared, root / f"mate-{folder}")
+                repo = root / f"mate-{folder}"
+                commit("teammate")
+                git("push", "origin", name)
+            repo = root / folder
+            git("fetch", "--prune")
+            details(2, current_branch=excluded)
+            assert git("rev-parse", f"origin/{name}").decode().strip() == head  # Still cached.
+            follow("origin", name, value)
+            if gone:
+                details(2, current_branch="cached upstream is gone, the branch may have been "
+                                          "merged and deleted")
+            else:
+                details(1, current_branch="behind cached upstream")
+                repo = shared
+                git("branch", "-D", name)
+    # Another Git may report no upstream for such a branch. The cached copy stays.
+    git("push", "-u", "origin", f"{name}:wip")
+    git("config", "--add", "remote.origin.fetch", "^refs/heads/wip")
+    hiding = root / "hiding"
+    hiding.mkdir()
+    (hiding / "git").write_text(
+        "#!/bin/sh\n"
+        'case " $* " in *"(upstream:trackshort)"*)\n'
+        f"    '{shutil.which('git')}' \"$@\" | sed 's,refs/remotes/origin/wip\t=\t,\t\t,'\n"
+        "    exit ;;\n"
+        "esac\n"
+        f"exec '{shutil.which('git')}' \"$@\"\n")
+    (hiding / "git").chmod(0o700)
+    env["PATH"] = f"{hiding}{os.pathsep}{path}"
+    details(2, current_branch=excluded)
+    env["PATH"] = path
+    git("push", "origin", "--delete", "wip")
+    # Other branches, other remotes and names that Git does not complete here.
+    for key, value in (("origin", "^refs/heads/dev"), ("origin", "^refs/heads/ma"),
+                       ("origin", "^main"), ("origin", "^refs/heads/m*x"),
+                       ("else", "^refs/heads/main")):
+        repo = root
+        folder = f"including-{value[1:].replace('/', '-').replace('*', '')}-{key}"
+        git("clone", "file://" + str(shared), root / folder)
+        repo = root / folder
+        git("config", "--add", f"remote.{key}.fetch", value)
+        details(0, current_branch="matches cached upstream")
+    # Git compares with the first of several upstreams.
+    git("config", "--add", "remote.origin.fetch", "^refs/heads/main")
+    git("config", "--add", "branch.main.merge", "refs/heads/dev")
+    details(2, current_branch=excluded)
+
+    # These clones fetch every branch, but never to refs/remotes.
+    outside = ("this clone keeps no cached copy of this branch, its fetch settings write "
+               "nothing below refs/remotes")
+    heads = "+refs/heads/*:refs/heads/*"
+    repo, single_server = root, root / "single-server.git"
+    git("clone", "--bare", "--single-branch", shared, single_server)
+    for kind, *values in (("--mirror",), ("--bare", heads), ("--bare", heads, "^refs/heads/main"),
+                          ("--bare", "+refs/heads/*:refs/other/*"),
+                          ("--bare", "refs/heads/main", "refs/heads/topic"),
+                          ("--bare", "^refs/heads/main", "^refs/heads/other"),
+                          ("--bare", heads, "+refs/heads/*:refs/remotes/origin/*")):
+        mirror = kind == "--mirror"
+        repo = root
+        folder = f"outside{len(list(root.glob('outside*.git')))}"
+        git("clone", kind, "-o", "school", "file://" + str(single_server),
+            root / f"{folder}.git")
+        repo = root / f"{folder}.git"
+        for value in values:
+            git("config", "--add", "remote.school.fetch", value.replace("origin", "school"))
+        git("worktree", "add", root / folder, "main")
+        repo = root / folder
+        details(2, current_branch=outside)  # Without a configured upstream.
+        git("switch", "--no-track", "-c", "topic")
+        commit(folder)
+        if not mirror:  # Git refuses this push while the mirror setting is on.
+            git("push", "-u", "school", "topic")
+        details(2, current_branch=outside, other_branches=limited(1, 1))
+        follow("school", "topic")
+        if mirror:  # Now Git accepts the usual advice.
+            details(2, current_branch=never_cached, other_branches=summary(1, elsewhere=1))
+            git("push", "-u", "school", "topic")
+        details(0, current_branch="matches cached upstream",
+                other_branches=summary(1, elsewhere=1))
+        git("push", "school", "--delete", "topic")
 
     # A normal clone keeps its text and needs no look at the branch settings.
     repo = root
