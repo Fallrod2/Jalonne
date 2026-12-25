@@ -824,9 +824,14 @@ static bool on_other_branch(struct output *o, const struct remotes *b, const cha
 }
 
 /* Whether git fetch --prune for this remote can only delete cached refs. It would also
- * delete local branches or tags that its settings write. */
-static bool prunes_cache_only(const struct remotes *b, const char *remote)
+ * delete local branches or tags that its settings write, and with pruneTags every tag
+ * that was never pushed. That setting for any remote, or a failed query, counts. */
+static bool prunes_cache_only(struct output *o, const struct remotes *b, const char *remote)
 {
+    int rc = GIT(o, "config", "--type=bool", "--get-regexp",
+                 "^(fetch|remote\\..*)\\.prunetags$");
+    if (rc != 1 && (rc || o->warned || !o->len || !whole_lines(o) || strstr(o->data, " true\n")))
+        return false;
     size_t i = 0;
     while (i < b->spec_count && (strcmp(b->specs[i].name, remote) ||
                                  !strncmp(b->specs[i].ref, "refs/remotes/", 13)))
@@ -953,6 +958,8 @@ static bool any_mirror(const struct remotes *b)
  * the missing one. */
 #define GONE "the branch may have been renamed, or merged and deleted; "
 #define PRUNE "run git fetch --prune REMOTE, "
+#define FIND "find where with git branch -r --contains HEAD, switch to the branch your team " \
+             "uses now, then run receipt again"
 
 /* Report that the remote has no such ref. Pushing a branch sends no tag.
  * branch is the full ref in HEAD: under a wrong name, pushing it is no help.
@@ -970,11 +977,11 @@ static void unadvertised(struct report *r, struct output *o, const char *remote,
     bool named = any_mirror(&remotes);
     bool before = read && !tag && known_before(o, remote, ref, branch);
     /* Only the work for this target can have moved with it to another branch. */
-    bool moved = before && !mirror && head && *branch &&
+    bool moved = read && !tag && !mirror && head && *branch &&
                  (!strcmp(branch, ref) || (setting(o, (char *)branch + 11, "merge", merge) &&
                                            !strcmp(merge, ref))) &&
                  on_other_branch(o, &remotes, remote, ref, head);
-    bool prune = before && prunes_cache_only(&remotes, remote);
+    bool prune = before && !mirror && prunes_cache_only(o, &remotes, remote);
     remotes_free(&remotes);
     r->hint = !read ? mirror_unread :
               mirror && tag ? MIRRORS "check the tag name, then " MIRROR_OFF "TAG" :
@@ -982,9 +989,9 @@ static void unadvertised(struct report *r, struct output *o, const char *remote,
                     MIRRORS GONE "check its name with your team; only if its work is missing "
                     "on the server, " MIRROR_OFF "BRANCH" :
               mirror ? MIRRORS "check the branch name, then " MIRROR_OFF "BRANCH" :
-              moved ? "the branch may have been renamed or merged; find where with git branch "
-                      "-r --contains HEAD, switch to the branch your team uses now, then run "
-                      "receipt again" :
+              /* Another cached branch can be gone too, so prune before the search. */
+              before && moved ? prune ? "the branch may have been renamed or merged; " PRUNE FIND :
+                                        "the branch may have been renamed or merged; " FIND :
               before && named ? prune ?
                     GONE PRUNE "check its name with your team, and only if its work is missing "
                     "on the server " NAMED_PUSH :
@@ -995,6 +1002,10 @@ static void unadvertised(struct report *r, struct output *o, const char *remote,
                     "work is missing on the server" :
                     GONE "check its name with your team, and push it again only if its work is "
                     "missing on the server" :
+              /* A new branch without commits, or an old one that was pushed without -u. */
+              moved ? "another branch of this remote already has the commits of HEAD; find it "
+                      "with git branch -r --contains HEAD, and check the branch name with your "
+                      "team before you push it" :
               named && !tag ? "check the branch name, then " NAMED_PUSH :
               tag ? "check the tag name, push that tag by name, then run receipt again" :
                     "check the branch name, push that branch, then run receipt again";
@@ -1616,17 +1627,25 @@ static const char *next_step(struct output *o, struct destination *dst,
     if (foreign && tag)
         return "HEAD shares no history with the target; switch to the branch you submit, or "
                NEW_CLONE;
-    if (other)
-        return elsewhere[relation][detached];
+    struct remotes remotes = {0};
+    if (other) {
+        /* A merge into the target would bring them back too. Without a branch, the
+         * commits have to be kept first. */
+        bool back = !detached && (relation == AHEAD || relation == DIVERGENT) &&
+                    remote_refspecs(&remotes, -1, ".") &&
+                    seen_on_target(o, &remotes, dst, relation, local);
+        remotes_free(&remotes);
+        return back ? TAKEN_BACK : elsewhere[relation][detached];
+    }
     if (tag || relation == BEHIND)
         return steps[relation][tag];
-    struct remotes remotes = {0};
     bool read = remote_refspecs(&remotes, -1, "."), mirror = push_mirrors(&remotes, dst->remote);
     bool named = any_mirror(&remotes);
     /* The default can be the repository of the course, where answers do not belong. */
     int held = relation == AHEAD && root ?
                held_elsewhere(o, &remotes, dst->remote, local, root) : 0;
-    bool seen = read && !held && !foreign && (relation == AHEAD || relation == DIVERGENT) &&
+    /* Other remotes that could not be checked do not hide this, but a stalled Git does. */
+    bool seen = read && (!held || (held < 0 && !why(NULL))) && !foreign && (relation == AHEAD || relation == DIVERGENT) &&
                 seen_on_target(o, &remotes, dst, relation, local);
     remotes_free(&remotes);
     if (foreign)

@@ -148,14 +148,14 @@ After `ref not advertised`, the hint can say that the branch may have been renam
     git fetch --prune origin
     git branch -r --contains HEAD
 
-`--prune` deletes the cached refs of branches that the server no longer has. It also deletes local tags that the server lacks if `fetch.pruneTags` is on, and local branches or tags if your fetch settings write there. The hint leaves the command out in that second case.
+`--prune` deletes the cached refs of branches that the server no longer has. It also deletes local tags that the server lacks if `fetch.pruneTags` is on, and local branches or tags if your fetch settings write there. The hint leaves the command out in both cases: run `git fetch origin` instead, and ask your team which cached branches still exist. If you gave the remote a new address, `--prune` also deletes your cached copies of branches that only the old server has. Keep one that you need with `git branch NAME origin/NAME` first.
 
-- If the second command lists another branch of this remote, your commits are there. The hint then says so itself: `the branch may have been renamed or merged; find where with git branch -r --contains HEAD, switch to the branch your team uses now, then run receipt again`. For a new branch `submission`, run `git switch -c submission --track origin/submission`, or `git switch submission` if you already have it. After a merge, switch to the branch that received the work and update it with `git pull --ff-only`.
+- If the second command lists another branch of this remote, your commits are there. The hint then says so itself: `the branch may have been renamed or merged; run git fetch --prune REMOTE, find where with git branch -r --contains HEAD, switch to the branch your team uses now, then run receipt again`. For a new branch `submission`, run `git switch -c submission --track origin/submission`, or `git switch submission` if you already have it. After a merge, switch to the branch that received the work and update it with `git pull --ff-only`.
 - If it lists nothing, the work can still be there in other commits, as after a squash merge, or without your last commits. Compare with each candidate, for example `git log origin/submission..HEAD` and `git diff origin/submission HEAD`, and ask your team which name counts. Push the old name again only if the work is missing and the team still uses that name.
 
 If the missing branch is the one your team submits, such as `main`, the server's default branch may have a new name, such as `master`. Check the name with your team, then use it with `--branch`.
 
-Receipt cannot tell a rename from a merge or another deletion. The hint with `--contains` appears only when the branch in HEAD is the one you asked about, or has it as upstream. A failed query, or a cached branch that your fetches no longer update, keeps the general hint. If you pushed the branch without `-u`, nothing shows after `--prune` that it was on the server, and the hint is the one for a new branch: run `git branch -r --contains HEAD` before you push it.
+Receipt cannot tell a rename from a merge or another deletion. The hint with `--contains` appears only when the branch in HEAD is the one you asked about, or has it as upstream. A failed query, or a cached branch that your fetches no longer update, keeps the general hint. If you pushed the branch without `-u`, nothing shows after `--prune` that it was on the server. If another cached branch contains HEAD, the hint is then `another branch of this remote already has the commits of HEAD; find it with git branch -r --contains HEAD, and check the branch name with your team before you push it`. A new branch without commits of its own gets it too, and can be pushed. If no branch contains HEAD, the hint is the one for a new branch.
 
 ### Commits that someone removed from the server
 
@@ -171,7 +171,7 @@ If your team wants to keep the commits, push or merge as usual. If they must go,
 
 Do not push `before-reset` while it holds what was removed. `git log origin/main..before-reset` lists its commits: copy one that you still need with `git cherry-pick COMMIT`.
 
-The hint covers only a HEAD that the remote had. With a new commit of your own on top, receipt keeps the usual hint although older commits below it may have been removed: read `git log origin/main..HEAD` before you push commits that you do not recognize as new. The usual hint also stays when the reflog is missing or expired, when a query fails, and when your fetches no longer update the cached branch.
+The hint covers only a HEAD that the remote had. With a new commit of your own on top, receipt keeps the usual hint although older commits below it may have been removed: read `git log origin/main..HEAD` before you push commits that you do not recognize as new. If another branch is checked out, the hint is the same, because a merge into the target would bring the commits back too. On a detached HEAD, the hint says to put the commits on a branch first. The usual hint also stays when the reflog is missing or expired, when a query fails, and when your fetches no longer update the cached branch.
 
 ### Commits that a rebase dropped
 

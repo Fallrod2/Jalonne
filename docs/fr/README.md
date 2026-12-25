@@ -369,12 +369,12 @@ git fetch --prune origin
 git branch -r --contains HEAD
 ```
 
-`--prune` retire du cache les branches que le serveur n’a plus. Si `fetch.pruneTags` est actif, il supprime aussi les tags locaux absents du serveur. Si tes réglages de fetch écrivent sur des branches ou des tags locaux, il peut les supprimer aussi : l’indice ne propose alors pas cette commande.
+`--prune` retire du cache les branches que le serveur n’a plus. Si `fetch.pruneTags` est actif, il supprime aussi les tags locaux absents du serveur. Si tes réglages de fetch écrivent sur des branches ou des tags locaux, il peut les supprimer aussi. Dans ces deux cas, l’indice ne propose pas cette commande : lance `git fetch origin` et demande à ton équipe quelles branches existent encore. Si tu as changé l’adresse du remote, `--prune` retire aussi du cache les branches que seul l’ancien serveur possède : garde d’abord celles dont tu as besoin avec `git branch NOM origin/NOM`.
 
 - Si la seconde commande affiche une autre branche de ce remote, tes commits y sont, et l’indice le signale avec `the branch may have been renamed or merged`. Pour une nouvelle branche `rendu`, lance `git switch -c rendu --track origin/rendu`, ou `git switch rendu` si tu l’as déjà. Après une fusion, place-toi sur la branche qui a reçu le travail et lance `git pull --ff-only`.
 - Si elle n’affiche rien, ton travail peut quand même y être sous d’autres commits, par exemple après un « squash merge », ou sans tes derniers commits. Compare avec `git log origin/rendu..HEAD` et `git diff origin/rendu HEAD`, et demande à ton équipe quel nom compte. Ne renvoie l’ancienne branche que si le travail manque et que l’équipe utilise encore ce nom.
 
-Si la branche absente est celle du rendu, par exemple `main`, la branche par défaut du serveur a peut-être changé de nom, par exemple pour `master`. Vérifie le nom avec ton équipe, puis passe-le à `--branch`. Si tu avais envoyé la branche sans `-u`, l’indice après `--prune` est celui d’une nouvelle branche : lance `git branch -r --contains HEAD` avant de l’envoyer.
+Si la branche absente est celle du rendu, par exemple `main`, la branche par défaut du serveur a peut-être changé de nom, par exemple pour `master`. Vérifie le nom avec ton équipe, puis passe-le à `--branch`. Si tu avais envoyé la branche sans `-u`, rien ne montre après `--prune` que le serveur l’avait. Si une autre branche en cache contient HEAD, l’indice dit `another branch of this remote already has the commits of HEAD` : vérifie le nom avec ton équipe avant de l’envoyer. Une nouvelle branche sans commit à elle reçoit le même indice et peut être envoyée.
 
 ### Des commits retirés du serveur
 

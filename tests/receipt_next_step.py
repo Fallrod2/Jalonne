@@ -374,8 +374,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     gone_there = ("the branch may have been renamed, or merged and deleted; run git fetch "
                   "--prune REMOTE, check its name with your team, and push it again only if "
                   "its work is missing on the server")
-    renamed = ("the branch may have been renamed or merged; find where with git branch -r "
-               "--contains HEAD, switch to the branch your team uses now, then run receipt again")
+    renamed = ("the branch may have been renamed or merged; run git fetch --prune REMOTE, find "
+               "where with git branch -r --contains HEAD, switch to the branch your team uses now, then run receipt again")
     gone = "cached upstream is gone, the branch may have been merged and deleted"
     git(repo, "tag", "-d", "handin")  # Its commit is on every remote branch anyway.
     git(repo, "switch", "-C", "main", "origin/main")
@@ -489,6 +489,16 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
             assert unadvertised(alice) == gone_there.replace(
                 "run git fetch --prune REMOTE, ", ""), value
             git(alice, "config", "--fixed-value", "--unset", "remote.origin.fetch", value)
+    # With pruneTags, that command would also delete tags that were never pushed.
+    for key in ("fetch.pruneTags", "remote.origin.pruneTags"):
+        for value, safe in (("true", False), ("TRUE", False), ("1", False), ("false", True)):
+            git(alice, "config", key, value)
+            assert unadvertised(alice) == (renamed if safe else renamed.replace(
+                "run git fetch --prune REMOTE, ", "")), (key, value)
+        git(alice, "config", "--unset", key)
+    for action in ("exit 128", "kill -9 $$", "exit 0", "printf 'fetch.prunetags false'; exit 0"):
+        with broken("*prunetags*", action):
+            assert "--prune" not in unadvertised(alice), action
     # Another branch in HEAD says nothing about the missing one.
     git(alice, "switch", "main")
     assert unadvertised(alice, "--branch", "dev") == gone_there
@@ -502,6 +512,23 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     assert hint("revision", "PASS", "synchronized", code=0, cwd=alice) is None
     assert git(shared, "for-each-ref", "--format=%(refname)", "refs/heads") == (
         "refs/heads/main\nrefs/heads/rendu")
+    # Renamed again: only a prune shows that the cached rendu is gone as well.
+    git(bob, "push", "origin", "rendu:final", ":rendu")
+    git(alice, "switch", "dev")
+    assert unadvertised(alice) == renamed
+    git(alice, "fetch", "--prune", "origin")
+    assert git(alice, "branch", "-r", "--contains", "HEAD") == "origin/final"
+    # Pushed without -u, nothing shows after a prune that the server had the branch.
+    git(alice, "branch", "--unset-upstream")
+    already = ("another branch of this remote already has the commits of HEAD; find it with git "
+               "branch -r --contains HEAD, and check the branch name with your team before you "
+               "push it")
+    push_new = "check the branch name, push that branch, then run receipt again"
+    assert unadvertised(alice) == already
+    with broken(contains, "exit 128"):
+        assert unadvertised(alice) == push_new
+    add(alice, "new.c")
+    assert unadvertised(alice) == push_new
     drop(shared, alice, bob)
 
     # The default branch gets another name, so no hint can send the reader to main.
@@ -568,6 +595,15 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
         text = revision(alice, "ahead")
         assert text.startswith("git push mirrors all refs here") and text.endswith(taken), text
         git(alice, "config", "--unset", "remote.origin.mirror")
+        # A merge from another branch into the target would restore it too.
+        git(alice, "switch", "-c", "work")
+        assert revision(alice, "ahead", *main_only) == taken
+        with broken(query, "exit 128"):
+            assert revision(alice, "ahead", *main_only).startswith("another branch is checked out")
+        git(alice, "switch", "--detach")
+        assert revision(alice, "ahead", *main_only).startswith("HEAD is on no branch")
+        git(alice, "switch", "main")
+        git(alice, "branch", "-D", "work")
         # Real unpushed work on top keeps the usual hint.
         add(alice, "own.c")
         assert revision(alice, "ahead") == ahead_push
@@ -577,6 +613,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     git(alice, "update-ref", "refs/remotes/fork/main", "HEAD")
     git(alice, "config", "remote.fork.url", "https://example.invalid/fork.git")
     assert revision(alice, "ahead").startswith("another remote already has these commits")
+    # A copy there that no fetch updates leaves the choice open, but not this evidence.
+    git(alice, "config", "--add", "remote.fork.fetch", "^refs/heads/main")
+    assert revision(alice, "ahead") == taken
     git(alice, "remote", "remove", "fork")
     git(alice, "reflog", "expire", "--expire=all", copy)
     assert revision(alice, "ahead") == ahead_push  # Nothing shows it any more.
