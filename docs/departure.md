@@ -447,7 +447,7 @@ The report says `not fetched` only when Git confirms that a server promised ever
 
 ## Ignored directory
 
-Git uses the nearest repository above the current directory. If your project has no `.git` of its own and that repository ignores it, for example in a dotfiles or coursework repository, none of its files are recorded there. The report adds directory WARNING and exits at least 1, even when the surrounding repository is clean.
+Git uses the nearest repository above the current directory. If your project has no `.git` of its own and that repository ignores it, for example in a dotfiles or coursework repository, none of its files are recorded there. The report adds directory WARNING and exits at least 1, even when the surrounding repository is clean. The [dashboard](commands.md) warns there too and suggests `j departure`.
 
 The same warning covers a repository that ignores everything and reopens directories, with `*` then `!*/`, so that chosen files deeper down can be tracked. Git then ignores every file of your project but not its directory. It appears when the current directory holds files, Git lists none of them and an arbitrary new name there would be ignored too. A directory below such a repository that holds only compiled files (`.o`, `.obj`, `.a`, `.so`, `.d`) adds no line. One with other build output, such as a program, does.
 

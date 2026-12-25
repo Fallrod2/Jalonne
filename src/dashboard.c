@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -25,6 +26,7 @@ struct board {
     const char *brief;      /* The same, or why it did not count commits. At most 19 columns. */
     const char *uncounted;  /* Set when Git failed instead of finding no upstream. */
     enum fetch_gap gap;     /* Unless GAP_NONE, the cached upstream says nothing. */
+    int ignored;            /* As directory_ignored. 0 at the top of the worktree. */
 };
 
 /* Call right after a failed Git query. Keep the first cause. */
@@ -37,6 +39,14 @@ static void failed_query(struct board *b, struct output *o)
     b->cause = cause;
     b->brief = failure == GIT_TIMEOUT ? "Git timed out" :
                failure == GIT_KILLED ? "Git was killed" : "Git could not start";
+}
+
+/* At the top of the worktree there is no surrounding repository to ignore it. */
+static bool at_top(const char *root)
+{
+    struct stat here, top;
+    return !stat(".", &here) && !stat(root, &top) &&
+           here.st_dev == top.st_dev && here.st_ino == top.st_ino;
 }
 
 static int refresh(struct board *b)
@@ -89,6 +99,7 @@ static int refresh(struct board *b)
             }
         }
     }
+    b->ignored = b->repo && !at_top(b->here.root) ? directory_ignored(o, b->here.root) : 0;
     free(o);
     return 0;
 }
@@ -102,6 +113,8 @@ static void json_board(const struct board *b)
         fputs("null", stdout);
     operation_json(&b->operation);
     submodules_json(b->repo ? b->here.submodules : SUBMODULES_UNKNOWN);
+    printf(",\"directory_ignored\":%s",
+           !b->repo || b->ignored < 0 ? "null" : b->ignored ? "true" : "false");
     fputs(",\"cached_upstream\":", stdout);
     if (b->tracking)
         printf("{\"ahead\":%u,\"behind\":%u}", b->ahead, b->behind);
@@ -164,12 +177,35 @@ static void items(const struct screen *v, const char *text, int column)
     }
 }
 
-/* The line for submodule folders. The smallest terminal has room for one warning, so
- * an unsettled operation comes first there. */
+/* The smallest interactive view has room for one warning, and each further row for
+ * one more. An unsettled operation comes first, then an ignored directory. */
+static bool warning_fits(const struct screen *v, int shown)
+{
+    return !v->interactive || shown < v->rows - 13;
+}
+
+/* The line for a current directory whose files are not in Git, or may not be. */
+static const char *directory_line(const struct board *b, const struct screen *v)
+{
+    if (!b->repo || !b->ignored || !warning_fits(v, unsettled(&b->operation)))
+        return NULL;
+    bool brief = v->width - (stacked(v) ? 3 : 13) < 25;
+    return b->ignored < 0 ? brief ? "ignore unknown" : "ignore check unavailable" :
+           brief ? "not in Git" : "files here are not in Git";
+}
+
+/* The line for submodule folders. */
 static const char *folder_line(const struct board *b, const struct screen *v)
 {
-    return !b->repo || (v->interactive && v->rows < 15 && unsettled(&b->operation)) ? NULL :
+    return !b->repo ||
+           !warning_fits(v, unsettled(&b->operation) + !!directory_line(b, v)) ? NULL :
            submodule_warning(&b->here, v->width - (stacked(v) ? 3 : 13));
+}
+
+static int warning_lines(const struct board *b, const struct screen *v)
+{
+    return (b->repo && unsettled(&b->operation)) + !!directory_line(b, v) +
+           !!folder_line(b, v);
 }
 
 /* Whether the NOW section adds a line beyond the two-line fallback. */
@@ -232,7 +268,7 @@ static bool current(const struct board *b, const struct screen *v)
                  conflicts, s->staged, s->modified, s->untracked);
         items(v, changes, column);
     } else {
-        paint(v, unsettled(&b->operation) || b->here.submodules ? NORMAL : GOOD);
+        paint(v, unsettled(&b->operation) || b->here.submodules || b->ignored ? NORMAL : GOOD);
         fputs(v->width >= 39 ? "clean worktree" : "clean", stdout);
     }
     paint(v, NORMAL);
@@ -245,6 +281,13 @@ static bool current(const struct board *b, const struct screen *v)
         field(text, room, false);
         paint(v, NORMAL);
         putchar('\n');
+    }
+    const char *directory = directory_line(b, v);
+    if (directory) {
+        printf("%*s", indent, "");
+        paint(v, b->ignored < 0 ? UNKNOWN_STYLE : REVIEW);
+        puts(directory);
+        paint(v, NORMAL);
     }
     const char *folders = folder_line(b, v);
     if (folders) {
@@ -314,7 +357,8 @@ static int projects(const struct board *b, const struct screen *v)
         puts(v->width >= 42 ? "            j pause \"Finish edge cases\"" : "            j pause \"Next step\"");
         return 0;
     }
-    bool crowded = b->repo && unsettled(&b->operation) && folder_line(b, v);
+    /* The first warning has the blank line's place. The others take rows from the list. */
+    int warnings = warning_lines(b, v), crowded = warnings > 1 ? warnings - 1 : 0;
     int capacity = v->interactive ? v->rows - 13 - crowded : 5;
     if (capacity < 1)
         capacity = 1;
@@ -398,14 +442,17 @@ static void draw(const struct board *b, const struct screen *v)
     bool extra = current(b, v);
     /* The first warning takes the place of this blank line, so that the smallest
      * terminal still fits and the selected row does not move. */
-    bool pending = b->repo && unsettled(&b->operation), folders = folder_line(b, v);
-    if (!v->interactive || (!pending && !folders))
+    int warnings = warning_lines(b, v);
+    if (!v->interactive || !warnings)
         putchar('\n');
     int marker = projects(b, v);
     putchar('\n');
     label(v, "NEXT");
     if (b->failed)
         unfinished_next(b, v, *b->here.root ? "j doctor   /   git fsck" : "j doctor");
+    else if (b->repo && b->ignored > 0 && b->here.conflicts <= 0 &&
+             !operation_pending(&b->operation)) /* A pause would not keep these files. */
+        puts("j departure");
     else if (b->history_error) /* A pause would fail. Recent explains the way back. */
         puts(v->width >= 48 ? "j recent   /   explains this error" : "j recent");
     else if (!b->repo)
@@ -416,7 +463,7 @@ static void draw(const struct board *b, const struct screen *v)
         puts("j departure");
     else if (b->here.staged < 0)
         puts(v->width > 53 ? scan_cause(&b->here)->next : scan_cause(&b->here)->narrow);
-    else if (!b->operation.kind || b->here.submodules == SUBMODULES_UNKNOWN)
+    else if (!b->operation.kind || b->here.submodules == SUBMODULES_UNKNOWN || b->ignored < 0)
         puts("j departure");
     else if (b->here.hidden)
         puts("git ls-files -v :/");
@@ -455,7 +502,7 @@ static void draw(const struct board *b, const struct screen *v)
                  "  d depart  r reload  q quit");
         /* The current section reports its extra line, if any. */
         if (marker)
-            place_cursor(5 + extra + (pending && folders) + marker, 3);
+            place_cursor(5 + extra + (warnings > 1 ? warnings - 1 : 0) + marker, 3);
         else
             place_cursor(1, 1);
     }
