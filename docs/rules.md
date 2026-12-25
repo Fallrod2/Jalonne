@@ -194,7 +194,7 @@ Run the commands from the root of your trusted checkout. They only read the last
 
 A receipt can pass for any tag that leads to the right commit, even if its name does not follow the pattern.
 
-A checklist holds at most 64 rules. For more, such as 20 exercises with four files each, split it into several files with their own header and check them one after the other. Each file must pass.
+A checklist holds at most 64 rules. One more gives the error `more than 64 rules, split the file`. For more, such as 20 exercises with four files each, split it into several files with their own header and check them one after the other. Each file must pass.
 
     j spec check "$HOME/handin-1.rules"
     j spec check "$HOME/handin-2.rules"

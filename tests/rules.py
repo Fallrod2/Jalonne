@@ -110,6 +110,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
     invalid(b"jarvis-spec 1\nrequire src\nrequire x\nrequire src/main.c\n",
             "Invalid spec at line 4: conflicting rules, see line 2")
     invalid(b"\n# private\njarvis-spec 2", "Invalid spec at line 3: expected jarvis-spec 1")
+    invalid(b"jarvis-spec 1\n" + b"".join(b"require f%d\n" % i for i in range(65)),
+            "Invalid spec at line 66: more than 64 rules, split the file")
     invalid(b"# private\n", "Invalid spec: missing jarvis-spec 1 header")
     invalid(b"jarvis-spec 1\n", "Invalid spec: missing rules")
     invalid(b"x" * 65537, "Invalid or unreadable spec")

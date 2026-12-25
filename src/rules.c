@@ -289,8 +289,9 @@ static bool conflicts(const struct rule *required, const struct rule *other)
 /* For a duplicate or a conflict, earlier receives the line of the other rule. */
 static const char *add_rule(struct rules *rules, char *line, size_t *earlier)
 {
+    _Static_assert(RULE_LIMIT == 64, "the message names the limit");
     if (rules->count == RULE_LIMIT)
-        return "too many rules";
+        return "more than 64 rules, split the file";
     struct rule *item = &rules->entries[rules->count];
     char *space = strchr(line, ' ');
     if (!space)
