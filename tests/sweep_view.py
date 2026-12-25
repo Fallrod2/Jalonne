@@ -261,3 +261,35 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-view-") as directory:
     assert "Store unavailable" in shown["store", 80][0], shown["store", 80]
     run(home, binary, "forget", "--all")
     print("ok the view names why the upstream is unknown")
+
+    # Notes on the address of the upstream.
+    second = "https://example.invalid/second"
+    for name, url, pushes in (("one", None, ()), ("two", None, (remote, second)),
+                              ("server", "https://example.invalid/first",
+                               ("https://example.invalid/first", second)),
+                              ("own", ".", ()), ("both", ".", (".", second))):
+        root = project(name)
+        if url:
+            git(root, "remote", "set-url", "origin", url)
+        for address in pushes:
+            git(root, "remote", "set-url", "--add", "--push", "origin", address)
+        pause(root)
+    shown = compare()
+    expect(shown, "one", "CACHED", "0 ahead   0 behind  local",
+           "0 ahead   0 behind   local path", DEPARTURE)
+    expect(shown, "two", "CACHED", "+0 -0 local 2+ pushes",
+           "0 ahead   0 behind   local path   several push addresses", DEPARTURE)
+    expect(shown, "server", "CACHED", "+0 -0  several pushes",
+           "0 ahead   0 behind   several push addresses", DEPARTURE)
+    expect(shown, "own", "CACHED", "+0 -0  same repo",
+           "0 ahead   0 behind   same repository", DEPARTURE)
+    expect(shown, "both", "CACHED", "+0 -0 same repo 2+ pushes",
+           "0 ahead   0 behind   same repository   several push addresses", DEPARTURE)
+    for name in ("one", "two", "server"):
+        assert "CLEAN" in shown[name, 38][0], shown[name, 38]
+    for name in ("one", "both"):
+        shown = compare(PATH=wrapped, FAIL_IN=name, FAIL_ON="remote")
+        assert "UNKNOWN" in shown[name, 38][0], shown[name, 38]
+        expect(shown, name, "CACHED", "+0 -0  address unknown",
+               "0 ahead   0 behind   address unknown", DEPARTURE)
+    print("ok the view keeps the notes on the upstream address")

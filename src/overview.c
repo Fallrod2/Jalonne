@@ -263,8 +263,7 @@ static void sentence(const struct screen *v, const char *name, char *text)
 }
 
 /* The cached counts, or why there are none, in the longest words that fit. */
-static void cached(const struct observation *o, int room, bool compact,
-                   char text[128])
+static void cached(const struct observation *o, int room, char text[128])
 {
     if (!o->tracked) {
         const struct sweep_cause *cause = o->upstream;
@@ -275,10 +274,26 @@ static void cached(const struct observation *o, int room, bool compact,
             snprintf(text, 128, "%s", cause->brief);
         return;
     }
-    snprintf(text, 128, "%u ahead   %u behind%s", o->ahead, o->behind,
-             o->local < 0 ? "   address unknown" : !o->local ? "" :
-             o->local > 1 ? compact ? "  same repo" : "   same repository" :
-             compact ? "  local" : "   local path");
+    bool several = o->several > 0;
+    const char *place = o->local < 0 ? "address unknown" : o->local > 1 ? "same repository" :
+                        o->local ? "local path" : "";
+    const char *brief = o->local < 0 ? place : o->local > 1 ? "same repo" :
+                        o->local ? "local" : "";
+    if (snprintf(text, 128, "%u ahead   %u behind%s%s%s", o->ahead, o->behind,
+                 *place ? "   " : "", place, several ? "   several push addresses" : "") <= room ||
+        snprintf(text, 128, "%u ahead   %u behind%s%s%s", o->ahead, o->behind,
+                 *brief ? "  " : "", brief, several ? "  several pushes" : "") <= room ||
+        snprintf(text, 128, "+%u -%u%s%s%s", o->ahead, o->behind,
+                 *brief ? "  " : "", brief, several ? "  several pushes" : "") <= room)
+        return;
+    if (several && snprintf(text, 128, "+%u -%u %s 2+ pushes", o->ahead, o->behind,
+                            o->local < 0 ? "address?" : brief) <= room)
+        return;
+    /* A local path alone never needs a review, the counts do. Otherwise the place does. */
+    if (o->local == 0 || o->local == 1)
+        snprintf(text, 128, "+%u -%u%s", o->ahead, o->behind, several ? "  2+ pushes" : "");
+    else
+        snprintf(text, 128, "%s%s", brief, several ? "  2+ pushes" : "");
 }
 
 /* A command for this checkout, or NULL to sweep again. */
@@ -349,7 +364,7 @@ static void details(const struct history *h, const struct review *r, const struc
                  s->staged, s->modified, s->untracked,
                  o->submodules ? "   submodule" : o->embedded > 0 ? "   embedded" : "");
     line(v, "WORKTREE", text);
-    cached(o, room, v->width < 56, text);
+    cached(o, room, text);
     sentence(v, "CACHED", text);
     if (o->changed && !strcmp(saved->head, s->head))
         strcpy(text, "Branch changed");
