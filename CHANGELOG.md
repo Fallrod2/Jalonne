@@ -10,6 +10,9 @@
 - A Git filter that no file uses no longer adds one Git process per 2,000 tracked files to departure, receipt, doctor and sweep ([#670](https://github.com/Fallrod2/Jalonne/issues/670)).
 - The demo of the quickstart guide stays in its temporary folder when `CDPATH` is set ([#685](https://github.com/Fallrod2/Jalonne/issues/685)).
 - `make install` works in a clone made with `core.autocrlf=true` ([#686](https://github.com/Fallrod2/Jalonne/issues/686)).
+- Receipt exits 2 when the Git reply about the settings of other branches is empty or lost its end ([#674](https://github.com/Fallrod2/Jalonne/issues/674)).
+- Departure, doctor and sweep treat an empty successful reply about fetch settings as unread ([#675](https://github.com/Fallrod2/Jalonne/issues/675)).
+- The remotes and upstream rows of doctor no longer both pass after two different answers about the upstream ([#676](https://github.com/Fallrod2/Jalonne/issues/676)).
 
 ## [0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) — 2026-12-25
 
