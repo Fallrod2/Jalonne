@@ -305,6 +305,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
             ("git", " version", 1), ("worktree", "--absolute-git-dir", 1),
             ("worktree", "--is-inside-work-tree --show-cdup", 1), ("filters", "clean|process", 1),
             ("clone", "--is-shallow", 1), ("remotes", "remote -v", 1),
+            ("remotes", "get-url --all", 1), ("remotes", "get-url --push", 1),
             ("upstream", "@{upstream}", 1), ("state", "--show-toplevel", 1)):
         expect(doctor, row, query, nth)
     # An ordinary clone pays one process to learn that receipt can choose its remote.

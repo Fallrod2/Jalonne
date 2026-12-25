@@ -269,6 +269,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
         "elif args[-2:] == ['remote', '-v']:\n"
         "    command = 'remote'\n"
         "    reply = b'origin\\tprivate-marker (fetch)\\norigin\\tprivate-marker (push)\\n'\n"
+        "elif 'get-url' in args:\n"
+        "    command = 'push' if '--push' in args else 'fetch'\n"
+        "    reply = b'private-marker\\n'\n"
         "elif '@{upstream}' in args:\n"
         "    command = 'upstream'\n"
         "    reply = b'refs/remotes/origin/main\\n'\n"
@@ -344,6 +347,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     for variant in ("no_lf", "multiline", "nul", "blank_line"):
         env["DOCTOR_VARIANT"] = variant
         check(2, order=full, remotes="UNKNOWN")
+
+    # Addresses that cannot be read are unknown, several or different ones are known.
+    for target in ("fetch", "push"):
+        env["DOCTOR_TARGET"] = target
+        for variant, code, status in (("no_lf", 2, "UNKNOWN"), ("nul", 2, "UNKNOWN"),
+                                      ("empty", 2, "UNKNOWN"), ("absent", 2, "UNKNOWN"),
+                                      ("multiline", 1, "WARNING"), ("local", 1, "WARNING")):
+            env["DOCTOR_VARIANT"] = variant
+            check(code, order=full, remotes=status)
 
     # Without a worktree path, state may be inside it: never report it as fine.
     env["DOCTOR_TARGET"] = "toplevel"
@@ -511,6 +523,66 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     run("git", "config", "remote.origin.url", remote)
     env["GIT_CONFIG_GLOBAL"] = os.devnull
 
+    # Another remote without an address changes nothing, with or without an upstream.
+    config.write_text("[remote \"private-marker-global\"]\n\tprune = true\n")
+    env["GIT_CONFIG_GLOBAL"] = str(config)
+    healthy = "one configured remote, connectivity untested"
+    assert check(order=full, remotes="PASS", upstream="PASS")["remotes"] == healthy
+    run("git", "checkout", "-q", "-b", "private-marker-topic")
+    assert check(1, remotes="PASS", upstream="WARNING")["remotes"] == healthy
+    run("git", "checkout", "-q", "--detach")
+    assert check(1, remotes="PASS", upstream="WARNING")["remotes"] == healthy
+    run("git", "checkout", "-q", "private-marker-branch")
+    run("git", "branch", "-D", "private-marker-topic")
+
+    # Receipt compares one address. Doctor names the same cause and next step.
+    def refused_addresses():
+        details = check(1, order=full, remotes="WARNING", upstream="PASS")
+        rows = {}
+        for command, code in (("doctor", 1), ("receipt", 2)):
+            report = json.loads(run(binary, command, "--json", code=code).stdout)
+            rows[command] = {row["id"]: row for row in report["checks"]}
+        ours, theirs = rows["doctor"]["remotes"], rows["receipt"]["remote"]
+        assert details["remotes"] == theirs["detail"] and ours["hint"] == theirs["hint"], ours
+        assert "--remote" in ours["hint"], ours
+        plain = run(binary, "doctor", code=1).stdout
+        assert b"private-marker" not in plain and b"example" not in plain, plain
+
+    local = project / ".git" / "config"
+    ordinary = local.read_bytes()
+    push = "remote.origin.pushurl"
+    for settings in (((push, "git@private-marker.example.invalid:app.git"),),
+                     ((push, remote), (push, "private-marker-second")),
+                     (("remote.origin.url", "private-marker-second"),),
+                     # The push address equals the first fetch address, not the second.
+                     (("remote.origin.url", "private-marker-second"), (push, remote)),
+                     (("url.private-marker.example.invalid:.pushInsteadOf", root),)):
+        for key, value in settings:
+            run("git", "config", "--add", key, value)
+        refused_addresses()
+        # The same when the upstream selects this remote among several.
+        run("git", "remote", "add", "private-marker-second", root / "private-marker-absent")
+        refused_addresses()
+        run("git", "remote", "remove", "private-marker-second")
+        run("git", "checkout", "-q", "--detach")
+        check(1, remotes="WARNING", upstream="WARNING")
+        run("git", "checkout", "-q", "private-marker-branch")
+        local.write_bytes(ordinary)
+    # An equal push address leaves one destination.
+    run("git", "config", push, remote)
+    assert check(order=full, remotes="PASS")["remotes"] == healthy
+    local.write_bytes(ordinary)
+    # Git lists a remote of the global configuration, but receipt cannot use it.
+    run("git", "config", "--unset", "remote.origin.url")
+    run("git", "config", "--unset-all", "remote.origin.fetch")
+    config.write_text(f"[remote \"origin\"]\n\turl = {remote}\n"
+                      "\tfetch = +refs/heads/*:refs/remotes/origin/*\n")
+    details = check(1, order=full, remotes="WARNING", upstream="PASS")
+    assert "configured in this repository" in details["remotes"], details
+    run(binary, "receipt", code=1)
+    local.write_bytes(ordinary)
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+
     # Several remotes are fine while plain receipt follows the upstream.
     alternate = "private-marker-alternate"
     (root / "disconnected").rename(remote)
@@ -533,7 +605,6 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     run("git", "remote", "remove", alternate)
     work = "branch.private-marker-work"
     current = "refs/heads/private-marker-work"
-    healthy = "one configured remote, connectivity untested"
     config.write_text("[remote]\n\tpushDefault = private-marker-fork\n")
     env["GIT_CONFIG_GLOBAL"] = str(config)
     refused = [()]  # First the global setting alone.
@@ -541,7 +612,6 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
                 ("--add", f"{work}.merge", "refs/heads/private-marker-x"),
                 ("--add", "remote.origin.push", f"{current}:refs/heads/private-marker-submit"),
                 ("--add", "push.default", "current")]
-    local = project / ".git" / "config"
     ordinary = local.read_bytes()
     for setting in refused:
         if setting:
@@ -583,10 +653,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     run("git", "remote", "add", alternate, root / "private-marker-absent")
     # The selected remote needs a URL, whatever the other one has.
     run("git", "config", "--unset", "remote.origin.url")
-    check(1, remotes="WARNING", upstream="PASS")
+    details = check(1, remotes="WARNING", upstream="PASS")
+    assert "upstream remote has no URL" in details["remotes"], details
+    run(binary, "receipt", code=2)
     run("git", "config", "remote.origin.url", remote)
     run("git", "config", "--unset", f"remote.{alternate}.url")
-    check(remotes="PASS", upstream="PASS")
+    assert check(remotes="PASS", upstream="PASS")["remotes"] == healthy
+    run("git", "config", f"remote.{alternate}.url", root / "private-marker-absent")
     run("git", "branch", "--unset-upstream")
     details = check(1, remotes="WARNING", upstream="WARNING")
     assert "--remote" in details["remotes"] and "--branch" in details["remotes"]
