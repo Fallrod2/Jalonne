@@ -416,7 +416,7 @@ static void draw(const struct board *b, const struct screen *v)
     else if (b->here.hidden)
         puts("git ls-files -v :/");
     else if (b->here.staged || b->here.modified || b->here.untracked)
-        puts("git status --short");
+        puts("git status --short -uall");
     else if (b->cause)
         unfinished_next(b, v, NULL);
     else if (b->gap != GAP_NONE) /* Departure explains the setting. */
