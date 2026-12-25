@@ -252,7 +252,7 @@ La [référence du reçu](../specifications/receipt.md#check-reference) et la [r
 
 ### Sous-modules
 
-Un commit fait dans un sous-module se pousse depuis ce sous-module. Si tu ne pousses que le projet principal, le rendu désigne un commit qui n’existe que sur ta machine et un clone récursif échoue. `submodule_uncached` le signale à partir des branches distantes en cache, sans contacter de serveur. Si un camarade a poussé ce commit, lance d’abord `git fetch` dans le sous-module. Si HEAD y est détaché, crée une branche avec `git switch -c NOM` avant de pousser.
+Un commit fait dans un sous-module se pousse depuis ce sous-module. Si tu ne pousses que le projet principal, le rendu désigne un commit qui n’existe que sur ta machine et un clone récursif échoue. `submodule_uncached` le signale à partir des branches distantes en cache, sans contacter de serveur. Si un camarade a poussé ce commit, lance d’abord `git fetch` dans le sous-module. Dans un sous-module limité à une seule branche (`--single-branch` ou `--depth`), lance avant cela `git remote set-branches origin '*'`. Un sous-module superficiel (shallow) donne souvent `UNKNOWN` sans erreur de ta part : `git fetch --unshallow` récupère son historique. Une branche de ton propre fork suffit à ce contrôle : vérifie que l’adresse dans `.gitmodules` mène bien à un dépôt qui contient le commit. Si HEAD y est détaché, crée une branche avec `git switch -c NOM` avant de pousser.
 
 Après un `git pull`, un sous-module mis à jour par un camarade reste sur son ancien commit. Il apparaît alors comme modifié, même si tu n’as rien changé. Compare les deux côtés avant tout commit :
 
