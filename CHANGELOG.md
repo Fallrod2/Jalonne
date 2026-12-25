@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Name `TERM` when `j -i` refuses to start in a terminal where it is missing, empty or `dumb`, and treat an empty `TERM` like a missing one (#434).
+
 ## [0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) — 2026-12-25
 
 ### What you will notice

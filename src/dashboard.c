@@ -746,7 +746,8 @@ int dashboard(int argc, char **argv)
         }
     }
     const char *term = getenv("TERM");
-    bool tty = isatty(STDOUT_FILENO) && term && strcmp(term, "dumb");
+    bool capable = term && *term && strcmp(term, "dumb");
+    bool output = isatty(STDOUT_FILENO), tty = output && capable;
     if (argc && !json && !plain && !interactive) {
         fputs(argc == 1 ? "Invalid arguments: unknown option. See j dashboard --help.\n"
                         : "Invalid arguments: use only one option. See j dashboard --help.\n",
@@ -754,7 +755,10 @@ int dashboard(int argc, char **argv)
         return 64;
     }
     if (interactive && (!tty || !isatty(STDIN_FILENO))) {
-        fputs("Interactive mode needs a terminal. See j dashboard --help.\n", stderr);
+        fputs(capable || !output || !isatty(STDIN_FILENO) ?
+              "Interactive mode needs a terminal. See j dashboard --help.\n" :
+              "Interactive mode needs TERM to name your terminal type. Set it, or use j --plain.\n",
+              stderr);
         return 64;
     }
     struct screen v = {.interactive = interactive, .color = tty && !plain && !getenv("NO_COLOR"),
