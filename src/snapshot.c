@@ -2880,8 +2880,15 @@ struct folder_scan {
     char markers[MARKER_BATCH][sizeof ((struct link_scan *)0)->record + sizeof "/.git"];
 };
 
-/* Whether a folder holds a file at any depth, apart from its own .git. Empty
- * directories hold no work. 1, 0 or -1 if part of it cannot be read. */
+/* Finder writes this file in a folder that it shows. A directory or link of that
+ * name is something else. */
+static bool finder_file(const char *name, const struct stat *st)
+{
+    return S_ISREG(st->st_mode) && !strcmp(name, ".DS_Store");
+}
+
+/* Whether a folder holds a file at any depth, apart from its own .git and those of
+ * Finder. Empty directories hold no work. 1, 0 or -1 if part of it cannot be read. */
 static int holds_files(int parent, const char *path, int depth, int *visited)
 {
     int fd = depth > MAX_FOLDER_DEPTH ? -1 :
@@ -2906,7 +2913,7 @@ static int holds_files(int parent, const char *path, int depth, int *visited)
             continue;
         if (++*visited > MAX_FOLDER_ENTRIES || fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW))
             found = -1;
-        else
+        else if (!finder_file(name, &st))
             found = S_ISDIR(st.st_mode) ? holds_files(fd, name, depth + 1, visited) : 1;
     }
     closedir(dir);
