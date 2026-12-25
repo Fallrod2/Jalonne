@@ -5,15 +5,15 @@
 ### What you will notice
 
 - **Mistakes named earlier.** Receipt says when your tag stayed behind your last commits, when a name is a tag and not a branch, and when a script that your rules require as `executable` was saved on Windows and may not start on Linux or macOS.
-- **A next step almost everywhere.** Receipt advises on submodules and links, and `j departure --json` has the advice of the plain report. For tags already on the server and for a pull request that you only reviewed, the advice now ends the alert without a risky push.
-- **Fewer false alarms.** An unused Git LFS setup, a `.DS_Store` file or a project with 30,000 files no longer leaves a check incomplete.
+- **A next step almost everywhere.** Receipt advises on submodules and links, and `j departure --json` has the advice of the plain report. For tags already on the server and for a branch that follows a pull request, the advice says how to end the alert without a risky push.
+- **Fewer false alarms.** An unused Git LFS setup, also in a project with a very long file list, or a `.DS_Store` file no longer causes an alert or an incomplete check.
 - **Steadier when something else runs.** Departure, pause and resume no longer mix two states when a branch, a commit or a tag changes during the command.
 
 ### Compatibility changes
 
 Schema 1 stays, and members are only added. A script that compares whole check objects must accept `hint`. Exit codes change in these cases:
 
-- `j departure` and `j sweep`: a remote or push address that is this same repository no longer passes when Git refuses to open its folder. Departure exits 1, or 2 if the files of the folder do not decide ([#649](https://github.com/Fallrod2/Jalonne/issues/649)).
+- `j departure` and `j sweep`: a remote or push address that is this same repository no longer passes when Git refuses to open its folder. Both exit 1, or 2 if the files of the folder do not decide ([#649](https://github.com/Fallrod2/Jalonne/issues/649)).
 - `j departure` exits 2 instead of 0 when a branch names no commit ([#657](https://github.com/Fallrod2/Jalonne/issues/657)), or when refs, the shallow state or submodules change in certain ways during the check ([#645](https://github.com/Fallrod2/Jalonne/issues/645), [#656](https://github.com/Fallrod2/Jalonne/issues/656)).
 - `j departure` exits 0 or 1 instead of 2 in a project whose only problem was more than about 25,000 unpublished commits ([#647](https://github.com/Fallrod2/Jalonne/issues/647)) or a tag created during the check ([#643](https://github.com/Fallrod2/Jalonne/issues/643)).
 - Departure, receipt and sweep return their usual code instead of 2 when the only problem was a `.DS_Store` file in a submodule folder ([#624](https://github.com/Fallrod2/Jalonne/issues/624)). So do they and `j resume` when it was an unused filter with a path list over 1 MiB ([#646](https://github.com/Fallrod2/Jalonne/issues/646)), and they, resume and doctor when it was an invalid trace2 target that Git ignores ([#574](https://github.com/Fallrod2/Jalonne/issues/574)).
