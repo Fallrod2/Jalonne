@@ -267,6 +267,21 @@ static void history_problem(const char *code, bool wide)
         puts("History unavailable");
 }
 
+/* Leave out the year only while it is the year of the snapshot. Both forms of a
+ * readable date fit in 11 columns. */
+static void pause_date(long long saved, long long taken)
+{
+    char date[32], now[32];
+    local_date(saved, date);
+    local_date(taken, now);
+    if (strlen(date) != 16)
+        printf("  %.11s", date);
+    else if (strncmp(date, now, 5))
+        printf("  %.10s", date);
+    else
+        printf("  %s", date + 5);
+}
+
 /* Return the line of the selection marker in this section, or 0 without one. */
 static int projects(const struct board *b, const struct screen *v)
 {
@@ -307,8 +322,6 @@ static int projects(const struct board *b, const struct screen *v)
     for (size_t i = from; i < to; i++) {
         const struct session *s = &b->history.items[i];
         bool active = v->interactive && v->selected == i;
-        char date[32];
-        local_date(s->saved, date);
         paint(v, active ? SELECTED : MUTED);
         printf("  %s %2zu   ", active ? ">" : " ", i + 1);
         paint(v, active ? SELECTED : TITLE);
@@ -320,7 +333,7 @@ static int projects(const struct board *b, const struct screen *v)
         printf("  %-7s", status(s));
         paint(v, MUTED);
         if (v->width >= 62)
-            printf("  %.11s", strlen(date) == 16 ? date + 5 : date);
+            pause_date(s->saved, b->taken);
         paint(v, NORMAL);
         putchar('\n');
     }

@@ -1,4 +1,5 @@
 """Noninteractive dashboard tests. All Git state is synthetic and local."""
+from datetime import datetime, timedelta, timezone
 import fcntl
 import json
 import os
@@ -60,6 +61,14 @@ def terminal_lines(cwd, columns, code=0, **extra):
     finally:
         os.close(master)
         os.close(slave)
+
+
+def checksum(data):
+    """FNV-1a, 32 bits, as at the end of the history file."""
+    value = 0x811C9DC5
+    for byte in data:
+        value = (value ^ byte) * 0x01000193 % 2**32
+    return struct.pack(">I", value)
 
 
 with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
@@ -206,10 +215,28 @@ with tempfile.TemporaryDirectory(prefix="jarvis-dashboard-") as directory:
         assert heading.index("at pause") == row.index("clean"), (columns, heading, row)
         assert max(len(heading), len(row)) < columns, (columns, heading, row)
 
-    # Unreadable history names its cause and a command that explains it. Never
-    # suggest a pause, which would fail.
+    # A pause from another year must not look recent. The local year decides, so take
+    # moments near midnight in a zone where UTC still has the year before.
     db = home / "state/jarvis/sessions.v1"
     healthy = db.read_bytes()
+    zone = timezone(timedelta(hours=5))
+    saved = json.loads(run(home, BIN, "--json").stdout)["sessions"][0]["saved"]
+    year = datetime.now(zone).year
+    for moment, shown in ((datetime(year, 1, 1, 0, 30), "01-01 00:30"),
+                          (datetime(year - 1, 12, 31, 23, 30), f"{year - 1}-12-31"),
+                          (datetime(year + 1, 1, 1, 0, 30), f"{year + 1}-01-01"),
+                          (datetime(1970, 1, 2), "1970-01-02"), (None, "unknown")):
+        stamp = int(moment.replace(tzinfo=zone).timestamp()) if moment else 2**62
+        data = healthy[:-4].replace(struct.pack(">Q", saved), struct.pack(">Q", stamp), 1)
+        db.write_bytes(data + checksum(data))
+        for columns in (62, 92):
+            lines = terminal_lines(home, columns, TZ="TST-5")
+            row = next(line for line in lines if " gone " in line)
+            assert row.split("clean")[1].strip() == shown and len(row) < columns, (columns, row)
+    db.write_bytes(healthy)
+
+    # Unreadable history names its cause and a command that explains it. Never
+    # suggest a pause, which would fail.
     unset = {"HOME": "", "XDG_STATE_HOME": ""}
     for contents, mode, extra, kind, wide, narrow in (
             (healthy[:-3], 0o600, {}, "history_damaged", "damaged or incompatible", "history damaged"),
