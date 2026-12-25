@@ -37,6 +37,8 @@
 - The guides warn that `git pull --rebase` can drop published commits after a forced push, and show how to recover them ([#703](https://github.com/Fallrod2/Jalonne/issues/703)).
 - When a tag or branch list is incomplete, departure names the Git command whose warning can show the file, and the guides cover extra files that iCloud Drive or a USB disk adds inside .git ([#713](https://github.com/Fallrod2/Jalonne/issues/713)).
 - Resume says when a paused folder was renamed only by letter case, and how to keep its note ([#714](https://github.com/Fallrod2/Jalonne/issues/714)).
+- When nothing exists at the saved path, `j resume` also says how to clear a project you deleted: `j forget N` ([#717](https://github.com/Fallrod2/Jalonne/issues/717)).
+- The pause that reaches the 32-project limit names the project it drops, points to `j departure` and says that `j forget` makes room ([#718](https://github.com/Fallrod2/Jalonne/issues/718)).
 
 ## [0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) — 2026-12-25
 
