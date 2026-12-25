@@ -295,7 +295,8 @@ static bool harmless(const char *line, const char *reason)
         "warning: Unknown value for 'diff.submodule' config variable: '",
         "warning: Found errors in 'diff.dirstat' config variable:",
         "warning: safe.directory '",
-        "warning: unknown trace value for '"
+        "warning: unknown trace value for '",
+        "warning: trace2: unknown value for '"
     };
     for (size_t i = 0; i < sizeof known / sizeof *known; i++)
         if (starts(line, known[i]))

@@ -31,6 +31,20 @@ def departure(cwd, code, unknown, **overrides):
     assert {key for key, state in checks.items() if state == "UNKNOWN"} == unknown, report
 
 
+def trace_reports(cwd, **overrides):
+    reports = {}
+    for command in ("departure", "receipt", "doctor"):
+        proc = sp.run([binary, command, "--json"], cwd=cwd, env={**env, **overrides},
+                      stdin=sp.DEVNULL, capture_output=True, timeout=15)
+        assert b"private-trace" not in proc.stdout + proc.stderr
+        assert os.fsencode(root) not in proc.stdout + proc.stderr
+        assert not proc.stderr
+        report = json.loads(proc.stdout)
+        assert proc.returncode == report["exit_code"], report
+        reports[command] = report
+    return reports
+
+
 with tempfile.TemporaryDirectory(prefix="jalonne-departure-unknown-") as directory:
     root = Path(directory).resolve()
     real_git = shutil.which("git")
@@ -47,6 +61,28 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-unknown-") as directo
     git(seed, "commit", "--allow-empty", "-m", "private-next")
     git(root, "clone", "--bare", seed, remote)
     git(root, "clone", remote, repo)
+
+    # Git disables an invalid trace2 target without changing the command's reply.
+    clean = trace_reports(repo)
+    assert all(report["exit_code"] == 0 for report in clean.values()), clean
+    target = "~/private-trace.log"
+    cases = []
+    for setting, variable in (("eventTarget", "GIT_TRACE2_EVENT"),
+                              ("normalTarget", "GIT_TRACE2")):
+        file = root / setting
+        sp.run([real_git, "config", "--global", f"trace2.{setting}", target],
+               cwd=repo, env={**env, "GIT_CONFIG_GLOBAL": str(file)},
+               stdin=sp.DEVNULL, check=True, capture_output=True, timeout=15)
+        cases.extend([(variable, {"GIT_CONFIG_GLOBAL": str(file)}),
+                      (variable, {variable: target})])
+    for variable, overrides in cases:
+        proc = sp.run([real_git, "status", "--short"], cwd=repo, env={**env, **overrides},
+                      stdin=sp.DEVNULL, capture_output=True, timeout=15)
+        assert proc.returncode == 0 and not proc.stdout
+        assert f"warning: trace2: unknown value for '{variable}'".encode() in proc.stderr
+        reports = trace_reports(repo, **overrides)
+        assert reports == clean, (variable, reports)
+    print("ok rejected trace2 targets leave departure, receipt and doctor unchanged")
 
     # The shim fails one query, with private bytes on both streams.
     wrapper_dir = root / "wrapper"
@@ -115,6 +151,15 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-unknown-") as directo
     departure(repo, 0, set())
     git(repo, "branch", "-D", "private-same")
     print("ok a warning during a branch comparison leaves it UNKNOWN")
+
+    # Other trace2 warnings must remain incomplete evidence.
+    wrapper.write_text(plain.replace("os.execv(", (
+        "if 'status' in sys.argv:\n"
+        "    os.write(2, b'warning: trace2: private-other warning\\n')\n"
+        "os.execv(")))
+    departure(repo, 2, counts)
+    wrapper.write_text(plain)
+    print("ok an unfamiliar trace2 warning leaves the scan UNKNOWN")
 
     # A list that loses its end would also make a branch look published. Only an
     # empty one says that a cached remote branch has every commit.
