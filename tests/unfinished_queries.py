@@ -116,6 +116,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     (repo / "new").unlink()
     found = details(receipt, "ls-remote", "\"$REAL_GIT\" commit -q --allow-empty -m two")
     assert found["snapshot"] == ("UNKNOWN", "HEAD changed during inspection"), found
+    # Each remote needs a query for the push advice, but a stalled Git is asked once.
+    for name in ("one", "two", "three"):
+        git("remote", "add", name, f"https://example.invalid/{name}.git")
+    expect(receipt, "revision", "for-each-ref --contains", 1, ("stall", "kill"),
+           status="FAIL", code=1, text="ahead")
+    assert calls.read_text().count("call") == 1
+    for name in ("one", "two", "three"):
+        git("remote", "remove", name)
     # A comparison that did not finish says nothing about the history.
     git("reset", "-q", "--hard", "HEAD")
     for nth in (1, 2):

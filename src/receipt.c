@@ -1037,8 +1037,11 @@ static bool held_elsewhere(struct output *o, const char *remote, const char *loc
             continue;
         memcpy(prefix, spec->ref, length);
         prefix[length] = 0;
-        if (GIT(o, "for-each-ref", contains, "--format=%(refname)", prefix))
+        if (GIT(o, "for-each-ref", contains, "--format=%(refname)", prefix)) {
+            if (why(NULL)) /* Do not wait for a stalled Git once per remote. */
+                break;
             continue;
+        }
         char *save = NULL;
         for (char *ref = strtok_r(o->data, "\n", &save); ref && !held;
              ref = strtok_r(NULL, "\n", &save)) {
