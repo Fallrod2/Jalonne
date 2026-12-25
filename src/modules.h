@@ -22,7 +22,8 @@ enum source {
 struct declaration *submodule_declarations(struct output *o, size_t *count);
 /* Compare the links of a commit, whose total the caller has counted, with its own
  * .gitmodules. Return 1 if a link has no usable declaration, so that no clone can
- * fetch its files, 0 if every link has one and -1 if this cannot be determined.
+ * fetch its files, 0 if every link has one and -1 if this cannot be determined, or
+ * MODULES_NOT_FETCHED.
  * sources receives where the declared links lead. */
 int undeclared_links(struct output *o, char *commit, size_t links, unsigned *sources);
 /* Git reads an address as a path unless a scheme or host precedes the first slash. */

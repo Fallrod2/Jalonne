@@ -283,7 +283,9 @@ static void row(const struct session *s, const struct observation *obs,
         printf("   %s%d staged, %d modified, %d new", conflicts, obs->now.staged,
                obs->now.modified, obs->now.untracked);
     if (obs->embedded)
-        fputs(obs->embedded < 0 ? "   embedded repositories unknown" :
+        fputs(obs->embedded == MODULES_NOT_FETCHED ?
+                  "   embedded repositories unknown (.gitmodules not fetched)" :
+              obs->embedded < 0 ? "   embedded repositories unknown" :
                                   "   embedded repository without its files", stdout);
     if (obs->local_modules && obs->embedded >= 0)
         fputs(obs->local_modules < 0 ? "   submodule address unknown" :
@@ -357,12 +359,14 @@ int sweep(int argc, char **argv)
     else
         puts("JALONNE   /   PAUSED PROJECTS   /   cached upstreams may be stale");
     int result = 0;
-    bool absent = false, changed = false, comparable = false, commits[SAVED_COMMIT_UNKNOWN + 1] = {false};
+    bool absent = false, unfetched = false, changed = false, comparable = false;
+    bool commits[SAVED_COMMIT_UNKNOWN + 1] = {false};
     for (size_t i = 0; i < h->count; i++) {
         struct observation obs = {0};
         int code = sweep_inspect(&h->items[i], &obs, o);
         row(&h->items[i], &obs, i + 1, code, json);
         absent |= obs.worktree == &unavailable;
+        unfetched |= obs.embedded == MODULES_NOT_FETCHED;
         changed |= obs.available && obs.changed;
         /* A comparison needs two different commits. */
         comparable |= obs.available && *h->items[i].head && *obs.now.head &&
@@ -391,6 +395,9 @@ int sweep(int argc, char **argv)
         if (changed)
             puts("j pause --keep-note from that checkout keeps the note but replaces the saved branch\n"
                  "and commit. Return to the saved branch first if the note belongs there.");
+        if (unfetched)
+            puts(".gitmodules not fetched: run git show HEAD:.gitmodules in that partial clone, then\n"
+                 "sweep again.");
         if (absent)
             puts("Worktree unavailable: j resume N says what is at the saved path and what to do next.");
         puts("Cached upstream only. Push destination may differ.\n"

@@ -2,6 +2,7 @@
 #include "modules.h"
 #include "receipt.h"
 #include "rules.h"
+#include "snapshot.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -147,7 +148,8 @@ int local_sources_listed(unsigned sources, struct output *remotes)
 }
 
 /* Read the .gitmodules of a commit. Return 0 with an empty reply when the commit
- * has no regular file of that name, which is the only kind Git accepts. */
+ * has no regular file of that name, which is the only kind Git accepts. Negative as
+ * for undeclared_links. */
 static int recorded_modules(struct output *o, char *commit)
 {
     const char *path;
@@ -161,7 +163,10 @@ static int recorded_modules(struct output *o, char *commit)
         return 0;
     }
     snprintf(blob, sizeof blob, "--blob=%.*s", (int)width, o->data + sizeof "100644 blob " - 1);
-    return GIT(o, "config", blob, "--no-includes", "-z", "--list") ? -1 : 0;
+    if (!GIT(o, "config", blob, "--no-includes", "-z", "--list"))
+        return 0;
+    return modules_not_fetched(o, -1, ".", commit, strchr(blob, '=') + 1) ?
+           MODULES_NOT_FETCHED : -1;
 }
 
 /* Count the links of a commit at the declared paths and collect their sources.
@@ -195,7 +200,8 @@ int undeclared_links(struct output *o, char *commit, size_t links, unsigned *sou
     struct output *modules = malloc(sizeof *modules);
     struct declaration *found = NULL;
     size_t count = 0, declared = 0, used = 0;
-    if (modules && !recorded_modules(modules, commit))
+    int read = modules ? recorded_modules(modules, commit) : -1;
+    if (!read)
         found = submodule_declarations(modules, &count);
     bool ok = found;
     struct declaration batch[LINK_BATCH];
@@ -212,5 +218,5 @@ int undeclared_links(struct output *o, char *commit, size_t links, unsigned *sou
     }
     free(found);
     free(modules);
-    return ok ? declared < links : -1;
+    return ok ? declared < links : read ? read : -1;
 }

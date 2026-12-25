@@ -181,7 +181,7 @@ If you create or clone a repository inside another one, `git add` records only a
 
 To put the files in the outer repository, run `git rm --cached DIR`, move the inner `.git` directory outside the project, then add the directory again. To keep two repositories, publish the inner one and declare it with `git submodule add`.
 
-This check reads the index and never runs Git in the inner repository. Of the others, one asks whether the [HEAD there leads to a commit](#submodule-repositories-without-a-commit). A submodule declared in `.gitmodules` with an address on another machine adds no line, and the files inside it stay outside scope. Its recorded commit is [looked up in its cached remote branches](#submodule-commits-that-others-cannot-fetch). An unreadable, unmerged or malformed recorded `.gitmodules` gives embedded_repos UNKNOWN. The size of the index does not matter as long as each Git command finishes within the Git time limit. With a sparse index, links inside collapsed directories are found too, without expanding the index.
+This check reads the index and never runs Git in the inner repository. Of the others, one asks whether the [HEAD there leads to a commit](#submodule-repositories-without-a-commit). A submodule declared in `.gitmodules` with an address on another machine adds no line, and the files inside it stay outside scope. Its recorded commit is [looked up in its cached remote branches](#submodule-commits-that-others-cannot-fetch). An unreadable, unmerged or malformed recorded `.gitmodules` gives embedded_repos UNKNOWN, and so does one that a [partial clone has not fetched](#objects-that-a-partial-clone-has-not-fetched). The size of the index does not matter as long as each Git command finishes within the Git time limit. With a sparse index, links inside collapsed directories are found too, without expanding the index.
 
 ## Submodules on this machine
 
@@ -197,7 +197,23 @@ Only the commit counts, not the index or the worktree: a new link appears under 
 
 Each `..` is applied to the text, starting from the folder that holds the link. If one link goes through another link to a folder and then uses `..`, the system can end up elsewhere. That rare case can be missed or reported by mistake.
 
-outside_links is UNKNOWN when the commit cannot be listed, when it holds more than 16,384 links, or when the text of a link has 4096 bytes or more or is missing locally, as in a partial clone. Nothing is fetched. It can appear next to the warning when another link certainly leaves the repository. [Sweep](sweep.md) does not make this check.
+outside_links is UNKNOWN when the commit cannot be listed, when it holds more than 16,384 links, or when the text of a link has 4096 bytes or more or is missing locally. In a [partial clone](#objects-that-a-partial-clone-has-not-fetched), the report says so and names a command that fetches the text. Jalonne fetches nothing. It can appear next to the warning when another link certainly leaves the repository. [Sweep](sweep.md) does not make this check.
+
+## Objects that a partial clone has not fetched
+
+A clone made with `--filter=blob:none` leaves out file contents until Git needs them. With a sparse checkout, that includes the text of symbolic links outside your folders, and `.gitmodules` if a non-cone pattern leaves it out. Jalonne never fetches, so outside_links or embedded_repos is UNKNOWN and the exit code is 2. `git fetch` leaves the text of links out again. It can fetch `.gitmodules` while it looks for submodules, but do not count on it. These commands contact the server and fetch only what is missing, without changing your files:
+
+```sh
+# symbolic links not fetched by this partial clone
+git ls-tree -r --full-tree HEAD | awk '/^120000/{print $3}' | git cat-file --batch-check
+
+# .gitmodules not fetched by this partial clone
+git show HEAD:.gitmodules
+```
+
+Then run departure again. For [receipt](commands.md), replace HEAD with the ID in its remote_commit line if your current commit is another one. For [sweep](sweep.md), only the second command matters. Run it in the project of that row. Git fetches the links one at a time, so many of them take a while.
+
+The report says `not fetched` only when Git confirms that a server promised every object that is missing. An object that is damaged, or that was made here and then lost, keeps the text `unreadable` or `unavailable`: run `git fsck` in that case. The confirmation reads the objects received from that server, once for the links and once for `.gitmodules`. In a very large clone it can reach the [Git time limit](commands.md#git-time-limit), which the report then names. A treeless clone (`--filter=tree:0`) that lacks whole folders also keeps the general text.
 
 ## Ignored directory
 

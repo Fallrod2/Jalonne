@@ -1274,7 +1274,10 @@ static void submodule_links(struct report *r, struct output *o, char *live, cons
         return;
     unsigned sources = 0;
     int embedded = detail == unknown ? -1 : links ? undeclared_links(o, live, links, &sources) : 0;
-    if (embedded < 0)
+    if (embedded == MODULES_NOT_FETCHED) {
+        r->hint = "run git show ID:.gitmodules with the remote_commit ID, then run receipt again";
+        check(r, "embedded_repos", UNKNOWN, ".gitmodules not fetched by this partial clone");
+    } else if (embedded < 0)
         check(r, "embedded_repos", UNKNOWN, why(detail == unknown ? unknown :
               ".gitmodules of the target commit unreadable"));
     else if (embedded)
@@ -1290,7 +1293,11 @@ static void submodule_links(struct report *r, struct output *o, char *live, cons
 static void symbolic_links(struct report *r, struct output *o, const char *live)
 {
     unsigned found = outside_links(o, -1, live);
-    if (found & LINKS_UNREAD)
+    if (found & LINKS_UNFETCHED) {
+        r->hint = "with the remote_commit ID, run git ls-tree -r --full-tree ID | "
+                  "awk '/^120000/{print $3}' | git cat-file --batch-check";
+        check(r, "outside_links", UNKNOWN, "symbolic links not fetched by this partial clone");
+    } else if (found & LINKS_UNREAD)
         check(r, "outside_links", UNKNOWN, why("symbolic links of the target commit unreadable"));
     if (found & LINKS_OUTSIDE)
         check(r, "outside_links", WARNING,

@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "links.h"
 #include "rules.h"
+#include "snapshot.h"
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -89,7 +90,7 @@ struct contents {
     const struct link *links;
     size_t count, at, used, kept;
     unsigned long long left;
-    bool body, large;
+    bool body, large, absent;
     unsigned found;
     char head[128], text[TARGET];
 };
@@ -104,7 +105,7 @@ static int read_header(struct contents *c)
         return -1;
     c->used = 0;
     if (!strcmp(rest, " missing")) { /* As in a partial clone. */
-        c->found |= LINKS_UNREAD;
+        c->absent = true;
         c->at++;
         return 0;
     }
@@ -156,7 +157,8 @@ static int scan_contents(void *context, const char *data, size_t len)
     return 0;
 }
 
-static unsigned judge(struct output *o, int dirfd, const struct listing *l)
+static unsigned judge(struct output *o, int dirfd, const char *commit,
+                      const struct listing *l)
 {
     size_t line = l->width + 1, first = 0;
     char *ids = malloc(l->count * line);
@@ -167,6 +169,7 @@ static unsigned judge(struct output *o, int dirfd, const struct listing *l)
         ids[i * line + l->width] = '\n';
     }
     unsigned found = 0;
+    bool absent = false, damaged = false;
     while (first < l->count) {
         size_t sent;
         struct contents c = {.links = l->items + first, .count = l->count - first};
@@ -177,10 +180,15 @@ static unsigned judge(struct output *o, int dirfd, const struct listing *l)
             break;
         }
         found |= c.found;
+        absent |= c.absent;
+        damaged |= o->warned; /* Git also calls an unreadable object missing. */
         first += c.at;
     }
     free(ids);
-    return found;
+    if (absent && !damaged && !(found & LINKS_UNREAD) &&
+        only_unfetched(o, dirfd, ".", commit, NULL))
+        found |= LINKS_UNFETCHED;
+    return absent ? found | LINKS_UNREAD : found;
 }
 
 unsigned outside_links(struct output *o, int dirfd, const char *commit)
@@ -190,7 +198,7 @@ unsigned outside_links(struct output *o, int dirfd, const char *commit)
     if (!git_stream(o, dirfd, (char *const[]){"ls-tree", "-r", "-z", "--full-tree",
                     (char *)commit, NULL}, scan_listing, &l) &&
         !o->warned && !l.used && !l.path)
-        found = l.count ? judge(o, dirfd, &l) : 0;
+        found = l.count ? judge(o, dirfd, commit, &l) : 0;
     free(l.items);
     return found;
 }
