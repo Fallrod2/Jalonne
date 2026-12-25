@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Show the advice for an ignored directory in the dashboard departure view too, instead of printing it behind the view (#443).
+
 ## [0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) — 2026-12-25
 
 ### What you will notice
