@@ -46,11 +46,12 @@ def rows(*args, code, **options):
     assert report["schema"] == 1 and report["exit_code"] == code
     found = [(c["id"], c["status"], c["detail"], c.get("hint")) for c in report["checks"]
              if c["id"] in ("required_file", "executable_file", "forbidden_path")]
-    # A failed comparison names its next step, and modified submodules a command. No
-    # other check has a hint.
+    # A failed comparison names its next step, and modified submodules a command, as
+    # do embedded repositories. No other check has a hint.
     hinted = [c for c in report["checks"] if "hint" in c]
     others = [c["id"] for c in hinted if c["status"] == "FAIL" and
-              c["id"] in ("remote_commit", "revision") or c["id"] == "submodule_changes"]
+              c["id"] in ("remote_commit", "revision") or
+              c["id"] in ("submodule_changes", "embedded_repos")]
     assert len(hinted) == len(others) + sum(bool(c[3]) for c in found), hinted
     plain = run(BIN, *args, **options)
     assert plain.returncode == code

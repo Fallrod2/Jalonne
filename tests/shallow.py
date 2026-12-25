@@ -6,6 +6,8 @@ import subprocess as sp
 import sys
 import tempfile
 
+from fixture_files import same_advice
+
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
     raise RuntimeError("Run with Python assertions enabled")
@@ -131,6 +133,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-shallow-") as directory:
         text = run(clone, binary, "departure", code=2).decode()
         assert SAFE[1:] + "BRANCH" in text, text
         assert "git fetch --unshallow" not in text, text
+        checks = json.loads(run(clone, binary, "departure", "--json", code=2))["checks"]
+        same_advice(text, checks)
+        hint, = [c["hint"] for c in checks if c["id"] == "history"]
+        assert "can overwrite local branches" in hint, hint
         doctor = json.loads(run(clone, binary, "doctor", "--json", code=1))
         detail, = [c["detail"] for c in doctor["checks"] if c["id"] == "clone"]
         assert SAFE + "BRANCH" in detail, detail

@@ -1112,7 +1112,21 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     declare("".join(map(entry, many[:-1])) + entry(many[-1], "/srv/lib"), *many)
     leads(1, "WARNING")
     declare(entry("root", "/srv/lib"), "root", "undeclared")
-    receipt(1, cwd=links, embedded_repos="WARNING", local_submodules="WARNING")
+    checks = receipt(1, cwd=links, embedded_repos="WARNING", local_submodules="WARNING")
+    # The hints describe the advertised commit, also when HEAD has none of this.
+    target, wanted = checks["remote_commit"]["detail"], {
+        "embedded_repos": "with the remote_commit ID, find mode 160000 with git ls-tree -r --full-tree ID",
+        "local_submodules": "with the remote_commit ID, review the urls in git show ID:.gitmodules"}
+    git(links, "checkout", "--detach", plain_commit)
+    checks = receipt(1, "--remote", "origin", "--branch", "main", cwd=links,
+                     embedded_repos="WARNING", local_submodules="WARNING")
+    plain = run(links, BIN, "receipt", "--remote", "origin", "--branch", "main").stdout.decode()
+    for name, hint in wanted.items():
+        assert checks[name]["hint"] == hint and f"  hint: {hint}\n" in plain, checks[name]
+        command = hint[hint.index("git "):].replace("ID", target).split()
+        shown = git(links, *command[1:])
+        assert ("/srv/lib" if name == "local_submodules" else "\tundeclared") in shown, shown
+    git(links, "checkout", "main")
     # Local edits to .gitmodules cannot declare what the commit does not.
     (links / ".gitmodules").write_text(entry("root"))
     assert receipt(1, cwd=links, embedded_repos="WARNING")["unstaged"]["status"] == "WARNING"

@@ -43,5 +43,10 @@ bool submodule_changes(struct output *o, int dirfd, const char *path,
 #define SUBMODULE_CHANGES_HINT \
     "Run git diff HEAD --ignore-submodules=none --submodule before a commit. Recording an older " \
     "commit undoes an update"
+/* The next step for a submodule folder, the same in departure and receipt. An update
+ * replaces edits there without asking, so the copy always comes first. */
+#define COPY_FOLDER_HINT "Copy this folder before any repair or git submodule update"
+#define LOOSE_FILES_HINT "Find it with git submodule status, copy it before any repair"
+#define NO_COMMIT_HINT "Run git log -1 in each submodule, copy the folder before any repair"
 
 #endif

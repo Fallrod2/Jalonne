@@ -22,12 +22,14 @@
                     GIT((out), "-C", (char *)(path), __VA_ARGS__))
 
 /* Follow-up text for the row before it, which has the same state. The dashboard
- * needs that state to keep both together. */
+ * needs that state to keep both together. JSON has it in the hint of that row. */
 static void hint(struct report *r, enum state state, const char *text)
 {
     if (r->row)
         r->row(r, state, NULL, text);
-    else if (!r->json)
+    else if (r->json)
+        add_hint(r, text);
+    else
         printf("         %s\n", text);
 }
 
@@ -1890,7 +1892,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         if (seen) /* Never present the project around it as the inspected one. */
             *seen->root = 0;
         check(r, "repository", UNKNOWN, OUTER_PROJECT_ONLY);
-        hint(r, UNKNOWN, "Copy this folder before any repair or git submodule update");
+        hint(r, UNKNOWN, COPY_FOLDER_HINT);
         inspection_close(&in);
         return;
     }
@@ -1955,7 +1957,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     }
     if (folders == SUBMODULE_UNUSABLE) {
         check(r, "submodule_files", UNKNOWN, LOOSE_SUBMODULE_FILES);
-        hint(r, UNKNOWN, "Find it with git submodule status, copy it before any repair");
+        hint(r, UNKNOWN, LOOSE_FILES_HINT);
     } else if (folders)
         check(r, "submodule_files", UNKNOWN, unlisted);
     if (in.listed)
@@ -2104,7 +2106,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
                                   unusable_submodules(o, dirfd, s.root, true);
     if (last == SUBMODULE_NO_COMMIT) {
         check(r, "submodule_commit", UNKNOWN, NO_SUBMODULE_COMMIT);
-        hint(r, UNKNOWN, "Run git log -1 in each submodule, copy the folder before any repair");
+        hint(r, UNKNOWN, NO_COMMIT_HINT);
     } else if (last == SUBMODULES_UNKNOWN)
         check(r, "submodule_files", UNKNOWN, git_problem("submodule folders unavailable"));
     if (damaged)
@@ -2207,6 +2209,7 @@ int departure(int argc, char **argv)
             return 64;
         }
     }
+    r.follow = r.json;
     if (r.json)
         begin(&r);
     else

@@ -380,9 +380,9 @@ Healthy partial and shallow clones never cause this check to appear, since Git l
 
 ### Check reference
 
-The JSON object has four fields: `schema` (always 1), `checks`, `exit_code` and `academic_acceptance`. The last one is always null, because Git evidence cannot confirm that a submission was accepted. Each check has three strings: `id`, `status` and `detail`.
+The JSON object has four fields: `schema` (always 1), `checks`, `exit_code` and `academic_acceptance`. The last one is always null, because Git evidence cannot confirm that a submission was accepted. Each check has three strings: `id`, `status` and `detail`. A check with advice in the plain report also has a fourth one, `hint`, as in receipt and doctor. It holds the same words. When the plain report prints several lines of advice under one check, `hint` holds them all in the same order, separated by a newline (`\n` in JSON).
 
-Scripts should find a check by its `id`, then read its `status`. New versions can add IDs. Accept an unknown ID, but still use its status and `exit_code`. The `detail` text is written for people and can change, except for the counts of `staged`, `modified` and `untracked`.
+Scripts should find a check by its `id`, then read its `status`. New versions can add IDs. Accept an unknown ID, but still use its status and `exit_code`. The `detail` and `hint` texts are written for people and can change, except for the counts of `staged`, `modified` and `untracked`. A hint is fixed text: capital words such as REMOTE, BRANCH or NAME stand for your own names, and it never contains a path, ref or address of yours. Show it, but do not run it as a command. Its absence does not mean that there is nothing to do.
 
 PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN gives 2, even with other alerts.
 
@@ -392,7 +392,7 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `scope` | SKIPPED | Which files are not inspected. |
 | `runtime` | UNKNOWN | Not enough memory. Nothing was inspected. |
 | `project` | FAIL, UNKNOWN | Why `--project` could not select a project. Absent when the selection works. |
-| `repository` | UNKNOWN | Git is missing or older than 2.45, cannot start, [did not finish](workspace.md#when-git-does-not-finish), the worktree is unavailable, its commit cannot be read, or it was replaced during the check. Absent otherwise. When a `.git` entry is there and Git refuses to open it, for example because another user owns the checkout, plain output also points to [`j doctor`](doctor.md). `j receipt`, `j spec check` and the `j pause` error do the same. |
+| `repository` | UNKNOWN | Git is missing or older than 2.45, cannot start, [did not finish](workspace.md#when-git-does-not-finish), the worktree is unavailable, its commit cannot be read, or it was replaced during the check. Absent otherwise. When a `.git` entry is there and Git refuses to open it, for example because another user owns the checkout, the hint points to [`j doctor`](doctor.md). The plain output of `j receipt` and `j spec check` and the `j pause` error do the same. |
 | `directory` | WARNING, UNKNOWN | The surrounding repository [ignores the current directory](#ignored-directory) or every file in it, or this could not be checked. Absent otherwise. |
 | `staged` | PASS, WARNING, UNKNOWN | Number of staged paths, or why they could not be counted. |
 | `modified` | PASS, WARNING, UNKNOWN | Number of paths with unstaged changes, or why they could not be counted. |

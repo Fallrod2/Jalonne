@@ -77,7 +77,7 @@ Each Git probe accepts only complete LF-terminated records in its expected forma
 
 ## Automation
 
-`j doctor --json` emits one schema 1 object with `checks` and `exit_code`. Each check includes `id`, `status` and `detail`. An upstream left out by the fetch settings and a remote with several or different addresses add `hint`, a fixed text with the next step. Check the status by ID. Tests that require an unavailable prerequisite may be omitted. The objects check appears only as UNKNOWN. Results omit paths, URLs, refs and notes. Reply validation adds no fields or status values.
+`j doctor --json` emits one schema 1 object with `checks` and `exit_code`. Each check includes `id`, `status` and `detail`. An upstream left out by the fetch settings and a remote with several or different addresses add `hint`, a fixed text with the next step. [Departure](departure.md#check-reference) uses the same field for the advice of its plain report, where it can hold several lines. Check the status by ID. Tests that require an unavailable prerequisite may be omitted. The objects check appears only as UNKNOWN. Results omit paths, URLs, refs and notes. Reply validation adds no fields or status values.
 
 Scripts should find a check by its `id`, then read its `status`. New versions can add IDs. Accept an unknown ID, but still use its status and `exit_code`. The `detail` text is written for people and can change. Unlike departure and receipt, doctor has no `academic_acceptance` field.
 

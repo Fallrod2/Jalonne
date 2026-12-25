@@ -32,10 +32,12 @@ def commands(row, sentence, pause, changes, sweep, **extra):
     failed = json.loads(run("pause", "new", "--json", **extra))
     assert failed == {"schema": 1, "error": pause, "error_code": "worktree_unavailable"}, failed
     assert state.read_bytes() == db
+    refusal = "Git cannot open this repository"
+    advice = {"hint": f"{refusal}, run j doctor"} if refusal in pause else {}
     for args in ((), ("--project", "api")):
         report = json.loads(run("departure", *args, "--json", **extra))
         assert report["checks"][-1] == {"id": "repository", "status": "UNKNOWN",
-                                        "detail": row}, report
+                                        "detail": row, **advice}, report
         assert len(report["checks"]) == 3 and report["exit_code"] == 2, report
     assert f"  api   {sweep}\n" in run("sweep", **extra)
     swept = json.loads(run("sweep", "--json", **extra))["projects"][0]

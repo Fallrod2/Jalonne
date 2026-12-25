@@ -1526,12 +1526,16 @@ static void submodule_links(struct report *r, struct output *o, char *live, cons
     } else if (embedded < 0)
         check(r, "embedded_repos", UNKNOWN, why(detail == unknown ? unknown :
               ".gitmodules of the target commit unreadable"));
-    else if (embedded)
+    else if (embedded) {
+        r->hint = "with the remote_commit ID, find mode 160000 with git ls-tree -r --full-tree ID";
         check(r, "embedded_repos", WARNING,
               "embedded Git repository; files not in the submission");
-    if (embedded >= 0 && local_sources(sources, remote))
+    }
+    if (embedded >= 0 && local_sources(sources, remote)) {
+        r->hint = "with the remote_commit ID, review the urls in git show ID:.gitmodules";
         check(r, "local_submodules", WARNING,
               "submodule url leads to a local path or inside this repository");
+    }
 }
 
 /* The commit holds only the text of a link. A clone cannot follow one that leads
@@ -1545,9 +1549,11 @@ static void symbolic_links(struct report *r, struct output *o, const char *live)
         check(r, "outside_links", UNKNOWN, "symbolic links not fetched by this partial clone");
     } else if (found & LINKS_UNREAD)
         check(r, "outside_links", UNKNOWN, why("symbolic links of the target commit unreadable"));
-    if (found & LINKS_OUTSIDE)
+    if (found & LINKS_OUTSIDE) {
+        r->hint = "with the remote_commit ID, find mode 120000 with git ls-tree -r --full-tree ID";
         check(r, "outside_links", WARNING,
               "symbolic link leads outside the repository; its target is not in the submission");
+    }
 }
 
 /* The checkouts here tell whether others can fetch what the target commit records. */
@@ -1589,6 +1595,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     const char *unread = folders == SUBMODULES_UNKNOWN ? why("submodule folders unavailable") :
                          "files in a submodule folder without a usable .git";
     if (folders == SUBMODULE_HERE) {
+        r->hint = COPY_FOLDER_HINT;
         check(r, "repository", UNKNOWN, "submodule folder without a usable .git");
         inspection_close(&in);
         return;
@@ -1607,8 +1614,10 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     inspection_close(&in);
     unfinished(r, o);
     check(r, "submodules", SKIPPED, "not inspected");
-    if (folders)
+    if (folders) {
+        r->hint = folders == SUBMODULE_UNUSABLE ? LOOSE_FILES_HINT : NULL;
         check(r, "submodule_files", UNKNOWN, unread);
+    }
     check(r, "ignored_files", SKIPPED, "not inspected");
     bool known = false, typed = false, commit = false, queried = false;
     bool absent = false; /* The remote answered without the requested ref. */
@@ -1754,9 +1763,10 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     if (!folders) {
         /* After every scan, so that one pass over the commits covers them all. */
         folders = unusable_submodules(o, -1, root, true);
-        if (folders == SUBMODULE_NO_COMMIT)
+        if (folders == SUBMODULE_NO_COMMIT) {
+            r->hint = NO_COMMIT_HINT;
             check(r, "submodule_commit", UNKNOWN, NO_SUBMODULE_COMMIT);
-        else if (folders == SUBMODULES_UNKNOWN)
+        } else if (folders == SUBMODULES_UNKNOWN)
             check(r, "submodule_files", UNKNOWN, why("submodule folders unavailable"));
         else if (folders && !snapshot_error)
             snapshot_error = "worktree changed or unavailable during inspection";

@@ -1,5 +1,6 @@
 """Fixture trees that are cheap to create and to compare byte for byte."""
 import os
+import re
 
 
 def empty_template(parent):
@@ -8,6 +9,19 @@ def empty_template(parent):
     os.makedirs(info)
     open(os.path.join(info, "exclude"), "w").close()
     return os.path.dirname(info)
+
+
+def same_advice(plain, checks):
+    """Compare the JSON checks of departure with its plain report, advice included."""
+    rows = []
+    for line in plain.splitlines():
+        if re.match(r"(PASS|FAIL|WARNING|SKIPPED|UNKNOWN) ", line):
+            rows.append([*line.split()[:2], []])
+        elif line.startswith(" " * 9):
+            rows[-1][2].append(line[9:])
+    found = [[c["status"], c["id"], c["hint"].split("\n") if "hint" in c else []] for c in checks]
+    assert found == rows, (found, rows)
+    assert all(set(c) <= {"id", "status", "detail", "hint"} for c in checks), checks
 
 
 def contents(root, links=False):
