@@ -1015,15 +1015,16 @@ static bool pushes_to(struct output *o, struct destination *dst)
            setting(o, dst->branch + 11, "merge", merge) && !strcmp(merge, dst->ref);
 }
 
-/* Whether a cached ref of another configured remote contains the commit. The refs of
- * a remote that is this same repository are copies of local branches and prove
- * nothing. Anything unreadable counts as no. root is the top level. */
-static bool held_elsewhere(struct output *o, const char *remote, const char *local,
-                           const char *root)
+/* Whether a cached ref of another configured remote contains the commit: 1 if so, 0
+ * if not, -1 when a failed query leaves it open. The refs of a remote that is this
+ * same repository are copies of local branches and prove nothing. root is the top
+ * level. */
+static int held_elsewhere(struct output *o, const char *remote, const char *local,
+                          const char *root)
 {
     char contains[80], own[WIDTH + 16];
     struct remotes remotes = {0};
-    bool held = false, known = remote_refspecs(&remotes, -1, ".");
+    bool held = false, known = remote_refspecs(&remotes, -1, "."), unchecked = !known;
     snprintf(contains, sizeof contains, "--contains=%s", local);
     snprintf(own, sizeof own, "refs/remotes/%s/", remote);
     for (size_t i = 0; known && !held && i < remotes.spec_count; i++) {
@@ -1038,6 +1039,7 @@ static bool held_elsewhere(struct output *o, const char *remote, const char *loc
         memcpy(prefix, spec->ref, length);
         prefix[length] = 0;
         if (GIT(o, "for-each-ref", contains, "--format=%(refname)", prefix)) {
+            unchecked = true;
             if (why(NULL)) /* Do not wait for a stalled Git once per remote. */
                 break;
             continue;
@@ -1048,10 +1050,11 @@ static bool held_elsewhere(struct output *o, const char *remote, const char *loc
             int place = strncmp(ref, own, strlen(own)) ?
                         cached_ref_place(&remotes, -1, ".", root, spec->name, ref) : -1;
             held = place == 0 || place == 1;
+            unchecked |= place == -2; /* A query about that remote failed. */
         }
     }
     remotes_free(&remotes);
-    return held;
+    return held ? 1 : unchecked ? -1 : 0;
 }
 
 /* Name the next safe action for each relation of HEAD to a branch or tag. Never
@@ -1089,9 +1092,15 @@ static const char *next_step(struct output *o, struct destination *dst,
     if (!tag && strcmp(dst->branch, dst->ref) && (detached || !pushes_to(o, dst)))
         return elsewhere[relation][detached];
     /* The default can be the repository of the course, where answers do not belong. */
-    if (!tag && relation == AHEAD && root && held_elsewhere(o, dst->remote, local, root))
-        return "another remote already has these commits, as last seen; choose the "
-               "submission remote with --remote NAME before you push";
+    if (!tag && relation == AHEAD && root) {
+        int held = held_elsewhere(o, dst->remote, local, root);
+        if (held > 0)
+            return "another remote already has these commits, as last seen; choose the "
+                   "submission remote with --remote NAME before you push";
+        if (held < 0)
+            return "could not check your other remotes; check the submission remote with "
+                   "git remote -v before you push";
+    }
     return steps[relation][tag];
 }
 
