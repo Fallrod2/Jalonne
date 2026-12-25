@@ -240,6 +240,39 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
                     "require {a,b}\nexecutable x.{c,d}\n")
     assert run(binary, "spec", "validate", spec) == b"Valid spec v1 (11 rules)\n"
 
+    # An allow rule takes a path, *.SUFFIX or DIR/*.SUFFIX and nothing else.
+    allowed = "unsupported wildcard, only allow *.SUFFIX and allow DIR/*.SUFFIX are accepted"
+    braces = "brace list in allow rule, write one rule per name or suffix"
+    for name, reason in (("*", allowed), ("src/*", allowed), ("**/*.c", allowed), ("*.", allowed),
+                         ("src/*.", allowed), ("src/*.c/x", allowed), ("*.c/", allowed),
+                         ("*/x.c", allowed), ("*/*.c", allowed), ("src/a*.c", allowed),
+                         ("src/*.c*", allowed), ("s?c/*.c", allowed), ("[ab].c", allowed),
+                         ("*~", allowed), ("*.{c,h}", braces), ("src/*.{c,h}", braces),
+                         ("{a,b}", braces), ("src/", "trailing slash in path"),
+                         ("/src", "leading slash in path"), ("/*.c", "leading slash in path"),
+                         ("./*.c", component), ("a//*.c", component), ("../*.c", component),
+                         (".", component), ("src\\*.c", "backslash in path"), (" src", edge),
+                         ("src/*.c ", edge), ("", "missing operand"),
+                         ("a" * 4096, "path longer than 4095 bytes")):
+        invalid(f"jarvis-spec 1\nrequire private\nallow {name}\n".encode(),
+                "Invalid spec at line 3: " + reason)
+    invalid(b"jarvis-spec 1\nallow src\nforbid x\nallow src",
+            "Invalid spec at line 4: duplicate path, see line 2")
+    invalid(b"jarvis-spec 1\nallow a\nrequire b\nforbid b",
+            "Invalid spec at line 4: conflicting rules, see line 3")
+    # Permission contradicts no other rule, in any order. A wrong name fails visibly later.
+    for rules in (("allow src", "require src/main.c", "forbid src/main.o", "forbid *.o"),
+                  ("allow *.o", "forbid *.o"), ("allow run", "executable run"),
+                  ("allow src", "allow src/*.c", "allow *.c"), ("allow a/b/*.tar.gz",),
+                  ('allow "src"', "allow *.c # sources", "allow a\u200bb", "allow {{x}}")):
+        for lines in (rules, rules[::-1]):
+            spec.write_text("jarvis-spec 1\n" + "\n".join(lines), encoding="utf-8")
+            assert run(binary, "spec", "validate", spec) == b"Valid spec v1 (%d rules)\n" % len(lines)
+    for count in (64, 65):
+        spec.write_text("jarvis-spec 1\n" + "".join(f"allow f{i}\n" for i in range(count)))
+        run(binary, "spec", "validate", spec, code=0 if count == 64 else 64)
+    assert b"allow DIR/*.ext" in overview
+
     cwd = tmp / "project"
     cwd.mkdir()
     run("git", "init", "-b", "main")
