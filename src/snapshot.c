@@ -2612,10 +2612,13 @@ static void distinct_ids(struct recorded_ids *ids)
 static int add_recorded(struct recorded_ids *ids, const char *path, const char *id)
 {
     size_t k = 0;
-    while (k < ids->count && strcmp(ids->paths[k], path))
-        k++;
+    bool below = false; /* A pathspec also selects a link in a folder of that name. */
+    for (; k < ids->count && strcmp(ids->paths[k], path); k++) {
+        size_t n = strlen(ids->paths[k]);
+        below |= !strncmp(ids->paths[k], path, n) && path[n] == '/';
+    }
     if (k == ids->count)
-        return -1;
+        return below ? 0 : -1;
     if (ids->used == RECORDED_LIMIT && !ids->full)
         distinct_ids(ids);
     if (ids->full)

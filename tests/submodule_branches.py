@@ -155,6 +155,18 @@ with tempfile.TemporaryDirectory(prefix="jalonne-branches-") as home:
     git(top, "branch", "-q", "-D", "newer")
     print("ok tips and absent commits")
 
+    # On another branch, a folder of the same name can hold a link.
+    git(top, "switch", "-q", "--detach", "main")
+    git(top, "rm", "-q", "--cached", "--", MODULE)
+    git(top, "update-index", "--add", "--cacheinfo", f"160000,{'2' * 40},{MODULE}/below")
+    git(top, "commit", "-qm", "folder")
+    git(top, "branch", "folder")
+    git(top, "switch", "-q", "main")
+    git(top, "push", "-q", "-u", "origin", "folder")
+    git(top, "submodule", "update", "-q")
+    other(0, None)
+    print("ok a folder in place of the submodule")
+
     # Failures and limits are never clean. A stalled Git is not asked again.
     shim, log = root / "shim/git", root / "calls"
     shim.parent.mkdir()
