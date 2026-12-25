@@ -795,13 +795,11 @@ static bool list_unselected(const struct idle_filters *idle, struct output *o, i
     return true;
 }
 
-/* o holds the configured filter keys. True only if Git reports that no tracked
- * or untracked path selects any of them. Ignored files are outside the scan. */
-static bool filters_idle(struct idle_filters *idle, struct output *o, const char *path,
+/* True only if Git reports that no tracked or untracked path selects any filter of
+ * read_filters. Ignored files are outside the scan. */
+static bool filters_idle(const struct idle_filters *idle, struct output *o, const char *path,
                          int dirfd)
 {
-    if (!read_filters(idle, o))
-        return false;
     int fd = dirfd >= 0 ? dirfd : open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     struct output *list = fd >= 0 ? malloc(sizeof *list) : NULL;
     bool unselected = list && list_unselected(idle, o, fd, list, true) &&
@@ -810,6 +808,17 @@ static bool filters_idle(struct idle_filters *idle, struct output *o, const char
     if (fd >= 0 && fd != dirfd)
         close(fd);
     return unselected;
+}
+
+bool filters_unused(struct output *o)
+{
+    struct idle_filters idle = {0};
+    if (!read_filters(&idle, o) || GIT(o, "rev-parse", "--show-toplevel") || o->warned ||
+        o->data[0] != '/' || o->data[o->len - 1] != '\n' || strlen(o->data) != o->len)
+        return false;
+    o->data[o->len - 1] = 0;
+    idle.fold = case_setting(-1, o->data);
+    return filters_idle(&idle, o, ".", -1);
 }
 
 /* Add the options that disable these drivers after the first n arguments. */
@@ -917,7 +926,7 @@ static int scan_worktree(struct session *s, struct output *o, const char *path, 
         return s->scan = -1;
     int filters = configured_filters(o, dirfd, path, &s->no_exclusion);
     idle.fold = case_setting(dirfd, root);
-    if (filters == 0 && filters_idle(&idle, o, path, dirfd))
+    if (filters == 0 && read_filters(&idle, o) && filters_idle(&idle, o, path, dirfd))
         filters = 1;
     s->scan = filters == 1 ? read_status(s, o, path, dirfd, &idle, in) : filters == 0 ? 1 : -1;
     if (!s->scan) {

@@ -240,13 +240,15 @@ static void metadata_check(struct report *r, struct output *o)
 
 /* Count the remotes in the output of git remote -v, and those with a fetch
  * URL. Git also lists a remote known only by another key, such as a global
- * prune setting. A name restricts both counts to that remote. */
+ * prune setting. A name restricts both counts to that remote. last receives the
+ * name of the last remote with a URL, or an empty one if it is too long. */
 static bool usable_remotes(const struct output *o, const char *name,
-                           size_t *listed, size_t *usable)
+                           size_t *listed, size_t *usable, char last[RECEIPT_REMOTE])
 {
     static const char push[] = " (push)";
     size_t lines;
     *listed = *usable = 0;
+    *last = 0;
     if (!complete_lines(o, &lines))
         return false;
     for (const char *line = o->data; lines; lines--) {
@@ -264,7 +266,11 @@ static bool usable_remotes(const struct output *o, const char *name,
         /* An empty URL leaves nothing or only Git's " (fetch)" suffix. */
         if (fetch && match) {
             (*listed)++;
-            *usable += length && *url != ' ';
+            if (length && *url != ' ') {
+                (*usable)++;
+                snprintf(last, RECEIPT_REMOTE, "%.*s",
+                         name_length < RECEIPT_REMOTE ? (int)name_length : 0, line);
+            }
         }
         line = end + 1;
     }
@@ -272,40 +278,87 @@ static bool usable_remotes(const struct output *o, const char *name,
 }
 
 /* Tell whether receipt without options follows the current upstream to a
- * remote with a URL. A different push remote needs an explicit choice. */
-static bool upstream_selects(struct output *o)
+ * remote with a URL, and name it. A different push remote needs an explicit choice. */
+static bool upstream_selects(struct output *o, char remote[RECEIPT_REMOTE])
 {
-    char remote[RECEIPT_REMOTE];
+    char last[RECEIPT_REMOTE];
     size_t length, listed, usable;
     return !GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}") &&
            complete_line(o, &length) && !strncmp(o->data, "refs/remotes/", 13) &&
            receipt_remote(o, remote) && !GIT(o, "remote", "-v") &&
-           usable_remotes(o, remote, &listed, &usable) && usable;
+           usable_remotes(o, remote, &listed, &usable, last) && usable;
 }
 
-/* One remote with a URL. Receipt can still refuse to choose it. */
-static void single_remote(struct report *r, struct output *o)
+static bool whole_lines(const struct output *o)
+{
+    return o->len && o->data[o->len - 1] == '\n' && !memchr(o->data, 0, o->len);
+}
+
+/* The last question of receipt: one address, the same for fetch and push. Report
+ * PASS with this detail, or the problem. Never print an address. */
+static void remote_addresses(struct report *r, struct output *o, char *remote,
+                             const char *detail)
+{
+    char url[RECEIPT_REMOTE]; /* Receipt refuses a longer one with the same words. */
+    int rc = GIT(o, "remote", "get-url", "--all", "--", remote);
+    if (rc == 2) { /* Git lists a remote of the global configuration, but refuses it here. */
+        check(r, "remotes", WARNING,
+              "receipt needs a remote configured in this repository, not only globally");
+        return;
+    }
+    bool read = !rc && whole_lines(o);
+    bool same = read && o->len < sizeof url && strchr(o->data, '\n') == o->data + o->len - 1;
+    if (same) {
+        memcpy(url, o->data, o->len + 1);
+        rc = GIT(o, "remote", "get-url", "--push", "--all", "--", remote);
+        read = !rc && whole_lines(o);
+        same = read && !strcmp(url, o->data);
+    }
+    if (!read)
+        check(r, "remotes", UNKNOWN, git_problem("cannot read the addresses of the remote"));
+    else if (!same) {
+        r->hint = "add the push address as a second remote and pass it with --remote";
+        check(r, "remotes", WARNING, "multiple or different fetch and push URLs");
+    } else
+        check(r, "remotes", PASS, detail);
+}
+
+/* One remote with a URL. Receipt can still refuse to choose it, or follow the
+ * upstream to one of the others that Git lists. */
+static void single_remote(struct report *r, struct output *o, char *remote, bool others)
 {
     int chosen = receipt_chooses(o);
     if (chosen < 0) {
         check(r, "remotes", UNKNOWN, git_problem("cannot read which target plain receipt uses"));
         return;
     }
-    if (!chosen) {
+    if (!chosen || others) {
         size_t length;
+        char selected[RECEIPT_REMOTE];
         int rc = GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}");
         /* Without a cached upstream, the upstream check has the advice. */
         if (rc != 128 && (rc || !complete_line(o, &length))) {
             check(r, "remotes", UNKNOWN, git_problem("cannot inspect local tracking configuration"));
             return;
         }
-        if (!rc && !strncmp(o->data, "refs/remotes/", 13)) {
+        bool cached = !rc && !strncmp(o->data, "refs/remotes/", 13);
+        if (cached && !chosen) {
             check(r, "remotes", WARNING, "plain receipt cannot choose a target, "
                   "use j receipt --remote NAME with --branch BRANCH or --tag TAG");
             return;
         }
+        if (cached && !receipt_remote(o, selected)) {
+            check(r, "remotes", UNKNOWN,
+                  git_problem("cannot read which target plain receipt uses"));
+            return;
+        }
+        if (cached && strcmp(selected, remote)) {
+            check(r, "remotes", WARNING, "the upstream remote has no URL, "
+                  "use j receipt --remote NAME with --branch BRANCH or --tag TAG");
+            return;
+        }
     }
-    check(r, "remotes", PASS, "one configured remote, connectivity untested");
+    remote_addresses(r, o, remote, "one configured remote, connectivity untested");
 }
 
 static void outside_worktree(struct report *r, struct output *o)
@@ -378,10 +431,15 @@ static bool worktree_checks(struct report *r, struct output *o)
     metadata_check(r, o);
     bool no_exclusion;
     rc = configured_filters(o, -1, ".", &no_exclusion);
-    if (rc == 0)
-        check(r, "filters", WARNING, "clean/process filters can prevent passive status checks. "
-              "If you trust them, run git status yourself");
-    else if (rc == 1)
+    if (rc == 0 && filters_unused(o))
+        check(r, "filters", PASS, "clean/process filters configured, but no file here uses them");
+    else if (rc == 0) {
+        static const char blocked[] = "clean/process filters can prevent passive status checks. "
+                                      "If you trust them, run git status yourself";
+        /* A list of names over the output limit is no fault of Git. */
+        check(r, "filters", WARNING, git_last_failure() == GIT_OUTPUT_LIMIT ?
+              blocked : git_problem(blocked));
+    } else if (rc == 1)
         check(r, "filters", PASS, "no external clean or process filters configured");
     else
         check(r, "filters", UNKNOWN, git_problem("cannot inspect filter configuration"));
@@ -404,16 +462,17 @@ static bool worktree_checks(struct report *r, struct output *o)
 
     rc = GIT(o, "remote", "-v");
     size_t remotes, usable;
+    char remote[RECEIPT_REMOTE];
     if (rc)
         check(r, "remotes", UNKNOWN, git_problem("cannot list remotes"));
-    else if (!usable_remotes(o, NULL, &remotes, &usable))
+    else if (!usable_remotes(o, NULL, &remotes, &usable, remote))
         check(r, "remotes", UNKNOWN, "cannot list remotes");
     else if (!usable)
         check(r, "remotes", WARNING, "no remote with a URL configured for receipt");
-    else if (remotes == 1)
-        single_remote(r, o);
-    else if (upstream_selects(o))
-        check(r, "remotes", PASS, "upstream selects one of several, connectivity untested");
+    else if (usable == 1)
+        single_remote(r, o, remote, remotes > 1);
+    else if (upstream_selects(o, remote))
+        remote_addresses(r, o, remote, "upstream selects one of several, connectivity untested");
     else
         check(r, "remotes", WARNING, git_problem(
               "several remotes, use j receipt --remote NAME with --branch BRANCH or --tag TAG"));
