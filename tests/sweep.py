@@ -410,5 +410,36 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     before = fixture_files()
     assert sweep(2)[0]["embedded_repos"] is True
     assert fixture_files() == before
+    # A clone limited to one branch caches no other, so the usual advice cannot help.
+    server, narrow = tmp / "COUNT-server.git", tmp / "narrow"
+    run(tmp, "git", "init", "-q", "--bare", "-b", "main", server)
+    source = tmp / "source"
+    run(tmp, "git", "clone", "-q", server, source)
+    run(source, "git", "commit", "-q", "--allow-empty", "-m", "base")
+    run(source, "git", "push", "-q", "origin", "HEAD:main")
+    run(tmp, "git", "clone", "-q", "--single-branch", f"file://{server}", narrow)
+    run(narrow, "git", "switch", "-q", "-c", "hidden-name")
+    run(narrow, "git", "push", "-q", "-u", "origin", "hidden-name")
+    run(narrow, binary, "pause", "secret-note")
+    fetched = run(narrow, "git", "config", "remote.origin.fetch").decode().strip()
+
+    def limited(text, command):
+        row = sweep(2)[0]
+        assert row["status"] == "UNKNOWN" and row["reason"] == "no_cached_upstream", row
+        out = run(tmp, binary, "sweep", code=2)
+        assert text in out and out.count(command) == 1, out
+        assert b"COUNT-server" not in out and b"secret-note" not in out, out
+
+    limited(b"upstream unknown (upstream left out by the fetch settings)",
+            b"git remote set-branches --add REMOTE BRANCH")
+    run(narrow, "git", "config", "--unset-all", "remote.origin.fetch")
+    limited(b"upstream unknown (remote without fetch settings)",
+            b"git config remote.REMOTE.fetch")
+    run(narrow, "git", "config", "remote.origin.fetch", fetched)
+    run(narrow, "git", "remote", "set-branches", "--add", "origin", "hidden-name")
+    run(narrow, "git", "fetch", "-q", "origin")
+    raw = run(tmp, binary, "sweep", "--json", code=2)  # The other project stays unknown.
+    row = json.loads(raw)["projects"][0]
+    assert row["status"] == "CLEAN" and row["cached_upstream"] == {"ahead": 0, "behind": 0}, row
     print("ok sweep clean, offline edits, unknown upstream, replaced root, embedded repository "
           "and note privacy")
