@@ -849,7 +849,12 @@ int workspace(int argc, char **argv)
                               "No such saved project. Try j recent or j pause.");
     else if (changes) {
         const char *code, *error = show_changes(&h->items[number - 1], json, &code);
-        if (error)
+        const char *fact, *advice;
+        if (error && !json && !strcmp(code, CODE_SAVED_COMMIT_MISSING) &&
+            saved_commit_text(SAVED_COMMIT_MISSING, &fact, &advice)) {
+            fprintf(stderr, "j: %s\n   %s\n", fact, advice); /* Fits 80 columns. */
+            result = 2;
+        } else if (error)
             result = error_result(json, 2, code, error);
     } else
         result = show_session(&h->items[number - 1], number, json, path);

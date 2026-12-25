@@ -367,8 +367,8 @@ int sweep(int argc, char **argv)
         if (commits[SAVED_COMMIT_UNKNOWN])
             puts("Saved commit unknown: Git could not tell whether a branch or tag still contains it.");
         if (commits[SAVED_COMMIT_MISSING])
-            puts("Saved commit not in this checkout: look for the earlier checkout or a backup\n"
-                 "before you record a new pause.");
+            puts("Saved commit not in this checkout: check unfetched branches, the old checkout\n"
+                 "or a backup before you record a new pause.");
         if (changed)
             puts("j pause --keep-note from that checkout keeps the note but replaces the saved branch\n"
                  "and commit. Return to the saved branch first if the note belongs there.");

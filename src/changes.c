@@ -68,7 +68,7 @@ void saved_commit_json(enum saved_commit commit)
 
 #define COMMIT_MISSING "The saved commit is not available in this checkout."
 #define COMMIT_MISSING_ADVICE \
-    "Look for the earlier checkout or a backup before you record a new pause."
+    "Check unfetched branches, old checkouts and backups before a new pause."
 
 bool saved_commit_text(enum saved_commit commit, const char **fact, const char **advice)
 {

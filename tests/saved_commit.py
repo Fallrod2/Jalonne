@@ -222,7 +222,7 @@ def ordinary():
 
 def missing():
     text = "The saved commit is not available in this checkout."
-    advice = "Look for the earlier checkout or a backup before you record a new pause."
+    advice = "Check unfetched branches, old checkouts and backups before a new pause."
     repo = fresh("lab")
     saved = commit(repo, "parser.c")
     pause(repo)
@@ -232,7 +232,13 @@ def missing():
     assert f"Warning  {text}\n         {advice}\n" in resumed, resumed
     assert "--changes" not in resumed and "--changes" not in swept, (resumed, swept)
     assert "   saved commit not in this checkout" in swept and saved not in swept, swept
-    assert "look for the earlier checkout or a backup" in swept, swept
+    assert "check unfetched branches, the old checkout\nor a backup" in swept, swept
+    plain = sp.run([binary, "resume", "--changes"], cwd=repo, env=env, capture_output=True,
+                   timeout=30)
+    assert plain.returncode == 2 and plain.stderr.decode() == f"j: {text}\n   {advice}\n", plain
+    advised = [line for line in (resumed + swept + plain.stderr.decode()).splitlines()
+               if "unfetched" in line or "backup" in line]
+    assert len(advised) == 4 and all(len(line) <= 80 for line in advised), advised
     report = json.loads(run(repo, binary, "resume", "--changes", "--json", code=2))
     assert report["error_code"] == "saved_commit_missing" and report["error"] == f"{text} {advice}"
     shown = " ".join(line.strip() for line in browse(b"\n")[0])
@@ -310,6 +316,21 @@ def gone():
     print("ok a deleted or renamed saved branch is not a place to return to")
 
 
+def unfetched():
+    repo = fresh("hana", "--depth", "1")
+    git(repo, "remote", "set-branches", "origin", "*")
+    git(repo, "fetch", "-q", "--depth", "5")
+    git(repo, "switch", "-q", "-c", "other", "--track", "origin/other")
+    pause(repo)
+    repo.rename(home / "hana-old")
+    repo = fresh("hana", "--depth", "1")
+    assert "unfetched branches" in reports(repo, "missing")[0]
+    git(repo, "remote", "set-branches", "origin", "*")
+    git(repo, "fetch", "-q", "--depth", "5")
+    assert json.loads(run(repo, binary, "resume", "--json"))["saved_commit"] == "contained"
+    print("ok a commit on a branch that was not fetched is found by the documented commands")
+
+
 def replacing():
     replaces = "Record   j pause --keep-note from that checkout (keeps the note)\n" \
                "         This replaces the saved branch and commit.\n"
@@ -377,4 +398,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-commit-") as directory:
     ordinary()
     missing()
     replacing()
+    peer = fresh("ivan")
+    git(peer, "switch", "-q", "-c", "other")
+    commit(peer, "other.c")
+    git(peer, "push", "-q", "origin", "other")
+    unfetched()
     gone()

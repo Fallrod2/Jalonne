@@ -102,8 +102,15 @@ If the current commit is not the saved one, resume asks Git whether the current 
 | Warning | What it means | What to do |
 | --- | --- | --- |
 | No branch or tag in this checkout contains the saved commit | An amend or a rebase of your own does this. So does `git pull --rebase` after a teammate force-pushed the branch without your commit, and your work is then no longer in it. | Review `j resume N --changes` and the saved commit before you record a new pause. To keep the commit, give it a branch with `git branch NEW_NAME COMMIT`. |
-| The saved commit is not available in this checkout | The commit is not in this repository, for example in a new clone after unpushed work, after a rebase and garbage collection, or in a shallow clone that starts later. Resume does not claim a cause. | Look for the earlier checkout or a backup before you record a new pause. |
+| The saved commit is not available in this checkout | The commit is not in this repository, for example in a new clone after unpushed work, after a rebase and garbage collection, in a shallow clone that starts later, or in a clone that did not fetch its branch. Resume does not claim a cause. | Check unfetched branches, old checkouts and backups before you record a new pause. |
 | Cannot tell whether a branch or tag still contains the saved commit | A Git query failed, an [alternate store](departure.md#borrowed-history) is unavailable or the commit is here but the history is shallow. | Check the commit before you record a new pause. |
+
+`git clone --depth 1` and `git clone --single-branch` fetch one branch only, so a commit of another branch can be safe on the server and still missing here. In a clone limited to one branch, these commands fetch the others from `origin`:
+
+    git remote set-branches origin '*'
+    git fetch --depth 5
+
+`--depth 5` suits a shallow clone and takes five commits of each branch. Use a larger number if the saved commit is older. In a clone with full history, run `git fetch` without it. Jalonne contacts no server itself.
 
 These warnings matter because departure and receipt only look at commits that are still in the checkout, and a new pause replaces the saved commit ID. Stashes and the reflog are not searched. Git removes a commit that no name contains after some time. The interactive detail shows the same warning, and [sweep](sweep.md) a short form. Exit codes do not change.
 
