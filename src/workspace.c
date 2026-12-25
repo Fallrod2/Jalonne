@@ -396,6 +396,58 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
     return state;
 }
 
+/* Equal except for the case of letters. Other bytes must be the same. */
+static bool same_but_case(const char *a, const char *b)
+{
+    mbstate_t first = {0}, second = {0};
+    while (*a && *b) {
+        wchar_t x, y;
+        size_t n = mbrtowc(&x, a, MB_CUR_MAX, &first);
+        size_t m = mbrtowc(&y, b, MB_CUR_MAX, &second);
+        if (n == (size_t)-1 || n == (size_t)-2 || m == (size_t)-1 || m == (size_t)-2) {
+            if (*a != *b)
+                return false;
+            memset(&first, 0, sizeof first);
+            memset(&second, 0, sizeof second);
+            n = m = 1;
+        } else if (towlower((wint_t)x) != towlower((wint_t)y))
+            return false;
+        a += n;
+        b += m;
+    }
+    return !*a && !*b;
+}
+
+/* A volume that ignores case still finds a folder under its old name. No part of the
+ * saved path may be a link, and the new name must open as a saved repository would. */
+static bool renamed_by_case(const char *root)
+{
+    char part[sizeof ((struct session *)0)->root];
+    int n = snprintf(part, sizeof part, "%s", root);
+    if (n < 0 || (size_t)n >= sizeof part)
+        return false;
+    for (char *end = part + 1;; end++) {
+        if (*end && *end != '/')
+            continue;
+        char next = *end;
+        *end = 0;
+        struct stat st;
+        if (lstat(part, &st) || !S_ISDIR(st.st_mode))
+            return false;
+        if (!next)
+            break;
+        *end = next;
+    }
+    char *actual = realpath(root, NULL);
+    struct saved_worktree worktree;
+    bool renamed = actual && strcmp(actual, root) && same_but_case(actual, root) &&
+                   saved_worktree_open(&worktree, actual) == SAVED_WORKTREE_AVAILABLE;
+    if (renamed)
+        saved_worktree_close(&worktree);
+    free(actual);
+    return renamed;
+}
+
 /* Say what is at the saved path now. Only a completed lookup proves absence. */
 static void path_advice(const struct session *s, enum saved_worktree_state state,
                         bool suggest_doctor)
@@ -408,6 +460,12 @@ static void path_advice(const struct session *s, enum saved_worktree_state state
                      "Next     Check your access to that folder. This saved entry is kept.");
             else if (suggest_doctor) /* Not named by the warning. */
                 puts("Next     Run j doctor in that folder. This saved entry is kept.");
+            return;
+        }
+        if (renamed_by_case(s->root)) {
+            puts("         The folder was renamed: only the letter case of its path changed.");
+            printf("Next     Run j pause in that folder%s, then forget the old entry.\n"
+                   "         This saved entry is kept.\n", *s->note ? " with the note" : "");
             return;
         }
         puts("         The path exists, but cannot be opened as the saved repository.\n"

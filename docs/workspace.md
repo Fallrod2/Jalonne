@@ -62,10 +62,10 @@ Use `j pause --keep-note` from the saved checkout to record the latest branch, c
 
 ### Move a note after renaming a project
 
-A note belongs to the absolute path of its worktree, so a renamed or moved project starts without one. The old entry keeps the note until you forget it. To carry it over:
+A note belongs to the absolute path of its worktree, so a renamed or moved project starts without one. This includes a folder that was renamed only by letter case, such as `TP1` to `tp1`, on a volume that ignores case, as is usual on macOS. The old entry keeps the note until you forget it. To carry it over:
 
 1. Run `j recent` and find the old path.
-2. Run `j resume --project OLD_PATH` to read the note. It returns 1 because the old directory is gone, but still prints the note.
+2. Run `j resume --project OLD_PATH` to read the note. It returns 1 because the project is not at that path any more, but still prints the note.
 3. In the moved project, run `j pause "the note"`, or use `j pause --stdin` as below to keep the text out of your shell history.
 4. Check it with `j resume`, then remove the old entry with `j forget --project OLD_PATH`.
 
@@ -127,6 +127,7 @@ In JSON, ordinary `resume` and each `sweep` row have `saved_commit`: `contained`
 Plain resume then says what it found at the saved path. Your note and the saved entry stay unchanged.
 
 - Nothing exists there. If the project is on a disk that is not connected, connect it and try again. If the project moved, [move the note](#move-a-note-after-renaming-a-project) with a new pause first, and forget the old entry only afterwards.
+- The folder was renamed, and only the letter case of its path changed. A volume that ignores case still finds it under the old name. [Move the note](#move-a-note-after-renaming-a-project): pause in that folder first, then forget the old entry. This message needs a saved path without symbolic links and a `.git` under the new name. Sweep still calls the worktree unavailable.
 - The path exists but cannot be opened as the saved repository, for example because its `.git` is gone or a folder above it became a symbolic link. Check its `.git` before you change anything there.
 - The folder exists but you cannot open it. Check your access to it.
 - The path cannot be checked, for example because a folder above it is not accessible. The project may still be there.
