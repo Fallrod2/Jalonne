@@ -347,6 +347,10 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
             *commit = saved_commit_at_fd(o, worktree.fd, s->head, now->head);
         if (names && !inspected && *s->branch && strcmp(s->branch, now->branch))
             names->branch_gone = branch_gone(o, worktree.fd, s->branch);
+        /* Containment by the current HEAD is not enough to drop the advice. */
+        if (names && !inspected && !*s->branch && *commit == SAVED_COMMIT_CONTAINED &&
+            strcmp(s->head, now->head))
+            names->commit_named = commit_named_at_fd(o, worktree.fd, s->head) > 0;
         enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
         state = after != SAVED_WORKTREE_AVAILABLE ? after :
                 inspected ? SAVED_WORKTREE_ERROR : SAVED_WORKTREE_AVAILABLE;
@@ -471,7 +475,8 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
                     printf("Inspect  j resume %zu --changes\n", number);
                 if (commit == SAVED_COMMIT_UNREFERENCED)
                     printf("         git show %s   in that checkout\n", s->head);
-                if (!*s->branch && commit != SAVED_COMMIT_MISSING && strcmp(s->head, now.head))
+                if (!*s->branch && commit != SAVED_COMMIT_MISSING && strcmp(s->head, now.head) &&
+                    !names.commit_named)
                     printf("First    Give the saved commit a branch: git branch NEW_NAME %s\n"
                            "         The pause was on a detached HEAD.\n", s->head);
                 else if (*s->branch && strcmp(s->branch, now.branch) && !names.branch_gone)

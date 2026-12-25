@@ -16,6 +16,14 @@ static bool current_head(struct output *o, int dirfd, const char *root, char hea
            resolve_commit_at_fd(o, dirfd, NULL, head);
 }
 
+int commit_named_at_fd(struct output *o, int dirfd, const char *id)
+{
+    if (GIT_AT(o, dirfd, "for-each-ref", "--count=1", "--format=%(objectname)", "--contains",
+               (char *)id, "refs/heads", "refs/remotes", "refs/tags") || o->warned)
+        return -1;
+    return o->len > 0;
+}
+
 enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *saved,
                                      const char *head)
 {
@@ -45,10 +53,9 @@ enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *sa
         GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository") || strcmp(o->data, "false\n"))
         return SAVED_COMMIT_UNKNOWN;
     /* That walk goes by commit date, so wrong clocks can hide a path. This one cannot. */
-    if (GIT_AT(o, dirfd, "for-each-ref", "--count=1", "--format=%(objectname)", "--contains", id,
-               "refs/heads", "refs/remotes", "refs/tags") || o->warned)
-        return SAVED_COMMIT_UNKNOWN;
-    return o->len ? SAVED_COMMIT_CONTAINED : SAVED_COMMIT_UNREFERENCED;
+    int named = commit_named_at_fd(o, dirfd, id);
+    return named < 0 ? SAVED_COMMIT_UNKNOWN :
+           named ? SAVED_COMMIT_CONTAINED : SAVED_COMMIT_UNREFERENCED;
 }
 
 void saved_commit_json(enum saved_commit commit)

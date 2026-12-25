@@ -337,8 +337,19 @@ def replacing():
     resumed = reports(repo, "unreferenced")[0]
     name = f"First    Give the saved commit a branch: git branch NEW_NAME {saved}\n"
     assert name + "         The pause was on a detached HEAD.\n" + replaces in resumed, resumed
-    git(repo, "branch", "named", saved)
+    # A branch, a cached remote branch or a tag keeps it. A failed lookup proves nothing.
+    for ref in ("refs/heads/kept", "refs/remotes/origin/kept", "refs/tags/kept"):
+        git(repo, "update-ref", ref, saved)
+        assert "First" not in calm(repo)[0]
+        failed = run(repo, binary, "resume", **{**wrapped, "FAIL_ON": "--contains"})
+        assert name in failed, failed
+        git(repo, "update-ref", "-d", ref)
+    # The current detached HEAD alone does not.
+    git(repo, "switch", "-q", "--detach", saved)
+    commit(repo, "after.c")
     assert name in calm(repo)[0]
+    git(repo, "switch", "-q", "main")
+    git(repo, "branch", "named", saved)
     # The current branch already is at that commit.
     git(repo, "switch", "-q", "named")
     assert "First" not in calm(repo)[0]
