@@ -823,6 +823,28 @@ static enum upstream_ref listed_upstream(const struct cached_refs *c, int common
     return REF_NEVER_CACHED;
 }
 
+static const char not_a_branch[] =
+    "upstream is not a branch on the server, it may be a pull or merge request";
+#define REQUEST_HINT \
+    "Do not push a pull or merge request that you only reviewed. To compare it, run git config " \
+    "--add remote.REMOTE.fetch '+refs/pull/*/head:refs/remotes/REMOTE/pr/*', then git fetch " \
+    "REMOTE. GitLab uses refs/merge-requests/*/head. Delete the branch after the review"
+
+/* A value pattern for git config, where ! selects the values that do not match. With it,
+ * names has a line branch.NAME.merge for each upstream that is no branch of a server. */
+#define NOT_HEADS "!^refs/heads/"
+static bool follows_request(const char *names, const char *branch, const char *upstream)
+{
+    size_t n = strlen(branch);
+    if (*upstream && strncmp(upstream, "refs/remotes/", 13))
+        return false; /* Git reports a ref of this repository. */
+    for (const char *p = names; *p; p += strcspn(p, "\n"), p += *p == '\n')
+        if (!strncmp(p, "branch.", 7) && !strncmp(p + 7, branch, n) &&
+            !strncmp(p + 7 + n, ".merge\n", 7))
+            return true;
+    return false;
+}
+
 /* Say why the current branch has no usable cached upstream, from configuration
  * and cached refs only. They cannot show what a server holds. gap tells whether the
  * fetch settings leave its upstream out, and already does for a cached one. */
@@ -839,7 +861,10 @@ static const char *unpushed(const char *path, int dirfd, const char *branch, cha
         goto done;
     /* Names only: an address can hold credentials. */
     int rc = DEPARTURE_GIT(o, dirfd, path, "config", "--name-only", "--get-regexp",
-                           "^remote\\..*\\.(push)?url$");
+                           "^(remote\\..*\\.(push)?url|branch\\..*\\.merge)$", NOT_HEADS);
+    bool request = !rc && follows_request(o->data, branch, upstream);
+    if (!rc && !request && strncmp(o->data, "remote.", 7) && !strstr(o->data, "\nremote."))
+        rc = 1;
     if (rc == 1)
         result = "no remote configured";
     if (rc)
@@ -862,6 +887,10 @@ static const char *unpushed(const char *path, int dirfd, const char *branch, cha
             result = ref == REF_GONE ? UPSTREAM_GONE : ref == REF_CACHED ? unusable : result;
             goto done;
         }
+    }
+    if (request) {
+        result = not_a_branch;
+        goto done;
     }
     /* The same name under any remote may come from an earlier push. */
     snprintf(pattern, size, "refs/remotes/**/%s", branch);
@@ -946,10 +975,11 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     struct cached_refs cached = {0};
     enum state status = UNKNOWN;
     int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0, circular = 0;
-    int folders = 0, unreadable = 0, gone = 0, unfetched = 0;
+    int folders = 0, unreadable = 0, gone = 0, unfetched = 0, requests = 0;
     enum fetch_gap gap = GAP_NONE;
     bool other_gaps[GAP_COUNT] = {false};
     struct output *unpublished = NULL, *unhosted = NULL, *reply = NULL;
+    struct output *merges = NULL; /* For follows_request, read once when a branch needs it. */
     bool failed = false, warned = false, compared = false, unjudged = false, cut = !complete;
     bool skipped = false; /* Git warned while it compared with the hosted remotes. */
     enum remote_note note = NO_NOTE;
@@ -1074,8 +1104,21 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                 other_gaps[left_out] = true;
             } else if (ref == REF_GONE)
                 gone++;
-            else
-                missing++;
+            else {
+                if (!lost && !merges && strncmp(sep + 1, "refs/heads/", 11) &&
+                    (merges = malloc(sizeof *merges))) {
+                    int rc = DEPARTURE_GIT(merges, dirfd, path, "config", "--name-only",
+                                           "--get-regexp", "^branch\\..*\\.merge$", NOT_HEADS);
+                    if (rc) /* Git exits 1 when there is none. */
+                        *merges->data = 0;
+                    if (rc && rc != 1)
+                        lost = git_problem("cannot read the branch settings");
+                }
+                if (merges && follows_request(merges->data, name, sep + 1))
+                    requests++;
+                else
+                    missing++;
+            }
             continue;
         }
         if (published || diverged)
@@ -1136,6 +1179,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     check(r, "current_branch", status == PASS ? clear : status, current);
     if (gap > GAP_NONE)
         hint(r, status, fetch_gap_hint(gap));
+    if (current == not_a_branch)
+        hint(r, status, REQUEST_HINT);
     if (unsaved)
         hint(r, status, "Keep them with git switch -c NAME before you switch to another branch");
     free(names.items);
@@ -1150,6 +1195,9 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     if (gone && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n,
                       ", %d whose cached upstream is gone", gone);
+    if (requests && n > 0 && (size_t)n < sizeof summary)
+        n += snprintf(summary + n, sizeof summary - (size_t)n,
+                      ", %d whose upstream is not a branch on the server", requests);
     if (unfetched && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n,
                       ", %d left out by the fetch settings of this clone", unfetched);
@@ -1167,14 +1215,17 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         n += snprintf(summary + n, sizeof summary - (size_t)n, ", %s", doubt);
     if (!all_listed && n > 0 && (size_t)n < sizeof summary)
         snprintf(summary + n, sizeof summary - (size_t)n, ", list incomplete");
-    status = missing || gone || unfetched || !all_listed || unjudged ||
+    status = missing || gone || unfetched || requests || !all_listed || unjudged ||
              (doubt && evidence->malformed) ? UNKNOWN :
              ahead || behind || circular ? WARNING : clear;
     check(r, "other_branches", status, summary);
     for (int i = GAP_NONE + 1; i < GAP_COUNT; i++)
         if (other_gaps[i] && i != (int)gap)
             hint(r, status, fetch_gap_hint(i));
-    if (missing || gone || unfetched || ahead || behind || circular || !all_listed || unjudged)
+    if (requests && current != not_a_branch)
+        hint(r, status, REQUEST_HINT);
+    if (missing || gone || unfetched || requests || ahead || behind || circular || !all_listed ||
+        unjudged)
         hint(r, status, "Review individual branches with git branch -vv");
     /* A path can be a network share, so this never changes the verdict. */
     if (folders || unreadable) {
@@ -1193,6 +1244,7 @@ done:
     free(unpublished);
     free(unhosted);
     free(reply);
+    free(merges);
     free(cached.list);
     free(cached.names.items);
     return note;

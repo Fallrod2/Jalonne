@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -171,6 +172,166 @@ def tags():
     print("ok tags that are already on the server")
 
 
+def requests():
+    author, clone = project("reviewed")
+    text = "upstream is not a branch on the server, it may be a pull or merge request"
+    advice = "Do not push a pull or merge request"
+    for number in (7, 8):
+        git(author, "switch", "-qC", "work", "main")
+        commit(author, f"request-{number}")
+        for ref in (f"refs/pull/{number}/head", f"refs/merge-requests/{number}/head"):
+            git(author, "push", "-q", "origin", f"work:{ref}")
+
+    def review(copy, ref="refs/pull/7/head", *options):
+        cwd = clone(copy, *options)
+        git(cwd, "fetch", "-q", "origin", f"{ref}:pr-7")
+        git(cwd, "config", "branch.pr-7.remote", "origin")
+        git(cwd, "config", "branch.pr-7.merge", ref)
+        git(cwd, "switch", "-q", "pr-7")
+        return cwd
+
+    def current(cwd, code, status, wanted):
+        row = departure(cwd, code)["current_branch"]
+        assert row[:2] == (status, wanted), row
+        assert (advice in row[2]) == (wanted == text), row
+        return row[2]
+
+    def others(cwd, code, total, missing=0, followed=0):
+        row = departure(cwd, code)["other_branches"]
+        wanted = (f"{total} total, 0 ahead or divergent, 0 behind, "
+                  f"{missing} without cached upstream")
+        wanted += f", {followed} whose upstream is not a branch on the server" if followed else ""
+        assert row[:2] == ("UNKNOWN" if code else "PASS", wanted), row
+        assert (advice in row[2]) == bool(followed), row
+        return row[2]
+
+    title = "Branches that follow a pull or merge request"
+    setting, one, finish = guide(title)
+    never = "remote configured, but no cached remote branch for the current branch"
+    for source, ref in (("hint", "refs/pull/7/head"), ("other", "refs/pull/7/head"),
+                        ("guide", "refs/pull/7/head"), ("lab", "refs/merge-requests/7/head")):
+        cwd = review(f"review-{source}", ref)
+        hint = current(cwd, 2, "UNKNOWN", text)
+        git(cwd, "switch", "-q", "main")
+        other = others(cwd, 2, 1, followed=1)
+        # A branch that was never pushed keeps its own count and text.
+        git(cwd, "switch", "-qc", "mine")
+        commit(cwd, "mine")
+        current(cwd, 2, "UNKNOWN", never)
+        others(cwd, 2, 2, followed=1)
+        git(cwd, "switch", "-q", "pr-7")
+        current(cwd, 2, "UNKNOWN", text)
+        others(cwd, 2, 2, missing=1)
+        git(cwd, "branch", "-qD", "mine")
+        # Git itself suggests a command that publishes the branch.
+        assert "git push origin HEAD\n" in git(cwd, "push", "--dry-run", code=128)
+        if source in ("hint", "other"):
+            printed(cwd, hint if source == "hint" else other)
+        elif source == "guide":
+            follow(cwd, setting[:1])
+            current(cwd, 2, "UNKNOWN",
+                    "cached upstream is gone, the branch may have been merged and deleted")
+            follow(cwd, setting[1:])
+        else:
+            value = "+refs/merge-requests/*/head:refs/remotes/origin/mr/*"
+            assert f"`{value}`" in GUIDE.split(f"### {title}\n", 1)[1]
+            follow(cwd, [setting[0].split("'")[0] + f"'{value}'", *setting[1:]])
+        current(cwd, 0, "PASS", "matches cached upstream")
+        git(cwd, "fetch", "-q", "--prune")
+        current(cwd, 0, "PASS", "matches cached upstream")
+        assert {"origin/pr/8", "origin/mr/8"} & set(git(cwd, "branch", "-r").split())
+        git(cwd, "switch", "-q", "main")
+        others(cwd, 0, 1)
+        # Only a branch without commits of its own is deleted without a question.
+        git(cwd, "switch", "-q", "pr-7")
+        commit(cwd, "own")
+        current(cwd, 1, "WARNING", "ahead of cached upstream")
+        git(cwd, "switch", "-q", "main")
+        git(cwd, "branch", "-d", "pr-7", code=1)
+        if source != "lab":
+            assert git(cwd, "log", "--format=%s", "origin/pr/7..pr-7") == "own"
+        git(cwd, "branch", "-f", "pr-7", "pr-7~1")
+        git(cwd, "switch", "-q", "pr-7")
+        follow(cwd, finish)
+        others(cwd, 0, 0)
+
+    # One request, until a fetch with pruning.
+    cwd = review("review-one")
+    follow(cwd, one)
+    current(cwd, 0, "PASS", "commits on a cached remote branch")
+    git(cwd, "fetch", "-q", "--prune")
+    current(cwd, 2, "UNKNOWN", text)
+    git(cwd, "switch", "-q", "main")
+    git(cwd, "branch", "-d", "pr-7", code=1)
+    # A new request ref that was never cached, although the settings now include it.
+    cwd = review("review-unfetched")
+    git(cwd, "config", "remote.fork.url", "https://example.invalid/fork.git")
+    git(cwd, "config", "remote.fork.fetch", "+refs/pull/*/head:refs/remotes/fork/pr/*")
+    git(cwd, "config", "branch.pr-7.remote", "fork")
+    current(cwd, 2, "UNKNOWN", text)
+    git(cwd, "switch", "-q", "main")
+    others(cwd, 2, 1, followed=1)
+    # The upstream can be an address, and no remote needs to be left.
+    git(cwd, "config", "branch.pr-7.remote", "https://example.invalid/fork.git")
+    others(cwd, 2, 1, followed=1)
+    git(cwd, "config", "--remove-section", "remote.fork")
+    git(cwd, "config", "--remove-section", "remote.origin")
+    git(cwd, "switch", "-q", "pr-7")
+    current(cwd, 2, "UNKNOWN", text)
+    git(cwd, "switch", "-qc", "pr", "--no-track")
+    current(cwd, 2, "UNKNOWN", "no remote configured")
+    # A ref of this repository is on no server, and names must match in full.
+    cwd = review("review-local")
+    git(cwd, "tag", "base", "main")
+    git(cwd, "tag", "topic")
+    git(cwd, "branch", "pr")
+    for key, value in (("remote", "."), ("merge", "refs/tags/base")):
+        git(cwd, "config", f"branch.pr.{key}", value)
+    others(cwd, 2, 2, missing=1)
+    git(cwd, "switch", "-q", "pr")
+    others(cwd, 2, 2, followed=1)
+
+    # Unread settings prove nothing about the first branch, which then has no cause.
+    shim = root / "shim/git"
+    shim.parent.mkdir()
+    shim.write_text("#!/bin/sh\ncase \" $* \" in *' ^branch'*) exit 128;; esac\n"
+                    f"exec '{shutil.which('git')}' \"$@\"\n")
+    shim.chmod(0o700)
+    git(cwd, "switch", "-q", "main")
+    others(cwd, 2, 2, missing=1, followed=1)
+    row = departure(cwd, 2, PATH=f"{shim.parent}{os.pathsep}{env['PATH']}")["other_branches"]
+    assert row[0] == "UNKNOWN" and row[1].endswith(
+        " 2 without cached upstream, cannot read the branch settings"), row
+
+    # One more Git call at most, only when a branch has no other explanation.
+    def calls(code):
+        trace = root / "trace"
+        trace.unlink(missing_ok=True)
+        departure(cwd, code, GIT_TRACE2_EVENT=str(trace))
+        starts = [e["argv"] for e in map(json.loads, trace.read_text().splitlines())
+                  if e["event"] == "start"]
+        return len(starts) // 2, sum("^branch" in a or "|branch" in a for s in starts for a in s) // 2
+
+    cwd = clone("review-calls")
+    assert calls(0)[1] == 0
+    git(cwd, "branch", "same")
+    assert calls(0)[1] == 0
+    git(cwd, "switch", "-qc", "ahead", "--track", "origin/main")
+    commit(cwd, "ahead")
+    assert calls(1)[1] == 0
+    git(cwd, "switch", "-q", "main")
+    git(cwd, "fetch", "-q", "origin", "refs/pull/7/head:pr-0")
+    counts = []
+    for number in range(1, 9):
+        git(cwd, "branch", f"pr-{number}", "pr-0")
+        git(cwd, "config", f"branch.pr-{number}.remote", "origin")
+        git(cwd, "config", f"branch.pr-{number}.merge", "refs/pull/7/head")
+        if number in (1, 8):
+            counts.append(calls(2))
+    assert counts[0] == counts[1] and counts[0][1] == 1, counts
+    print("ok branches that follow a pull or merge request")
+
+
 with tempfile.TemporaryDirectory(prefix="jalonne-advice-") as home:
     root = Path(home).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(root), GIT_CONFIG_GLOBAL=str(root / "config"),
@@ -180,3 +341,4 @@ with tempfile.TemporaryDirectory(prefix="jalonne-advice-") as home:
                GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid")
     (root / "config").write_text("[init]\n\tdefaultBranch = main\n")
     tags()
+    requests()
