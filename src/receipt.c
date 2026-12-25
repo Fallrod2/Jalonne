@@ -938,16 +938,12 @@ static bool uses_askpass(struct output *o)
     return program && *program;
 }
 
-/* What to do after a query of url that failed for a reason only Git can show. note
- * is the ssh_command detail, or NULL. git ls-remote can work where receipt does not,
- * so say when it uses something that receipt leaves out. */
 #define SEE_WHY "run git ls-remote with this remote to see why"
-static const char *connection_hint(struct output *o, const char *url, const char *note)
+/* note is the ssh_command detail, or NULL. git ls-remote can work where receipt does
+ * not, so say when it uses an SSH command that receipt leaves out. Else NULL. */
+static const char *ssh_hint(const char *note)
 {
     const char *command = getenv("GIT_SSH_COMMAND");
-    if (https_url(url) && uses_askpass(o))
-        return SEE_WHY "; it can get the login from an askpass program, which receipt "
-               "does not use, so a credential helper must hold the login";
     /* A user command with unsupported options, or that the address rules out. */
     if (note && (strstr(note, "not used") || strstr(note, "unusual")))
         return SEE_WHY "; it can work because it uses the SSH command that receipt did not "
@@ -957,7 +953,17 @@ static const char *connection_hint(struct output *o, const char *url, const char
         return SEE_WHY "; it can work because it uses the SSH command that receipt ignored, "
                "so if you trust it, set it in your global Git configuration or put its "
                "options in your SSH configuration file";
-    return SEE_WHY ", then run receipt again";
+    return NULL;
+}
+
+/* What to do after a query of url that failed for a reason only Git can show. */
+static const char *connection_hint(struct output *o, const char *url, const char *note)
+{
+    if (https_url(url) && uses_askpass(o))
+        return SEE_WHY "; it can get the login from an askpass program, which receipt "
+               "does not use, so a credential helper must hold the login";
+    const char *hint = ssh_hint(note);
+    return hint ? hint : SEE_WHY ", then run receipt again";
 }
 
 /* branch is the full ref in HEAD, or empty. tag_object receives the advertised
@@ -989,7 +995,7 @@ static bool advertised(struct report *r, struct output *o, char *remote,
             const char *detail = why("remote unavailable");
             if (git_last_failure() == GIT_COMPLETED)
                 r->hint = connection_hint(o, url, note);
-            else if (git_last_failure() == GIT_TIMEOUT)
+            else if (git_last_failure() == GIT_TIMEOUT && !(r->hint = ssh_hint(note)))
                 r->hint = "the server or a login helper did not answer in time; check the network "
                           "and run git ls-remote with this remote before you raise the limit";
             check(r, "remote_commit", UNKNOWN, detail);
@@ -1230,6 +1236,12 @@ static const char *other_branches(struct output *o, const struct destination *ds
     snprintf(format, sizeof format, "%%(ahead-behind:%s) %%(refname:lstrip=2)", live);
     if (GIT(o, "for-each-ref", "--format", format, "refs/heads/")) {
         problem = why(unclear);
+        goto done;
+    }
+    /* Nothing is listed only when this clone has no local branch at all. */
+    if (!o->len && !o->warned && *dst->branch) {
+        if (GIT(o, "show-ref", "--exists", (char *)dst->branch) != 2)
+            problem = why(unread);
         goto done;
     }
     bool warned = o->warned;

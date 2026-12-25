@@ -28,7 +28,7 @@ Departure and receipt read the text of the symbolic links in a commit from local
 
 ## Credentials for a live receipt
 
-A live receipt never asks a question. It turns off Git's password prompts and askpass programs, tells credential helpers not to interact and refuses an unknown SSH host key. Git and everything it starts for this query also run without a terminal, and ssh may not open a window. If the server needs an answer, `remote_commit` is UNKNOWN with `remote unavailable` and the receipt exits 2, even though the server is up and `git push` works when you type a password. An unreachable server gives the same message.
+A live receipt never asks a question. It turns off Git's password prompts and askpass programs, tells credential helpers not to interact and refuses an unknown SSH host key. Git and everything it starts for this query also run without a terminal, and ssh may not open a window or run an askpass program, even one that would answer by itself, such as a desktop wallet with the passphrase of a jump host key. If the server needs an answer, `remote_commit` is UNKNOWN with `remote unavailable` and the receipt exits 2, even though the server is up and `git push` works when you type a password. An unreachable server gives the same message.
 
 Credentials must therefore be available without a question:
 
@@ -36,7 +36,7 @@ Credentials must therefore be available without a question:
 - For SSH, a key that needs no passphrase prompt, usually because it is loaded in your SSH agent, and a host key you have already accepted.
 - For a jump host (`ProxyJump`, or a `ProxyCommand` that runs ssh), the same is needed for each host on the way. The second ssh that contacts it cannot ask either, so receipt ends with `remote unavailable`.
 
-A helper of your own that reads `/dev/tty` fails at once during this query. It must answer without a question.
+A helper or `ProxyCommand` of your own that needs `/dev/tty`, even only to show a message, fails at once during this query. It must work without a terminal. A login tool that remembers its approval for one terminal, as `sudo` can, may refuse or ask for it again.
 
 Some editors set `GIT_ASKPASS` in their built-in terminal, and `core.askPass` or `SSH_ASKPASS` do the same: Git then gets the login from that program. `git ls-remote` and `git push` work there without a question, but receipt never starts an askpass program, because it could open a window. If one is set and an HTTPS query fails, the hint says so without naming it. Save the login in a credential helper. To test that, run the command below without the askpass program, for example `GIT_ASKPASS= git ls-remote origin`.
 
