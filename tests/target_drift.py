@@ -28,6 +28,8 @@ for arg in "$@"; do
             fetch) exec "$REAL_GIT" config remote.origin.url "$OTHER" ;;
             extra) exec "$REAL_GIT" config --add remote.origin.url "$OTHER" ;;
             rewrite) exec "$REAL_GIT" config "url.$OTHER.insteadOf" "$FIRST" ;;
+            branch) exec "$REAL_GIT" config branch.main.remote elsewhere ;;
+            pushes) exec "$REAL_GIT" config branch.main.pushRemote elsewhere ;;
             missing) exec "$REAL_GIT" remote remove origin ;;
         esac
         exit 1
@@ -51,8 +53,11 @@ def check(mode, plain=False):
         git("-C", repo, "config", "remote.origin.pushurl", first)
     counter.write_text("")
     args = [binary, "receipt", "--expect", head]
-    if mode == "switch":
-        # An explicit ref stays the same, leaving only the local branch to differ.
+    if mode in ("branch", "pushes"):
+        # The named branch supplies the remote even when HEAD is elsewhere.
+        git("-C", repo, "switch", "-q", "--detach")
+    if mode in ("switch", "branch", "pushes"):
+        # An explicit ref stays the same, leaving only the branch or its remote to differ.
         args += ["--branch", "main"]
     if not plain:
         args.append("--json")
@@ -82,6 +87,10 @@ def check(mode, plain=False):
         assert git("-C", repo, "rev-parse", "HEAD") == head
         git("-C", repo, "switch", "-q", "main")
         git("-C", repo, "branch", "-q", "-D", "other")
+    if mode in ("branch", "pushes"):
+        assert details["snapshot"] == "branch or target changed during inspection"
+        git("-C", repo, "config", "--remove-section", "branch.main")
+        git("-C", repo, "switch", "-q", "main")
     if mode == "rewrite":
         assert git("-C", repo, "config", "remote.origin.url") == str(first)
         assert git("-C", repo, "remote", "get-url", "origin") == str(other)
@@ -109,6 +118,6 @@ with tempfile.TemporaryDirectory(prefix="jalonne-drift-") as root:
     git("init", "--bare", "-b", "main", other)
     head = git("-C", "work", "rev-parse", "HEAD")
     for mode in ("stable", "both", "push", "fetch", "extra", "rewrite", "missing",
-                 "commit", "switch"):
+                 "commit", "switch", "branch", "pushes"):
         check(mode)
     check("both", plain=True)

@@ -1,0 +1,166 @@
+"""The remote of j receipt --branch NAME depends on NAME, not on what is checked out."""
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+
+from fixture_files import empty_template
+
+binary = Path(sys.argv[1]).resolve()
+if not __debug__:
+    raise RuntimeError("Run with assertions enabled")
+
+PUSH = "push remote differs; choose with --remote"
+UNSET = "the named branch has no remote setting; choose with --remote"
+LOCAL = "upstream is a local branch; choose with --remote"
+AMBIGUOUS = "ambiguous or unreadable Git configuration"
+
+
+def run(cwd, *args):
+    return sp.run(args, cwd=cwd, env=env, capture_output=True, timeout=15)
+
+
+def git(*args):
+    p = run(repo, "git", "-c", "maintenance.auto=false", *args)
+    assert p.returncode == 0, (args, p.stderr)
+    return p.stdout.decode().strip()
+
+
+def receipt(code, *args, target=None, remote=None, revision=None):
+    """Give the checks, after comparing the target, remote and revision details."""
+    p = run(repo, binary, "receipt", "--json", *args)
+    assert p.stdout, (heads, args, p.stderr)
+    data = json.loads(p.stdout)
+    checks = {c["id"]: (c["status"], c["detail"]) for c in data["checks"]}
+    where = (heads, args, checks)
+    assert p.returncode == data["exit_code"] == code and not p.stderr, where
+    if target:
+        assert checks["target"] == ("UNKNOWN", target) and "remote" not in checks, where
+    if remote:
+        assert checks["remote"] == ("PASS", remote), where
+    if revision:
+        assert checks["revision"][1] == revision, where
+    # The report names the remote but never its address.
+    assert b"private-marker" not in p.stdout, where
+    if heads == "detached":
+        text = run(repo, binary, "receipt", *args)
+        assert text.returncode == code and (not remote or remote.encode() in text.stdout), where
+        assert b"private-marker" not in text.stdout + text.stderr, where
+    return checks
+
+
+def everywhere():
+    """Check out main, no branch, and branches with and without a remote, in turn."""
+    global heads
+    for heads in ("main", "detached", "plain", "tracking", "stacked"):
+        git("switch", "-q", *(["--detach", "main"] if heads == "detached" else [heads]))
+        yield heads
+    git("switch", "-q", "main")
+
+
+with tempfile.TemporaryDirectory(prefix="jalonne-branch-remote-") as directory:
+    tmp = Path(directory).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(tmp), GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", LC_ALL="C",
+               GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="test@example.invalid",
+               GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
+    env["GIT_TEMPLATE_DIR"] = empty_template(tmp)
+    heads, repo = "main", tmp / "work"
+    repo.mkdir()
+    git("init", "-q", "-b", "main")
+    for name in ("origin", "school"):
+        git("init", "-q", "--bare", "-b", "main", tmp / f"private-marker-{name}.git")
+        git("remote", "add", name, tmp / f"private-marker-{name}.git")
+    git("commit", "-q", "--allow-empty", "-m", "first")
+    git("push", "-q", "-u", "school", "main")
+    git("tag", "handin")
+    git("push", "-q", "school", "handin")
+    git("commit", "-q", "--allow-empty", "-m", "second")
+    # Only the student's own copy has the second commit.
+    git("push", "-q", "origin", "main", "main:refs/heads/spare", "main:refs/heads/absent")
+    for name in ("plain", "tracking", "spare"):
+        git("branch", "-q", "--no-track", name)
+    git("config", "branch.tracking.remote", "school")
+    git("config", "branch.tracking.merge", "refs/heads/main")
+    git("branch", "-q", "--track", "stacked", "main")
+    spec = tmp / "handin.rules"
+    spec.write_text("jarvis-spec 1\nrequire Makefile\n")
+
+    # The remote of the named branch, from every HEAD and with every other option.
+    main = ("--branch", "main")
+    for _ in everywhere():
+        receipt(1, *main, remote="school", revision="ahead")
+        receipt(2, *main, "--offline", remote="school")
+        checks = receipt(1, *main, "--spec", spec, remote="school", revision="ahead")
+        assert checks["required_file"] == ("FAIL", "Makefile"), checks
+        receipt(2, "--branch", "stacked", target=LOCAL)
+        # An explicit remote always wins, and needs no setting.
+        receipt(0, *main, "--remote", "origin", remote="origin", revision="synchronized")
+        receipt(0, "--branch", "spare", "--remote", "origin", remote="origin")
+
+    # Its push remote stops the choice, as for the current branch.
+    for key in ("branch.main.pushRemote", "remote.pushDefault"):
+        git("config", key, "origin")
+        for _ in everywhere():
+            receipt(2, *main, target=PUSH)
+            receipt(1, *main, "--remote", "school", remote="school")
+        git("config", "--unset", key)
+    # The push remote of the branch in HEAD says nothing about another branch.
+    git("config", "branch.tracking.pushRemote", "origin")
+    for _ in everywhere():
+        receipt(1, *main, remote="school")
+    git("config", "--unset", "branch.tracking.pushRemote")
+    git("config", "--add", "branch.main.remote", "")
+    for _ in everywhere():
+        receipt(2, *main, target=AMBIGUOUS)
+    git("config", "--unset-all", "branch.main.remote")
+    git("config", "branch.main.remote", "school")
+
+    # Without a setting, origin is the default, for a branch that exists here or not. When
+    # the branch in HEAD has another remote, that one is no longer followed: receipt asks.
+    for name in ("spare", "absent"):
+        for _ in everywhere():
+            if heads in ("detached", "plain"):
+                receipt(0, "--branch", name, remote="origin", revision="synchronized")
+            else:
+                receipt(2, "--branch", name, target=UNSET)
+    git("config", "branch.plain.pushRemote", "school")
+    git("switch", "-q", "plain")
+    receipt(2, "--branch", "spare", target=UNSET)
+    git("config", "--unset", "branch.plain.pushRemote")
+    # A setting for the pushes of that branch, or of every branch, settles it.
+    for key in ("branch.spare.pushRemote", "remote.pushDefault"):
+        git("config", key, "origin")
+        for _ in everywhere():
+            receipt(0, "--branch", "spare", remote="origin", revision="synchronized")
+        git("config", key, "school")
+        for _ in everywhere():
+            receipt(2, "--branch", "spare", target=PUSH)
+        git("config", "--unset", key)
+
+    # Tags belong to no branch. Their choice is unchanged.
+    for state, name in (("main", "school"), ("tracking", "school"), ("--detach", "origin")):
+        git("switch", "-q", state)
+        checks = receipt(1, "--tag", "handin", remote=name)
+        assert checks["remote_commit"][0] == ("PASS" if name == "school" else "FAIL"), checks
+
+    # A single remote needs no setting and no name. A second address adds no remote, nor
+    # does a setting for a remote without an address.
+    git("remote", "remove", "origin")
+    git("push", "-q", "school", "main:refs/heads/spare")
+    git("config", "remote.origin.prune", "true")
+    for _ in everywhere():
+        if heads != "stacked":
+            receipt(0, "--branch", "spare", remote="school", revision="synchronized")
+    git("switch", "-q", "main")
+    git("config", "--add", "remote.school.url", tmp / "private-marker-second.git")
+    checks = receipt(2, "--branch", "spare")
+    assert checks["remote"] == ("UNKNOWN", "multiple or different fetch and push URLs"), checks
+    git("remote", "remove", "school")
+    git("config", "--unset", "remote.origin.prune")  # Git would take the name for a path.
+    checks = receipt(1, "--branch", "spare")
+    assert checks["remote"] == ("FAIL", "origin is not configured in this repository"), checks
+
+print("ok receipt takes the remote from the named branch, whatever is checked out")
