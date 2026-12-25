@@ -363,8 +363,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
                "both-\u00e9.C": 100644, f"both-{acute}.c": 100644,
                f"own-{acute}.c": 100644, "own-\u00e9.c": 100644,
                "deep/viet-e\u0302\u0301.c": 100644}
-    for name, mode in entries.items():
-        git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{name}")
+    # Git for macOS composes its arguments but not its input.
+    sp.run(["git", "-C", repo, "update-index", "-z", "--index-info"], env=env, check=True,
+           input="".join(f"{mode} {blob}\t{name}\0" for name, mode in entries.items()).encode(),
+           capture_output=True, timeout=30)
     git("commit", "-qm", "accents")
     git("clone", "-q", "--bare", repo, tmp / "accents.git", cwd=tmp)
     git("remote", "add", "origin", tmp / "accents.git")
