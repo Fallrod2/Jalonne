@@ -9,6 +9,7 @@
 - Show the full date in the dashboard list for a project paused in another year, so that an old pause does not look recent (#445).
 - Say in receipt when the upstream is a local branch, and to choose the target with `--remote` (#426).
 - Show the advice for an ignored directory in the dashboard departure view too, instead of printing it behind the view (#443).
+- Name `TERM` when `j -i` refuses to start in a terminal where it is missing, empty or `dumb`, and treat an empty `TERM` like a missing one (#434).
 
 ## [0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) — 2026-12-25
 

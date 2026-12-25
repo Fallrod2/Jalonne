@@ -109,6 +109,25 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
             until(b"\x1b[?1049l")
         finally:
             stop(proc)
+    # Without a usable TERM, no escape sequence is sent and the message says why.
+    texts = set()
+    for term in (None, "", "dumb"):
+        bare = {name: value for name, value in env.items() if name not in ("TERM", "NO_COLOR")}
+        if term is not None:
+            bare["TERM"] = term
+        for streams, named in (((slave, slave), True), ((sp.DEVNULL, slave), False),
+                               ((slave, sp.DEVNULL), False)):
+            refused = sp.run([binary, "-i"], stdin=streams[0], stdout=streams[1], stderr=sp.PIPE,
+                             cwd=repo, env=bare, timeout=15)
+            assert refused.returncode == 64, (term, refused)
+            assert (b"TERM" in refused.stderr and b"j --plain" in refused.stderr) == named, refused
+            assert (b"needs a terminal. See" in refused.stderr) != named, refused
+        sp.run([binary], stdin=slave, stdout=slave, cwd=repo, env=bare, check=True, timeout=15)
+        os.write(slave, b"end of output")
+        text = until(b"end of output")
+        assert text.count(b"JALONNE") == 1 and b"\x1b" not in text, (term, text)
+        texts.add(re.sub(rb"\d\d:\d\d", b"", text))
+    assert len(texts) == 1, texts
     for leave in ("quit", "interrupt", "signal"):
         resize(24, 80)
         with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
