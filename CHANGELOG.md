@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Compatibility changes
+
+- When a negative fetch refspec excludes the upstream, `cached_upstream` is null in the dashboard JSON, and `j doctor` exits 1 instead of 0 (#582).
+
+### Fixed
+
+- The dashboard no longer shows ahead and behind counts for an upstream that a negative fetch refspec excludes, and `j doctor` warns about it with the commands to run (#582).
+
 ## [0.8.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.0) — 2026-12-25
 
 ### What you will notice
