@@ -333,6 +333,16 @@ git add Makefile main.c
 git commit -m "Dernière correction"
 j spec check "$HOME/rendu.rules"
 git push origin main
+j receipt --remote origin --branch main --require Makefile
+```
+
+Arrête-toi ici et lis ce reçu avant de créer le tag. `j spec check` ne regarde que le dernier commit : un fichier oublié par `git add` peut manquer sans qu’il le signale, si ta liste de règles ne l’exige pas. Continue seulement si les lignes `staged`, `unstaged` et `untracked` affichent `none` et si `revision` affiche `synchronized`.
+
+Si tu as oublié un fichier, qu’il soit nouveau ou modifié, ajoute-le avec `git add`, fais un commit, envoie-le avec `git push origin main`, puis relance ce reçu. `git status` donne les noms des fichiers. Si un fichier nouveau ne doit pas faire partie du rendu, par exemple un programme compilé, inscris son nom dans `.git/info/exclude`, qui reste sur ta machine. Une modification que tu ne veux pas rendre peut être mise de côté avec `git stash`.
+
+Quand le reçu convient, crée le tag et envoie-le.
+
+```sh
 git tag -a rendu-final -m "Rendu final"
 git push origin rendu-final
 j receipt --remote origin --tag rendu-final --require Makefile
