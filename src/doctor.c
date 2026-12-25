@@ -292,9 +292,8 @@ static bool worktree_checks(struct report *r, struct output *o)
     bool inside = line && length == sizeof "true" - 1 &&
                   !memcmp(o->data, "true", length);
     if (rc == 128 && repository_possible()) {
-        check(r, "worktree", UNKNOWN,
-              folder_gone() ? GONE_HINT :
-              "possible repository Git cannot open, check its ownership and metadata");
+        check(r, "worktree", UNKNOWN, folder_gone() ? GONE_HINT :
+              "possible repository Git cannot open, see git status");
         return false;
     }
     bool outside = line && length == sizeof "false" - 1 && !memcmp(o->data, "false", length);
