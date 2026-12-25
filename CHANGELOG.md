@@ -17,6 +17,8 @@
 - `j doctor` no longer warns about Git filters, such as a global Git LFS setup, that no file in the clone selects ([#640](https://github.com/Fallrod2/Jalonne/issues/640)).
 - `j receipt` names the next step for submodule folders without a usable `.git` or commit, embedded repositories, local submodule urls and links that leave the repository, in text and JSON. It says to copy a submodule folder before any repair ([#629](https://github.com/Fallrod2/Jalonne/issues/629)).
 - `j departure --json` has the advice of the plain report in an optional `hint`, as receipt and doctor do. Several lines are separated by a newline. Schema 1 stays, but a script that accepts only `id`, `status` and `detail` in a check must accept `hint` ([#630](https://github.com/Fallrod2/Jalonne/issues/630)).
+- Departure no longer passes another branch or a tag that is amended, rebased or moved during the check. It judges exactly the commits that it listed ([#642](https://github.com/Fallrod2/Jalonne/issues/642)).
+- Departure no longer reports `list incomplete` when a fetch or another command creates a tag or branch during the check ([#643](https://github.com/Fallrod2/Jalonne/issues/643)).
 
 ## [0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) — 2026-12-25
 
