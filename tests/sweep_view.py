@@ -116,7 +116,8 @@ def compare(**extra):
     for rows, columns in SIZES:
         frames = browse([binary, "-i"], home, {**env, **extra}, rows, columns,
                         [b"s"] + [b"j"] * (len(plain) - 1))[1:]
-        for (status, number, name, text), (lines, _) in zip(plain, frames, strict=True):
+        assert len(plain) == len(frames)
+        for (status, number, name, text), (lines, _) in zip(plain, frames):
             where = name, columns, text, lines
             selected, = (line for line in lines if line.startswith("  >"))
             assert selected[3:].split()[0] == number and f"  {status}" in selected, where
