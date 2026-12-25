@@ -262,6 +262,84 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-view-") as directory:
     run(home, binary, "forget", "--all")
     print("ok the view names why the upstream is unknown")
 
+    # Alerts beside edits, operations and a missing upstream.
+    submodule(project("uncached"))
+    root = project("localurl")
+    (root / ".gitmodules").write_text('[submodule "mod"]\n\tpath = mod\n\turl = /srv/mod\n')
+    git(root, "update-index", "--add", "--cacheinfo",
+        f"160000,{git(root, 'rev-parse', 'HEAD')},mod")
+    git(root, "add", ".gitmodules")
+    git(root, "commit", "-q", "-m", "record")
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (root / "mod").mkdir()
+    root = project("edited")
+    submodule(root)
+    (root / "file").write_text("two\n")
+    root = project("unpushed")
+    submodule(root)
+    git(root, "switch", "-q", "-c", "topic", "--no-track")
+    mod = submodule(project("compared"))
+    git(mod, "update-ref", "-d", "refs/remotes/origin/main")
+    git(mod, "symbolic-ref", "-d", "refs/remotes/origin/HEAD")
+    root = project("held")
+    git(root, "update-ref", "MERGE_AUTOSTASH", "HEAD")
+    (root / "file").write_text("two\n")
+    root = project("several")
+    submodule(root, "/srv/mod")
+    git(root, "update-ref", "MERGE_AUTOSTASH", "HEAD")
+    root = project("everything")
+    submodule(root, "/srv/mod")
+    git(root, "update-ref", "MERGE_AUTOSTASH", "HEAD")
+    (root / "file").write_text("two\n")
+    root = project("conflict")
+    submodule(root)
+    git(root, "switch", "-q", "-c", "other")
+    (root / "file").write_text("two\n")
+    git(root, "commit", "-qam", "two")
+    git(root, "switch", "-q", "main")
+    (root / "file").write_text("three\n")
+    git(root, "commit", "-qam", "three")
+    git(root, "merge", "other", code=1)
+    root = project("merging")
+    git(root, "switch", "-q", "-c", "other")
+    (root / "file").write_text("two\n")
+    git(root, "commit", "-qam", "two")
+    git(root, "switch", "-q", "main")
+    (root / "file").write_text("three\n")
+    git(root, "commit", "-qam", "three")
+    git(root, "merge", "other", code=1)
+    root = project("filtered")
+    submodule(root)
+    git(root, "update-index", "--assume-unchanged", "file")
+    root = project("unusable")
+    submodule(root, "/srv/mod")
+    (root / "mod" / ".git").rename(home / "mod-git")
+    for name in ("uncached", "localurl", "edited", "unpushed", "compared", "held", "several",
+                 "everything", "conflict", "merging", "filtered", "unusable"):
+        pause(home / name)
+    shown = compare()
+    expect(shown, "uncached", "WORKTREE", "submodule not cached",
+           "submodule commit on no cached remote branch", DEPARTURE)
+    expect(shown, "localurl", "WORKTREE", "local submodule",
+           "submodule url only works here", DEPARTURE)
+    expect(shown, "compared", "WORKTREE", "submodule no remote",
+           "submodule without a cached remote branch", DEPARTURE)
+    for name, word in (("edited", "submodule"), ("held", "autostash")):
+        for columns in (38, 80):
+            panel = shown[name, columns][1]
+            assert word in panel["WORKTREE"] and "1" in panel["WORKTREE"], panel
+            assert panel["IN REPO"] == DEPARTURE, panel
+    for columns in (38, 80, 140):
+        panel = shown["unpushed", columns][1]
+        assert "submodule" in panel["WORKTREE"] and "cached" in panel["CACHED"], panel
+    assert MORE.search(shown["everything", 38][1]["WORKTREE"]), shown["everything", 38]
+    assert "conflict" in shown["conflict", 38][1]["WORKTREE"], shown["conflict", 38]
+    assert shown["merging", 38][1]["WORKTREE"] == "1 conflict  merge", shown["merging", 38]
+    assert shown["merging", 38][1]["IN REPO"] == "git status", shown["merging", 38]
+    assert "Submodule unusable" in shown["unusable", 80][0], shown["unusable", 80]
+    run(home, binary, "forget", "--all")
+    print("ok the panel names or counts every alert beside other evidence")
+
     # Notes on the address of the upstream.
     second = "https://example.invalid/second"
     for name, url, pushes in (("one", None, ()), ("two", None, (remote, second)),
