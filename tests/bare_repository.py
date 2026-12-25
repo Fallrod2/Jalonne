@@ -137,3 +137,69 @@ with tempfile.TemporaryDirectory(prefix="jalonne-bare-") as directory:
     assert report(work / ".git/.bare", 0, "spec", "check", rules, GIT_DIR=".")["commit"] == "PASS"
     assert run(tmp, "sweep").returncode in (0, 1)
     print("ok explicit, linked, submodule and .git selections are unchanged")
+
+    # Inside a bare layout, say how to name it. Only plain file evidence counts.
+    hint = b"  hint: bare repository layout, name it with GIT_DIR only if you trust it\n"
+    refused = b"  hint: Git cannot open this repository, run j doctor\n"
+    blame = "possible repository Git cannot open, check its ownership and metadata"
+    named = "bare repository layout, name it with GIT_DIR only if you trust it"
+
+    def worktree(cwd, code, **extra):
+        result = run(cwd, "doctor", "--json", **extra)
+        assert result.returncode == code and not result.stderr, (cwd, result)
+        row = next(c for c in json.loads(result.stdout)["checks"] if c["id"] == "worktree")
+        return row["status"], row["detail"]
+
+    def spec(cwd):
+        result = run(cwd, "spec", "check", rules)
+        assert result.returncode == 2 and not result.stderr, (cwd, result)
+        assert b"hint" not in run(cwd, "spec", "check", rules, "--json").stdout
+        return result.stdout
+
+    def board(cwd, code):
+        result = run(cwd, "dashboard", "--json")
+        assert result.returncode == code, (cwd, result)
+        assert json.loads(result.stdout)["repository_unreadable"] == (code == 2), (cwd, result)
+        text = run(cwd, "dashboard")
+        assert text.returncode == code and not text.stderr, (cwd, text)
+        return text.stdout
+
+    lab = tmp / "lab"
+    lab.mkdir()
+    git(lab, "clone", "--bare", bare, ".bare")
+    (lab / ".git").write_text("gitdir: ./.bare\n")
+    store = lab / ".bare"
+    assert board(lab, 0) and worktree(lab, 0)[0] == "SKIPPED"
+    for cwd in (bare, bare / "refs"):
+        assert hint in spec(cwd), cwd
+        assert worktree(cwd, 0)[0] == "SKIPPED", cwd
+        board(cwd, 0)
+    for cwd in (store, store / "refs"):
+        assert hint in spec(cwd), cwd
+        assert worktree(cwd, 2) == ("UNKNOWN", named), cwd
+        assert b"name it with GIT_DIR." in board(cwd, 2), cwd
+    assert report(store, 0, "spec", "check", rules, GIT_DIR=".")["required_file"] == "PASS"
+    # A committed folder gets the same words, which never call it safe.
+    assert hint in spec(folder) and worktree(folder, 2) == ("UNKNOWN", named)
+    assert not marker.exists()
+    # The configuration is not read: the message holds when it is damaged.
+    config = (store / "config").read_bytes()
+    (store / "config").write_text("[broken\n")
+    assert hint in spec(store) and worktree(store, 2) == ("UNKNOWN", named)
+    (store / "config").write_bytes(config)
+    # Without the files of a repository, the message and the exit code stay.
+    for name, damage in (("HEAD", "garbage\n"), ("HEAD", None), ("objects", None),
+                         ("refs", None)):
+        (store / name).rename(tmp / "aside")
+        if damage:
+            (store / name).write_text(damage)
+        assert refused in spec(store), (name, damage)
+        assert worktree(store, 2) == ("UNKNOWN", blame), (name, damage)
+        assert b"GIT_DIR" not in board(store, 2), (name, damage)
+        (tmp / "aside").replace(store / name)
+    # Git opens a .git directory by itself, so its failure has another cause.
+    (work / ".git/config").write_text("[broken\n")
+    for cwd in (work, work / ".git", work / ".git/refs"):
+        assert hint not in spec(cwd), cwd
+        assert worktree(cwd, 2) == ("UNKNOWN", blame), cwd
+    print("ok a bare layout is named with GIT_DIR, damaged folders keep their message")

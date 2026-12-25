@@ -17,7 +17,7 @@ struct board {
     struct session here;
     struct operation operation; /* No kind without a readable worktree. */
     long long taken;
-    bool repo, failed, tracking;
+    bool repo, failed, bare, tracking;
     const char *history_error; /* Code from codes.h, NULL when readable. */
     unsigned ahead, behind;
 };
@@ -39,6 +39,8 @@ static int refresh(struct board *b)
     if (b->repo && !*b->here.head)
         b->repo = GIT(o, "rev-parse", "--verify", "--quiet", "HEAD") == 1;
     b->failed = !b->repo && (*b->here.root || !worktree_absent(o));
+    /* Git refused, and the files show why. A timeout proves neither. */
+    b->bare = b->failed && !*b->here.root && repository_refused(o, -1) && bare_layout_here();
     if (b->repo)
         pending_operation(&b->operation, o, -1);
     b->tracking = b->repo && *b->here.head && *b->here.branch &&
@@ -137,6 +139,11 @@ static void current(const struct board *b, const struct screen *v)
                                  "            Enter the project again." :
                                  "            The current folder was deleted or replaced.\n"
                                  "            Enter the project folder again.");
+        else if (b->bare)
+            puts(v->width < 64 ? "            Bare layout not opened.\n"
+                                 "            GIT_DIR, only if trusted." :
+                                 "            Bare repository layout, not opened.\n"
+                                 "            If you trust it, name it with GIT_DIR.");
         else
             puts(v->width < 64 ? "            Git inspection failed." :
              *s->root ? "            Inspection failed. Cannot read branch or commit." :

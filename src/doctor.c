@@ -293,7 +293,7 @@ static bool worktree_checks(struct report *r, struct output *o)
                   !memcmp(o->data, "true", length);
     if (rc == 128 && repository_possible()) {
         check(r, "worktree", UNKNOWN,
-              folder_gone() ? GONE_HINT :
+              folder_gone() ? GONE_HINT : bare_layout_here() ? BARE_HINT :
               "possible repository Git cannot open, check its ownership and metadata");
         return false;
     }
