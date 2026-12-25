@@ -635,6 +635,11 @@ int rules_check(const struct rules *rules, struct report *r, struct output *o,
             r->hint = f->other_case ? "this revision has a match in different letter case" :
                       f->other_accents ? "this revision has a match with its accented letters "
                                          "stored in another form" : NULL;
+        else if (complete && f->rule->kind == FORBID && f->result == FAIL && !r->show_paths)
+            r->hint = show_lines ?
+                      "run again with --show-paths to list matching paths" :
+                      "run j spec check with --show-paths to list matching paths; "
+                      "add --commit when the checked commit is not HEAD";
         check_at(r, ids[f->rule->kind], complete ? f->result : UNKNOWN, f->rule->path,
                  show_lines ? f->rule->line : 0);
         r->extra = NULL;
