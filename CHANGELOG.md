@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Suggest `j resume N --changes` in `sweep` only when a changed project has a commit both at the pause and now (#425).
+
 ## [0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) — 2026-12-25
 
 ### What you will notice
