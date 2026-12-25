@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess as sp
 import sys
@@ -203,3 +204,72 @@ with tempfile.TemporaryDirectory(prefix="jalonne-bare-") as directory:
         assert hint not in spec(cwd), cwd
         assert worktree(cwd, 2) == ("UNKNOWN", blame), cwd
     print("ok a bare layout is named with GIT_DIR, damaged folders keep their message")
+
+    # Git records a linked worktree as it was typed, which can be another spelling.
+    disk, typed, extra = tmp / "Dev/lab", tmp / "dev/lab", tmp / "extra"
+    hub, main = disk / ".bare", disk / "main"
+    disk.mkdir(parents=True)
+    git(disk, "clone", "--bare", tmp / "module.git", hub)
+    git(hub, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    git(hub, "fetch", "origin")
+    git(hub, "worktree", "add", main, "main")
+    git(main, "branch", "--set-upstream-to=origin/main")
+    shim, listing = tmp / "shim", tmp / "listing"
+    shim.mkdir()
+    (shim / "git").write_text(
+        '#!/bin/sh\ncase " $* " in *" worktree list "*) exec cat "$LISTING" ;; esac\n'
+        f'exec {shlex.quote(shutil.which("git"))} "$@"\n')
+    (shim / "git").chmod(0o700)
+    path = f"{shim}{os.pathsep}{env['PATH']}"
+    only = "current only"
+    others = "inspect other worktrees with git worktree list"
+    stale = "other entries look stale, check git worktree list before git worktree prune"
+
+    def listed(code, detail, change=lambda text: text):
+        """Departure in main, with a changed copy of what Git lists there."""
+        text = sp.run(["git", "worktree", "list", "--porcelain", "-z"], env=env, cwd=main,
+                      check=True, capture_output=True, text=True, timeout=15).stdout
+        listing.write_text(change(text))
+        result = run(main, "departure", "--json", PATH=path, LISTING=str(listing))
+        found = next(c for c in json.loads(result.stdout)["checks"] if c["id"] == "worktrees")
+        assert (result.returncode, found["detail"]) == (code, detail), result
+
+    def respelled(text):
+        assert text.count(f"worktree {main}\0") == 1, text
+        return text.replace(f"worktree {main}\0", f"worktree {typed / 'main'}\0")
+
+    listed(0, only)
+    # On a volume that ignores case both spellings already lead to the same folder.
+    if not typed.exists():
+        listed(1, others, respelled)  # Nothing can be read there, so it stays another one.
+        typed.parent.symlink_to(disk.parent)
+    listed(0, only, respelled)
+    # The same directory with another branch is the entry of another checkout.
+    listed(1, others, lambda text: respelled(text).replace("refs/heads/main", "refs/heads/side"))
+    listed(1, others, lambda text: respelled(text).replace("branch refs/heads/main", "detached"))
+    # Beside the exact path, a second entry for the directory is another one too.
+    listed(1, others, lambda text: text + respelled(text).split("\0\0", 1)[1])
+    git(hub, "worktree", "add", "--detach", extra)
+    listed(1, others, respelled)
+    # A checkout with the same commit in another directory.
+    git(main, "checkout", "--detach")
+    git(extra, "checkout", "--detach", "main")
+    listed(2, others, respelled)
+    listed(2, others, lambda text: text.replace(f"worktree {main}\0", f"worktree {extra}\0"))
+    git(main, "checkout", "main")
+    # The advice about stale entries holds for either spelling.
+    extra.rename(tmp / "aside")
+    listed(1, stale)
+    listed(1, stale, respelled)
+    # A link at the old path of a moved checkout does not make its entry this one:
+    # pruning the prunable entry would then break the checkout inspected here.
+    extra.symlink_to(main)
+    listed(1, others)
+    listed(1, others, lambda text: text.replace(f"worktree {main}\0", f"worktree {tmp / 'absent'}\0")
+           .replace("branch refs/heads/main\0", "branch refs/heads/main\0prunable gone\0"))
+    extra.unlink()
+    (tmp / "aside").rename(extra)
+    git(hub, "worktree", "remove", extra)
+    git(main, "checkout", "--detach")
+    listed(2, only, respelled)
+    print("ok another spelling of the current worktree is not another worktree")

@@ -1828,6 +1828,41 @@ static bool windows_path(const char *path)
     return false;
 }
 
+/* Whether an entry of the worktree list, from its path to the empty field that ends
+ * it, has the branch or the detached commit of s. */
+static bool same_checkout(const char *entry, const char *end, const struct session *s)
+{
+    bool commit = false, detached = false;
+    for (const char *p = entry; p < end && *p; p += strlen(p) + 1) {
+        if (!strncmp(p, "branch refs/heads/", 18))
+            return *s->branch && !strcmp(p + 18, s->branch);
+        commit |= !strncmp(p, "HEAD ", 5) && !strcmp(p + 5, s->head);
+        detached |= !strcmp(p, "detached");
+    }
+    return !*s->branch && commit && detached;
+}
+
+/* The path that the worktree list gives to the inspected root. Git records it as it was
+ * typed, so its spelling can differ on a volume that ignores case or accent form. The
+ * same directory is not enough: a link can replace a checkout that moved, and its entry
+ * is not this one. Without such an entry, the root itself, which then matches none. */
+static const char *listed_path(const struct output *o, const struct session *s)
+{
+    struct stat root, st;
+    const char *found = NULL, *end = o->data + o->len;
+    bool known = !stat(s->root, &root);
+    for (const char *p = o->data; p < end; p += strlen(p) + 1) {
+        if (strncmp(p, "worktree ", 9))
+            continue;
+        if (!strcmp(p + 9, s->root))
+            return s->root;
+        if (known && !found && p[9] == '/' && !stat(p + 9, &st) && S_ISDIR(st.st_mode) &&
+            st.st_dev == root.st_dev && st.st_ino == root.st_ino && same_checkout(p, end, s))
+            found = p + 9;
+    }
+    return found ? found : s->root;
+}
+
 static void inspect(struct report *r, struct output *o, const char *path, int dirfd,
                     struct session *seen)
 {
@@ -2011,13 +2046,13 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     }
     int total = 0, bare = 0, here = 0, prunable = 0;
     bool windows = false, marked = false, linked_here = false, indexed = false;
-    const char *root = NULL;
+    const char *root = NULL, *own = listed_path(o, &s);
     for (size_t i = 0; i < o->len; i += strlen(o->data + i) + 1) {
         const char *field = o->data + i;
         if (root && !strcmp(field, "bare")) {
             marked = true;
             /* Chosen by GIT_WORK_TREE, it is the current checkout, already in here. */
-            if (strcmp(root, s.root)) {
+            if (strcmp(root, own)) {
                 indexed = has_index(common);
                 bare += !indexed;
             }
@@ -2025,8 +2060,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         if (!strncmp(field, "worktree ", 9)) {
             total++;
             root = field + 9;
-            here |= !strcmp(root, s.root);
-            linked_here |= total > 1 && !strcmp(root, s.root); /* The main one is first. */
+            here |= !strcmp(root, own);
+            linked_here |= total > 1 && !strcmp(root, own); /* The main one is first. */
         } else if (!strncmp(field, "prunable", 8)) {
             prunable++;
             windows |= root && windows_path(root);
