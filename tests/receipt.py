@@ -152,10 +152,18 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         git(repo, "config", "--unset-all", key)
         for value in saved:
             git(repo, "config", "--add", key, value)
-    for value in (".", "team/" + MARKER):
-        git(repo, "config", "branch.main.remote", value)
-        receipt(2, target="unsupported configured remote name")
+    git(repo, "config", "branch.main.remote", "team/" + MARKER)
+    receipt(2, target="unsupported configured remote name")
     git(repo, "config", "branch.main.remote", "origin")
+    # A branch that tracks a local one names no remote. The advice must work.
+    local = "upstream is a local branch; choose with --remote"
+    git(repo, "branch", "feat", "--track", "main")
+    git(repo, "symbolic-ref", "HEAD", "refs/heads/feat")
+    receipt(2, "--offline", target=local)
+    receipt(2, "--branch", "main", target=local)
+    receipt(2, "--offline", "--remote", "origin", target="refs/heads/feat")
+    git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
+    git(repo, "branch", "-D", "feat")
     git(repo, "config", "branch.main.merge", "refs/tags/" + MARKER)
     receipt(2, target="upstream is not a branch; use --branch or --tag")
     git(repo, "config", "branch.main.merge", "refs/heads/main")

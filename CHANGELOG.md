@@ -7,6 +7,7 @@
 - Name the Git command, the scenario and `tests/mock_git.c` when `make unit` meets a Git call without a scripted reply (#461).
 - Point to `git status` in `j doctor` when Git cannot open a repository, for example because a newer Git added an extension. The status and exit code are unchanged (#456).
 - Show the full date in the dashboard list for a project paused in another year, so that an old pause does not look recent (#445).
+- Say in receipt when the upstream is a local branch, and to choose the target with `--remote` (#426).
 
 ## [0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) — 2026-12-25
 
