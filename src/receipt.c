@@ -1088,8 +1088,13 @@ static int held_elsewhere(struct output *o, struct remotes *remotes, const char 
         char *save = NULL;
         for (char *ref = strtok_r(o->data, "\n", &save); ref && !held;
              ref = strtok_r(NULL, "\n", &save)) {
-            int place = strncmp(ref, own, strlen(own)) ?
-                        cached_ref_place(remotes, -1, ".", root, spec->name, ref) : -1;
+            if (!strncmp(ref, own, strlen(own)))
+                continue;
+            if (cached_ref_frozen(remotes, ref)) {
+                unchecked = true; /* No fetch updates it, so it can be out of date. */
+                continue;
+            }
+            int place = cached_ref_place(remotes, -1, ".", root, spec->name, ref);
             held = place == 0 || place == 1;
             unchecked |= place == -2; /* A query about that remote failed. */
         }

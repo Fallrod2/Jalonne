@@ -129,11 +129,22 @@ enum fetch_gap fetch_gap(const struct remotes *b, const char *remote, const char
  * listed and every remote fetches all branches. */
 enum fetch_gap upstream_gap(struct remotes *b, int dirfd, const char *path,
                             const char *branch);
-/* For a branch for which Git does report a cached upstream: GAP_EXCLUDED if no fetch
- * updates it, GAP_UNREAD if that is unknown, else GAP_NONE. The branch settings are
- * read only if some remote has a negative refspec. */
+/* For a branch whose upstream Git reports as cached, which may be empty: GAP_EXCLUDED if
+ * a negative refspec excludes the branch or freezes that ref, GAP_UNREAD if that is
+ * unknown, else GAP_NONE. The branch settings are read only if some remote has a
+ * negative refspec. */
 enum fetch_gap upstream_exclusion(struct remotes *b, int dirfd, const char *path,
-                                  const char *branch);
+                                  const char *branch, const char *cached);
+/* Give add every ref below refs/remotes that a negative refspec can leave outdated: a
+ * full name or a pattern with one star, which stands for any text, as in a refspec and
+ * in rev-list --exclude. A ref that another refspec or remote also writes is included,
+ * because nothing tells who wrote it last or whether a fetch prunes it. The HEAD of any
+ * remote can point to one, so it is added after them. False if add returns false or a
+ * setting cannot be mapped. Runs no Git: call it after remote_refspecs succeeded. */
+bool frozen_refs(const struct remotes *b, bool (*add)(void *context, const char *ref),
+                 void *context);
+/* Whether this full ref name is, or may be, one of them. */
+bool cached_ref_frozen(const struct remotes *b, const char *ref);
 /* The commands that end such a gap, or NULL. */
 const char *fetch_gap_hint(enum fetch_gap gap);
 void remotes_free(struct remotes *b);

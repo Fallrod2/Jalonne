@@ -120,7 +120,7 @@ Replace `origin`, `main` and `submission` with your remote, branch and tag. Run 
 
 You may have cloned the course repository, renamed that remote to `upstream` and added your own repository as `origin`. After `git push origin main` without `-u`, your `main` still tracks the course's branch, so receipt compares with `upstream` and says `ahead`. A plain `git push` would then send your work to the course repository, if you may write there.
 
-When receipt chose the remote itself and a cached branch of another configured remote contains your HEAD, the `ahead` hint therefore says that another remote already has these commits. It does not know which remote is right. Read your assignment, compare the addresses with `git remote -v` and name the submission remote:
+When receipt chose the remote itself and a cached branch of another configured remote contains your HEAD, the `ahead` hint therefore says that another remote already has these commits. A cached branch that a [negative refspec excludes](departure.md#branches-that-a-negative-refspec-excludes) can be out of date, so if only such a copy has them, the hint says that the other remotes could not be checked. Receipt does not know which remote is right. Read your assignment, compare the addresses with `git remote -v` and name the submission remote:
 
     j receipt --remote origin --branch main
 

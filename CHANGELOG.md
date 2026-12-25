@@ -6,6 +6,7 @@
 - Departure and sweep say when the fetch settings of a clone leave a branch out, as after `git clone --single-branch`, `--depth 1` or `--bare`, and name the commands that end the alert. The receipt hint names the branch to fetch in such a clone (#554).
 - Receipt no longer suggests a plain push to a remote with `remote.NAME.mirror`, as after `git clone --mirror`, because that push can delete branches on the server. It names a push that sends one branch only (#561).
 - Departure and sweep report a branch whose upstream a negative fetch refspec excludes as UNKNOWN, instead of trusting a cached copy that no fetch updates (#562).
+- Departure, receipt and sweep no longer take a cached branch that a negative fetch refspec excludes as proof that commits were published (#579).
 - Departure and sweep explain mirror clones and other fetch settings that write nothing below `refs/remotes` (#563), and the fetch hint says that BRANCH is the name on the server (#564).
 - Departure no longer reports published branches, tags, detached commits or recorded submodule commits as unpublished when commit dates go backwards, for example after work on a machine with a wrong clock. Receipt and sweep get the same correction for recorded submodule commits (#559).
 - Departure, receipt and sweep keep the warning for an unpushed submodule commit, and departure the advice for a detached HEAD, when a global fetch setting names a remote that the clone does not have (#573).

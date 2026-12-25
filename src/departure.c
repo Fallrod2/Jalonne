@@ -294,9 +294,10 @@ static int same_repository(struct output *o, struct remotes *places, const char 
 }
 
 /* Refs that configured remotes fetch into, as --glob options, and those written by
- * a remote that is or may be this same repository, or is a path, as --exclude
- * options. Git forgets the latter after each glob, so GLOBS * (EXCLUDES + 1) options must fit
- * the argument limit of git_run, and their text that of the system. */
+ * a remote that is or may be this same repository, or is a path, or that a negative
+ * refspec can leave outdated, as --exclude options. Git forgets the latter after each
+ * glob, so GLOBS * (EXCLUDES + 1) options must fit the argument limit of git_run, and
+ * their text that of the system. */
 enum { GLOBS = 16, EXCLUDES = 100, EXCLUDE_BYTES = 16384 };
 struct evidence {
     struct remotes places;
@@ -304,11 +305,13 @@ struct evidence {
     bool folder[GLOBS]; /* The remote is a path, which others may not reach. */
     size_t count;
     char *excludes[EXCLUDES];
-    int writers[EXCLUDES]; /* Who writes these refs. See remote_place. */
+    int writers[EXCLUDES]; /* Who writes these refs, or -1. See remote_place. */
     size_t excluded, bytes;
     bool read, known, nearby; /* One of the counted remotes is a path. */
     bool unjudged; /* Refs that do not count may come from another repository. */
     bool unaddressed; /* The same for remotes without any address. See all_judged. */
+    bool frozen; /* Some refs do not count because no fetch updates them. */
+    bool thawed; /* Count those for now. See maybe_frozen. */
     bool several; /* The match of the current branch covers several push addresses. */
     bool malformed; /* Git gave a commit list that is not made of whole lines. */
     bool unconfirmed; /* A second look for listed commits did not finish. */
@@ -347,6 +350,14 @@ static void exclude_target(struct evidence *e, int place, const char *remote,
     if (strncmp(ref, "refs/remotes/", 13) || strncmp(ref + 13, remote, n) ||
         strcmp(ref + 13 + n, "/*"))
         exclude(e, place, "refs/remotes/", remote, "/HEAD");
+}
+
+static bool exclude_frozen(void *context, const char *ref)
+{
+    struct evidence *e = context;
+    e->frozen = true;
+    exclude(e, -1, "", ref, "");
+    return e->known;
 }
 
 /* Whether Git lists this remote without any address, as when only a global fetch
@@ -410,6 +421,7 @@ static void read_evidence(struct evidence *e, const char *path, const char *root
         e->folder[e->count] = local;
         e->globs[e->count++] = glob;
     }
+    e->known = e->known && frozen_refs(&e->places, exclude_frozen, e);
     free(o);
 }
 
@@ -494,7 +506,7 @@ static size_t cached_options(const struct evidence *e, bool hosted, char **args,
             continue;
         /* A glob can also match the refs of a remote named below this one. */
         for (size_t k = 0; k < e->excluded; k++)
-            if (hosted || e->writers[k] != 1)
+            if (e->thawed ? e->writers[k] > 1 : hosted || e->writers[k] != 1)
                 args[n++] = e->excludes[k];
         args[n++] = e->globs[i];
     }
@@ -654,6 +666,22 @@ static struct output *unpublished_commits(struct evidence *e, const char *path,
             memset(line, 'x', strlen(tips->items[i].id));
     }
     return list;
+}
+
+/* Whether refs that no fetch updates contain, or may contain, a commit that no counted
+ * ref does. They prove neither that it is published nor that it is not. Needs Git only
+ * in a clone with such refs. */
+static bool maybe_frozen(struct evidence *e, const char *path, int dirfd, const char *id)
+{
+    if (!e->frozen)
+        return false;
+    bool warned;
+    e->thawed = true;
+    struct output *list = unpublished_commits(e, path, dirfd, false, id, NULL, &warned);
+    e->thawed = false;
+    bool absent = list && list->len && !e->unconfirmed;
+    free(list);
+    return !absent;
 }
 
 /* Collect the tips from the branch list, before it is split. text receives their
@@ -849,7 +877,8 @@ static const char *detached(struct output *o, const struct session *s, const cha
     *published = list && !list->len;
     /* A remote that was not compared or not counted could hold the commit. */
     bool certain = list && list->len && !evidence->unconfirmed && listed &&
-                   evidence->count < GLOBS && all_judged(evidence, o, path, dirfd);
+                   evidence->count < GLOBS && all_judged(evidence, o, path, dirfd) &&
+                   !maybe_frozen(evidence, path, dirfd, s->head);
     free(list);
     if (*published)
         return "detached HEAD, commits on a cached remote branch";
@@ -932,7 +961,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         bool remote = !strncmp(sep + 1, "refs/remotes/", 13);
         /* A cached ref that no fetch updates proves nothing, whatever it holds. Git
          * versions differ on whether they report such an upstream. */
-        enum fetch_gap stale = upstream_exclusion(&evidence->places, dirfd, path, name);
+        enum fetch_gap stale = upstream_exclusion(&evidence->places, dirfd, path, name,
+                                                  sep + 1);
         remote = remote && !stale;
         bool equal = remote && !strcmp(track, "=");
         bool local = remote && (!strcmp(track, ">") || !strcmp(track, "<>"));
@@ -1195,7 +1225,8 @@ static enum submodule_refs recorded_commit(struct output *o, int dirfd, char *id
     if (GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository") ||
         (strcmp(o->data, "true\n") && strcmp(o->data, "false\n")))
         return SUBMODULE_REFS_UNKNOWN;
-    bool shallow = *o->data == 't', judged = all_judged(e, o, ".", dirfd);
+    bool shallow = *o->data == 't';
+    bool judged = all_judged(e, o, ".", dirfd) && !maybe_frozen(e, ".", dirfd, id);
     if (shallow) /* git submodule update --depth fetches a commit by its ID. */
         return e->count && judged && cut_by_remote(o, dirfd, id) ?
                SUBMODULE_REFS_FOUND : SUBMODULE_REFS_SHALLOW;
@@ -1203,7 +1234,9 @@ static enum submodule_refs recorded_commit(struct output *o, int dirfd, char *id
     if (!judged || e->unconfirmed || e->count == GLOBS)
         return SUBMODULE_REFS_UNKNOWN;
     char *args[GLOBS * (EXCLUDES + 1) + 4] = {"rev-list", "-1"};
+    e->thawed = e->frozen; /* Those refs exist too. */
     size_t n = cached_options(e, false, args, 2);
+    e->thawed = false;
     args[n++] = "--";
     if (e->count && (git_run_at(o, dirfd, args) || o->warned))
         return SUBMODULE_REFS_UNKNOWN;
@@ -1387,8 +1420,10 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
             read_evidence(evidence, path, root, dirfd);
         valid = evidence->known && find_outside(&scan, reply, evidence, path, dirfd, true);
         outside = count_outside(&scan);
-        /* A remote that could not be compared matters only if its refs hold a tag. */
-        if (valid && outside && (evidence->unjudged || evidence->unaddressed))
+        /* A remote that could not be compared, or a ref that no fetch updates, matters
+         * only if it holds a tag. */
+        if (valid && outside &&
+            (evidence->unjudged || evidence->unaddressed || evidence->frozen))
             unjudged = !find_outside(&scan, reply, evidence, path, dirfd, false) ||
                        count_outside(&scan) != outside;
     }
