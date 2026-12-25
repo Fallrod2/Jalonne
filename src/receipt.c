@@ -190,13 +190,18 @@ static bool redirects(const char *spec, const char *branch, const char *ref)
     return strcmp(dst, ref) && strcmp(dst, ref + 5) && strcmp(dst, ref + 11);
 }
 
+/* Whether this push.default value goes by the local branch name. */
+static bool pushes_by_name(const char *mode)
+{
+    return !strcmp(mode, "current") || !strcmp(mode, "matching");
+}
+
 /* Explain why a plain `git push` may not update the inferred ref, or return
  * NULL. Push refspecs take precedence over push.default. */
 static const char *redirected(struct output *o, char *branch, const char *remote,
-                              const char *ref)
+                              const char *ref, bool *unread)
 {
     static const char elsewhere[] = "git push updates another ref; use --branch or --tag";
-    static const char unread[] = "push settings unreadable; use --branch or --tag";
     char key[WIDTH + 32], mode[WIDTH] = "";
     snprintf(key, sizeof key, "remote.%s.push", remote);
     int rc = GIT(o, "config", "--null", "--get-all", key);
@@ -206,15 +211,26 @@ static const char *redirected(struct output *o, char *branch, const char *remote
                 return elsewhere;
         return NULL;
     }
-    if (rc != 1 || (strcmp(branch, ref) && !setting(o, NULL, "push.default", mode)))
-        return unread;
-    return !strcmp(mode, "current") || !strcmp(mode, "matching") ? elsewhere : NULL;
+    if (rc != 1 || (strcmp(branch, ref) && !setting(o, NULL, "push.default", mode))) {
+        *unread = true;
+        return "push settings unreadable; use --branch or --tag";
+    }
+    return pushes_by_name(mode) ? elsewhere : NULL;
 }
 
 struct destination {
     char branch[WIDTH], remote[WIDTH], ref[WIDTH];
     const char *problem; /* Fixed text. Set only when target() fails. */
+    bool unread;         /* target() failed without a complete answer from Git. */
 };
+
+/* Whether the latest reply is complete and holds more than one line. */
+static bool several_lines(const struct output *o)
+{
+    const char *end = memchr(o->data, '\n', o->len);
+    return end && end != o->data + o->len - 1 && o->data[o->len - 1] == '\n' &&
+           !memchr(o->data, 0, o->len);
+}
 
 static bool target(struct output *o, struct options *opt, struct destination *dst)
 {
@@ -223,13 +239,20 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
     int rc = GIT(o, "symbolic-ref", "--quiet", "HEAD");
     dst->problem = "HEAD unavailable or not a local branch";
     if ((rc == 0 && (!line(o, branch, WIDTH) || strncmp(branch, "refs/heads/", 11))) ||
-        (rc != 0 && rc != 1))
+        (rc != 0 && rc != 1)) {
+        dst->unread = true;
         return false;
+    }
     if (*branch && !opt->remote) {
         dst->problem = "ambiguous or unreadable Git configuration";
-        if (!setting(o, branch + 11, "remote", remote) ||
-            (!opt->tag && !opt->branch && !setting(o, branch + 11, "merge", merge)))
+        if (!setting(o, branch + 11, "remote", remote)) {
+            dst->unread = true;
             return false;
+        }
+        if (!opt->tag && !opt->branch && !setting(o, branch + 11, "merge", merge)) {
+            dst->unread = git_last_failure() != GIT_COMPLETED || !several_lines(o);
+            return false;
+        }
     }
     if (opt->remote)
         strcpy(remote, opt->remote);
@@ -244,8 +267,10 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
         char push_remote[WIDTH] = "";
         dst->problem = "ambiguous or unreadable Git configuration";
         if ((*branch && !setting(o, branch + 11, "pushRemote", push_remote)) ||
-            (!*push_remote && !setting(o, NULL, "remote.pushDefault", push_remote)))
+            (!*push_remote && !setting(o, NULL, "remote.pushDefault", push_remote))) {
+            dst->unread = true;
             return false;
+        }
         dst->problem = "push remote differs; choose with --remote";
         if (*push_remote && strcmp(push_remote, remote))
             return false;
@@ -265,7 +290,8 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
             return false;
         dst->problem = "invalid branch or tag name";
         strcpy(ref, *merge ? merge : branch);
-        const char *why = opt->remote ? NULL : redirected(o, branch, remote, ref);
+        const char *why = opt->remote ? NULL :
+                          redirected(o, branch, remote, ref, &dst->unread);
         if (why) { /* Keep any earlier text when nothing redirects. */
             dst->problem = why;
             return false;
@@ -273,8 +299,10 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
     }
     rc = GIT(o, "check-ref-format", ref);
     if (rc) {
-        if (rc != 1)
+        if (rc != 1) {
             dst->problem = "ref name check unavailable";
+            dst->unread = true;
+        }
         return false;
     }
     return true;
@@ -1742,4 +1770,51 @@ bool receipt_remote(struct output *o, char remote[RECEIPT_REMOTE])
         return false;
     strcpy(remote, dst.remote);
     return true;
+}
+
+/* Whether a setting is present that can make target() refuse a branch with an
+ * upstream. True also when that is unclear: this only saves the questions of
+ * target(), which decides. */
+static bool unusual_settings(struct output *o)
+{
+    int rc = GIT(o, "config", "--null", "--get-regexp",
+                 "\\.(push|pushdefault|pushremote|merge)$|^push\\.default$");
+    if (rc)
+        return rc != 1;
+    if (!o->len || o->data[o->len - 1])
+        return true;
+    const char *end = o->data + o->len;
+    for (char *key = o->data, *next; key < end; key = next) {
+        next = key + strlen(key) + 1;
+        char *value = strchr(key, '\n');
+        if (!value)
+            return true;
+        *value++ = 0; /* Only keys stay comparable below. */
+        size_t length = strlen(key);
+        bool merge = length > 6 && !strcmp(key + length - 6, ".merge");
+        if (!strcmp(key, "push.default")) {
+            if (pushes_by_name(value))
+                return true;
+        } else if (!strncmp(key, "branch.", 7) && merge) {
+            if (strncmp(value, "refs/heads/", 11))
+                return true;
+            for (const char *seen = o->data; seen < key;) {
+                if (!strcmp(seen, key))
+                    return true;
+                seen += strlen(seen) + 1; /* Skip the key, then its value. */
+                seen += strlen(seen) + 1;
+            }
+        } else if (!strncmp(key, "remote.", 7) || !strncmp(key, "branch.", 7))
+            return true;
+    }
+    return false;
+}
+
+int receipt_chooses(struct output *o)
+{
+    if (!unusual_settings(o))
+        return 1;
+    struct options opt = {0};
+    struct destination dst = {0};
+    return target(o, &opt, &dst) ? 1 : dst.unread ? -1 : 0;
 }
