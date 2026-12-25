@@ -369,7 +369,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-upstream-") as directory:
     # compares, nor many fetch settings, nor a remote from the user's settings.
     wrapper, path = root / "bin" / "git", env["PATH"]
     wrapper.parent.mkdir()
-    wrapper.write_text("#!/bin/sh\ncase \"$*\" in *'rev-list --branches '*)\n"
+    wrapper.write_text("#!/bin/sh\ncase \"$*\" in *'rev-list --stdin '*)\n"
                        "    echo 'warning: ignoring broken ref refs/remotes/x' >&2 ;;\nesac\n"
                        f"exec '{shutil.which('git')}' \"$@\"\n")
     wrapper.chmod(0o700)

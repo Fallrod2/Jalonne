@@ -207,7 +207,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-branches-") as home:
     for name in ("branch-marker", "older", "absent"):
         git(top, "branch", "-q", "-D", name)
     found, none = calls(top, 2)
-    assert not [line for line in none if "--batch-check" in line or "--stdin --not" in line], none
+    assert not [line for line in none if "--batch-check" in line or
+                line.startswith(".git|") and "--stdin --not" in line], none
     forget_imported()
     # One look for each commit, however many branches record it.
     unsaved = [commit(f"unsaved {number}") for number in range(3)]

@@ -132,3 +132,105 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-drift-") as directory
         ), (kind, observed(repo))
         changed.unlink()
         print("ok departure reports snapshot UNKNOWN after drift:", kind)
+
+    # Another shim acts once, right after Git listed the branches or the tags.
+    shim, calls = root / "shim", root / "calls"
+    shim.mkdir()
+    (shim / "git").write_text(
+        f"#!/bin/sh\n'{real_git}' \"$@\"\nresult=$?\necho \"$*\" >> '{calls}'\n"
+        f"case \"$*\" in *for-each-ref*\"$AFTER\")\n    [ -e '{changed}' ] || {{ : > '{changed}'\n"
+        f"        env -i /bin/sh -e '{shim}/action' > /dev/null 2>&1 || : > '{shim}/failed'; }} ;;\n"
+        "esac\nexit $result\n")
+    (shim / "git").chmod(0o700)
+    exports = "".join(f"export {key}='{value}'\n" for key, value in env.items())
+
+    def details(repo, code, **overrides):
+        proc = sp.run([binary, "departure", "--json"], cwd=repo, env={**env, **overrides},
+                      stdin=sp.DEVNULL, capture_output=True, timeout=30)
+        report = json.loads(proc.stdout)
+        assert proc.returncode == code and not proc.stderr, (report, proc.stderr)
+        return {item["id"]: (item["status"], item["detail"]) for item in report["checks"]}
+
+    def during(repo, code, after, action):
+        (shim / "action").write_text(f"{exports}cd '{repo}'\n{action}\n")
+        calls.write_text("")
+        found = details(repo, code, AFTER=after,
+                        PATH=str(shim) + os.pathsep + env["PATH"])
+        assert changed.exists() and not (shim / "failed").exists(), action
+        changed.unlink()
+        return found
+
+    def lists(kind):
+        return sum("for-each-ref" in line and line.endswith(kind)
+                   for line in calls.read_text().splitlines())
+
+    AMEND = "git commit --allow-empty --amend -m private-again"
+    repo = clone("rewritten")
+    git(repo, "branch", "--no-track", "private-topic", child_commit(repo))
+    # Without an upstream, then with one.
+    for code, state in ((2, "UNKNOWN"), (1, "WARNING")):
+        before = details(repo, code)
+        assert before["other_branches"][0] == state, before
+        for action in (f"git switch private-topic\n{AMEND}\ngit switch main",
+                       "git branch -f private-topic $(git commit-tree HEAD^{tree} -p HEAD "
+                       "-m private-moved)"):
+            assert during(repo, code, "refs/heads", action) == before, action
+            assert details(repo, code) == before
+        git(repo, "branch", "--set-upstream-to=origin/main", "private-topic")
+    print("ok departure judges the listed commit of a branch that is rewritten meanwhile")
+
+    git(repo, "worktree", "add", root / "private-linked", "private-topic")
+    before = details(repo, 1)
+    assert before["other_branches"][0] == before["worktrees"][0] == "WARNING", before
+    assert during(repo, 1, "refs/heads", f"cd ../private-linked\n{AMEND}") == before
+    print("ok departure judges the listed commit of a branch amended in a linked worktree")
+
+    repo = clone("retagged")
+    git(repo, "tag", "private-tag", child_commit(repo))
+    before = details(repo, 1)
+    assert before["tags"][0] == "WARNING", before
+    assert during(repo, 1, "refs/tags", "git tag -f private-tag $(git commit-tree HEAD^{tree} "
+                  "-p HEAD -m private-moved)") == before
+    print("ok departure judges the listed commit of a tag that is moved meanwhile")
+
+    # More tips than one pipe holds, so that Git is asked several times.
+    repo = clone("many")
+    count = 2000
+    head = git(repo, "rev-parse", "HEAD")
+    stream = "".join(f"commit refs/heads/private-{i:04}\ncommitter F <f@example.invalid> "
+                     f"{1700000000 + i} +0000\ndata 0\nfrom {head}\n\n" for i in range(count))
+    sp.run([real_git, "fast-import", "--quiet"], cwd=repo, env=env, input=stream.encode(),
+           check=True, capture_output=True, timeout=30)
+    git(repo, "pack-refs", "--all")
+    packed = repo / ".git/packed-refs"
+    kept = packed.read_text()
+    tips = sorted(line for line in kept.splitlines() if " refs/heads/private-" in line)
+    for unpublished in (0, 1, count):
+        extra = "".join(line.replace(" refs/heads/", " refs/remotes/origin/") + "\n"
+                        for line in tips[:count - unpublished])
+        extra += "".join(line.replace(" refs/heads/", " refs/tags/") + "\n" for line in tips)
+        # Git needs the sorted order that the header promises.
+        lines = kept.splitlines()[1:] + extra.splitlines()
+        packed.write_text("# pack-refs with: peeled fully-peeled sorted \n" + "".join(
+            line + "\n" for line in sorted(lines, key=lambda line: line.split(" ", 1)[1])))
+        found = details(repo, 2 if unpublished else 0)
+        state = "WARNING" if unpublished else "PASS"
+        assert found["tags"] == (state, f"{count} total, {unpublished} outside cached remote "
+                                 "branches, 0 without a commit"), found["tags"]
+        assert found["other_branches"][0] == ("UNKNOWN" if unpublished else "PASS"), found
+        assert f" {unpublished} without cached upstream" in found["other_branches"][1], found
+    print("ok departure compares every tip when they do not fit in one pipe")
+
+    repo = clone("fetched")
+    git(repo, "branch", "--no-track", "private-same")
+    mate = clone("mate")
+    before = details(repo, 0)
+    git(mate, "switch", "-c", "private-side")
+    git(mate, "commit", "--allow-empty", "-m", "private-side")
+    git(mate, "tag", "private-first")
+    git(mate, "push", "origin", "private-side", "private-first")
+    # The tags are listed later, so the new one counts.
+    found = during(repo, 0, "refs/heads", "git fetch")
+    assert found["tags"][0] == "PASS" and found["tags"][1].startswith("1 total, 0 outside"), found
+    assert {**found, "tags": before["tags"]} == before, found
+    print("ok a fetch during the check changes no verdict")
