@@ -1,11 +1,16 @@
 """One later Git call that stalls or dies is named, and a real change keeps its text."""
+import fcntl
 import json
 import os
 from pathlib import Path
+import pty
+import select
 import shutil
+import struct
 import subprocess as sp
 import sys
 import tempfile
+import termios
 
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -194,3 +199,63 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
         "UNKNOWN", "alternate store unavailable, check objects/info/alternates")
     alternates.unlink()
     print("ok doctor names a query that did not finish")
+
+    # Dashboard: a failed count is not a missing upstream.
+    COUNT = "rev-list --left-right"
+
+    def board(*fault, code=0):
+        lines = run(["--plain"], *fault, code=code).splitlines()
+        labels = {line.split()[0]: " ".join(line.split()[1:]) for line in lines if line.strip()}
+        return labels["NOW"] if code else labels["CACHED"], labels["NEXT"], "\n".join(lines)
+
+    def narrow(*fault, code):
+        """The same view in a terminal of 38 columns, where every line must fit."""
+        master, slave = pty.openpty()
+        try:
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 38, 0, 0))
+            query, mode, nth = fault
+            calls.write_text("")
+            proc = sp.run([binary, "--plain"], cwd=repo, stdin=sp.DEVNULL, stdout=slave,
+                          stderr=sp.PIPE, timeout=60, env=dict(
+                              env, PATH=f"{tools}{os.pathsep}{env['PATH']}", QUERY=query,
+                              MODE=mode, NTH=str(nth), TERM="xterm", NO_COLOR="1"))
+            assert proc.returncode == code and not proc.stderr, proc
+            data = b""
+            while select.select([master], [], [], 0.2)[0]:
+                data += os.read(master, 8192)
+        finally:
+            os.close(master)
+            os.close(slave)
+        lines = data.decode().splitlines()
+        assert max(map(len, lines)) <= 38, lines
+        return "\n".join(lines)
+
+    assert board()[0] == "0 ahead 0 behind"
+    cached, following, _ = board(COUNT, "stall")
+    assert cached == "Upstream not compared Git timed out", cached
+    assert following == "j doctor / see JALONNE_GIT_TIMEOUT", following
+    cached, following, _ = board(COUNT, "kill")
+    assert (cached, following) == ("Upstream not compared Git was killed", "j doctor")
+    # Git did not even say whether there is an upstream.
+    assert board("@{upstream}", "kill")[0] == "Upstream unknown Git was killed"
+    data = json.loads(run(["--json"], COUNT, "kill", code=0))
+    assert data["cached_upstream"] is None and data["repository_unreadable"] is False
+    assert "Upstream not compared" in narrow(COUNT, "kill", 1, code=0)
+    named = {"stall": "Git timed out, see JALONNE_GIT_TIMEOUT.",
+             "kill": "Git was killed before it finished.",
+             "unstarted": "Git could not start, retry or run j doctor."}
+    for query in ("symbolic-ref --quiet HEAD", ROOT, COMMIT):
+        for mode in (ALL if query == COMMIT else ("kill",)):
+            now, following, text = board(query, mode, code=2)
+            assert now == "Git worktree unavailable" and named[mode] in text, text
+            assert "fsck" not in text and following.startswith("j doctor"), text
+            assert ("JALONNE_GIT_TIMEOUT" in following) == (mode == "stall"), following
+        assert "            Git was killed." in narrow(query, "kill", 1, code=2)
+    git("branch", "-q", "--unset-upstream")
+    assert board()[0] == "No upstream evidence"
+    ref = repo / ".git/refs/heads/main"
+    intact = ref.read_text()
+    ref.write_text("1" * 40 + "\n")
+    assert "git fsck" in board(code=2)[2]
+    ref.write_text(intact)
+    print("ok dashboard tells a failed count or inspection from missing evidence")

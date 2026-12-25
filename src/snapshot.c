@@ -1380,15 +1380,15 @@ static int upstream_counts(struct output *o, int dirfd, const char *path,
         /* Cut history cannot support counts, but equal tips need no history. */
         if (UPSTREAM_GIT(o, dirfd, path, "rev-parse", "HEAD^{commit}",
                          "@{upstream}^{commit}") || !same_commits(o))
-            return -1;
+            return UPSTREAM_NOT_COMPARED;
         *ahead = *behind = 0;
         return 0;
     }
-    if (strncmp(o->data, "false\nrefs/remotes/", 19) ||
-        UPSTREAM_GIT(o, dirfd, path, "rev-list", "--left-right", "--count",
-                     "HEAD...@{upstream}", "--"))
+    if (strncmp(o->data, "false\nrefs/remotes/", 19))
         return -1;
-    return parse_counts(o, ahead, behind) ? 0 : -1;
+    return UPSTREAM_GIT(o, dirfd, path, "rev-list", "--left-right", "--count",
+                        "HEAD...@{upstream}", "--") ||
+           !parse_counts(o, ahead, behind) ? UPSTREAM_NOT_COMPARED : 0;
 }
 
 int inspected_counts(const struct inspection *in, struct output *o, int dirfd,

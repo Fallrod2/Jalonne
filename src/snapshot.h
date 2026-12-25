@@ -49,8 +49,10 @@ bool valid_oid(const char *s);
  * A negative dirfd means the current directory. */
 bool resolve_commit(struct output *o, const char *id, char dest[65]);
 bool resolve_commit_at_fd(struct output *o, int dirfd, const char *id, char dest[65]);
-/* 0 with counts, -1 without evidence. A shallow clone yields counts only when
+/* 0 with counts, UPSTREAM_NOT_COMPARED when Git named a cached upstream but gave no
+ * counts, -1 without evidence of one. A shallow clone yields counts only when
  * HEAD equals its upstream, since any other relation needs the cut history. */
+enum { UPSTREAM_NOT_COMPARED = -2 };
 int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned *behind);
 int cached_counts_at_fd(struct output *o, int dirfd, unsigned *ahead, unsigned *behind);
 /* Return 1 if Git passed over an unusable .git and selected a repository above it,
