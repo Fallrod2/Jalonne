@@ -156,13 +156,15 @@ static const char *folder_line(const struct board *b, const struct screen *v)
            submodule_warning(&b->here, v->width - (stacked(v) ? 3 : 13));
 }
 
-static void current(const struct board *b, const struct screen *v)
+/* Whether the NOW section adds a line beyond the two-line fallback. */
+static bool current(const struct board *b, const struct screen *v)
 {
     const struct session *s = &b->here;
     label(v, "NOW");
     if (b->failed) {
+        bool gone = folder_gone();
         puts("Git worktree unavailable");
-        if (folder_gone())
+        if (gone)
             puts(v->width < 64 ? "            Folder deleted/replaced.\n"
                                  "            Enter the project again." :
                                  "            The current folder was deleted or replaced.\n"
@@ -178,13 +180,13 @@ static void current(const struct board *b, const struct screen *v)
             puts(v->width < 64 ? "            Git inspection failed." :
              *s->root ? "            Inspection failed. Cannot read branch or commit." :
                         "            Inspection failed. Check Git and repository access.");
-        return;
+        return gone || b->bare;
     }
     if (!b->repo) {
         puts("No active Git worktree");
         puts(v->width >= 52 ? "            Open a clone to inspect local changes." :
                               "            Open a trusted clone.");
-        return;
+        return false;
     }
     bool stack = stacked(v);
     int indent = stack ? 2 : 12, room = v->width - indent - 1;
@@ -249,6 +251,7 @@ static void current(const struct board *b, const struct screen *v)
         putchar('\n');
     } else
         puts("No upstream evidence");
+    return true;
 }
 
 /* Name the cause of unreadable history within a 38-column view. */
@@ -262,6 +265,21 @@ static void history_problem(const char *code, bool wide)
         puts(wide ? "No usable state location. Check HOME." : "No usable state location");
     else
         puts("History unavailable");
+}
+
+/* Leave out the year only while it is the year of the snapshot. Both forms of a
+ * readable date fit in 11 columns. */
+static void pause_date(long long saved, long long taken)
+{
+    char date[32], now[32];
+    local_date(saved, date);
+    local_date(taken, now);
+    if (strlen(date) != 16)
+        printf("  %.11s", date);
+    else if (strncmp(date, now, 5))
+        printf("  %.10s", date);
+    else
+        printf("  %s", date + 5);
 }
 
 /* Return the line of the selection marker in this section, or 0 without one. */
@@ -304,8 +322,6 @@ static int projects(const struct board *b, const struct screen *v)
     for (size_t i = from; i < to; i++) {
         const struct session *s = &b->history.items[i];
         bool active = v->interactive && v->selected == i;
-        char date[32];
-        local_date(s->saved, date);
         paint(v, active ? SELECTED : MUTED);
         printf("  %s %2zu   ", active ? ">" : " ", i + 1);
         paint(v, active ? SELECTED : TITLE);
@@ -317,7 +333,7 @@ static int projects(const struct board *b, const struct screen *v)
         printf("  %-7s", status(s));
         paint(v, MUTED);
         if (v->width >= 62)
-            printf("  %.11s", strlen(date) == 16 ? date + 5 : date);
+            pause_date(s->saved, b->taken);
         paint(v, NORMAL);
         putchar('\n');
     }
@@ -361,7 +377,7 @@ static void draw(const struct board *b, const struct screen *v)
         return;
     }
     rule(v);
-    current(b, v);
+    bool extra = current(b, v);
     /* The first warning takes the place of this blank line, so that the smallest
      * terminal still fits and the selected row does not move. */
     bool pending = b->repo && unsettled(&b->operation), folders = folder_line(b, v);
@@ -414,9 +430,9 @@ static void draw(const struct board *b, const struct screen *v)
         else
             puts("  j/k move  Enter  c paths  s sweep\n"
                  "  d depart  r reload  q quit");
-        /* Five lines precede the section, and a readable worktree adds one. */
+        /* The current section reports its extra line, if any. */
         if (marker)
-            place_cursor(5 + b->repo + (pending && folders) + marker, 3);
+            place_cursor(5 + extra + (pending && folders) + marker, 3);
         else
             place_cursor(1, 1);
     }
@@ -836,7 +852,8 @@ int dashboard(int argc, char **argv)
         }
     }
     const char *term = getenv("TERM");
-    bool tty = isatty(STDOUT_FILENO) && term && strcmp(term, "dumb");
+    bool capable = term && *term && strcmp(term, "dumb");
+    bool output = isatty(STDOUT_FILENO), tty = output && capable;
     if (argc && !json && !plain && !interactive) {
         fputs(argc == 1 ? "Invalid arguments: unknown option. See j dashboard --help.\n"
                         : "Invalid arguments: use only one option. See j dashboard --help.\n",
@@ -844,7 +861,10 @@ int dashboard(int argc, char **argv)
         return 64;
     }
     if (interactive && (!tty || !isatty(STDIN_FILENO))) {
-        fputs("Interactive mode needs a terminal. See j dashboard --help.\n", stderr);
+        fputs(capable || !output || !isatty(STDIN_FILENO) ?
+              "Interactive mode needs a terminal. See j dashboard --help.\n" :
+              "Interactive mode needs TERM to name your terminal type. Set it, or use j --plain.\n",
+              stderr);
         return 64;
     }
     struct screen v = {.interactive = interactive, .color = tty && !plain && !getenv("NO_COLOR"),

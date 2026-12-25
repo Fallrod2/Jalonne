@@ -109,6 +109,25 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
             until(b"\x1b[?1049l")
         finally:
             stop(proc)
+    # Without a usable TERM, no escape sequence is sent and the message says why.
+    texts = set()
+    for term in (None, "", "dumb"):
+        bare = {name: value for name, value in env.items() if name not in ("TERM", "NO_COLOR")}
+        if term is not None:
+            bare["TERM"] = term
+        for streams, named in (((slave, slave), True), ((sp.DEVNULL, slave), False),
+                               ((slave, sp.DEVNULL), False)):
+            refused = sp.run([binary, "-i"], stdin=streams[0], stdout=streams[1], stderr=sp.PIPE,
+                             cwd=repo, env=bare, timeout=15)
+            assert refused.returncode == 64, (term, refused)
+            assert (b"TERM" in refused.stderr and b"j --plain" in refused.stderr) == named, refused
+            assert (b"needs a terminal. See" in refused.stderr) != named, refused
+        sp.run([binary], stdin=slave, stdout=slave, cwd=repo, env=bare, check=True, timeout=15)
+        os.write(slave, b"end of output")
+        text = until(b"end of output")
+        assert text.count(b"JALONNE") == 1 and b"\x1b" not in text, (term, text)
+        texts.add(re.sub(rb"\d\d:\d\d", b"", text))
+    assert len(texts) == 1, texts
     for leave in ("quit", "interrupt", "signal"):
         resize(24, 80)
         with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
@@ -375,10 +394,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
     master, slave = pty.openpty()
     original = settings(slave)
 
-    def browse(size, check):
+    def browse(size, check, cwd=None):
         resize(*size)
         with sp.Popen([binary, "-i"], stdin=slave, stdout=slave, stderr=slave,
-                      cwd=repo, env=env) as proc:
+                      cwd=cwd or repo, env=env) as proc:
             try:
                 frame(size)
                 check(proc)
@@ -431,6 +450,24 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
     browse(size, embedded)
     git("reset", "-q")
 
+    # The advice of every row belongs to the view. Text printed while Git runs is erased.
+    (repo / ".git/info/exclude").write_text("build/\n")
+    (repo / "build").mkdir()
+
+    def ignored(proc):
+        os.write(master, b"d")
+        data = until(FRAME)
+        assert b"To include them" not in data[:data.rindex(b"\x1b[2J")], data
+        text, _ = pages(size, visible(data, *size), CHECKED + ("2 alerts   1 unknown",))
+        assert "files here are not in Git. Run git check-ignore -v . to see why " \
+               "To include them, edit that rule. For a separate project, run git init in its " \
+               "top directory. If these are only build files, check again from the project root." \
+               in text, (size, text)
+
+    for size in SIZES:
+        browse(size, ignored, repo / "build")
+    (repo / "build").rmdir()
+
     branch = "topic/" + "long-" * 20 + "end"
     git("checkout", "-qb", branch)
     git("commit", "-q", "--allow-empty", "-m", "two")
@@ -442,7 +479,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
         text, count = pages(size, shown, pinned)
         packed = text.replace(" ", "")
         assert escaped.replace(" ", "") in packed, (size, text)
-        assert str(repo) in packed and "word001 word002" in text
+        assert str(repo).replace(" ", "") in packed and "word001 word002" in text
         assert "Branchmain" in packed and "Nowon" + branch in packed
         assert (count > 1) == (size[0] < 40), (size, count)
 
@@ -557,6 +594,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-cursor-") as tmp:
         os.write(master, key)
         lines, (row, column) = screen(until(FRAME), *size)
         assert lines[row][:column + 1] == "  >" and name in lines[row], (size, row, column, lines)
+        return lines
 
     def corner(text, size, key=b""):
         os.write(master, key)
@@ -652,9 +690,50 @@ with tempfile.TemporaryDirectory(prefix="jarvis-cursor-") as tmp:
         sp.run([binary, "pause"], cwd=repo, env=env, capture_output=True, check=True)
     follow(home, views)
     follow(home, split)
-    # A readable worktree adds a line above the list. An unreadable one does not.
+    # A readable worktree adds a line above the list. Ordinary failures do not.
     follow(repo, moves)
     follow(repo, moves, GIT_TEST_ASSUME_DIFFERENT_OWNER="1")
+
+    for replace in (False, True):
+        gone = home / ("replaced" if replace else "deleted")
+        sp.run(["git", "init", "-q", "-b", "main", gone], env=env, check=True)
+
+        def missing_cwd(size, change):
+            on("p12", size)
+            (gone / ".git").rename(home / (gone.name + "-git"))
+            gone.rmdir()
+            if replace:
+                gone.mkdir()
+            for frame_size in (size, (14, 38)):
+                if frame_size != size:
+                    on("p12", change(*frame_size))
+                lines = on("p12", frame_size, b"r")
+                assert any("deleted" in line and "replaced" in line for line in lines), lines
+                on("p11", frame_size, b"j")
+                on("p12", frame_size, b"k")
+
+        follow(gone, missing_cwd)
+
+    # The new bare-layout message also occupies an extra row.
+    lab = home / "lab"
+    lab.mkdir()
+    store = lab / ".bare"
+    sp.run(["git", "init", "-q", "--bare", "-b", "main", store], env=env, check=True)
+    (lab / ".git").write_text("gitdir: ./.bare\n")
+
+    def bare_cwd(size, change):
+        lines = on("p12", size)
+        assert any("Bare repository layout" in line for line in lines), lines
+        on("p11", size, b"j")
+        on("p12", size, b"k")
+        narrow = change(14, 38)
+        lines = on("p12", narrow)
+        assert any("Bare layout not opened" in line for line in lines), lines
+        on("p12", narrow, b"r")
+        on("p11", narrow, b"j")
+        on("p12", narrow, b"k")
+
+    follow(store, bare_cwd)
     os.close(master)
     os.close(slave)
     print("ok cursor on the selection after moving, paging and resizing the list and sweep, "

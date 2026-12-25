@@ -152,10 +152,18 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         git(repo, "config", "--unset-all", key)
         for value in saved:
             git(repo, "config", "--add", key, value)
-    for value in (".", "team/" + MARKER):
-        git(repo, "config", "branch.main.remote", value)
-        receipt(2, target="unsupported configured remote name")
+    git(repo, "config", "branch.main.remote", "team/" + MARKER)
+    receipt(2, target="unsupported configured remote name")
     git(repo, "config", "branch.main.remote", "origin")
+    # A branch that tracks a local one names no remote. The advice must work.
+    local = "upstream is a local branch; choose with --remote"
+    git(repo, "branch", "feat", "--track", "main")
+    git(repo, "symbolic-ref", "HEAD", "refs/heads/feat")
+    receipt(2, "--offline", target=local)
+    receipt(2, "--branch", "main", target=local)
+    receipt(2, "--offline", "--remote", "origin", target="refs/heads/feat")
+    git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
+    git(repo, "branch", "-D", "feat")
     git(repo, "config", "branch.main.merge", "refs/tags/" + MARKER)
     receipt(2, target="upstream is not a branch; use --branch or --tag")
     git(repo, "config", "branch.main.merge", "refs/heads/main")
@@ -285,7 +293,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     refused = [(("--require", path), path_form) for path in
                (f"./{MARKER}", f"{MARKER}/", f"/{MARKER}", f"../{MARKER}", f"a//{MARKER}")]
     refused += [((f"--require={path}",), path_form) for path in
-                ("", f"./{MARKER}", f"{MARKER}/", f"/{MARKER}", f"--{MARKER}/../x", f"--{MARKER}//x")]
+                (f"./{MARKER}", f"{MARKER}/", f"/{MARKER}", f"--{MARKER}/../x", f"--{MARKER}//x")]
     refused += [((f"{option}={value}", *rest), f"{option} needs a space before its value, not =")
                 for option in ("--remote", "--branch", "--tag", "--spec", "--expect")
                 for value in (MARKER, f"{MARKER}=x", "") for rest in ((), ("x",))]
@@ -299,7 +307,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
                 (pinned[:7], pinned.upper(), "HEAD", MARKER)]
     options = ("--remote", "--branch", "--tag", "--require", "--spec", "--expect")
     refused += [((option, *value), f"{option} needs a value that does not start with --")
-                for option in options for value in ((), ("",), ("--json",), (f"--{MARKER}",))]
+                for option in options for value in ((), ("--json",), (f"--{MARKER}",))]
+    empty = "needs a value, but the value is empty (a shell variable may not be set)"
+    refused += [((option, ""), f"{option} {empty}") for option in options]
+    refused.append((("--require=",), f"--require {empty}"))
     refused += [((option, value, option, value), f"{option} can be used only once")
                 for option in options if option != "--require"
                 for value in (pinned if option == "--expect" else "name",)]

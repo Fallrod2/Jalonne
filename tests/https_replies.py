@@ -8,6 +8,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import ssl
 import subprocess as sp
@@ -206,7 +207,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-replies-") as directory:
         # Git tells the credential helper what worked and what the server refused.
         # This is Git's behavior, which docs/privacy.md describes.
         saved = tmp / "credentials"
-        git("config", "--global", "credential.helper", f"store --file={saved}")
+        git("config", "--global", "credential.helper", f"store --file={shlex.quote(str(saved))}")
         entry = address.replace("://", f"://{ACCOUNT}@") + "\n"
         for kind, before, after, account in (("refused", entry, "", ""),
                                              ("account", "", entry, ACCOUNT)):

@@ -60,14 +60,20 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     unopened = ["git", "worktree", "state", "history"]
     config, head = broken / ".git" / "config", broken / ".git" / "HEAD"
     for path, content in ((config, b"[private-marker"), (head, b"private-marker\n"),
-                          (config, b"[core]\nrepositoryformatversion = 99\n")):
+                          (config, b"[core]\nrepositoryformatversion = 99\n"),
+                          # As written by a newer Git for a feature this one lacks.
+                          (config, b"[core]\nrepositoryformatversion = 1\n"
+                                   b"[extensions]\nprivate-marker = true\n")):
         original = path.read_bytes()
         path.write_bytes(content)
         for cwd in (broken, nested, broken / ".git"):
-            check(2, order=unopened, worktree="UNKNOWN")
+            details = check(2, order=unopened, worktree="UNKNOWN")
+            assert "git status" in details["worktree"], details
         cwd = nested
         plain = run(binary, "doctor", code=2)
         assert b"private-marker" not in plain.stdout and not plain.stderr
+        row = next(line for line in plain.stdout.splitlines() if b" worktree " in line)
+        assert len(row) < 80, row
         path.write_bytes(original)
     env["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "1"
     check(2, order=unopened, worktree="UNKNOWN")

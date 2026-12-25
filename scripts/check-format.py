@@ -9,6 +9,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 TEXT = {".c", ".h", ".py", ".md", ".yml", ".yaml", ".sh", ".rb", ".rules", ".in"}
 SPECIAL = {"LICENSE", "Makefile", "VERSION", ".gitignore", ".gitattributes"}
+# Helpers and scripts with their own command. Every other tests/*.py belongs to make test.
+NOT_LISTED = {f"tests/{name}.py" for name in (
+    "benchmark", "compare", "distribution", "fixture_files", "memcheck", "mock", "pty_checks", "sanitizer")}
 
 
 def candidates():
@@ -63,6 +66,16 @@ def issues(path, available):
             yield f"invalid Python at line {getattr(error, 'lineno', '?')}"
 
 
+def forgotten_tests(available):
+    """Test scripts that make test would never run."""
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8", errors="replace")
+    block = re.search(r"^TEST_SCRIPTS *=((?:.*\\\n)*.*)", makefile, re.M)
+    listed = set(block.group(1).partition("#")[0].split()) if block else set()
+    scripts = {f"tests/{path.name}" for path in available
+               if path.parent == ROOT / "tests" and path.suffix == ".py"}
+    return sorted(scripts - listed - NOT_LISTED)
+
+
 def main():
     failed = False
     checked = 0
@@ -74,6 +87,10 @@ def main():
         for issue in issues(path, available):
             print(f"{str(path.relative_to(ROOT))!r}: {issue}", file=sys.stderr)
             failed = True
+    for name in forgotten_tests(available):
+        print(f"{name!r}: not run by make test; add one line to TEST_SCRIPTS in the Makefile",
+              file=sys.stderr)
+        failed = True
     print(f"Checked {checked} text files")
     return int(failed or not checked)
 
