@@ -205,6 +205,17 @@ with tempfile.TemporaryDirectory(prefix="jalonne-filters-") as directory:
             idle("global selection cancelled by a macro")
     git("config", "--unset", "core.attributesFile")
 
+    # Every plain name is in the one query, up to the limit of eight filters.
+    more = ["f" * 62 + str(k) for k in range(2, 9)]
+    for name in more:
+        git("config", f"filter.{name}.clean", program)
+    idle("eight filters")
+    for name in ("lfs", *more):
+        with attributes(info, f"*.bin filter={name}\n"):
+            blocked(f"eight filters, {name[-3:]} selected")
+    for name in more:
+        git("config", "--unset", f"filter.{name}.clean")
+
     # A staged file, and a name with a newline that is not UTF-8.
     (repo / "staged.pdf").touch()
     git("add", "staged.pdf")
