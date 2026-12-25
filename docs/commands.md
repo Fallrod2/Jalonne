@@ -60,7 +60,11 @@ If Git cannot inspect the current repository, the text view shows `Git worktree 
 
 With `--tag NAME`, a tag of the same name in your clone is compared with the advertised one. If they lead to different commits, `local_tag` is a WARNING (exit 1). This happens after a rejected tag push, or when someone moved the tag on the server and your copy is stale. Decide which commit you intend to submit before moving either tag. All other checks still describe the advertised tag.
 
-Without `--tag`, receipt looks for local tags that lead to HEAD. If there is one, `head_tag` is SKIPPED and says that no tag was checked. A plain `git push` does not send tags, so a tag that you made for a submission can be missing from the server while every check of the branch passes. If your submission uses a tag, run `j receipt --tag NAME`. The line does not change the exit code, because a tag can be private, and it does not say whether the server has the tag. It says `local tags unreadable` when Git stops at a damaged tag. `git fsck` shows the damage.
+Without `--tag`, receipt looks for local tags that lead to HEAD. If there is one, `head_tag` is SKIPPED and says that no tag was checked. A plain `git push` does not send tags, so a tag that you made for a submission can be missing from the server while every check of the branch passes. If your submission uses a tag, run `j receipt --tag NAME`. The line does not change the exit code, because a tag can be private, and it does not say whether the server has the tag.
+
+A tag does not follow new commits. If you tag a submission and then commit a last fix, the tag stays on the older commit. `head_tag` then says `local tag on a recent commit, not on HEAD; if you submit a tag, run j receipt --tag NAME`. This line appears when no local tag leads to HEAD and one leads to any of the five commits before it, as listed by `git log -6 --decorate`. Older tags are treated as history, so a project with many release tags does not get the line on every receipt. The rule is only a guess based on distance: after more than five commits the line disappears even if your submission tag is still behind. If you submit a tag, always run `j receipt --tag NAME`.
+
+`head_tag` says `local tags unreadable` when Git stops at a damaged tag. `git fsck` shows the damage.
 
 When the target is a branch, the other local branches that could hold work for it are compared too: the branch of the same name and every branch whose upstream is the target. This covers a detached HEAD, a paused rebase and a branch renamed or created under another name. If one of them has commits that the advertised commit lacks, `local_branch` is a WARNING (exit 1), even when `revision` says synchronized. Find it with `git branch -vv`, and push it if you meant to submit that work. The line never names a branch. Git also sets this upstream for a branch started with `git switch -c NAME origin/main`, so a feature branch pushed only under its own name is reported until its upstream is its own remote branch. Branches that are equal, only older or follow another target add no line.
 
@@ -111,6 +115,16 @@ The branch column assumes that the target is the branch you have checked out. If
 | `different` | Switch to the branch you submit and run receipt again. It then says what to fetch. In a shallow clone that has the server's commit, run `git fetch --unshallow origin` first, or the variant from the first table: receipt can then compare the two. | As for `ahead`, with the same exception for a shallow clone. |
 
 This also applies to a branch started with `git switch -c NAME origin/main`, which has `main` as its upstream but which a plain `git push` refuses to send there. If a push refspec or `push.default=upstream` does send it to the target, the first table applies. A `--tag` target always uses the first table.
+
+After `ref not advertised`, receipt also looks up the name in your clone, because a push cannot repair a wrong name:
+
+| Your clone has | The hint |
+| --- | --- |
+| A tag with the name given to `--branch`, and no such branch | Names `--tag`. `git push origin submission` would send the tag and still leave the server without the branch. |
+| A branch with the name given to `--tag`, and no such tag | Names `--branch`. |
+| One tag that differs from the name given to `--tag` only by letter case, such as `Rendu` for `rendu` | Says so. Run `git tag` and compare with your instructions. If the tag needs the other spelling, create it on the commit you submit, then push it. |
+
+Receipt never checks the other ref for you, and these hints do not say whether the server has it. If your clone has both kinds, or the lookup fails, the usual hint stays. A remote that mirrors and a branch that was on the server before keep their own hints.
 
 After `ref not advertised`, the hint can say that the branch may have been merged and deleted. The server had it before: your clone still holds its cached ref, or a local branch names it as upstream beside other cached branches of that remote. Teams often delete a branch once a pull request is merged, and pushing it again brings it back. Run `git fetch origin`, look for your work in `origin/main` and check that branch instead with `j receipt --branch main` from an updated `main`. Push the old branch only if work is missing. Receipt cannot tell a merge from another deletion.
 

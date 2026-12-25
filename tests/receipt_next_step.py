@@ -60,6 +60,81 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     text = hint("remote_commit", "FAIL", "ref not advertised", *tag)
     assert "push that tag by name" in text, text
 
+    # The name is there as the other kind of ref, or in another letter case. Pushing the
+    # requested name would send that other ref or fail.
+    names = root / "names"
+    git(root, "init", "--bare", "-b", "main", root / "names.git")
+    git(root, "init", "-b", "main", names)
+    git(names, "remote", "add", "origin", root / "names.git")
+    git(names, "commit", "--allow-empty", "-m", "first")
+    git(names, "push", "-u", "origin", "main")
+    push_branch = "check the branch name, push that branch, then run receipt again"
+    push_tag = "check the tag name, push that tag by name, then run receipt again"
+    use_tag = ("this clone has a tag of that name but no such branch; if you meant the tag, "
+               "run receipt again with --tag NAME")
+    use_branch = ("this clone has a branch of that name but no such tag; if you meant the "
+                  "branch, run receipt again with --branch NAME")
+    letters = ("the local tag has different letter case; compare git tag with the "
+               "instructions before you create or push a tag")
+    either = ("this clone has a branch of that name, and a tag in different letter case; "
+              "check the instructions, then run receipt again with --branch NAME or the "
+              "exact tag name")
+
+    def wrong(option, name, expected):
+        text = hint("remote_commit", "FAIL", "ref not advertised", option, name, cwd=names)
+        assert text == expected, (option, name, text)
+
+    wrong("--branch", "submission", push_branch)
+    git(names, "tag", "submission/older")  # Only below that name.
+    wrong("--branch", "submission", push_branch)
+    git(names, "tag", "-d", "submission/older")
+    for options in ((), ("-a", "-m", "note")):
+        git(names, "tag", "-f", *options, "submission")
+        wrong("--branch", "submission", use_tag)
+    git(names, "push", "origin", "submission")
+    wrong("--branch", "submission", use_tag)
+    wrong("--branch", "Submission", push_branch)  # Neither kind has that exact name.
+    git(names, "branch", "submission")
+    wrong("--branch", "submission", push_branch)  # Both kinds are here.
+    git(names, "branch", "work/one")
+    wrong("--tag", "work/one", use_branch)
+    git(names, "tag", "work/one")
+    wrong("--tag", "work/one", push_tag)
+    git(names, "tag", "Rendu")
+    wrong("--tag", "rendu", letters)
+    git(names, "push", "origin", "Rendu")
+    wrong("--tag", "rendu", letters)
+    git(names, "branch", "rendu")
+    wrong("--tag", "rendu", either)
+    git(names, "branch", "-D", "rendu")
+    # Two candidates, so none is named. A case-insensitive volume needs one packed.
+    git(names, "pack-refs", "--all")
+    git(names, "tag", "RENDU")
+    wrong("--tag", "rendu", push_tag)
+    git(names, "tag", "-d", "RENDU")
+    # A failed or partial lookup proves nothing, and a mirror keeps its warning.
+    lookup, usual_path = root / "lookup/git", env["PATH"]
+    lookup.parent.mkdir()
+    for action in ("exit 128", "echo refs/tags/Rendu; echo warning: fixture >&2; exit 0"):
+        lookup.write_text("#!/bin/sh\nfor a; do [ \"$a\" = --ignore-case ] && "
+                          f"{{ {action}; }}; done\nexec '{shutil.which('git')}' \"$@\"\n")
+        lookup.chmod(0o700)
+        env["PATH"] = f"{lookup.parent}{os.pathsep}{usual_path}"
+        wrong("--tag", "rendu", push_tag)
+        env["PATH"] = usual_path
+    git(names, "tag", "topic")
+    git(names, "config", "remote.other.mirror", "true")
+    wrong("--branch", "topic", use_tag)  # No push is advised, so no mirror matters.
+    git(names, "config", "--unset", "remote.other.mirror")
+    git(names, "config", "remote.origin.mirror", "true")
+    for args in (("--branch", "topic"), ("--tag", "rendu")):
+        text = hint("remote_commit", "FAIL", "ref not advertised", *args, cwd=names)
+        assert text.startswith("git push mirrors all refs here"), text
+    git(names, "config", "--unset", "remote.origin.mirror")
+    git(names, "update-ref", "refs/remotes/origin/topic", "HEAD")
+    text = hint("remote_commit", "FAIL", "ref not advertised", "--branch", "topic", cwd=names)
+    assert "merged and deleted" in text, text
+
     git(repo, "tag", "handin")
     git(repo, "push", "origin", "main", "handin")
     assert hint("revision", "PASS", "synchronized", code=0) is None

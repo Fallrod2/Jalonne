@@ -726,6 +726,41 @@ static bool known_before(struct output *o, const char *remote, const char *ref,
     return false;
 }
 
+/* Why pushing the requested name cannot help: this clone has it only as the other
+ * kind of ref, or has the tag in another letter case. NULL if it has the ref itself,
+ * if nothing explains it or if the refs cannot be read. */
+static const char *misnamed(struct output *o, const char *ref, bool tag)
+{
+    const char *name = ref + (tag ? sizeof "refs/tags/" : sizeof "refs/heads/") - 1;
+    char other[WIDTH + 16];
+    snprintf(other, sizeof other, "%s%s", tag ? "refs/heads/" : "refs/tags/", name);
+    /* A pattern also matches the refs below it, which the comparisons skip. */
+    if (GIT(o, "for-each-ref", "--ignore-case", "--format=%(refname)", (char *)ref, other) ||
+        o->warned)
+        return NULL;
+    bool swapped = false;
+    size_t variants = 0;
+    char *save = NULL;
+    for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
+        if (!strcmp(p, ref))
+            return NULL;
+        swapped = swapped || !strcmp(p, other);
+        variants += tag && case_variant(p, ref);
+    }
+    if (variants == 1)
+        return swapped ?
+               "this clone has a branch of that name, and a tag in different letter case; "
+               "check the instructions, then run receipt again with --branch NAME or the "
+               "exact tag name" :
+               "the local tag has different letter case; compare git tag with the "
+               "instructions before you create or push a tag";
+    return !swapped ? NULL : tag ?
+           "this clone has a branch of that name but no such tag; if you meant the branch, "
+           "run receipt again with --branch NAME" :
+           "this clone has a tag of that name but no such branch; if you meant the tag, "
+           "run receipt again with --tag NAME";
+}
+
 /* What a push to a remote does when remote.NAME.mirror is true. Then git push refuses
  * a branch name, so name the setting first. */
 #define MIRRORS "git push mirrors all refs here and can delete branches on the server; "
@@ -775,6 +810,12 @@ static void unadvertised(struct report *r, struct output *o, const char *remote,
                     "the branch may have been merged and deleted; check the main branch, "
                     "and push it again only if its work is missing there" :
                     "check the branch name, push that branch, then run receipt again";
+    /* A mirror and a branch that was there before have more urgent advice. */
+    if (read && !mirror && (tag || !known_before(o, remote, ref, branch))) {
+        const char *reason = misnamed(o, ref, tag);
+        if (reason)
+            r->hint = reason;
+    }
     check(r, "remote_commit", FAIL, "ref not advertised");
 }
 
@@ -1114,8 +1155,10 @@ static void local_branch(struct report *r, struct output *o, const struct destin
 
 /* A plain git push sends no tag, so a tagged hand-in can be missing while its
  * branch is fine. Ask whether any local tag leads to HEAD, never for its name.
+ * After a last fix the tag stays behind, so without one on HEAD look at the last
+ * few commits too. Older tags are taken for release history and add no row.
  * An unreadable tag can only hide this row, so it leaves the exit code alone. */
-static void head_tag(struct report *r, struct output *o, const char *local)
+static void head_tag(struct report *r, struct output *o, char *local)
 {
     char at[80];
     snprintf(at, sizeof at, "--points-at=%s", local);
@@ -1125,6 +1168,15 @@ static void head_tag(struct report *r, struct output *o, const char *local)
     else if (o->len)
         check(r, "head_tag", SKIPPED,
               "local tag on HEAD not checked; run j receipt --tag NAME");
+    /* HEAD and the five commits before it. The width keeps the reply short whatever the
+     * number of tags, with room for the marks of a cut or replaced commit before one. */
+    else if (GIT(o, "log", "--max-count=6", "--no-show-signature", "--no-patch",
+                 "--decorate-refs=refs/tags/", "--format=%<(32,trunc)%D", local, "--") ||
+             (!strstr(o->data, "tag: ") && o->warned))
+        check(r, "head_tag", SKIPPED, why("local tags unreadable"));
+    else if (strstr(o->data, "tag: "))
+        check(r, "head_tag", SKIPPED, "local tag on a recent commit, not on HEAD; "
+              "if you submit a tag, run j receipt --tag NAME");
 }
 
 /* Whether a push refspec, or push.default=upstream, sends the current branch to a
