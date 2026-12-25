@@ -262,6 +262,7 @@ const char *ssh_select(struct output *o, const char *url, char *command, size_t 
         *command = 0;
         return "unsupported SSH command not used; default ssh used";
     }
+    /* Git prefers core.sshCommand over GIT_SSH in every scope. */
     return repository ? "repository SSH command ignored" :
-           system && !selected ? "system SSH command ignored" : NULL;
+           system && program ? "system SSH command ignored" : NULL;
 }
