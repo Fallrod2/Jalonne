@@ -15,6 +15,8 @@
 - `j pause` and `j resume` no longer join the branch, commit and counts of two moments when another program switches or commits meanwhile. They look again once, then exit 2 if the branch or commit keeps changing; pause keeps the previous entry and note ([#641](https://github.com/Fallrod2/Jalonne/issues/641)).
 - `j doctor` no longer counts remotes without a URL. It warns when receipt would refuse the remote, because of several or different fetch and push addresses or because the remote is only configured globally ([#638](https://github.com/Fallrod2/Jalonne/issues/638)).
 - `j doctor` no longer warns about Git filters, such as a global Git LFS setup, that no file in the clone selects ([#640](https://github.com/Fallrod2/Jalonne/issues/640)).
+- `j receipt` names the next step for submodule folders without a usable `.git` or commit, embedded repositories, local submodule urls and links that leave the repository, in text and JSON. It says to copy a submodule folder before any repair ([#629](https://github.com/Fallrod2/Jalonne/issues/629)).
+- `j departure --json` has the advice of the plain report in an optional `hint`, as receipt and doctor do. Several lines are separated by a newline. Schema 1 stays, but a script that accepts only `id`, `status` and `detail` in a check must accept `hint` ([#630](https://github.com/Fallrod2/Jalonne/issues/630)).
 
 ## [0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) — 2026-12-25
 
