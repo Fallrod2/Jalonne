@@ -9,7 +9,7 @@ DEFINES += -D_DARWIN_C_SOURCE
 endif
 COMMON = src/main.c src/alternates.c src/dashboard.c src/departure.c src/doctor.c src/https.c src/lfs.c src/names.c src/projects.c \
          src/overview.c src/receipt.c src/report.c src/rules.c src/screen.c \
-         src/shell.c src/ssh.c src/snapshot.c src/local_check.c src/changes.c src/missing.c \
+         src/shelf.c src/shell.c src/ssh.c src/snapshot.c src/local_check.c src/changes.c src/missing.c \
          src/letters.c src/links.c src/modules.c src/store.c src/sweep.c src/terminal.c src/workspace.c
 HEADERS = $(wildcard src/*.h)
 SRC = src/git.c $(COMMON)
@@ -97,6 +97,7 @@ TEST_SCRIPTS = \
 	tests/departure_advice.py \
 	tests/departure_drift.py \
 	tests/departure_processes.py \
+	tests/departure_shelf.py \
 	tests/ignored_directory.py \
 	tests/shallow.py \
 	tests/local_upstream.py \
