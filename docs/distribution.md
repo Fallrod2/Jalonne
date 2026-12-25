@@ -1,6 +1,6 @@
 # Installation and distribution
 
-Jalonne runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) for seven downloads and their reviewed manifest, `docs/releases/v0.7.0/SHA256SUMS`: native archives for Linux x86_64, Linux arm64 and Apple Silicon Macs, two Debian packages, the source archive and the Homebrew formula. There is no native archive for Intel Macs, so [build from source](#install-from-source) there. For a source build, choose `jalonne-0.7.0-source.tar.gz`. GitHub also generates separate source snapshots.
+Jalonne runs locally on POSIX systems with Git 2.45 or newer. Use a trusted checkout on a machine you control. See [release v0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) for seven downloads and their [reviewed manifest](releases/v0.7.0/SHA256SUMS): native archives for Linux x86_64, Linux arm64 and Apple Silicon Macs, two Debian packages, the source archive and the Homebrew formula. There is no native archive for Intel Macs, so [build from source](#install-from-source) there. For a source build, choose `jalonne-0.7.0-source.tar.gz`. GitHub also generates separate source snapshots.
 
 Compare the release checksums with the copy in the signed Git commit from a trusted checkout. This records the reviewed bytes. It does not certify the build environment. The macOS binaries lack Developer ID signing and notarization. Prefer a local source build on macOS. See the [Homebrew instructions](#homebrew) below.
 
@@ -71,7 +71,7 @@ Delete the backup yourself once you no longer need it.
 
 ## Verify and install a native build
 
-Use a reviewed copy of scripts/install.py from the trusted source and an unrenamed local archive for your system. The expected SHA-256 digest is the line for that file in the reviewed manifest, `docs/releases/v0.7.0/SHA256SUMS`, of your trusted checkout. The manifest is added after the release is tagged, so use an up-to-date checkout of `main`. A checkout of the `v0.7.0` tag and the source archive do not contain it.
+Use a reviewed copy of scripts/install.py from the trusted source and an unrenamed local archive for your system. The expected SHA-256 digest is the line for that file in the reviewed manifest, [docs/releases/v0.7.0/SHA256SUMS](releases/v0.7.0/SHA256SUMS), of your trusted checkout. The manifest is added after the release is tagged, so use an up-to-date checkout of `main`. A checkout of the `v0.7.0` tag and the source archive do not contain it.
 
 In Bash, Zsh or another POSIX shell, go to the root of that checkout. Set ARCHIVE to the path of your download, then run these commands.
 
@@ -89,7 +89,7 @@ The installer verifies the archive before processing it and only writes the exec
 
 The `.deb` files are for Debian family systems whose package manager can provide Git 2.45 or newer. `jalonne-cli` depends on the `git` package at that version, so a Git that you built yourself, for example under `$HOME/.local`, does not satisfy it. Run `apt-cache policy git` and check the `Candidate` version. The default packages of Ubuntu 22.04, Ubuntu 24.04 and Debian 12 are [too old](#git-on-ubuntu-lts-and-debian-stable). On those systems, use the [native archive](#verify-and-install-a-native-build) or a [source build](#install-from-source) with a newer Git.
 
-Run `dpkg --print-architecture` and download the file for `amd64` or `arm64`. From the root of an up-to-date trusted checkout, set PACKAGE to its path. The first command compares the file with the reviewed manifest, `docs/releases/v0.7.0/SHA256SUMS`, and installation starts only if it prints `OK`.
+Run `dpkg --print-architecture` and download the file for `amd64` or `arm64`. From the root of an up-to-date trusted checkout, set PACKAGE to its path. The first command compares the file with the [reviewed manifest](releases/v0.7.0/SHA256SUMS), and installation starts only if it prints `OK`.
 
 ```sh
 PACKAGE="$HOME/Downloads/jalonne-cli_0.7.0_amd64.deb"
