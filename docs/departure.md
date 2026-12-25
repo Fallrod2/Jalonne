@@ -83,7 +83,7 @@ This comparison only covers individual branch files. A line missing from `packed
 
 Detached or unborn HEAD, branches without usable remote-tracking refs whose commits are not all on a cached remote branch, shallow history and failed queries leave evidence incomplete. Ignored files, files and other branches inside submodules, tag publication, reflogs, bisect sessions and machine-specific dependencies are outside scope. A clean result cannot confirm that another machine has your work.
 
-In a shallow clone, equal tips still count as a match. For different tips the missing history can hide how they relate, so the detail only says that they differ and never claims ahead, behind or diverged. The history check stays UNKNOWN and the exit code 2 in both cases. `git fetch --unshallow` contacts the remote and retrieves the full history.
+In a shallow clone, equal tips still count as a match. For different tips the missing history can hide how they relate, so the detail only says that they differ and never claims ahead, behind or diverged. The history check stays UNKNOWN and the exit code 2 in both cases. The line below it names `git fetch --unshallow`, which contacts the remote and retrieves the full history.
 
 ## Submodule folders without a usable .git
 

@@ -404,7 +404,8 @@ static bool worktree_checks(struct report *r, struct output *o)
     rc = GIT(o, "rev-parse", "--is-shallow-repository");
     line = !rc && complete_line(o, &length);
     if (line && length == 4 && !memcmp(o->data, "true", length))
-        check(r, "clone", WARNING, "shallow clone, ahead or behind counts unavailable");
+        check(r, "clone", WARNING, "shallow clone, ahead or behind counts unavailable, "
+              "run git fetch --unshallow");
     else if (!line || length != 5 || memcmp(o->data, "false", length))
         check(r, "clone", UNKNOWN, git_problem("cannot tell whether history is complete"));
 

@@ -1412,6 +1412,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     bool reftable = false, complete = false;
     int common = open_common(o, path, dirfd, &reftable, &complete);
     const char *cut = complete ? NULL : git_problem("history may be incomplete");
+    bool shallow = common >= 0 && !strcmp(o->data, "true");
     struct evidence evidence = {0};
     enum remote_note note = branches(r, o, &s, path, dirfd, damaged, complete, common,
                                      reftable, &evidence);
@@ -1432,6 +1433,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     }
     if (!complete)
         check(r, "history", UNKNOWN, cut);
+    if (shallow)
+        hint(r, UNKNOWN, "Run git fetch --unshallow to retrieve the full history");
     if (!alternates_available(o, dirfd))
         check(r, "objects", UNKNOWN, git_problem(ALTERNATES_UNAVAILABLE));
 
