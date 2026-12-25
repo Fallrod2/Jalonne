@@ -334,7 +334,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     details(doctor, code=0)
     for query in ("--show-toplevel", "ls-files -z --cached", "ls-files -z --others"):
         expect(doctor, "filters", query, status="WARNING", code=1)
-    expect(doctor, "filters", "check-attr", 1, ALL, status="WARNING", code=1)
+    expect(doctor, "filters", "attr:filter", 1, ALL, status="WARNING", code=1)
     git("config", "--unset", "filter.unused.clean")
     # An ordinary clone pays one process to learn that receipt can choose its remote.
     SETTINGS = "pushremote|merge"

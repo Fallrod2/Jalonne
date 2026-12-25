@@ -793,7 +793,57 @@ static int add_paths(void *context, const char *data, size_t len)
     return 0;
 }
 
-/* Ask Git for the filter attribute of every path in one list. */
+/* A stream that must repeat a list that was read before. */
+struct repeat {
+    const struct path_list *list;
+    size_t at;
+};
+
+static int repeats_list(void *context, const char *data, size_t len)
+{
+    struct repeat *repeat = context;
+    if (len > repeat->list->len - repeat->at ||
+        memcmp(repeat->list->data + repeat->at, data, len))
+        return -1;
+    repeat->at += len;
+    return 0;
+}
+
+/* The characters of a value in an attr: pathspec that every locale accepts. */
+static bool plain_names(const struct idle_filters *idle)
+{
+    static const char plain[] =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+    for (size_t k = 0; k < idle->count; k++)
+        if (strspn(idle->name[k], plain) != strlen(idle->name[k]))
+            return false;
+    return true;
+}
+
+/* Ask one process for the tracked paths that select no driver of plain_names. Only the
+ * whole list again, from a Git that neither failed nor warned, shows that none selects
+ * one. An empty or cut reply is shorter than the list and proves nothing. */
+static bool tracked_unselected(const struct idle_filters *idle, struct output *o, int dirfd,
+                               const struct path_list *list)
+{
+    static const char start[] = ":(top,exclude,attr:filter=";
+    char specs[FILTER_LIMIT][sizeof start + FILTER_NAME + 1];
+    char *args[16 + FILTER_LIMIT] = {"--no-literal-pathspecs", KEEP_SPARSE_INDEX,
+                                     "-c", idle->fold, "ls-files", "-z", "--cached", "--sparse",
+                                     "--", ":/"};
+    size_t n = 0;
+    while (args[n])
+        n++;
+    for (size_t k = 0; k < idle->count; k++) {
+        snprintf(specs[k], sizeof specs[k], "%s%s)", start, idle->name[k]);
+        args[n++] = specs[k];
+    }
+    struct repeat repeat = {.list = list};
+    return !git_stream(o, dirfd, args, repeats_list, &repeat) && !o->warned &&
+           repeat.at == list->len;
+}
+
+/* Ask Git which filter attribute the paths of one list have. */
 static bool list_unselected(const struct idle_filters *idle, struct output *o, int dirfd,
                             struct path_list *list, bool tracked)
 {
@@ -816,6 +866,9 @@ static bool list_unselected(const struct idle_filters *idle, struct output *o, i
     for (size_t i = 1; tracked && i < list->len; i++)
         if (!list->data[i] && list->data[i - 1] == '/')
             return false;
+    /* Every check-attr process reads the whole index again. */
+    if (tracked && plain_names(idle))
+        return tracked_unselected(idle, o, dirfd, list);
     char *args[ATTR_PATHS + ATTR_BATCH + 1] = {ATTR_COMMAND(idle->fold)};
     size_t count = 0, bytes = 0;
     for (size_t i = 0; i < list->len;) {
