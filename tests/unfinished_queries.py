@@ -116,6 +116,24 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     (repo / "new").unlink()
     found = details(receipt, "ls-remote", "\"$REAL_GIT\" commit -q --allow-empty -m two")
     assert found["snapshot"] == ("UNKNOWN", "HEAD changed during inspection"), found
+    # Each remote needs a query for the push advice, but a stalled Git is asked once.
+    for name in ("one", "two", "three"):
+        git("remote", "add", name, f"https://example.invalid/{name}.git")
+    expect(receipt, "revision", "for-each-ref --contains", 1, ("stall", "kill"),
+           status="FAIL", code=1, text="ahead")
+    assert calls.read_text().count("call") == 1
+    for name in ("one", "two", "three"):
+        git("remote", "remove", name)
+    # A comparison that did not finish says nothing about the history.
+    git("reset", "-q", "--hard", "HEAD")
+    for nth in (1, 2):
+        expect(receipt, "unpushed", "merge-base", nth, ("stall", "kill"),
+               **({} if nth == 1 else dict(status="FAIL", code=1,
+                                           text="HEAD absent from target history")))
+    git("switch", "-q", "-c", "other", "HEAD~1")
+    expect(["receipt", "--branch", "main"], "local_branch", "merge-base")
+    git("switch", "-q", "main")
+    git("branch", "-q", "-D", "other")
     git("reset", "-q", "--soft", "HEAD~1")
     found = details(receipt, "ls-remote", "\"$REAL_GIT\" switch -q -c other")
     assert found["snapshot"] == ("UNKNOWN", "branch or target changed during inspection"), found
@@ -175,9 +193,32 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     expect(leave, "current_branch", "rev-list --branches", 2)
     git("switch", "-q", "--detach")
     expect(leave, "current_branch", "rev-list -1")
+    # Another repository may hold the commit, so nothing is said about branches.
+    git("commit", "-q", "--allow-empty", "-m", "three")
+    git("update-ref", "refs/remotes/origin/side", "HEAD")
+    assert details(leave)["current_branch"] == (
+        "UNKNOWN", "detached HEAD, commits on a cached remote branch")
+    for query in ("remote get-url", f"-C {server} rev-parse"):
+        expect(leave, "current_branch", query)
+    git("update-ref", "-d", "refs/remotes/origin/side")
     git("switch", "-q", "main")
     git("branch", "-q", "-D", "side")
     git("tag", "-d", "v1")
+    # Finished branches need a query each, but a stalled Git is asked once.
+    git("commit", "-q", "--allow-empty", "-m", "three")
+    for name in ("one", "two", "three"):
+        git("branch", "-q", name)
+        git("config", f"branch.{name}.remote", "origin")
+        git("config", f"branch.{name}.merge", f"refs/heads/{name}")
+    git("reset", "-q", "--hard", "HEAD~1")
+    GONE = "3 total, 0 ahead or divergent, 0 behind, "
+    assert details(leave)["other_branches"][1] == (
+        GONE + "0 without cached upstream, 3 whose cached upstream is gone")
+    expect(leave, "other_branches", "--exists refs/remotes/origin/", 1, ("stall", "kill"),
+           text=GONE + "3 without cached upstream, {}")
+    assert calls.read_text().count("call") == 1
+    for name in ("one", "two", "three"):
+        git("branch", "-q", "-D", name)
     print("ok departure names a query that did not finish and keeps real changes")
 
     # Doctor: the same, with the statuses it had.

@@ -260,34 +260,33 @@ static bool folder_repository(struct output *o, int dirfd, const char *root, cha
 
 /* A remote that is this very repository, or one of its worktrees, holds nothing
  * that another machine could fetch. An unreadable or encoded address counts as
- * this one. */
-static bool same_repository(struct output *o, struct remotes *places, const char *path,
+ * this one: 1 if so, 0 if not, -1 if a query about a path did not finish. */
+static int same_repository(struct output *o, struct remotes *places, const char *path,
                             const char *root, int dirfd, char *remote, bool *local)
 {
     int place = remote_place(places, dirfd, path, root, remote);
     *local = place > 0;
     if (place != 1)
-        return place;
+        return place != 0;
     if (DEPARTURE_GIT(o, dirfd, path, "remote", "get-url", "--", remote) ||
         !o->len || o->data[o->len - 1] != '\n') {
         remotes_unfinished(places);
-        return true;
+        return -1;
     }
     o->data[--o->len] = 0;
     bool file = !strncmp(o->data, "file://", 7);
     if (file && strchr(o->data, '%'))
-        return true;
+        return 1;
     /* A plain folder inside this repository is no other copy either. */
     char *dir = strdup(o->data + (file ? 7 : 0)), *found = NULL;
-    int rc = 0;
-    bool same = !dir || !folder_repository(o, dirfd, root, dir, &rc);
+    int rc = 0, same = !dir || !folder_repository(o, dirfd, root, dir, &rc) ? -1 : 0;
     if (!same && !rc)
         same = !(found = strdup(o->data)) ||
                DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--path-format=absolute",
-                             "--git-common-dir") || !strcmp(o->data, found);
-    else if (!same) /* An unfinished query proves no other copy. */
-        same = git_last_failure() != GIT_COMPLETED;
-    if (same)
+                             "--git-common-dir") ? -1 : !strcmp(o->data, found);
+    else if (!same && git_last_failure() != GIT_COMPLETED)
+        same = -1; /* An unfinished query proves no other copy. */
+    if (same < 0)
         remotes_unfinished(places);
     free(found);
     free(dir);
@@ -308,7 +307,7 @@ struct evidence {
     int writers[EXCLUDES]; /* Who writes these refs. See remote_place. */
     size_t excluded, bytes;
     bool read, known, nearby; /* One of the counted remotes is a path. */
-    bool unjudged; /* Some excluded refs may come from another repository. */
+    bool unjudged; /* Refs that do not count may come from another repository. */
     bool malformed; /* Git gave a commit list that is not made of whole lines. */
 };
 
@@ -366,8 +365,11 @@ static void read_evidence(struct evidence *e, const char *path, const char *root
                 continue;
         }
         bool local = false;
-        if (e->count == GLOBS || strncmp(ref, "refs/remotes/", 13) || !ref[13] ||
-            same_repository(o, &e->places, path, root, dirfd, name, &local))
+        if (e->count == GLOBS || strncmp(ref, "refs/remotes/", 13) || !ref[13])
+            continue;
+        int same = same_repository(o, &e->places, path, root, dirfd, name, &local);
+        e->unjudged |= same < 0;
+        if (same)
             continue;
         size_t size = strlen(ref) + sizeof "--glob=[]";
         char *glob = malloc(size);
@@ -606,6 +608,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     enum remote_note note = NO_NOTE;
     /* Why the commits could not be compared, for all, other and local-path branches. */
     const char *cause = NULL, *doubt = NULL, *unhosted_cause = NULL;
+    const char *lost = NULL; /* Why a look for a gone upstream did not finish. */
     char named[128];
     char *save = NULL;
     for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
@@ -687,13 +690,17 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             if (equal || local || older || own)
                 continue;
             /* A gone upstream proves neither a merge nor that later commits arrived,
-             * so it only changes the text. Git gives no relation to an absent ref. */
-            bool absent_ref = sep[1] && !*track && strncmp(sep + 1, "refs/heads/", 11) &&
-                              (reply || (reply = malloc(sizeof *reply))) &&
-                              upstream_ref(reply, path, dirfd, sep + 1, source, &seen) ==
-                              REF_GONE;
-            gone += absent_ref;
-            missing += !absent_ref;
+             * so it only changes the text. Git gives no relation to an absent ref.
+             * There can be many such branches, so do not ask a stalled Git again. */
+            enum upstream_ref ref = REF_FAILED;
+            if (!lost && sep[1] && !*track && strncmp(sep + 1, "refs/heads/", 11) &&
+                (reply || (reply = malloc(sizeof *reply)))) {
+                ref = upstream_ref(reply, path, dirfd, sep + 1, source, &seen);
+                if (ref == REF_FAILED)
+                    lost = git_problem(NULL);
+            }
+            gone += ref == REF_GONE;
+            missing += ref != REF_GONE;
             continue;
         }
         if (published || diverged)
@@ -771,6 +778,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                       ", %d matching only this same repository", circular);
     if (unjudged && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n, ", remotes not compared");
+    if (!doubt)
+        doubt = lost;
     if (doubt && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n, ", %s", doubt);
     if (!all_listed && n > 0 && (size_t)n < sizeof summary)
