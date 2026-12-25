@@ -7,6 +7,12 @@
 - When a negative fetch refspec excludes the upstream, `cached_upstream` is null in the dashboard JSON, and `j doctor` exits 1 instead of 0 (#582).
 - `j departure` in a linked worktree exits 1 instead of 0 when `core.bare=true`, an index exists and the Git directory is not a `.git` folder. This includes a clone converted to the `.bare` layout that kept its old index (#594).
 - `j departure` in the only linked worktree of a bare repository exits 0 instead of 1 after `git sparse-checkout set`, when nothing else needs review (#595).
+- `j departure` and `j receipt` exit 1 instead of 0 in a directory whose files are all hidden by a rule that ignores everything but reopens directories, as they already do in an ignored directory (#603).
+- Some receipts with `--branch` and without `--remote` check another remote, or are UNKNOWN and exit 2 until `--remote` is given. This includes a branch without a remote setting while the current branch has a remote other than the default. For such a branch, a single remote is used whatever its name (#612).
+- `ssh.variant` and `GIT_SSH_VARIANT` no longer affect a live receipt, which always runs `ssh` (#613).
+- `j doctor` exits 1 instead of 0 when a clone has one remote but plain `j receipt` cannot choose its target, or 2 if a setting cannot be read (#609).
+- `upstream_local_path` in `j sweep --json` also covers push addresses and Windows paths. Exit codes do not change (#607, #608).
+- `make install` stops when `./j` does not match VERSION. Run `make clean`, then `make` (#610).
 
 ### Fixed
 
@@ -18,6 +24,17 @@
 - Departure points to the index of a `(bare)` entry, and the guide tells how to review it and end the warning (#594).
 - Departure no longer says `current only` beside a linked worktree when `GIT_WORK_TREE` names the folder of a bare `.git` that has no index (#594).
 - Departure no longer counts a bare repository as another checkout after `git sparse-checkout set` in a linked worktree, with Git versions such as 2.47 that list it as one (#595).
+- Departure, receipt and pause warn when the surrounding repository ignores everything but reopens directories (`*` then `!*/`) and so hides every file of the current directory. They reported a clean state before (#603).
+- `j receipt --branch NAME` without `--remote` checks the remote configured for the local branch NAME, also on a detached HEAD or another branch. It could check `origin` and pass while the submission remote lacked the last commits (#612).
+- A live receipt keeps the port of an SSH remote when `ssh.variant` or `GIT_SSH_VARIANT` is set for PuTTY. It could query the default port instead (#613).
+- Departure and receipt count submodules with the settings of the scan, and say that the number is unknown when they are not available.
+- `j doctor` warns when a clone has one remote but plain `j receipt` cannot choose its target, for example with a global `remote.pushDefault` for forks (#609).
+- `j sweep` says when the limit of 32 saved projects is reached, since older ones may have been dropped and are not checked (#600).
+- The departure view of `j -i` names the worktree it inspected, even if the project was renamed or its `.git` changed since the list was read (#599).
+- `j sweep` and `j forget` print the shortest path suffix that tells projects with the same folder name apart (#601).
+- Departure and sweep say that commits may exist only on this machine when a push address of the upstream's remote is a folder, even if its fetch address is a server. Departure covers other branches too (#607).
+- Departure and sweep treat a remote address such as `C:/Users/me/backup.git` as a folder, for clones on a Windows drive opened from WSL (#608).
+- `make install` no longer reports success for an older program than the source tree (#610).
 
 ## [0.8.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.0) — 2026-12-25
 
