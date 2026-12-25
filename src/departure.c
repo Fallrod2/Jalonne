@@ -608,6 +608,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     enum remote_note note = NO_NOTE;
     /* Why the commits could not be compared, for all, other and local-path branches. */
     const char *cause = NULL, *doubt = NULL, *unhosted_cause = NULL;
+    const char *lost = NULL; /* Why a look for a gone upstream did not finish. */
     char named[128];
     char *save = NULL;
     for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
@@ -689,13 +690,17 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             if (equal || local || older || own)
                 continue;
             /* A gone upstream proves neither a merge nor that later commits arrived,
-             * so it only changes the text. Git gives no relation to an absent ref. */
-            bool absent_ref = sep[1] && !*track && strncmp(sep + 1, "refs/heads/", 11) &&
-                              (reply || (reply = malloc(sizeof *reply))) &&
-                              upstream_ref(reply, path, dirfd, sep + 1, source, &seen) ==
-                              REF_GONE;
-            gone += absent_ref;
-            missing += !absent_ref;
+             * so it only changes the text. Git gives no relation to an absent ref.
+             * There can be many such branches, so do not ask a stalled Git again. */
+            enum upstream_ref ref = REF_FAILED;
+            if (!lost && sep[1] && !*track && strncmp(sep + 1, "refs/heads/", 11) &&
+                (reply || (reply = malloc(sizeof *reply)))) {
+                ref = upstream_ref(reply, path, dirfd, sep + 1, source, &seen);
+                if (ref == REF_FAILED)
+                    lost = git_problem(NULL);
+            }
+            gone += ref == REF_GONE;
+            missing += ref != REF_GONE;
             continue;
         }
         if (published || diverged)
@@ -773,6 +778,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                       ", %d matching only this same repository", circular);
     if (unjudged && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n, ", remotes not compared");
+    if (!doubt)
+        doubt = lost;
     if (doubt && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n, ", %s", doubt);
     if (!all_listed && n > 0 && (size_t)n < sizeof summary)

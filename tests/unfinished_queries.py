@@ -186,6 +186,21 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     git("switch", "-q", "main")
     git("branch", "-q", "-D", "side")
     git("tag", "-d", "v1")
+    # Finished branches need a query each, but a stalled Git is asked once.
+    git("commit", "-q", "--allow-empty", "-m", "three")
+    for name in ("one", "two", "three"):
+        git("branch", "-q", name)
+        git("config", f"branch.{name}.remote", "origin")
+        git("config", f"branch.{name}.merge", f"refs/heads/{name}")
+    git("reset", "-q", "--hard", "HEAD~1")
+    GONE = "3 total, 0 ahead or divergent, 0 behind, "
+    assert details(leave)["other_branches"][1] == (
+        GONE + "0 without cached upstream, 3 whose cached upstream is gone")
+    expect(leave, "other_branches", "--exists refs/remotes/origin/", 1, ("stall", "kill"),
+           text=GONE + "3 without cached upstream, {}")
+    assert calls.read_text().count("call") == 1
+    for name in ("one", "two", "three"):
+        git("branch", "-q", "-D", name)
     print("ok departure names a query that did not finish and keeps real changes")
 
     # Doctor: the same, with the statuses it had.
