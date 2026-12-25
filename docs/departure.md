@@ -33,7 +33,7 @@ If the nearest `.git` is damaged, Git can silently pass over it and use a reposi
 - When Git marks every other entry prunable, departure says they look stale. It stays a warning: the directory may have been deleted, moved or be on a disk that is not mounted. Review `git worktree list` first. Reconnect the disk, or run `git worktree repair <new-path>` for a moved checkout. Use `git worktree prune` only for checkouts you no longer need; Jalonne never prunes. `git worktree lock` protects a checkout on removable storage from pruning.
 - A clone on a Windows drive can also be opened from WSL. Git marks a linked worktree created by Git for Windows as prunable there, because Linux cannot find a path such as `C:/...`, although the checkout works in Windows. When a prunable path starts with a drive letter and a colon, departure says that the worktree may belong to Windows Git and must be checked there. Do not prune it from WSL: that deletes its index and HEAD record, including the list of staged changes. This advice replaces the stale one even when other entries are stale too.
 - Finish or abort an unfinished merge, cherry-pick, revert, am or rebase, even when no file looks modified. `git merge --autostash` and `git rebase --autostash` hold uncommitted edits outside both the worktree and `git stash list` until that operation ends. The operation check reports them as edits held in autostash. It covers the inspected worktree only.
-- Check local tags whose commit is missing from every **cached** remote branch (`refs/remotes`). Unlike the branch checks, this one accepts any reference there, including one no configured remote fetches into, except the refs written by a remote that is this same repository or [excluded from fetches](#branches-that-a-negative-refspec-excludes). The commit may exist only on this machine, even when all branches match. The tags check counts tags, including annotated ones, without naming them. It uses cached remote branches only and cannot tell whether a tag was pushed. A published tag on a commit outside every remote branch therefore also needs review, and a local tag on a cached commit passes even if nobody pushed it. A tag on a file or a directory tree cannot be compared this way, so it needs review as well. Use `j receipt --tag NAME` to verify one tag live.
+- Check local tags whose commit is missing from every **cached** remote branch (`refs/remotes`). Unlike the branch checks, this one accepts any reference there, including one no configured remote fetches into, except the refs written by a remote that is this same repository or [excluded from fetches](#branches-that-a-negative-refspec-excludes). The commit may exist only on this machine, even when all branches match. The tags check counts tags, including annotated ones, without naming them. It uses cached remote branches only and cannot tell whether a tag was pushed. A published tag on a commit outside every remote branch therefore also needs review until this clone [keeps the tags of the server](#tags-that-are-already-on-the-server), and a local tag on a cached commit passes even if nobody pushed it. A tag on a file or a directory tree cannot be compared this way, so it needs review as well. Use `j receipt --tag NAME` to verify one tag live.
 - The cached refs of a remote that is this same repository are copies of your own branches, so they never count for a tag, nor for another remote whose refs share the same directory, such as `school` when this repository is also `school/me`. This follows every `remote.<name>.fetch` target of that remote, plus its `HEAD`. A ref below such a target is not counted even if another remote can write it too, because its origin is unclear. A mirror of this repository copies each ref onto itself, so it excludes nothing. Refs of a remote without a readable address, or one that Git failed to compare, do not count: if a tag is covered only by them, tags is UNKNOWN with `remotes not compared`. The limit is 100 targets, or 16 KiB of them, across these remotes and those that are a path. Beyond it, tags is UNKNOWN and no commit counts as published through a remote other than its branch's upstream.
 - Published means present in the local cache of a remote. A branch deleted or rewritten on the server stays in that cache until a fetch with pruning updates it. A match also says nothing about which remote or branch holds the commits. Only refs that a configured `remote.<name>.fetch` writes below `refs/remotes/` count, up to 16 fetch refspecs. Refs created by hand or left by a removed remote do not, and neither does a remote whose path or `file://` address is this same repository. Another folder on this computer still counts as a remote. This also holds in a hook or a Git alias, where Git can set `GIT_DIR` to the current repository.
 - A computer or virtual machine with a slow or reset clock can give later commits an earlier date. Git walks history by date, so its first answer can then list commits that a cached remote branch does contain. Before departure reports a listed branch, tag or detached commit, it looks for it again from the cached remote branches that count, in a way that does not depend on dates. Only a commit found there counts as published. If this second look fails or takes too long, the alert stays. Nothing listed means no further Git call. Otherwise each comparison takes one more, whatever the number of branches and tags. With several different commits listed, that call reads the whole history of the cached branches: about 0.4 seconds for 100000 commits on a Linux laptop.
@@ -98,6 +98,40 @@ Pushing does not help: in a mirror clone Git refuses `git push -u origin BRANCH`
 Until then, a plain `git fetch`, also with `--unshallow`, can replace local branches with those of the server, and commits that only they held are then lost. `git fetch --refmap= origin BRANCH` changes no branch. In a shallow clone, add `--unshallow` to it to retrieve the full history.
 
 The replacement above removes every fetch setting of that remote for all linked worktrees, and your local branches stay as they are. A branch that was never pushed then needs `git push -u origin BRANCH`, as usual. Keep the settings if the clone is only a backup, and work in an ordinary clone.
+
+### Tags that are already on the server
+
+Git does not record which server has a tag. A tag on a commit outside every remote branch, for example after a team deleted a release branch and kept its tag, therefore gives tags WARNING even in a fresh clone. `git fetch --tags` and another push of the tag change nothing. To end this for all tags, let Git keep a copy of the server's tags beside its remote branches, with your own remote name:
+
+```sh
+git config --add remote.origin.fetch '+refs/tags/*:refs/remotes/origin/tags/*'
+git fetch origin
+```
+
+The alert stays ended after `git fetch --prune`. **A tag whose commit is missing from the server still warns**, until `git push origin TAG` publishes it. The comparison looks at commits, not at names: a tag that you never pushed passes if a cached branch or tag of the server contains its commit. `j receipt --tag NAME` checks one tag by name.
+
+For one tag without changing the settings, ask the server for it:
+
+```sh
+git fetch origin refs/tags/TAG:refs/remotes/origin/tags/TAG
+```
+
+This fails if the server does not have the tag. The next `git fetch --prune` removes the copy and the alert returns, so use the setting to end it for good. Do not write the name of a single tag in the setting: every `git fetch` would fail once that tag is deleted on the server.
+
+The setting has other effects:
+
+- `git branch -r` and `git log` also show the copies, as `origin/tags/TAG`. They are not branches.
+- `git fetch` downloads every tag of the server with its history, and creates the local tags that you lack. That can be much more than a shallow or single-branch clone holds.
+- After a tag is deleted on the server, its copy stays until `git fetch --prune`. If you delete it from this clone with `git push origin --delete TAG`, the copy goes at once. Your local tag remains in both cases, and warns again.
+- `git fetch` reports an error if the server also has a branch named `tags`, or one such as `tags/TAG` with the name of a tag. Use another folder in the setting then, such as `refs/remotes/origin/server-tags/*`.
+- A plain `git push` sends nothing more, except in a [mirror clone](#clones-that-write-outside-refsremotes), where it would send the copies to the server. Replace the settings of such a clone first.
+
+To undo it, remove the setting and the copies:
+
+```sh
+git config --unset-all --fixed-value remote.origin.fetch '+refs/tags/*:refs/remotes/origin/tags/*'
+git fetch --prune origin
+```
 
 ### Several push addresses
 

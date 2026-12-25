@@ -1749,6 +1749,10 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
     check(r, "tags", status, summary);
     if (total)
         hint(r, status, "Uses cached remote branches only. Cannot tell if a tag was pushed.");
+    if (outside)
+        hint(r, status, "If the server has your tags, run git config --add remote.REMOTE.fetch "
+                        "'+refs/tags/*:refs/remotes/REMOTE/tags/*', then git fetch REMOTE. "
+                        "A tag missing from the server still warns");
 }
 
 static void directory(struct report *r, struct output *o, const char *root)
