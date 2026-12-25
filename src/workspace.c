@@ -370,7 +370,8 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
 }
 
 /* Say what is at the saved path now. Only a completed lookup proves absence. */
-static void path_advice(const struct session *s, enum saved_worktree_state state)
+static void path_advice(const struct session *s, enum saved_worktree_state state,
+                        bool suggest_doctor)
 {
     struct stat st;
     if (!lstat(s->root, &st)) {
@@ -378,6 +379,8 @@ static void path_advice(const struct session *s, enum saved_worktree_state state
             if (access(s->root, R_OK | X_OK)) /* Otherwise Git failed, which says nothing about .git. */
                 puts("         The path exists, but its folder cannot be opened.\n"
                      "Next     Check your access to that folder. This saved entry is kept.");
+            else if (suggest_doctor) /* Not named by the warning. */
+                puts("Next     Run j doctor in that folder. This saved entry is kept.");
             return;
         }
         puts("         The path exists, but cannot be opened as the saved repository.\n"
@@ -489,7 +492,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
             printf("\nWarning  %s\n", *now.root && !unfinished ?
                    "Current branch or commit unreadable. Try git fsck there." : cause);
             if (!*now.root && !unfinished)
-                path_advice(s, state);
+                path_advice(s, state, strcmp(cause, GIT_REQUIRED_SENTENCE));
         }
         if (*s->note) {
             fputs("Note     ", stdout);

@@ -1367,16 +1367,67 @@ bool folder_gone(void)
     return !getcwd(path, sizeof path) && errno == ENOENT;
 }
 
+static bool answer(const char **cursor, bool *value)
+{
+    *value = !strncmp(*cursor, "true\n", 5);
+    if (!*value && strncmp(*cursor, "false\n", 6))
+        return false;
+    *cursor += *value ? 5 : 6;
+    return true;
+}
+
+enum no_worktree classify_no_worktree(struct output *o)
+{
+    /* A hook or the user chose the repository or the worktree. */
+    if (getenv("GIT_DIR") || getenv("GIT_WORK_TREE"))
+        return NO_WORKTREE_EXPECTED;
+    bool bare = false, in_git_dir = false;
+    const char *cursor = o->data;
+    char cwd[4096], *dir = NULL;
+    size_t n = 0;
+    if (!GIT(o, "rev-parse", "--is-bare-repository", "--is-inside-git-dir",
+             "--absolute-git-dir") &&
+        o->len && o->len < CAP - sizeof "/index" && o->data[o->len - 1] == '\n' &&
+        !memchr(o->data, '\0', o->len)) {
+        o->data[o->len - 1] = '\0';
+        if (answer(&cursor, &bare) && answer(&cursor, &in_git_dir) && *cursor == '/') {
+            dir = o->data + (cursor - o->data);
+            n = strlen(dir);
+        }
+    }
+    if (!dir || !getcwd(cwd, sizeof cwd))
+        return NO_WORKTREE_UNKNOWN;
+    /* With core.worktree set, Git can deny being inside its own directory. */
+    if (in_git_dir || (!strncmp(cwd, dir, n) && (!cwd[n] || cwd[n] == '/')))
+        return NO_WORKTREE_EXPECTED;
+    if (!bare)
+        return HIDDEN_BY_WORKTREE;
+    /* A bare repository has no index. A clone converted to the .bare layout
+     * can keep its old one. */
+    if (n >= sizeof "/.bare" - 1 && !strcmp(dir + n - (sizeof "/.bare" - 1), "/.bare"))
+        return NO_WORKTREE_EXPECTED;
+    memcpy(dir + n, "/index", sizeof "/index");
+    if (!access(dir, F_OK))
+        return HIDDEN_BY_BARE;
+    return errno == ENOENT ? NO_WORKTREE_EXPECTED : BARE_INDEX_UNKNOWN;
+}
+
 bool worktree_absent(struct output *o)
 {
-    /* Bare repositories and Git directories are readable without a worktree. In
-     * any other repository, the configured worktree is elsewhere. A bare one can
+    /* Bare repositories and Git directories are readable without a worktree,
+     * unless a setting hides a checkout there, as doctor tells. A bare one can
      * also be what Git selected above a damaged .git. */
-    return !repository_possible() ||
-           (!GIT(o, "rev-parse", "--is-inside-work-tree", "--is-bare-repository",
-                 "--is-inside-git-dir") &&
-            !strncmp(o->data, "false\n", 6) && strstr(o->data + 6, "true\n") &&
-            !unusable_marker(o, "."));
+    if (!repository_possible())
+        return true;
+    if (GIT(o, "rev-parse", "--is-inside-work-tree", "--is-bare-repository",
+            "--is-inside-git-dir") ||
+        strncmp(o->data, "false\n", 6))
+        return false;
+    bool no_files = strstr(o->data + 6, "true\n");
+    /* A worktree chosen by a variable that leaves this folder out stays unreadable. */
+    if (!no_files && (getenv("GIT_DIR") || getenv("GIT_WORK_TREE")))
+        return false;
+    return !unusable_marker(o, ".") && classify_no_worktree(o) == NO_WORKTREE_EXPECTED;
 }
 
 bool git_unsupported(struct output *o)

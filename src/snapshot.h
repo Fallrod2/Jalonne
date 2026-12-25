@@ -133,8 +133,18 @@ bool refspec_caches(const char *spec, const char *ref);
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
                       const char *branch, int *several);
 int snapshot(struct session *s, struct output *o);
+/* Why Git opened a repository and puts the current directory in no worktree. */
+enum no_worktree {
+    NO_WORKTREE_EXPECTED, /* A Git directory, a bare repository or a variable. */
+    HIDDEN_BY_WORKTREE,   /* core.worktree names another directory. */
+    HIDDEN_BY_BARE,       /* core.bare is true beside an index. */
+    BARE_INDEX_UNKNOWN,
+    NO_WORKTREE_UNKNOWN,  /* The query did not give a complete answer. */
+};
+/* Call only after Git said that the current directory is not inside a worktree. */
+enum no_worktree classify_no_worktree(struct output *o);
 /* After snapshot fails, tell a directory without a worktree from one that Git
- * cannot inspect. False for incomplete evidence. */
+ * cannot inspect or whose checkout a setting hides. False for incomplete evidence. */
 bool worktree_absent(struct output *o);
 /* Call only after Git could not open a worktree. True if a version probe with the
  * flags of every Git call finds no Git or exits 129, as for an unknown option.
