@@ -9,6 +9,7 @@
 - `j departure` in the only linked worktree of a bare repository exits 0 instead of 1 after `git sparse-checkout set`, when nothing else needs review (#595).
 - `j departure` and `j receipt` exit 1 instead of 0 in a directory whose files are all hidden by a rule that ignores everything but reopens directories, as they already do in an ignored directory (#603).
 - Some receipts with `--branch` and without `--remote` check another remote, or are UNKNOWN and exit 2 until `--remote` is given. This includes a branch without a remote setting while the current branch has a remote other than the default. For such a branch, a single remote is used whatever its name (#612).
+- `j receipt --tag TAG` without `--remote` exits 2 on a detached HEAD, or on a branch without a remote setting, when several remotes have an address and no push setting selects `origin`. Scripts should pass `--remote`. Clones with one remote are unchanged (#615).
 - `ssh.variant` and `GIT_SSH_VARIANT` no longer affect a live receipt, which always runs `ssh` (#613).
 - `j doctor` exits 1 instead of 0 when a clone has one remote but plain `j receipt` cannot choose its target, or 2 if a setting cannot be read (#609).
 - `upstream_local_path` in `j sweep --json` also covers push addresses and Windows paths. Exit codes do not change (#607, #608).
@@ -32,6 +33,7 @@
 - Departure no longer counts a bare repository as another checkout after `git sparse-checkout set` in a linked worktree, with Git versions such as 2.47 that list it as one (#595).
 - Departure, receipt and pause warn when the surrounding repository ignores everything but reopens directories (`*` then `!*/`) and so hides every file of the current directory. They reported a clean state before (#603).
 - `j receipt --branch NAME` without `--remote` checks the remote configured for the local branch NAME, also on a detached HEAD or another branch. It could check `origin` and pass while the submission remote lacked the last commits (#612).
+- `j receipt --tag` without `--remote` no longer falls back to `origin` when several remotes exist and HEAD names none. It could pass while the submission remote lacked the tag (#615).
 - A live receipt keeps the port of an SSH remote when `ssh.variant` or `GIT_SSH_VARIANT` is set for PuTTY. It could query the default port instead (#613).
 - Departure and receipt count submodules with the settings of the scan, and say that the number is unknown when they are not available.
 - `j doctor` warns when a clone has one remote but plain `j receipt` cannot choose its target, for example with a global `remote.pushDefault` for forks (#609).
