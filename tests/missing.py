@@ -16,13 +16,17 @@ DIRECTORY = "this revision has a directory with this name; require a file inside
 LINK = "this revision has a symbolic link with this name, not a regular file"
 MODULE = "this revision has a submodule with this name, not a regular file"
 MODE = "this revision has the file without the executable bit"
+LISTING = "add --show-paths to list the matching names"
+REMOTE_LISTING = ("run j spec check FILE --show-paths to list the matching names; "
+                  "add --commit with the remote_commit ID if it is not HEAD")
 MATCH = "this revision has a match in different letter case"
 LINK_ABOVE = "this revision has a symbolic link at a parent of this path, not a folder"
 MODULE_ABOVE = "this revision has a submodule at a parent of this path, not a folder"
 DEEPER = "this revision has this path only in a subfolder; paths start at the repository root"
 ACCENTS = "this revision has the path with its accented letters stored in another form"
 MATCH_ACCENTS = "this revision has a match with its accented letters stored in another form"
-COMMITTED = (CASE, DIRECTORY, LINK, MODULE, MODE, LINK_ABOVE, MODULE_ABOVE)  # By the commit.
+# Reasons that come from the commit alone.
+COMMITTED = (CASE, DIRECTORY, LINK, MODULE, MODE, LINK_ABOVE, MODULE_ABOVE, LISTING)
 if not __debug__:
     raise RuntimeError("Run with Python assertions enabled")
 
@@ -36,6 +40,11 @@ def git(*args, cwd=None):
     proc = run("git", "-c", "maintenance.auto=false", *args, cwd=cwd)
     assert proc.returncode == 0, (args, proc.stderr)
     return proc.stdout.decode().strip()
+
+
+def advertised(found):
+    """The same rows in a receipt, where a failed exclusion names another command."""
+    return [(*row[:3], REMOTE_LISTING if row[3] == LISTING else row[3]) for row in found]
 
 
 def rows(*args, code, **options):
@@ -140,7 +149,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         ("executable_file", "FAIL", "Case", DIRECTORY),
         ("executable_file", "FAIL", "link.sh", LINK),
         ("executable_file", "FAIL", "linked", MODULE),
-        ("forbidden_path", "FAIL", "*.md", None), ("forbidden_path", "PASS", "*.o", None)]
+        ("forbidden_path", "FAIL", "*.md", LISTING), ("forbidden_path", "PASS", "*.o", None)]
     index = (repo / ".git/index").read_bytes()
     local = ("spec", "check", spec)
     assert rows(*local, code=1) == rules
@@ -149,7 +158,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     receipt = ("receipt", *required)
     assert rows(*receipt, code=1) == rules[:len(expected)]
     assert rows(*receipt, code=1, cwd=repo / "docs/deep") == rules[:len(expected)]
-    assert rows("receipt", "--spec", spec, code=1) == rules
+    assert rows("receipt", "--spec", spec, code=1) == advertised(rules)
     assert (repo / ".git/index").read_bytes() == index
     print("ok letter case, ignored and uncommitted reasons")
 
@@ -222,7 +231,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     (repo / "plain.sh").chmod(0o755)
     assert "plain.sh" not in git("status", "--short")
     assert rows(*local, code=1) == rules
-    assert rows("receipt", "--spec", spec, code=1) == rules
+    assert rows("receipt", "--spec", spec, code=1) == advertised(rules)
     git("config", "--unset", "core.fileMode")
     # Naming a file below makes ls-tree open the directory instead of listing it.
     assert rows("receipt", "--require", "Src", "--require", "Src/main.c", code=1) == [
@@ -419,7 +428,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     assert rows(*local, code=2, extra=dict(PATH=path)) == lost
     git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},mod")
     git("commit", "-qm", "submodule")
-    exclusions({"mod/File": ("UNKNOWN", None), "Build": ("FAIL", None), "build": near}, 2)
+    exclusions({"mod/File": ("UNKNOWN", None), "Build": ("FAIL", LISTING), "build": near}, 2)
     print("ok passing exclusions mention another letter case")
 
     # An accented letter has two spellings that look the same. Commit both without any
@@ -469,10 +478,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         ("forbidden_path", "PASS", printed("Di\u00e9"), MATCH_ACCENTS),
         ("forbidden_path", "PASS", printed(f"notes-{grave}.bak"), None),
         ("forbidden_path", "PASS", printed("*.av\u00e9"), None),
-        ("forbidden_path", "FAIL", printed(f"x.sav{acute}"), None),
+        ("forbidden_path", "FAIL", printed(f"x.sav{acute}"), LISTING),
         ("forbidden_path", "PASS", printed("BOTH-\u00e9.C"), MATCH)]
     assert rows(*local, code=1) == expected
-    assert rows("receipt", "--spec", spec, code=1) == expected
+    assert rows("receipt", "--spec", spec, code=1) == advertised(expected)
     # Git for macOS composes its arguments, so a decomposed name can pass there.
     alone = {n: h for n, h in required.items() if sys.platform != "darwin" or
              "\u0301" not in n and "\u0300" not in n}

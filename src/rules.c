@@ -182,6 +182,21 @@ static bool matches_any_accent(const struct rule *rule, const char *name, size_t
     return false;
 }
 
+/* Whether an entry below the root ends with the whole literal operand. It can only
+ * start after one slash of the name: the one with as many slashes after it. */
+static bool matches_deeper(const struct rule *rule, const char *name, size_t len)
+{
+    if (*rule->path == '*')
+        return false; /* A suffix already applies at any depth. */
+    size_t slashes = 1;
+    for (const char *p = rule->path; *p; p++)
+        slashes += *p == '/';
+    for (const char *p = name + len; p > name;)
+        if (*--p == '/' && !--slashes)
+            return matches(rule, p + 1, len - (size_t)(p + 1 - name));
+    return false;
+}
+
 /* Selectors can end a visible emoji name, so they do not count as blank. */
 static bool blank(enum glyph kind)
 {
@@ -252,6 +267,14 @@ static bool quoted(const struct rule *rule)
            rule->path[rule->len - 1] == first;
 }
 
+/* A shell reads {a,b} as two names. Here it is one literal name that no file has. */
+static bool brace_list(const struct rule *rule)
+{
+    const char *s = rule->kind == FORBID ? strchr(rule->path, '{') : NULL;
+    s = s ? strchr(s, ',') : NULL;
+    return s && strchr(s, '}');
+}
+
 /* Every ancestor of a required file must be a permitted directory. */
 static bool conflicts(const struct rule *required, const struct rule *other)
 {
@@ -266,8 +289,9 @@ static bool conflicts(const struct rule *required, const struct rule *other)
 /* For a duplicate or a conflict, earlier receives the line of the other rule. */
 static const char *add_rule(struct rules *rules, char *line, size_t *earlier)
 {
+    _Static_assert(RULE_LIMIT == 64, "the message names the limit");
     if (rules->count == RULE_LIMIT)
-        return "too many rules";
+        return "more than 64 rules, split the file";
     struct rule *item = &rules->entries[rules->count];
     char *space = strchr(line, ' ');
     if (!space)
@@ -294,6 +318,8 @@ static const char *add_rule(struct rules *rules, char *line, size_t *earlier)
     const char *error = operand_error(item);
     if (error)
         return error;
+    if (brace_list(item))
+        return "brace list in forbid rule, write one rule per name or suffix";
     for (size_t i = 0; i < rules->count; i++) {
         const struct rule *other = &rules->entries[i];
         *earlier = other->line;
@@ -496,7 +522,8 @@ struct finding {
     enum state result;
     struct near_name near; /* For a requirement. */
     bool other_case;       /* An exclusion has an entry in different letter case, */
-    bool other_accents;    /* or with accented letters stored in another form. */
+    bool other_accents;    /* or with accented letters stored in another form, */
+    bool deeper;           /* or the same name in a subfolder. */
     const char *observed;  /* The entry at the exact path of a requirement. */
     size_t shown, total;   /* Matches of an exclusion. */
     char *names[SHOWN_PATHS]; /* Owned. Only for --show-paths. */
@@ -542,6 +569,7 @@ static int inspect_entry(void *context, const char *record, const char *name, si
         if (!match) {
             f->other_case = f->other_case || matches_any_case(rule, name, len);
             f->other_accents = f->other_accents || matches_any_accent(rule, name, len);
+            f->deeper = f->deeper || matches_deeper(rule, name, len);
             continue;
         }
         f->result = FAIL;
@@ -598,7 +626,7 @@ static void script_hints(const struct inspection_state *state, struct output *o,
 }
 
 int rules_check(const struct rules *rules, struct report *r, struct output *o,
-                char *commit, bool show_lines)
+                char *commit, bool local)
 {
     _Static_assert((int)RULE_LIMIT <= (int)MISSING_LIMIT, "hints cover every rule");
     struct inspection_state state = {.count = rules->count, .show_paths = r->show_paths};
@@ -631,12 +659,18 @@ int rules_check(const struct rules *rules, struct report *r, struct output *o,
             r->extra_data = f;
         }
         r->hint = hints[i];
+        if (complete && f->rule->kind == FORBID && f->result == FAIL && !r->show_paths)
+            r->hint = local ? "add --show-paths to list the matching names" :
+                      "run j spec check FILE --show-paths to list the matching names; "
+                      "add --commit with the remote_commit ID if it is not HEAD";
         if (complete && f->rule->kind == FORBID && f->result == PASS)
             r->hint = f->other_case ? "this revision has a match in different letter case" :
                       f->other_accents ? "this revision has a match with its accented letters "
-                                         "stored in another form" : NULL;
+                                         "stored in another form" :
+                      f->deeper ? "this revision has this name in a subfolder; "
+                                  "paths start at the repository root" : NULL;
         check_at(r, ids[f->rule->kind], complete ? f->result : UNKNOWN, f->rule->path,
-                 show_lines ? f->rule->line : 0);
+                 local ? f->rule->line : 0);
         r->extra = NULL;
         while (f->shown)
             free(f->names[--f->shown]);

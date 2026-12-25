@@ -110,6 +110,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
     invalid(b"jarvis-spec 1\nrequire src\nrequire x\nrequire src/main.c\n",
             "Invalid spec at line 4: conflicting rules, see line 2")
     invalid(b"\n# private\njarvis-spec 2", "Invalid spec at line 3: expected jarvis-spec 1")
+    invalid(b"jarvis-spec 1\n" + b"".join(b"require f%d\n" % i for i in range(65)),
+            "Invalid spec at line 66: more than 64 rules, split the file")
     invalid(b"# private\n", "Invalid spec: missing jarvis-spec 1 header")
     invalid(b"jarvis-spec 1\n", "Invalid spec: missing rules")
     invalid(b"x" * 65537, "Invalid or unreadable spec")
@@ -224,6 +226,19 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
                      b"forbid a\"b\"c\nforbid '\nforbid *.o\"\n"
                      b"require \"quoted\"\nexecutable 'run'\n")
     run(binary, "spec", "validate", spec)
+
+    # A brace list is one literal name here, so its exclusion would always pass.
+    for name in (b"*.{o,a}", b"{build,dist}", b"src/{a,b}.c", b"*.{o, a}", b"x{,.bak}",
+                 b"{{a,b}}", b"{a}{b,c}", b"{\xc3\xa9,a}"):
+        for ending in (b"", b"\r\n"):
+            invalid(b"jarvis-spec 1\nrequire private\nforbid " + name + ending,
+                    "Invalid spec at line 3: brace list in forbid rule, "
+                    "write one rule per name or suffix")
+    # Without that order the characters are part of a name. Requirements fail visibly.
+    names = ("{{name}}", "a{b}", "*.c,v", "a, b", "a,{b}", "{a},b", "}a,b{", "{a,b", "*.{o}")
+    spec.write_text("jarvis-spec 1\n" + "".join(f"forbid {name}\n" for name in names) +
+                    "require {a,b}\nexecutable x.{c,d}\n")
+    assert run(binary, "spec", "validate", spec) == b"Valid spec v1 (11 rules)\n"
 
     cwd = tmp / "project"
     cwd.mkdir()

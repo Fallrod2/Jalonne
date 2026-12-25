@@ -19,7 +19,7 @@ Try the [synthetic C checklist](../examples/c.rules) with `./j spec validate exa
 
 ## Format and limits
 
-Use a regular file up to 65,536 bytes. The final path component cannot be a symlink. Empty lines and lines beginning with # are ignored. Use LF or CRLF. One UTF-8 byte order mark (U+FEFF), which some editors add at the start of a file, is skipped. Anywhere else it is an ordinary character. Start with the exact version header and add 1 to 64 rules. Separate each keyword and its operand with one space. Paths are literal (with [one exception](#unseen-characters) for `forbid`), case-sensitive, repository-relative and at most 4,095 bytes. Spaces inside names are allowed. Do not quote names: quotes are matched as part of the name, and a `forbid` operand wrapped in matching single or double quotes is invalid because it would pass while the unquoted file is committed. A file really named that way cannot be listed; forbid its parent directory or a `*.` suffix instead. Leading or trailing spaces, control bytes, backslashes, glob characters, empty components and dot segments are invalid.
+Use a regular file up to 65,536 bytes. The final path component cannot be a symlink. Empty lines and lines beginning with # are ignored. Use LF or CRLF. One UTF-8 byte order mark (U+FEFF), which some editors add at the start of a file, is skipped. Anywhere else it is an ordinary character. Start with the exact version header and add 1 to 64 rules. Separate each keyword and its operand with one space. Paths are literal (with [one exception](#unseen-characters) for `forbid`), case-sensitive, repository-relative and at most 4,095 bytes. Spaces inside names are allowed. Do not quote names: quotes are matched as part of the name, and a `forbid` operand wrapped in matching single or double quotes is invalid because it would pass while the unquoted file is committed. A file really named that way cannot be listed; forbid its parent directory or a `*.` suffix instead. Leading or trailing spaces, control bytes, backslashes, glob characters, empty components and dot segments are invalid. So is a [brace list](#finding-a-mistake) such as `*.{o,a}` in a `forbid` rule.
 
 - `require` checks for a regular file. Symlinks and directories fail.
 - `executable` also requires the tracked Git mode 100755. It never runs the file. A [note](#scripts-with-windows-line-ends) can follow a passing rule.
@@ -59,9 +59,14 @@ A refused path or pattern has one of these reasons. The message never repeats yo
 | `trailing slash in path` | `forbid build`, not `forbid build/`. |
 | `backslash in path` | `src/build`, not `src\build`. |
 | `unsupported wildcard, only forbid *.SUFFIX is accepted` | One line per file. Only `forbid *.o` and similar suffixes are patterns. |
+| `brace list in forbid rule, write one rule per name or suffix` | `forbid *.o` and `forbid *.a` on two lines, not `forbid *.{o,a}`. |
 | `empty, . or .. component in path` | `Makefile`, not `./Makefile`, and one slash between names. |
 | `path longer than 4095 bytes` | A shorter path. |
 | `missing operand` | A path after the keyword. |
+
+A comma or a space does not separate names either, and is not refused because real names can contain both. `forbid x.o, y.a`, `forbid x.o y.a` and `forbid *.o,a` each look for one name or suffix that contains the comma or the space, so they pass when `x.o` is committed. Write one rule per line.
+
+A brace list is a `{` followed later by a comma and a `}`. It is refused because the rule would look for that literal name and always pass. Names such as `{{name}}`, `a{b}` and `*.c,v` stay valid. Exclude a file really named `{a,b}` through its parent directory or a `*.` suffix. `require` and `executable` accept such a name and report `FAIL` unless a file has it.
 
 A `forbid` rule can also be refused for the [unseen characters](#unseen-characters), quotes and trailing comments described above.
 
@@ -96,6 +101,13 @@ A failed `require` or `executable` rule can be followed by one hint when the rea
 
 A passing `forbid` rule can also have a hint: `this revision has a match in different letter case`. The commit has for example `Build/` or `MAIN.O` while the rules are `forbid build` and `forbid *.o`. The result stays `PASS` because names are compared exactly. If the entry should be excluded too, add a rule with its spelling. Only the letters A to Z are compared this way. In the same way, `this revision has a match with its accented letters stored in another form` means that the commit has an entry that looks the same as the excluded name.
 
+The third hint is `this revision has this name in a subfolder; paths start at the repository root`. The rule `forbid build` covers only a `build` at the root, and the commit has for example `lib/build`. If your instructions exclude that name everywhere, add a rule for each path, such as `forbid lib/build`. To find them, run `git -c core.quotePath=false ls-tree -r -t --name-only --full-tree HEAD` and look for the name, or replace `HEAD` with the commit ID you checked. The hint needs a complete tree listing and an entry whose path ends with a slash and the whole operand: `lib/rebuild` does not count, and a `*.` rule already covers every depth. The other two hints take priority.
+
+A failed `forbid` rule names no file. Its hint says how to list them:
+
+- In `j spec check`: `add --show-paths to list the matching names`. The hint is absent when you use that option.
+- In `j receipt --spec`: `run j spec check FILE --show-paths to list the matching names; add --commit with the remote_commit ID if it is not HEAD`. Replace `FILE` with your checklist and copy the full ID from the `remote_commit` row. Without `--commit`, the command reads your last local commit, which can differ from the one on the server.
+
 A passing `executable` rule can have a hint about the [first line of a script](#scripts-with-windows-line-ends).
 
 A hint never changes a result. It never names another file. No hint means that no reason was certain. `j receipt` gives the same hints for its rules and for `--require`.
@@ -127,7 +139,7 @@ Jalonne reads only local Git objects under 64 KiB (65,536 bytes), with at most t
 
 ### What a pass does not tell
 
-`spec check` evaluates the listed rules only. Exit 0 does not mean that the whole commit is ready to push. It does not make three checks that `j receipt` makes:
+`spec check` evaluates the listed rules only. Exit 0 does not mean that the whole commit is ready to push, and some instructions [cannot be written as a rule](#what-a-checklist-cannot-check). It does not make three checks that `j receipt` makes:
 
 | Receipt check | What it reports | How to check before a push |
 | --- | --- | --- |
@@ -136,6 +148,58 @@ Jalonne reads only local Git objects under 64 KiB (65,536 bytes), with at most t
 | `lfs_content` | A required file that is only a Git LFS pointer | By hand: `git show HEAD:PATH` run through `head -n 3`, with the path from the repository root. A pointer starts with `version https://git-lfs.github.com/spec/v1`. |
 
 After the push, `j receipt --spec "$HOME/handin.rules"` reports all three. It looks for LFS pointers only among the paths of `require` and `--require`, and it never verifies the content stored by Git LFS. Check that content yourself, for example in a fresh clone.
+
+## What a checklist cannot check
+
+Some instructions have no rule, and others only have one in part. The checklist then passes although the instruction is broken, so exit 0 does not cover the whole instruction sheet. Go through this table by hand.
+
+| Instruction | What the rules can do | Command below |
+| --- | --- | --- |
+| Hand in only the listed files | `require` each file. An extra `notes.docx` still passes. | Files |
+| No editor backups such as `main.c~` | `forbid` one exact path. `forbid *~` is invalid. | Files |
+| At least one source file in `src` | `require src/main.c` if you know a name. `require src/` is invalid. | Files |
+| No `*.o` in one folder only | `forbid *.o` covers the whole repository. `forbid src/*.o` is invalid. | Files |
+| No folder named `build` at any depth | `forbid` each known path. `forbid **/build` is invalid. | Folders |
+| No file above a size | Nothing | Sizes |
+| No compiled program | `forbid` a known name, not `solver2` or another new one | Files that are not text |
+| One login per line in `AUTHORS` | `require AUTHORS`, even if it is empty | Text of a file |
+| A tag named after a pattern | Nothing. `j receipt --tag` takes one exact name. | Tags |
+
+Run the commands from the root of your trusted checkout. They only read the last local commit (HEAD). To examine another one, replace `HEAD` with its full ID, for example the one in the `remote_commit` row of a receipt.
+
+**Files.** Compare this list with your instructions, line by line. It has every file of the commit and nothing else. A submodule is one line without its files.
+
+    git -c core.quotePath=false ls-tree -r --name-only --full-tree HEAD
+
+**Folders.** Look for the forbidden name at the end of each line. Git records no empty folder.
+
+    git ls-tree -r -d --name-only --full-tree HEAD
+
+**Sizes.** The number before the name is the size in bytes: 1 MiB is 1048576. A submodule has `-`.
+
+    git ls-tree -r -l --full-tree HEAD
+
+**Files that are not text.** This compares the commit with an empty tree. A line that starts with two `-` instead of two numbers is a file that Git does not treat as text, such as a compiled program, an image or a PDF. A script is text, and `.gitattributes` can change the answer for a file.
+
+    git diff --numstat --no-ext-diff --no-textconv "$(git hash-object -t tree /dev/null)" HEAD
+
+**Text of a file.** This prints the committed version, not your working copy.
+
+    git cat-file blob HEAD:AUTHORS
+
+**Tags.** This lists the local tags on HEAD. Compare the name with the pattern in your instructions by eye, letter by letter. Then check that exact name on the server.
+
+    git tag --points-at HEAD
+    j receipt --tag handin-1.0 --spec "$HOME/handin.rules"
+
+A receipt can pass for any tag that leads to the right commit, even if its name does not follow the pattern.
+
+A checklist holds at most 64 rules. One more gives the error `more than 64 rules, split the file`. For more, such as 20 exercises with four files each, split it into several files with their own header and check them one after the other. Each file must pass.
+
+    j spec check "$HOME/handin-1.rules"
+    j spec check "$HOME/handin-2.rules"
+
+`j receipt` takes one `--spec`, so run it once per file too.
 
 ## See why a rule failed
 
@@ -148,7 +212,7 @@ A report normally names only what the checklist names. Add `--show-paths` to `j 
     FAIL     forbidden_path   line 5    *.o
       match src/main.o
 
-For `require` and `executable`, `found` is the entry that the commit has at that exact path: `absent`, `mode 100644` (a regular file without the executable bit), `symlink`, `directory` or `submodule`. Submodule contents are not listed, so a path below a submodule is `absent`. For `forbid`, up to 10 matching entries are listed per rule in Git tree order, followed by the number of other matches. A name longer than 4,095 bytes is counted without being printed. A matching directory is listed by its own name, not by the files inside it. Names use the same byte escaping as other report output. Nothing is added to passing or `UNKNOWN` rules, and `j receipt` has no such option. Read [privacy and limits](privacy.md) before sharing this output.
+For `require` and `executable`, `found` is the entry that the commit has at that exact path: `absent`, `mode 100644` (a regular file without the executable bit), `symlink`, `directory` or `submodule`. Submodule contents are not listed, so a path below a submodule is `absent`. For `forbid`, up to 10 matching entries are listed per rule in Git tree order, followed by the number of other matches. A name longer than 4,095 bytes is counted without being printed. A matching directory is listed by its own name, not by the files inside it. Names use the same byte escaping as other report output. Nothing is added to passing or `UNKNOWN` rules, and `j receipt` has no such option because its report is meant to be shared. Its [hint](#check-a-local-commit) names this command instead. Read [privacy and limits](privacy.md) before sharing this output.
 
 ## Evidence
 
