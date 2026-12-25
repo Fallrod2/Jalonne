@@ -41,6 +41,22 @@ If the nearest `.git` is damaged, Git can silently pass over it and use a reposi
 
 If the current branch tracks a remote whose address is a path or a `file://` URL, the report adds upstream_remote. The commits may then exist only on this machine, even when they match the cached upstream. The check is SKIPPED and does not change the exit code, because Jalonne cannot tell a folder on this disk from a network share or a removable drive. Confirm where that folder is before you leave. Git's `url.*.insteadOf` rewriting is applied first and the address is never printed. SSH and HTTPS remotes add no row, although they can also name this machine. If the address cannot be read, the check is UNKNOWN and the exit code is 2. When the current branch passes only because another cached remote branch holds its commits, the same row appears if any counted remote is such a path.
 
+### Several push addresses
+
+A remote can push to several addresses at once, for example a school server and a mirror added with `git remote set-url --add --push`. Git keeps one cached branch for all of them and moves it as soon as one address accepts. If the school server refuses, `git push` fails, but the branch still matches its cached upstream and `git status` shows no difference until the next fetch. When the current branch matches such an upstream, the report adds push_addresses:
+
+    SKIPPED  push_addresses   several push addresses, a match proves only that one got the commits
+
+The row also appears when every address accepted, because the cache cannot tell the two cases apart. It does not change the exit code. To check each address, list them, add one remote for each and compare them [live](commands.md#different-fetch-and-push-addresses):
+
+    git remote get-url --push --all origin
+    git remote add school ADDRESS
+    j receipt --remote school --branch main
+
+If one lacks the commits, run `git push` again and read its errors. An address that already has them reports that it is up to date. Several `url` values without a `pushurl` count too, because Git pushes to all of them. Addresses are compared as text after `url.*.insteadOf` and `pushInsteadOf` rewriting and are never printed: the same address listed twice adds nothing, but two spellings of one address count as two. The row covers the upstream of the current branch only, not other branches or a branch that passes through another cached remote branch.
+
+### Other branches and incomplete lists
+
 Other branches get one other_remotes row, also SKIPPED. It counts those that raise no alert but whose commits no cached branch of an SSH or HTTPS remote contains, only one of a path or `file://` remote. The count does not depend on which branch is checked out, except that the current branch has its own row. In a shallow clone the caches cannot be compared, so every branch that matches such an upstream counts. A branch that matches an upstream without a readable address is counted separately. The row names no branch, remote or address.
 
 Git can leave a branch or checkout out of its lists without reporting an error. Jalonne compares the branch list with the file names below `refs/heads` and the checkout count with the entries below `worktrees` in the Git directory. An empty, invalid or unreadable branch file, an unreadable branch directory or a symbolic branch whose target is gone gives other_branches UNKNOWN. So does a symbolic link to a directory below `refs/heads`: Jalonne does not follow it, even when Git does. The tag list is compared with `refs/tags` in the same way. A linked worktree entry that Git cannot read gives worktrees UNKNOWN. If Git warns while it compares branches with the cached remote branches, no branch counts as published on the strength of that comparison, and the check stays UNKNOWN. Look for `ignoring broken ref` warnings from `git branch`, and preview damaged worktree entries with `git worktree prune --dry-run --verbose`. Check the checkout itself before pruning anything. An entry skipped because of permissions may appear in neither output.
@@ -237,6 +253,7 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `current_branch` | PASS, WARNING, UNKNOWN | Current branch compared with its cached upstream, or with the cached branches of every configured remote. |
 | `other_branches` | PASS, WARNING, UNKNOWN | Counts of the other local branches: total, ahead or divergent, behind, without cached upstream, whose cached upstream is gone, on a cached remote branch, matching only this same repository. The last three appear only when they are not zero. |
 | `upstream_remote` | SKIPPED, UNKNOWN | The current branch relies on a remote that is a local path, or the address cannot be read. Absent otherwise. |
+| `push_addresses` | SKIPPED | The current branch matches the cached upstream of a remote with [several push addresses](#several-push-addresses). Absent otherwise. |
 | `other_remotes` | SKIPPED | How many other branches without an alert rely only on a remote that is a local path, or on an unreadable address. Absent otherwise. |
 | `history` | UNKNOWN | History is shallow or could not be checked. Absent otherwise. |
 | `objects` | UNKNOWN | An object store this clone [borrows from](#borrowed-history) is unavailable. Absent otherwise. |

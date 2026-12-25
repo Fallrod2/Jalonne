@@ -118,7 +118,8 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     obs->tracked = stores && *s->head && *s->branch &&
         !inspected_counts(&first, o, worktree.fd, &obs->ahead, &obs->behind);
     if (obs->tracked)
-        obs->local = upstream_is_local(o, worktree.fd, NULL, saved->root, s->branch);
+        obs->local = upstream_is_local(o, worktree.fd, NULL, saved->root, s->branch,
+                                       &obs->several);
     else
         obs->upstream = stores ? upstream_cause(s, o, worktree.fd) : &no_store;
     obs->embedded = inspected_embedded(&first, o, worktree.fd, saved->root, &obs->local_modules);
@@ -245,6 +246,8 @@ static void row(const struct session *s, const struct observation *obs,
                obs->local ? "true" : "false");
         printf(",\"upstream_same_repository\":%s", !obs->tracked || obs->local < 0 ? "null" :
                obs->local > 1 ? "true" : "false");
+        printf(",\"upstream_several_push_addresses\":%s", !obs->tracked || obs->several < 0 ?
+               "null" : obs->several ? "true" : "false");
         operation_json(&obs->operation);
         printf(",\"embedded_repos\":%s", !obs->available || obs->embedded < 0 ? "null" :
                obs->embedded ? "true" : "false");
@@ -297,10 +300,11 @@ static void row(const struct session *s, const struct observation *obs,
               obs->refs == SUBMODULE_REFS_ABSENT ? "   submodule without a cached remote branch" :
                   "   submodule commits not compared", stdout);
     if (obs->tracked)
-        printf("   %u ahead, %u behind%s", obs->ahead, obs->behind,
+        printf("   %u ahead, %u behind%s%s", obs->ahead, obs->behind,
                obs->local < 0 ? "   upstream address unknown" :
                obs->local > 1 ? "   upstream is this same repository" :
-               obs->local ? "   upstream is a local path" : "");
+               obs->local ? "   upstream is a local path" : "",
+               obs->several > 0 ? "   upstream has several push addresses" : "");
     else
         unknown("upstream unknown", "", obs->upstream);
     if (!obs->operation.kind)

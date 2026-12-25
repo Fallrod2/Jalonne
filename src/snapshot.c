@@ -1617,6 +1617,30 @@ static int remote_is_local(struct remotes *b, int dirfd, const char *root,
     return result;
 }
 
+int several_push_addresses(const struct remotes *b, const char *remote)
+{
+    if (!b->listed || b->unlisted)
+        return -1;
+    const char *first = NULL, *next;
+    size_t length = strlen(remote), size = 0;
+    for (const char *p = b->list->data; length && *p; p = next) {
+        size_t n = strcspn(p, "\n");
+        next = p + n + (p[n] == '\n');
+        if (n <= length || strncmp(p, remote, length) || p[length] != '\t')
+            continue;
+        p += length + 1;
+        bool push;
+        n = listed_url(p, n - length - 1, &push);
+        if (!push)
+            continue;
+        if (first && (n != size || memcmp(first, p, n)))
+            return 1;
+        first = p;
+        size = n;
+    }
+    return 0;
+}
+
 int combined_place(int a, int b)
 {
     if (a > 1 || b > 1)
@@ -1785,8 +1809,9 @@ int cached_ref_place(struct remotes *b, int dirfd, const char *path, const char 
 }
 
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
-                      const char *branch)
+                      const char *branch, int *several)
 {
+    *several = -1;
     char ref[sizeof ((struct session *)0)->branch + 11], remote[8192];
     int n = snprintf(ref, sizeof ref, "refs/heads/%s", branch);
     if (n < 0 || (size_t)n >= sizeof ref ||
@@ -1802,6 +1827,7 @@ int upstream_is_local(struct output *o, int dirfd, const char *path, const char 
     int local = strncmp(upstream, "refs/remotes/", 13) ?
                 remote_place(&remotes, dirfd, path, root, remote) :
                 cached_ref_place(&remotes, dirfd, path, root, remote, upstream);
+    *several = several_push_addresses(&remotes, remote);
     remotes_free(&remotes);
     return local;
 }

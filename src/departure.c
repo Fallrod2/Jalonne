@@ -308,6 +308,7 @@ struct evidence {
     size_t excluded, bytes;
     bool read, known, nearby; /* One of the counted remotes is a path. */
     bool unjudged; /* Refs that do not count may come from another repository. */
+    bool several; /* The match of the current branch covers several push addresses. */
     bool malformed; /* Git gave a commit list that is not made of whole lines. */
 };
 
@@ -710,6 +711,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         if (equal) {
             current = "matches cached upstream";
             status = PASS;
+            evidence->several = several_push_addresses(&evidence->places, source) > 0;
         } else if (published) {
             current = "commits on a cached remote branch";
             status = PASS;
@@ -1270,6 +1272,11 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     else if (note == LOCAL_PATH)
         check(r, "upstream_remote", SKIPPED,
               "one remote is a local path, commits may exist only on this machine");
+    if (evidence.several) {
+        check(r, "push_addresses", SKIPPED,
+              "several push addresses, a match proves only that one got the commits");
+        hint(r, SKIPPED, "Add each as a remote, then run j receipt --remote NAME for each");
+    }
     if (!complete)
         check(r, "history", UNKNOWN, cut);
     if (!alternates_available(o, dirfd))
