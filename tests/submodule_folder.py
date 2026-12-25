@@ -30,6 +30,17 @@ def run(cwd, *args, code=0, **extra):
     return proc.stdout
 
 
+def advised(cwd, code, **extra):
+    """Receipt gives this advice, in both outputs, and none on a folder it cannot judge."""
+    lines = run(cwd, "receipt", code=code, **extra).decode().splitlines()
+    for item in json.loads(run(cwd, "receipt", "--json", code=code, **extra))["checks"]:
+        if item["id"] in ("repository", "submodule_files", "submodule_commit"):
+            hint = COPY.get((item["id"], item["detail"]))
+            assert item.get("hint") == hint, item
+            row, = [i for i, line in enumerate(lines) if line.split()[1:2] == [item["id"]]]
+            assert (lines[row + 1] == f"  hint: {hint}") == bool(hint), lines
+
+
 def checks(cwd, *args, code, **extra):
     report = json.loads(run(cwd, *args, "--json", code=code, **extra))
     return {item["id"]: (item["status"], item["detail"]) for item in report["checks"]}
@@ -48,6 +59,7 @@ def outer(code=0, detail=None, row="CLEAN", **extra):
             found = checks(cwd, command, code=code, **extra)
             assert submodules(found) == wanted, (command, found)
             assert "FAIL" not in {status for status, _ in found.values()}, found
+        advised(cwd, code, **extra)
     found = checks(root, "departure", "--project", "outer", code=code, **extra)
     assert submodules(found) == wanted, found
     # Run from the folder: a saved project never depends on the current directory.
@@ -107,6 +119,7 @@ def refused(cwd):
         "live_remote": "SKIPPED", "scope": "SKIPPED", "repository": "UNKNOWN"}, found
     found = checks(cwd, "receipt", code=2)
     assert list(found) == ["repository"] and found["repository"][0] == "UNKNOWN", found
+    advised(cwd, 2)
     for args in (("pause", "note"), ("pause", "--keep-note"), ("pause", "note", "--json")):
         reply = run(cwd, *args, code=2)
     # Git itself refuses some folders that hold a damaged .git.
@@ -146,6 +159,11 @@ loose = "files in a submodule folder without a usable .git"
 bare = "submodule repository without a readable commit"
 unread = "submodule folders unavailable"
 outside = "submodule folder without a usable .git, Git only sees the outer project"
+inside = "submodule folder without a usable .git"
+# Departure and receipt print the same advice, to copy the folder before anything else.
+COPY = {("repository", inside): "Copy this folder before any repair or git submodule update",
+        ("submodule_files", loose): "Find it with git submodule status, copy it before any repair",
+        ("submodule_commit", bare): "Run git log -1 in each submodule, copy the folder before any repair"}
 with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     root = Path(home).resolve()
     history = root / ".local/state/jarvis/sessions.v1"
