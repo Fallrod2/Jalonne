@@ -1114,8 +1114,10 @@ static void local_branch(struct report *r, struct output *o, const struct destin
 
 /* A plain git push sends no tag, so a tagged hand-in can be missing while its
  * branch is fine. Ask whether any local tag leads to HEAD, never for its name.
+ * After a last fix the tag stays behind, so without one on HEAD look at the last
+ * few commits too. Older tags are taken for release history and add no row.
  * An unreadable tag can only hide this row, so it leaves the exit code alone. */
-static void head_tag(struct report *r, struct output *o, const char *local)
+static void head_tag(struct report *r, struct output *o, char *local)
 {
     char at[80];
     snprintf(at, sizeof at, "--points-at=%s", local);
@@ -1125,6 +1127,15 @@ static void head_tag(struct report *r, struct output *o, const char *local)
     else if (o->len)
         check(r, "head_tag", SKIPPED,
               "local tag on HEAD not checked; run j receipt --tag NAME");
+    /* HEAD and the five commits before it. The width keeps the reply short whatever the
+     * number of tags, with room for the marks of a cut or replaced commit before one. */
+    else if (GIT(o, "log", "--max-count=6", "--no-show-signature", "--no-patch",
+                 "--decorate-refs=refs/tags/", "--format=%<(32,trunc)%D", local, "--") ||
+             (!strstr(o->data, "tag: ") && o->warned))
+        check(r, "head_tag", SKIPPED, why("local tags unreadable"));
+    else if (strstr(o->data, "tag: "))
+        check(r, "head_tag", SKIPPED, "local tag on a recent commit, not on HEAD; "
+              "if you submit a tag, run j receipt --tag NAME");
 }
 
 /* Whether a push refspec, or push.default=upstream, sends the current branch to a

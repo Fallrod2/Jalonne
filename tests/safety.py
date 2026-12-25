@@ -286,6 +286,8 @@ exec "$REAL_GIT" "$@"
             ("get-url", "exit 128", "remote", "origin"),
             ("for-each-ref", "kill -9 $$", "head_tag", "Git process was killed"),
             ("for-each-ref", "exit 128", "head_tag", "local tags unreadable"),
+            ("log", "kill -9 $$", "head_tag", "Git process was killed"),
+            ("log", "exit 128", "head_tag", "local tags unreadable"),
             # Git answered, so a malformed stream is not a process failure.
             ("status", "printf '??xa\\0'; exit 0", "worktree", "Git scan failed, check git status")):
         helper.write_text(f'#!/bin/sh\nfor a; do [ "$a" = {command} ] && {{ {body}; }}; done\n'
