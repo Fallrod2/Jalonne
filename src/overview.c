@@ -144,8 +144,8 @@ static void summary(const struct review *r, const struct screen *v)
 
 static const char *reason(const struct observation *o)
 {
-    if (!o->available)
-        return "Path unavailable";
+    if (o->worktree) /* Set exactly when no snapshot is available. */
+        return o->worktree->brief;
     if (o->now.conflicts > 0)
         return "Merge conflicts";
     if (o->now.staged < 0)
@@ -252,13 +252,21 @@ static void note_preview(const struct screen *v, const char *note)
     line(v, "NOTE", text);
 }
 
+#define RESCAN "Press r to sweep again"
+
+static void sentence(const struct screen *v, const char *name, char *text)
+{
+    *text = (char)toupper((unsigned char)*text);
+    line(v, name, text);
+}
+
 static void details(const struct history *h, const struct review *r, const struct screen *v)
 {
     size_t i = r->index[r->cursor];
     const struct session *saved = &h->items[i];
     const struct observation *o = &r->results[i];
     const struct session *s = &o->now;
-    char text[128];
+    char text[256];
     if (r->note) {
         char date[32];
         local_date(saved->saved, date);
@@ -271,11 +279,17 @@ static void details(const struct history *h, const struct review *r, const struc
         line(v, "FULL", text);
         return;
     }
-    if (!o->available) {
-        line(v, "WORKTREE", "Path unavailable");
+    if (o->worktree) {
+        const char *next = o->worktree->next;
+        snprintf(text, sizeof text, "%s", o->worktree->brief);
+        sentence(v, "WORKTREE", text);
         line(v, "CACHED", "Unknown");
         line(v, "SAVED", *saved->branch ? saved->branch : "detached");
-        line(v, "NEXT", "Check the saved path");
+        if (next && !strcmp(next, SWEEP_RESUME)) {
+            snprintf(text, sizeof text, "%s %zu", next, i + 1);
+            line(v, "NEXT", text);
+        } else
+            line(v, next ? "IN REPO" : "NEXT", next ? next : RESCAN);
         return;
     }
     char conflicts[32];
