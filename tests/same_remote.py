@@ -238,6 +238,21 @@ with tempfile.TemporaryDirectory(prefix="jalonne-same-remote-") as directory:
         row, = json.loads(run(root, binary, "sweep", "--json", code=2))["projects"]
         assert row["status"] == "UNKNOWN" and row["upstream_same_repository"] is None, row
         git("config", "--remove-section", f"remote.{name}")
+    # This repository outweighs a remote that cannot be judged, on either side of it
+    # and when the branch tracks that remote. Both commands agree.
+    for unreadable, own in (("old", "zme"), ("zme", "old")):
+        for name in (unreadable, own):
+            git("config", f"remote.{name}.fetch", "+refs/heads/*:refs/remotes/origin/*")
+        git("config", f"remote.{own}.url", str(repo))
+        for tracked in ("origin", unreadable):
+            git("config", "branch.main.remote", tracked)
+            current("own", 1)
+            sweep(1, True, True)
+        git("config", "branch.main.remote", "origin")
+        for name in (unreadable, own):
+            git("config", "--remove-section", f"remote.{name}")
+    print("ok this repository outweighs a remote without an address")
+
     git("branch", "dev", tip)
     git("branch", "--set-upstream-to=origin/dev", "dev")
     git("update-ref", "refs/remotes/school/main", "main")

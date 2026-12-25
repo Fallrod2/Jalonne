@@ -139,6 +139,11 @@ static bool outranks(const struct rank *a, const struct rank *b)
     return a->user && !b->user;
 }
 
+bool https_url(const char *url)
+{
+    return !strncmp(url, "https::", 7) || !strncasecmp(url, "https://", 8);
+}
+
 /* git config --get-urlmatch would answer this, but only takes the URL as an
  * argument, visible to other users. List the settings and match them here. */
 int https_unverified(struct output *o, const char *url)

@@ -45,9 +45,10 @@ enum saved_worktree_state saved_worktree_unchanged(const struct saved_worktree *
                                                     const char *root);
 void saved_worktree_close(struct saved_worktree *worktree);
 bool valid_oid(const char *s);
-/* NULL selects HEAD. Explicit IDs must resolve to that exact commit. */
+/* NULL selects HEAD. Explicit IDs must resolve to that exact commit.
+ * A negative dirfd means the current directory. */
 bool resolve_commit(struct output *o, const char *id, char dest[65]);
-bool resolve_commit_at(struct output *o, const char *path, const char *id, char dest[65]);
+bool resolve_commit_at_fd(struct output *o, int dirfd, const char *id, char dest[65]);
 /* 0 with counts, -1 without evidence. A shallow clone yields counts only when
  * HEAD equals its upstream, since any other relation needs the cut history. */
 int cached_counts(struct output *o, const char *path, unsigned *ahead, unsigned *behind);
@@ -64,29 +65,42 @@ bool repository_possible(void);
  * parent that is the checkout of another repository, or if it passed over an
  * unusable .git. root is then empty. */
 int worktree_root(struct output *o, const char *path, char *root, size_t size);
-/* Whether a remote listed by git remote -v is a path or file:// URL: 1 if so, 2 if
- * it is the inspected repository or one of its worktrees, 0 for another address,
- * -1 if none can be read, -2 if a Git query failed. A push address also gives 2,
- * because a push updates the cached refs. A path can still be a network share. root
- * is the top level. o is scratch space. Uses dirfd unless it is negative. */
-int remote_is_local(struct output *o, const struct output *list, int dirfd,
-                    const char *root, const char *remote);
+/* The remotes of one project. Start with {0}. Git lists the addresses and the fetch
+ * settings at most once and compares each remote once, whatever the branches. */
+struct remotes {
+    struct output *list, *scratch, *config;
+    struct remote_item {
+        char *name;
+        int place;
+    } *items;
+    struct refspec { /* +source:ref */
+        char *name, *source, *ref;
+    } *specs;
+    size_t count, spec_count;
+    bool listed, unlisted;   /* The addresses were read, or could not be. */
+    bool specs_read, specs_known;
+};
+/* Whether a remote is a path or file:// URL: 1 if so, 2 if it is the inspected
+ * repository or one of its worktrees, 0 for another address, -1 if none can be
+ * read, -2 if a Git query failed. A push address also gives 2, because a push
+ * updates the cached refs. A path can still be a network share. root is the top
+ * level. Uses dirfd unless it is negative, else path. */
+int remote_place(struct remotes *b, int dirfd, const char *path, const char *root,
+                 const char *remote);
+/* The same for the refs/remotes/ ref that a branch of this remote tracks, combined
+ * with every other remote that writes that ref. The only place that decides this. */
+int cached_ref_place(struct remotes *b, int dirfd, const char *path, const char *root,
+                     const char *remote, const char *ref);
+/* Fill specs with the fetch refspecs that name a target. False if unreadable. */
+bool remote_refspecs(struct remotes *b, int dirfd, const char *path);
+void remotes_free(struct remotes *b);
 /* Merge the results of two remotes that can write the same cached ref. This
  * repository outweighs missing evidence, which outweighs a path. */
 int combined_place(int a, int b);
-/* Whether git remote -v lists a path or file:// URL for any remote but this one. A
- * missing or unreadable address may be one, wherever it is listed. */
-bool other_path_remote(const struct output *list, const char *remote);
-/* Step through git config -z --get-regexp '^remote\..*\.fetch$' from *at. Splits
- * each refspec that names a target: spec starts at its source, ref after the colon. */
-bool next_refspec(struct output *config, size_t *at, char **name, char **spec, char **ref);
 /* Whether a refspec such as +source:ref can put another ref's commit below
  * refs/remotes. A mirror of this repository copies each ref onto itself. */
 bool refspec_caches(const char *spec, const char *ref);
-/* Whether a refspec target, possibly a pattern, covers this full ref name. */
-bool refspec_covers(const char *target, const char *ref);
-/* The same as remote_is_local for the remote behind a branch's cached upstream,
- * combined with any other remote that writes the same cached ref. */
+/* cached_ref_place for the upstream of a branch, or -1 without one. */
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
                       const char *branch);
 int snapshot(struct session *s, struct output *o);
@@ -98,6 +112,10 @@ bool worktree_absent(struct output *o);
  * Any other failure, such as a broken user configuration, a timeout or a kill,
  * proves nothing about the version. After a timeout, Git does not run again. */
 bool git_unsupported(struct output *o);
+/* Fixed text if the latest Git call timed out, was killed or could not start, else
+ * NULL. Ask before any other Git call. NULL also for a missing or older Git, which
+ * git_unsupported names. Only a Git that did not start is probed again. */
+const char *git_unfinished(struct output *o);
 /* What a failed version probe with this exit status shows, by the same rule. */
 const char *git_probe_failure(int rc);
 #define GIT_REQUIRED "Git 2.45 or newer required, run j doctor"
@@ -109,6 +127,13 @@ const char *git_probe_failure(int rc);
 bool repository_refused(struct output *o, int dirfd);
 #define REFUSED_HINT "Git cannot open this repository, run j doctor"
 #define REFUSED_SENTENCE "Git cannot open this repository. Run j doctor."
+/* After Git fails in the current directory. True only if getcwd proves that the
+ * directory no longer exists, as after a removal and a new clone at its path. */
+bool folder_gone(void);
+#define GONE_HINT "current folder deleted or replaced, enter the project folder again"
+#define GONE_SENTENCE \
+    "The current folder was deleted or replaced. Enter the project folder again."
+/* Returns the same values as snapshot_at_fd below. */
 int snapshot_at(struct session *s, struct output *o, const char *path);
 /* True if Git, run from the pinned saved root, reports that root and uses its own
  * .git. A repository above a damaged one can name root as its core.worktree. */
@@ -125,6 +150,7 @@ int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *r
  * in such a folder can describe the outer repository instead. Git also reports
  * nothing about a repository there whose HEAD it cannot resolve. */
 enum submodule_folders {
+    SUBMODULES_UNCHECKED = -2, /* Not looked for. Only from snapshot_folders. */
     SUBMODULES_UNKNOWN = -1, /* A listing or a folder could not be read. */
     SUBMODULES_USABLE,       /* None. An empty or absent folder is not reported. */
     SUBMODULE_UNUSABLE,
@@ -142,6 +168,16 @@ enum submodule_folders unusable_submodules(struct output *o, int dirfd, const ch
 int inside_unusable_submodule(struct output *o, const char *root);
 /* The same when the caller has no root. Also 0 outside any worktree. */
 int started_in_unusable_submodule(struct output *o);
+/* As snapshot_at_fd, or as snapshot when dirfd is negative. Also sets s->submodules to
+ * what unusable_submodules finds, commits included, from the index listing of the scan.
+ * If the scan gave no complete listing, a project that shows no sign of submodules
+ * stays unchecked instead of costing another Git process. root is unused with a
+ * negative dirfd. */
+int snapshot_folders(struct session *s, struct output *o, int dirfd, const char *root);
+/* The warning about s->submodules, in shorter words if the full text needs more than
+ * room columns. The shortest takes 25. NULL without a problem or a check. */
+const char *submodule_warning(const struct session *s, int room);
+#define LOOSE_SUBMODULE_FILES "files in a submodule folder without a usable .git"
 #define NO_SUBMODULE_COMMIT "submodule repository without a readable commit"
 #define OUTER_PROJECT_ONLY \
     "submodule folder without a usable .git, Git only sees the outer project"
@@ -197,6 +233,23 @@ void snapshot_set_scan(bool enabled);
  * sparse checkout, -2 after a timeout, -1 if unavailable for another reason.
  * path can be nested in the worktree at root. */
 int scan_changes(struct session *s, struct output *o, const char *path, const char *root);
+/* Why evidence is missing: a value from codes.h for JSON and the same cause in
+ * words for the plain report, NULL when there is nothing to add. */
+struct cause {
+    const char *code, *text;
+};
+/* The words of every command for changes that could not be counted. */
+struct scan_cause {
+    struct cause why;   /* The text includes the next step. */
+    const char *brief;  /* At most 13 columns, without the next step. */
+    const char *next;   /* Works in any directory of the worktree. At most 40 columns. */
+    const char *narrow; /* The same in at most 25 columns. */
+};
+/* NULL when they were counted. Only for a session that a scan has filled. */
+const struct scan_cause *scan_cause(const struct session *s);
+/* Name the cause without the next step, in shorter words if the full text needs
+ * more than room columns. The shortest can still exceed it. */
+void scan_text(const struct session *s, int room, char text[48]);
 /* Count unmerged paths from the index alone, for when that scan gives no counts.
  * No filter runs. Sets conflicts to -1 if the index is unavailable. Uses dirfd
  * unless it is negative. */

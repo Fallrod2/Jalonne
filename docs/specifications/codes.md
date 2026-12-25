@@ -24,22 +24,23 @@ Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNO
 | `state_location` | `HOME` and `XDG_STATE_HOME` give no usable location, or the state directory is inside the worktree or scan root. | Set `XDG_STATE_HOME` to an absolute directory outside it. |
 | `git_override` | An inherited Git variable could select another repository. | Unset the variable that the message names. See [Git overrides](../privacy.md#saved-sessions). |
 | `no_unique_project` | No saved project has this number or name, or several match the name. The exit status is 1. | Choose from `j recent`. |
-| `worktree_unavailable` | The saved worktree is missing, moved or cannot be opened. For `pause` and `resume --changes`, also when Git cannot use it, or when Git is missing or older than 2.45. | Check the path and run `git status` there. If the message names Git 2.45, run `j doctor`. |
+| `worktree_unavailable` | The saved worktree is missing, moved or cannot be opened. For `pause` and `resume --changes`, also when Git refuses it, or when Git is missing or older than 2.45. | Check the path and run `git status` there. If the message names Git 2.45, run `j doctor`. |
 | `changed_during_inspection` | The worktree, its repository, its HEAD or its files changed or became unavailable while the command ran. | Run the command again. |
-| `git_filters` | Configured Git filters prevent a passive scan, so the changes were not counted. | Run `j doctor` there. |
-| `index_flags` | An index flag may hide an edit, so the changes were not counted. | Review `git ls-files -v` there. |
+| `git_filters` | Configured Git filters prevent a passive scan, so the changes were not counted. | If you trust the filter, run `git status` there. |
+| `index_flags` | An index flag may hide an edit, so the changes were not counted. | Review `git ls-files -v :/` there. |
 | `sparse_files` | Staged changes and files outside the sparse checkout prevent a passive scan. | Run `git status` there. |
-| `changes_unknown` | The scan for local changes failed. | Run `git status` there. |
+| `changes_unknown` | The scan for local changes failed or timed out. | Run `git status` there. After a timeout, raise the [Git time limit](../commands.md#git-time-limit). |
 | `submodule_unusable` | A [submodule folder](../departure.md#submodule-folders-without-a-usable-git) holds files but no usable `.git`, so Git never compares them. For `pause`, the command started inside it. | Copy the folder before any repair. |
 | `submodule_no_commit` | A submodule repository has [no commit that Git can read](../departure.md#submodule-repositories-without-a-commit), so Git reports no change for it. | Run `git log -1` in each submodule. Copy the folder before any repair. |
 | `submodule_address` | A `../` submodule url leads to this machine or elsewhere depending on the remote, or the remotes cannot be read. | Review the url with `git remote -v` and `.gitmodules`. |
 | `no_commit` | The current branch has no commit yet, or had none at pause. | Commit, then pause again. |
+| `saved_commit_missing` | For `resume --changes`, the commit saved at pause is not in this checkout. A new clone, a shallow clone that starts later, or a rebase or an amend followed by garbage collection can cause this. | Look for the earlier checkout or a backup before you record a new pause. |
 | `commit_unreadable` | During `sweep`, HEAD resolves to an object ID but Git cannot read it as a commit. | Run `git fsck` in that checkout. |
 | `detached_head` | HEAD names no branch, so there is no upstream to compare. | Switch to a branch. |
 | `shallow_history` | The clone is shallow, so ahead and behind counts would be unreliable. | Run `git fetch --unshallow`. |
 | `objects_unavailable` | The clone [borrows history](../departure.md#borrowed-history) from an object store that is unavailable, so its commits may be unreadable. | Run `j doctor` there. Restore the store before you copy or delete the clone. |
 | `no_cached_upstream` | The branch has no remote upstream, or the remote-tracking ref of its upstream is not in this clone. | Run `git fetch`, or set an upstream with `git branch --set-upstream-to`. |
-| `query_failed` | A Git query or file check failed, timed out or gave an unusable reply. For `sweep`, also when Git is missing or older than 2.45. | Run the command again, then try `git status` there and `j doctor`. |
+| `query_failed` | A Git query or file check failed, timed out or gave an unusable reply. This includes a Git that was killed or could not start, and a list of changed paths over 1 MiB. For `sweep`, also when Git is missing or older than 2.45. | Run the command again, then try `git status` there and `j doctor`. |
 | `other` | No more specific cause was established. | Read the message. `scan`, `find` and `sweep` print it on standard error. |
 
 After a failed `pause`, only `saved_unconfirmed` means that the entry was saved. `other` does not settle it, so check `j recent`. With any other listed code, the saved history did not change.

@@ -2,6 +2,30 @@
 
 ## 0.6.0 — Unreleased
 
+- Check rules and forbidden paths in commits of any size. A listing above 1 MiB no longer leaves every rule UNKNOWN (#446).
+- Say when Git timed out, was killed or could not start in pause, resume, spec check and departure. JSON uses the code `query_failed` (#447).
+- Hint at required and forbidden names that differ only by the stored form of an accented letter (#444).
+- Say in resume and sweep when no branch or tag contains the commit saved at pause, or when it is missing from the checkout. JSON gains `saved_commit`, and `resume --changes` the code `saved_commit_missing` (#407, #435).
+- Say in resume and sweep that `j pause --keep-note` replaces the saved branch and commit (#436).
+- Say what is at an unavailable saved path and what to do next (#415).
+- Name the cause and a working next step in every command when local changes cannot be counted (#413).
+- Name the state file and its documented location when a message asks to back it up or repair it (#414).
+- Warn in pause, resume and the dashboard about submodule folders that Git cannot compare. Their JSON gains `submodule_files` and `submodule_no_commit` (#424).
+- Warn in receipt when a Git operation is unfinished or edits are held in an autostash (#423).
+- Stop taking a web page or an empty HTTPS reply as proof that a branch is missing. Receipt then reports UNKNOWN (#427).
+- Name different Git object formats in receipt (#428), and suggest `git ls-remote` when the remote is unavailable (#430).
+- Document how a live receipt can change credentials saved in a helper (#429).
+- Correct the French guide: merge a draft branch before the hand-in, check every push address, prepare credentials before a live receipt, and act on lines that leave exit 0 (#417, #418, #419, #420, #421).
+- Say in receipt and departure when a missing branch may have been merged and deleted, and stop suggesting a push that cannot help when receipt checks another branch than the one checked out (#408, #409).
+- Say in departure when the commits of a detached HEAD are on no branch, and how to keep them (#412).
+- Keep a branch comparison in departure UNKNOWN when Git warns that it skipped something, and use one rule in departure and sweep for remotes that share a cached ref (#441, #442).
+- Move by one row with an arrow key or the mouse wheel in opened interactive views. `j` and `k` still turn a page (#432).
+- Keep names and change counts readable in the compact view on narrow terminals, and complete in files and pipes (#433).
+- Accept Escape pressed twice or held, and Ctrl-C right after Escape, in `j -i`, also during a sweep (#453).
+- Report UNKNOWN in `j doctor` when Git prints an error but continues, as with a damaged commit-graph (#454).
+- Say that the current folder was deleted or replaced instead of blaming the repository (#458).
+- Explain what a passing `j spec check` does not tell, and which minimum versions CI tests (#449, #450).
+- Keep packaged Linux executables within the documented glibc 2.34 limit, and check it in CI for every pull request (#459).
 - Name an unfinished merge, rebase or similar operation and edits held in autostash in pause, resume and the dashboard. Their JSON gains `operation`. Exit codes and saved sessions are unchanged (#349).
 - Report UNKNOWN in `j doctor` and `j spec check` inside a submodule folder that holds files but no `.git`, instead of describing the outer project (#319).
 - Report UNKNOWN in departure, receipt and sweep when a submodule repository has no readable commit, as after `git init` in its folder. Departure and receipt gain the check `submodule_commit`, sweep JSON gains `submodule_no_commit` and a reason of the same name (#320).
@@ -53,10 +77,10 @@
 - Make sanitizer findings fatal and require Zsh and Fish in CI (#86, #110, #111).
 - Say after `make install` or `scripts/install.py` when the directory is not on `PATH` or `j` resolves to another file (#248).
 - Let the archive installer follow trusted links above `bin`, so the default prefix works when `HOME` is below a system link. A refusal names the link (#333).
+- Keep the archive installer in the `bin` directory it checked. If the directory is replaced before `j` is put in place, the installer stops, leaves any existing `j` unchanged and says so (#393).
 - Test the Homebrew release with the tests and checklist it shipped with, and document the full release sequence (#251, #252).
 - French guide: walk through a tagged submission, and explain that a pause stays on one machine (#234, #236).
 - Document that a checkout replaced at the same path after a pause is accepted, and that a live receipt never asks for credentials (#272, #273).
-- State that CI does not test musl or the Git 2.45 and Python 3.9 minimums (#145).
 - Keep `j` completions in Fish 4, which bundles its own completion for a command named `j` (#230).
 - Build distribution snapshots from the repository containing the packager, ignoring replacement refs and inherited Git repository selectors while continuing to exclude staged and local changes. Disable lazy fetching and fail if a committed HEAD blob is missing locally.
 - Require complete, well-formed Git replies in `doctor`. Truncated or malformed output produces UNKNOWN and exit 2 without relaying private Git bytes; schema 1 is unchanged.

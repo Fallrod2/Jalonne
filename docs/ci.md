@@ -49,7 +49,7 @@ GCC, Make, Bash, Git, OpenSSH and OpenSSL come from the Alpine 3.20 repository w
 
 ## Manual staging only
 
-When an approved revision is on main, a maintainer can select **Actions → Verify Jalonne → Run workflow → main**. The workflow must already be on the default branch. The candidate jobs require all checks to pass. Each native runner builds two independent sets of candidates, compares their bytes, verifies SHA-256 checksums and stores candidates for seven days as workflow artifacts. A failed comparison blocks that platform. Each runner also checks its executable against the [minimum platform versions](distribution.md#minimum-platform-versions). This tests repeatability on one runner, without establishing reproducibility across compilers, images or hosts.
+When an approved revision is on main, a maintainer can select **Actions → Verify Jalonne → Run workflow → main**. The workflow must already be on the default branch. The staging jobs wait for the test matrix and the quality job only. They do not wait for the [minimum versions job](#minimum-versions), so confirm that it passed in the same run before using a candidate. Each native runner builds two independent sets of candidates, compares their bytes, verifies SHA-256 checksums and stores candidates for seven days as workflow artifacts. A failed comparison blocks that platform. Each runner also checks its executable against the [minimum platform versions](distribution.md#minimum-platform-versions). This tests repeatability on one runner, without establishing reproducibility across compilers, images or hosts.
 
 | Download | Staging job |
 | --- | --- |

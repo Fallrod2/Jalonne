@@ -255,6 +255,7 @@ def exercise(narrow):
                     rows(unusable, [("alpha", "Submodule unusable")])
                     assert "submodule" in unusable and "inner" not in unusable, unusable
                     assert max(map(len, unusable.splitlines())) < width, unusable
+                    (home / "alpha" / "inner" / "draft").unlink()
                     assert "JALONNE" in read_frame(ESC)
                 read_frame(b"q", end=b"\x1b[?1049l")
                 assert proc.wait(timeout=5) == 0

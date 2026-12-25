@@ -33,6 +33,9 @@ static inline void fault_event(const char *event, const char *detail)
     }
 }
 
+/* FAULT_READ names a file whose first read fails with EIO. */
+static int fault_read_fd = -1;
+
 /* Complete another writer's commit after the reader opens the old file and
  * before it can inspect it. FILE.next replaces FILE, or FILE disappears.
  * FAULT_REOPEN refuses to reopen a searched directory for reading. */
@@ -47,6 +50,8 @@ static inline int fault_openat(int dir, const char *name, int flags, ...)
         return -1;
     }
     int fd = openat(dir, name, flags, mode);
+    if (fd >= 0 && fault_setting("FAULT_READ", name))
+        fault_read_fd = fd;
     if (fd >= 0 && fault_setting("FAULT_REPLACE", name)) {
         char next[64];
         snprintf(next, sizeof next, "%s.next", name);
@@ -55,6 +60,16 @@ static inline int fault_openat(int dir, const char *name, int flags, ...)
     } else if (fd >= 0 && fault_setting("FAULT_UNLINK", name) && unlinkat(dir, name, 0))
         abort();
     return fd;
+}
+
+static inline ssize_t fault_read(int fd, void *data, size_t size)
+{
+    if (fd == fault_read_fd) {
+        fault_read_fd = -1;
+        errno = EIO;
+        return -1;
+    }
+    return read(fd, data, size);
 }
 
 /* FAULT_KILL stops the process just before the first call of that name. */
@@ -162,6 +177,7 @@ static inline int fault_fstatat(int dir, const char *name, struct stat *st, int 
 #define readdir fault_readdir
 #define fstatat fault_fstatat
 #define openat fault_openat
+#define read(fd, data, size) fault_read(fd, data, size)
 #define fcntl fault_fcntl
 #define fsync fault_fsync
 #define renameat fault_renameat

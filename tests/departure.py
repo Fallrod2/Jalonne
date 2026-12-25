@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unicodedata
 
+from fixture_files import contents, empty_template
+
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
     raise RuntimeError("Run with Python assertions enabled")
@@ -26,8 +28,7 @@ def git(*args):
 
 
 def files():
-    return {p.relative_to(root): p.read_bytes() for p in root.rglob("*")
-            if p.is_file() and not p.is_symlink()}
+    return contents(root)
 
 
 def check(code, cwd=None, locked=None, mode=0, **expected):
@@ -44,7 +45,7 @@ def check(code, cwd=None, locked=None, mode=0, **expected):
     if after != before:
         # Distinguish metadata churn from worktree writes without logging paths or bytes.
         changed = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
-        metadata = sum(p.parts[:2] == ("repo", ".git") for p in changed)
+        metadata = sum(p.split("/")[:2] == ["repo", ".git"] for p in changed)
         raise AssertionError(f"changed files in Git metadata {metadata}, elsewhere {len(changed) - metadata}")
     assert b"private-marker" not in proc.stdout and not proc.stderr
     report = json.loads(proc.stdout)
@@ -181,6 +182,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
                GIT_CEILING_DIRECTORIES=str(root.parent),
                GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
                GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid")
+    env["GIT_TEMPLATE_DIR"] = empty_template(root)
     check(2, repository="UNKNOWN")
     git("init", "-b", "main")
     check(2, current_branch="UNKNOWN")
@@ -472,7 +474,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     selected.write_text("* filter=example\n")
     detail = check(2, modified="UNKNOWN")
     for key in ("staged", "modified", "untracked"):
-        assert detail[key] == "Git filters block the scan, run j doctor"
+        assert detail[key] == "Git filters block the scan, run git status if you trust the filter"
     selected.unlink()
     git("config", "--unset", "filter.example.clean")
     # A failing status is not a filter problem.
@@ -649,7 +651,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     nested.mkdir()
     git("update-index", "--assume-unchanged", "private-marker")
     detail = check(2, modified="UNKNOWN")
-    assert detail["modified"] == "index flags may hide edits, check git ls-files -v"
+    assert detail["modified"] == "index flags may hide edits, check git ls-files -v :/"
     marker.write_text("draft\n")
     check(2, cwd=nested, staged="UNKNOWN", modified="UNKNOWN", untracked="UNKNOWN")
     git("update-index", "--no-assume-unchanged", "private-marker")
@@ -1099,6 +1101,55 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     shutil.rmtree(published / "remote.git")
     repo = published
 
+    # On a detached HEAD, say what else holds the commit. Only a switch would lose it.
+    on_remote = "detached HEAD, commits on a cached remote branch"
+    on_local = "detached HEAD, commits on a local branch but no cached remote branch"
+    on_tag = "detached HEAD, commits on a local tag but no branch"
+    on_none = "detached HEAD, commits on no branch"
+    advice = "Keep them with git switch -c NAME before you switch to another branch"
+
+    def loose(text, hinted=False, **expected):
+        found = check(2, current_branch="UNKNOWN", **expected)
+        assert found["current_branch"] == text, found
+        plain = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True,
+                       timeout=15)
+        lines = plain.stdout.decode().splitlines()
+        row, = [i for i, line in enumerate(lines) if "current_branch" in line]
+        assert plain.returncode == 2 and lines[row].endswith(text), lines
+        assert (lines[row + 1].strip() == advice) == hinted, lines
+        return found
+
+    git("switch", "--detach", "origin/main")
+    # The remotes are folders, as for a branch published there.
+    assert "one remote is a local path" in loose(on_remote)["upstream_remote"]
+    git("switch", "--detach", "origin/main~1")
+    loose(on_remote)
+    commit("loose")
+    assert "upstream_remote" not in loose(on_none, True)
+    git("branch", "keeper")
+    loose(on_local)
+    git("branch", "-D", "keeper")
+    git("tag", "keeper")
+    loose(on_tag, True)
+    git("tag", "-d", "keeper")
+    # A failed query, a missing branch or an uncompared remote proves nothing.
+    env["PATH"] = f"{shim}{os.pathsep}{path}"
+    for query in (" --not --glob=", " --not --branches", " --not --tags"):
+        env["FAIL_ON"] = query
+        loose("detached HEAD")
+    del env["FAIL_ON"]
+    env["PATH"] = path
+    broken = repo / ".git/refs/heads/broken"
+    broken.write_text("")
+    loose("detached HEAD", other_branches="UNKNOWN")
+    broken.unlink()
+    # An unfinished rebase has its own line.
+    stop("rebase", "--exec", "false", "origin/main")
+    loose("detached HEAD", operation="WARNING")
+    git("rebase", "--abort")
+    loose(on_none, True)
+    git("switch", "main")
+
     # core.bare=true in an ordinary clone still leaves files to inspect.
     git("worktree", "add", root / "beside", "feature")
     git("branch", "--set-upstream-to=backup/feature", "feature")
@@ -1111,3 +1162,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     repo = root / "shallow"
     git("branch", "--no-track", "copy")
     check(2, other_branches="UNKNOWN", history="UNKNOWN")
+    git("switch", "--detach")
+    check(2, current_branch="UNKNOWN", history="UNKNOWN")
+    details(2, current_branch="detached HEAD")
+    git("commit", "--allow-empty", "-m", "cut")
+    details(2, current_branch="detached HEAD")

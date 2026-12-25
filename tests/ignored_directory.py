@@ -56,7 +56,8 @@ def ignored(path):
     plain = j(path, 0, "pause")
     assert "Warning  Git ignores this directory" in plain and "j departure" in plain, plain
     assert set(json.loads(j(path, 0, "pause", "--json"))) == {
-        "schema", "session", "note_cleared", "project_dropped", "operation"}
+        "schema", "session", "note_cleared", "project_dropped", "operation",
+        "submodule_files", "submodule_no_commit"}
     print("ignored", path.relative_to(repo))
 
 

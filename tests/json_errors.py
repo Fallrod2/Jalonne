@@ -110,7 +110,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-json-errors-") as directory:
     documented("sweep.md", "git_override", "sweep", GIT_DIR="")
     saved.rename(home / "moved")
     data, stderr = report("resume", code=1)
-    assert set(data) == {"schema", "session", "current", "changed", "operation"} and not stderr
+    assert set(data) == {"schema", "session", "current", "changed", "saved_commit", "operation",
+                         "submodule_files", "submodule_no_commit"} and not stderr
+    assert data["submodule_files"] is data["submodule_no_commit"] is None
     assert data["current"] is None and data["changed"] is None
     data, stderr = report("sweep", code=2)
     assert [row["status"] for row in data["projects"]] == ["UNKNOWN"] and not stderr

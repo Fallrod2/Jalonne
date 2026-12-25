@@ -10,6 +10,8 @@ import subprocess as sp
 import sys
 import tempfile
 
+from pty_checks import browse
+
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
     raise RuntimeError("Run with assertions enabled")
@@ -56,6 +58,45 @@ def outer(code=0, detail=None, row="CLEAN", **extra):
         None: (False, False), loose: (True, None), bare: (False, True)}.get(detail, (None, None))
     assert saved["reason"] == (None if code < 2 else {
         loose: "submodule_unusable", bare: "submodule_no_commit"}.get(detail, "query_failed")), saved
+
+
+def views(detail=None, brief=None, null=False, counts="clean"):
+    """Pause, resume and the dashboard warn in departure's words and still exit 0."""
+    flags = [None, None] if null else {
+        None: [False, False], loose: [True, None], bare: [False, True]}.get(detail, [None, None])
+    warning = f"Warning  {detail}, run j departure\n".encode()
+    for cwd in (top, top / "plain"):
+        for args in (("pause", "--keep-note"), ("resume",)):
+            text = run(cwd, *args)
+            assert text.count(warning) == bool(detail), text
+            assert detail or b"Warning" not in text, text
+        text = run(cwd, "--plain").decode()
+        following = text.split("NEXT")[1].splitlines()[0].strip()
+        assert counts in text and (f"            {detail}\n" in text) == bool(detail), text
+        assert (following == "j departure") == bool(detail), text
+        assert detail or "submodule" not in text, text
+        for args in (("pause", "--keep-note"), ("resume",), ("dashboard",)):
+            report = json.loads(run(cwd, *args, "--json"))
+            assert [report["submodule_files"], report["submodule_no_commit"]] == flags, report
+            assert "submodule_files" not in report.get("session", {}), report
+    assert b"submodule_" not in history.read_bytes()
+    for rows, columns in ((14, 38), (24, 80)):
+        (listed, cursor), (opened, _) = browse([binary, "-i"], top, {**env, "TERM": "xterm"},
+                                               rows, columns, (b"\n",))
+        assert listed[cursor[0]][cursor[1]] == ">", (listed, cursor)
+        shown = brief if columns == 38 else detail
+        assert ("            " + str(shown) in listed) == bool(detail), listed
+        opened = " ".join(" ".join(opened).split())
+        assert (f"Warning {detail}" in opened) == bool(detail), opened
+
+
+def started(*args):
+    """The commands of all Git processes that one Jalonne command starts."""
+    trace = root / "views-trace"
+    trace.unlink(missing_ok=True)
+    run(top, *args, GIT_TRACE2_EVENT=str(trace))
+    events = map(json.loads, trace.read_text().splitlines())
+    return [event["argv"] for event in events if event["event"] == "start"]
 
 
 def refused(cwd):
@@ -140,6 +181,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     run(top, "pause", "note")
 
     outer()
+    views()
     described(folder / "src", "mod")
     marker, deep = folder / ".git", folder / "deep"
     usable = marker.read_bytes()
@@ -148,6 +190,25 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     (folder / "new.c").touch()
     assert not git(top, "status", "--porcelain"), "Git must hide the edit for this test"
     outer(2, loose, "UNKNOWN")
+    views(loose, "submodule folder unusable")
+    # Filters stop the scan before it lists the index. The folders still count.
+    (top / ".git/info/attributes").write_text("* filter=any\n")
+    git(top, "config", "filter.any.clean", "false")
+    assert json.loads(run(top, "--json"))["submodule_files"] is True
+    text = run(top, "resume", code=2)
+    assert b"Warning  Git filters" in text and f"Warning  {loose}".encode() in text, text
+    (top / ".git/info/attributes").unlink()
+    git(top, "config", "--unset", "filter.any.clean")
+    # An unfinished operation adds a second line, for which the smallest screen has no room.
+    (top / ".git/MERGE_HEAD").write_text(git(top, "rev-parse", "HEAD"))
+    for rows in (14, 15, 24):
+        (listed, cursor), = browse([binary, "-i"], top, {**env, "TERM": "xterm"}, rows, 38, ())
+        assert "            unfinished merge" in listed, listed
+        assert ("            submodule folder unusable" in listed) == (rows > 14), listed
+        assert listed[0].startswith("  JALONNE") and listed[cursor[0]][cursor[1]] == ">", listed
+    text = run(top, "--plain")
+    assert b"unfinished merge" in text and loose.encode() in text, text
+    (top / ".git/MERGE_HEAD").unlink()
     for cwd in (folder, folder / "src"):
         refused(cwd)
         reply = json.loads(run(cwd, "pause", "--json", code=2))
@@ -247,6 +308,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     outer(2, bare, "UNKNOWN")
     assert not ran.exists(), "a program configured by a submodule ran"
     (store / "config").write_bytes(config)
+    views(bare, "submodule without commit")
     assert b"git log -1" in run(top, "departure", code=2)
     assert bare.encode() in run(root, "sweep", code=2)
     # The outer repository has this branch, and Git must not look for it there.
@@ -306,8 +368,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
 
     # Nothing is lost in an empty or absent folder.
     folder.rename(away)
+    views(counts="1 modified")
     folder.mkdir()
     outer()
+    views()
     described(folder, "outer")
     marker.mkdir()
     outer()
@@ -332,6 +396,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     if os.geteuid():
         folder.chmod(0)
         outer(2, unread, "UNKNOWN")
+        views(unread, "submodule folders unknown")
         assert b"submodule folders unknown" in run(root, "sweep", code=2)
         folder.chmod(0o700)
     folder.rmdir()
@@ -500,3 +565,25 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     refused(link)
     assert sorted((top / ".git/objects").rglob("*")) == objects
     print("ok undeclared links and a sparse index")
+
+    # Without submodules, the views list the index once, as before, and ask no more.
+    top = root / "simple"
+    git(root, "init", "-b", "main", top)
+    (top / "plain").mkdir()
+    (top / "plain/file").touch()
+    git(top, "add", ".")
+    git(top, "commit", "-m", "simple")
+    run(top, "pause", "note")
+    for args in (("--plain",), ("--json",), ("pause", "--keep-note"), ("resume",)):
+        commands = started(*args)
+        listings = [argv for argv in commands if "ls-files" in argv]
+        assert len(listings) == 1 and not any("--resolve-git-dir" in argv for argv in commands), commands
+    views()
+    # Nothing was listed and nothing suggests submodules, so the answer is only absent.
+    git(top, "config", "filter.any.clean", "false")
+    (top / ".git/info/attributes").write_text("* filter=any\n")
+    report = json.loads(run(top, "--json"))
+    assert report["submodule_files"] is report["submodule_no_commit"] is None, report
+    assert not any("--full-name" in argv and "--unmerged" not in argv for argv in started("--json"))
+    assert b"submodule" not in run(top, "--plain")
+    print("ok pause, resume and the dashboard")

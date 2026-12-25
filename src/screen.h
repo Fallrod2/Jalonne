@@ -26,10 +26,14 @@ void place_cursor(int row, int column);
 /* Return the bytes of one printable character and its marks, with their width.
  * An unsafe or unattached character is one byte sequence to show as '?'. */
 size_t glyph(const char *p, int *cells, bool *unsafe);
+/* Clip to width in a terminal. A file or a pipe gets the whole text. */
 void field(const char *p, int width, bool pad);
 void tail_field(const char *p, int width);
 /* Name the project at root, saved or not, apart from saved projects in h. */
 void project_field(const struct history *h, const char *root, int width, bool pad);
 void label(const struct screen *v, const char *text);
+/* First row of a view of room rows after a key: j and k turn a page, an arrow
+ * moves one row. Many terminals send several arrows for one wheel notch. */
+size_t scroll(size_t first, int key, size_t room, size_t total);
 
 #endif

@@ -12,9 +12,21 @@ Pause stores one entry per absolute worktree root. Each entry contains the local
 
 A branch without any commit is saved as unborn. If the branch names a commit that Git cannot read, for example because its object is missing or damaged, pause returns 2 and keeps the previous entry, including its note and commit. Until the commit is readable again, resume still shows the saved entry but reports the current branch or commit as unreadable and returns 2. In JSON, current and changed are null. `--path` still prints the root and returns 0, with a warning on stderr, if Git confirms that root and the saved path and `.git` marker still identify it. This lets you open the project and run `git fsck`.
 
-When Git is missing or older than 2.45, pause, resume, `resume --path` and `resume --changes` say so and point to [`j doctor`](doctor.md). They still exit 2 and saved entries stay unchanged. The message appears only after Git also fails to report its version. After a timeout or a killed process, the general message remains, because neither says anything about the version.
+When Git is missing or older than 2.45, pause, resume, `resume --path` and `resume --changes` say so and point to [`j doctor`](doctor.md). They still exit 2 and saved entries stay unchanged. The message appears only after Git also fails to report its version. If Git [did not finish](#when-git-does-not-finish), the message says that instead.
 
 If the surrounding repository [ignores the current directory](departure.md#ignored-directory), the saved entry is that repository, not your directory. Plain output then adds a warning. JSON keeps the same shape and shows the saved root.
+
+If pause or resume cannot count the changes, the line shows `changes unknown` and a `Warning` line gives the [cause and next step](departure.md#when-changes-are-unknown). For resume, run the suggested command in that project.
+
+## When Git does not finish
+
+Pause, resume, `resume --path` and `resume --changes` name the cause and exit 2, except that `--path` still prints a root that Git confirmed and returns 0:
+
+- `Git timed out, see JALONNE_GIT_TIMEOUT`: the disk or the machine is slow. Raise the [Git time limit](commands.md#git-time-limit) or try again.
+- `Git was killed before it finished`: often a processor or memory limit of a shared machine. Try again.
+- `Git could not start, retry or run j doctor`: often a limit on the number of processes. Close some programs and try again.
+
+Pause then keeps the previous entry, and a saved project is not lost: do not forget its entry for this reason. `j spec check` and `j departure` use the same words. If the time runs out before the branch and commit are known, none of these commands waits for Git a second time.
 
 ## Unfinished Git operations
 
@@ -23,6 +35,14 @@ A worktree can look clean while a merge, cherry-pick, revert, am or rebase is un
     Warning  unfinished merge, edits held in autostash
 
 Run `git status` in that worktree, then finish or abort the operation. `operation state unavailable` means that Jalonne could not tell, not that nothing is pending. Without an unfinished operation, no line is added. The warning describes the worktree at the time of the command. It is not saved, so `recent` does not show it, and exit codes do not change. `resume --path` and `resume --changes` do not check for operations.
+
+## Submodule folders
+
+Git reports nothing about files in a [submodule folder without a usable `.git`](departure.md#submodule-folders-without-a-usable-git), or about a submodule repository without a readable commit, so a project can look clean while work there is in no repository. Pause and resume then add a warning with the words of the departure check:
+
+    Warning  files in a submodule folder without a usable .git, run j departure
+
+Like the warning above, it is not saved and does not change the exit code.
 
 ## Waiting for another writer
 
@@ -69,17 +89,42 @@ Use a name when the position changes. If you have paused both `team/api` and `la
 
 Matching is exact and case-sensitive, on complete path components. If no saved path has the same bytes, the other [Unicode spelling of an accented letter](projects.md) is accepted too; two sessions that differ only by that spelling stay ambiguous. An absolute path must match the entire saved path. Use `--project=NAME` when the name begins with a dash; the value after `=` is always treated as the name, even if it resembles another option. The command consults only saved sessions, including missing directories, and refuses ties before inspecting any worktree. It never uses the scan index. A missing or ambiguous match returns 1 without printing candidate paths or notes. Inspect `j recent` privately to choose a longer suffix.
 
-Resume without a selector opens the most recent session. Resume compares the saved and current revisions and shows the note, even if the directory has moved. Jalonne opens an available saved worktree once for the current snapshot, path lookup and interactive detail, then checks that the saved path and its `.git` marker still identify it. A move, replacement or disappearance during the command that persists until this check makes the current snapshot unavailable; `--path` then prints nothing. A [replacement before the command](#checkout-replaced-after-a-pause) is not detected. If `.git` is a symbolic link, for example to repository data on another disk, Jalonne follows it as Git does and checks both the link and the directory or file it leads to. A dangling link counts as a missing worktree. The comparison cannot identify different edits with the same counts. When the branch or commit differs, plain resume names `j resume N --changes` to [compare committed paths](#compare-committed-paths) and `j pause --keep-note` to record the new revision from that checkout. The first suggestion is omitted when there was no commit at pause or there is none now. It never switches branches, replays commands or changes your shell's directory. To navigate in a POSIX shell, check the result first.
+Resume without a selector opens the most recent session. Resume compares the saved and current revisions and shows the note, even if the directory has moved. Jalonne opens an available saved worktree once for the current snapshot, path lookup and interactive detail, then checks that the saved path and its `.git` marker still identify it. A move, replacement or disappearance during the command that persists until this check makes the current snapshot unavailable; `--path` then prints nothing. A [replacement before the command](#checkout-replaced-after-a-pause) is not detected. If `.git` is a symbolic link, for example to repository data on another disk, Jalonne follows it as Git does and checks both the link and the directory or file it leads to. A dangling link counts as a missing worktree. The comparison cannot identify different edits with the same counts. When the branch or commit differs, plain resume names `j resume N --changes` to [compare committed paths](#compare-committed-paths) and `j pause --keep-note` to record the new revision from that checkout. The first suggestion is omitted when there was no commit at pause, there is none now or the [saved commit is missing](#when-the-saved-commit-is-gone). The second keeps the note but replaces the saved branch and commit, which said where that note applied. If the checkout is on another branch, resume tells you to return to the saved branch first if the note belongs there. After a pause on a detached HEAD, it tells you to give the saved commit a branch first, because a new pause can remove the last mention of that commit. It never switches branches, replays commands or changes your shell's directory. To navigate in a POSIX shell, check the result first.
 
     project=$(j resume 2 --path) && cd -- "$project"
 
 `--path` prints the exact bytes of the saved path or nothing. As with [`j go`](projects.md), it refuses a path with invalid UTF-8, a character that is not printable or a bidirectional control such as U+202E or U+200F. It then prints `j: Unsafe terminal path.` on standard error and returns 2. Other non-ASCII names are printed unchanged. Plain `j resume` still shows the note of such a project, and `j resume --json` gives [the exact path](#automation).
 
+### When the saved commit is gone
+
+If the current commit is not the saved one, resume asks Git whether the current commit, a local branch, a remote-tracking branch or a tag still contains the saved commit. If so, as after a pull, a merge or a branch switch, nothing is added. Otherwise a second warning follows.
+
+| Warning | What it means | What to do |
+| --- | --- | --- |
+| No branch or tag in this checkout contains the saved commit | An amend or a rebase of your own does this. So does `git pull --rebase` after a teammate force-pushed the branch without your commit, and your work is then no longer in it. | Review `j resume N --changes` and the saved commit before you record a new pause. To keep the commit, give it a branch with `git branch NEW_NAME COMMIT`. |
+| The saved commit is not available in this checkout | The commit is not in this repository, for example in a new clone after unpushed work, after a rebase and garbage collection, or in a shallow clone that starts later. Resume does not claim a cause. | Look for the earlier checkout or a backup before you record a new pause. |
+| Cannot tell whether a branch or tag still contains the saved commit | A Git query failed, an [alternate store](departure.md#borrowed-history) is unavailable or the commit is here but the history is shallow. | Check the commit before you record a new pause. |
+
+These warnings matter because departure and receipt only look at commits that are still in the checkout, and a new pause replaces the saved commit ID. Stashes and the reflog are not searched. Git removes a commit that no name contains after some time. The interactive detail shows the same warning, and [sweep](sweep.md) a short form. Exit codes do not change.
+
+In JSON, ordinary `resume` and each `sweep` row have `saved_commit`: `contained`, `unreferenced`, `missing` or `unknown`. It is null when no commit was saved or the worktree could not be compared. Treat a value you do not know like `unknown`. The check uses local objects and refs only.
+
+### When the saved path is unavailable
+
+Plain resume then says what it found at the saved path. Your note and the saved entry stay unchanged.
+
+- Nothing exists there. If the project is on a disk that is not connected, connect it and try again. If the project moved, [move the note](#move-a-note-after-renaming-a-project) with a new pause first, and forget the old entry only afterwards.
+- The path exists but cannot be opened as the saved repository, for example because its `.git` is gone or a folder above it became a symbolic link. Check its `.git` before you change anything there.
+- The folder exists but you cannot open it. Check your access to it.
+- The path cannot be checked, for example because a folder above it is not accessible. The project may still be there.
+
+When the folder and its `.git` exist but Git itself failed, only the general message appears. The JSON objects and exit codes are the same in all these cases.
+
 ### Checkout replaced after a pause
 
 The path alone identifies a saved project. If you move or delete a checkout after a pause and clone again at the same path, resume, `resume --changes`, sweep and `departure --project` inspect the new checkout as the saved project. They can return 0, and sweep can report CLEAN. Jalonne does not look for stashes, local branches or edits that existed only in the earlier checkout, and does not mention them.
 
-Before deleting a checkout, run `j departure` inside it. If you moved it, run the command at its new location. A changed revision in resume does not prove a replacement, and an unchanged one does not rule it out.
+Before deleting a checkout, run `j departure` inside it. If you moved it, run the command at its new location. A changed revision in resume does not prove a replacement, and an unchanged one does not rule it out. If the [saved commit is missing](#when-the-saved-commit-is-gone) from the new checkout, resume and sweep say so.
 
 ## Forget one saved session
 
@@ -93,7 +138,7 @@ A pause or forget that was interrupted may have left temporary files in the stat
 
 ## Recover damaged history
 
-If the session file is truncated, modified or in an unknown format, pause, recent, resume and `forget` by number or name return 2 and leave it unchanged. `j doctor` reports a `history` failure.
+If the session file is truncated, modified or in an unknown format, pause, recent, resume and `forget` by number or name return 2 and leave it unchanged. `j doctor` reports a `history` failure and tells damage from a wrong owner, mode or file type.
 
 1. To keep the data, copy `$XDG_STATE_HOME/jarvis/sessions.v1`, or `$HOME/.local/state/jarvis/sessions.v1` when `XDG_STATE_HOME` is unset, to a private place outside any repository. A newer Jalonne may be able to read a file this version cannot.
 2. Run `j forget --all`. This erases all saved sessions and notes and cannot be undone.
@@ -115,11 +160,11 @@ Text output shows printable UTF-8 file names as they are. Control characters, bi
 
 Zero changed paths means the two committed trees match. You might still have staged or working changes. Run plain `j resume` privately to see the current counts and your note. A new pause, including `j pause --keep-note`, replaces the baseline.
 
-Both commits must be available locally. Run the command from a normal shell. To avoid comparing the wrong repository, all saved worktree inspections refuse [inherited Git overrides](privacy.md#saved-sessions), including those from hooks. The comparison runs from one opened saved-worktree directory and rechecks the saved path and `.git` identity before publishing results. A missing worktree, one found moved or replaced while the command runs, a pause before the first commit, a missing object, a detected change of HEAD or a Git reply over 1 MiB makes the comparison unavailable. No partial list is shown. A [checkout replaced before the command](#checkout-replaced-after-a-pause) is compared as the saved project if it contains the saved commit. See [exit codes](commands.md#workspace) and [the comparison JSON contract](specifications/changes.md).
+Both commits must be available locally. If the saved one is missing, the message says so and the JSON code is [`saved_commit_missing`](specifications/codes.md). Run the command from a normal shell. To avoid comparing the wrong repository, all saved worktree inspections refuse [inherited Git overrides](privacy.md#saved-sessions), including those from hooks. The comparison runs from one opened saved-worktree directory and rechecks the saved path and `.git` identity before publishing results. A missing worktree, one found moved or replaced while the command runs, a pause before the first commit, a missing object, a detected change of HEAD or a list of changed paths over 1 MiB (the message then names this limit) makes the comparison unavailable. No partial list is shown. A [checkout replaced before the command](#checkout-replaced-after-a-pause) is compared as the saved project if it contains the saved commit. See [exit codes](commands.md#workspace) and [the comparison JSON contract](specifications/changes.md).
 
 ## When storage fails
 
-Pause, recent, resume and forget exit 2 and name the cause when Jalonne can identify it. `j scan` names the cause on stderr when it refuses the state directory. See [scan messages](projects.md#when-a-scan-or-lookup-fails). Messages contain no paths or notes.
+Pause, recent, resume and forget exit 2 and name the cause when Jalonne can identify it. `j scan` names the cause on stderr when it refuses the state directory. See [scan messages](projects.md#when-a-scan-or-lookup-fails). Messages never contain notes or the real path. When you have to back up, fix or remove a state file, they name it and its documented place: `$XDG_STATE_HOME/jarvis, or ~/.local/state/jarvis by default`. That text is always the same, whatever your settings are. The directory is still called `jarvis`.
 
 | Cause | What to do |
 | --- | --- |
@@ -127,7 +172,7 @@ Pause, recent, resume and forget exit 2 and name the cause when Jalonne can iden
 | Filesystem without file locks | Some network homes offer no working locks. Pause and forget then change nothing, because a write without a lock could lose another update. Set `XDG_STATE_HOME` to an absolute directory on a local disk, and keep the same value for later commands. Entries saved earlier stay in the old directory. |
 | State directory inside the worktree or scan root | Common when your home directory is itself a Git repository. `j doctor` reports it from that worktree. Set `XDG_STATE_HOME` to an absolute directory outside it, and keep the same value for later commands. |
 | Symbolic link in the state path | Jalonne follows only [trusted links above the state directory](decisions/002-session-storage.md#symlinks-above-the-state-directory). The `jarvis` directory itself and its files cannot be links. If a link is refused, point `XDG_STATE_HOME`, or `HOME` if you use the default location, to the physical path. |
-| Unsafe or unwritable state | Check ownership, directory mode 0700, file mode 0600, file types, hard links and that the filesystem is writable. |
+| Unsafe or unwritable state | In the state directory, check ownership, directory mode 0700, file mode 0600, file types, hard links and that the filesystem is writable. |
 | Unset, empty, or relative `XDG_STATE_HOME` | Jalonne silently uses `$HOME/.local/state`. A quoted tilde such as `XDG_STATE_HOME='~/private'` stays literal, so it also uses the fallback. |
 | No usable state location | Set `XDG_STATE_HOME` to an absolute path without `..`, or set `HOME` to such a path to use the default below it. |
 | Damaged or incompatible history | Back up `sessions.v1`, then follow [recover damaged history](#recover-damaged-history). |
@@ -157,6 +202,8 @@ A successful `pause --json` also has two booleans beside `session`. Neither repe
 Both are always present. If they are missing, an older version saved the entry and did not check. A failure object has neither, even when its code is `saved_unconfirmed`.
 
 Successful `pause --json` and ordinary `resume --json` objects also have `operation`, the same object as in [sweep](sweep.md): `kind` names the unfinished operation or is `none`, and `autostash` is true while Git holds uncommitted edits outside the worktree and the stash list. It is null when the evidence is incomplete, including when `current` is null. The saved session never contains it.
+
+They also have `submodule_files` and `submodule_no_commit`, with the same values as in [sweep](sweep.md). The first is true when a submodule folder holds files without a usable `.git`, the second when a submodule repository has no readable commit. Null means that this was not checked or could not be established, including when `current` is null. The saved session never contains them.
 
 JSON strings keep printable UTF-8 characters as-is. Non-printable Unicode scalars above U+FFFF are escaped as UTF-16 surrogate pairs, so a conforming JSON decoder reconstructs the original scalar. This changes only the escaped representation; the version 1 objects and their fields are unchanged.
 

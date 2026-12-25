@@ -315,42 +315,127 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
         submodule_rules(fmt)
         print("ok rules below a submodule stay unknown", fmt)
 
-    # A recursive listing over 1 MiB must say why and never pass a rule.
-    repo = tmp / "oversized"
+    # The listing of a commit can be larger than the buffer of 1 MiB for Git replies.
+    # Only Git objects are created: a tree per folder and no file on disk.
+    repo = tmp / "large"
     repo.mkdir()
     git("init", "-q", "-b", "main")
-    git("config", "user.name", "Fixture")
-    git("config", "user.email", "fixture@example.invalid")
-    git("config", "maintenance.auto", "false")
-    (repo / "Makefile").touch()
-    git("add", "Makefile")
-    blob = git("rev-parse", ":Makefile")
-    entries = "".join(f"100644 {blob}\tvendor/generated-{i:05}.dat\n" for i in range(16000))
-    sp.run(["git", "update-index", "--index-info"], cwd=repo, env=env,
-           input=entries.encode(), check=True, timeout=15)
-    head = commit()
-    assert len(run("git", "ls-tree", "-r", "-t", "-z", head)) > 1024 * 1024
-    spec.write_text("jarvis-spec 1\nrequire Makefile\nforbid *.o\n")
-    reason = "Git tree listing incomplete: over the 1 MiB limit"
-    report = json.loads(run(binary, "spec", "check", spec, "--json", code=2))
-    assert [(c["id"], c["status"]) for c in report["checks"]] == [
-        ("commit", "PASS"), ("required_file", "UNKNOWN"), ("forbidden_path", "UNKNOWN"),
-        ("tree_listing", "UNKNOWN")]
-    assert report["checks"][-1]["detail"] == reason and report["exit_code"] == 2
-    assert reason.encode() in run(binary, "spec", "check", spec, code=2)
 
+    def large(names, message):
+        """Commit empty files without a checkout and return the size of the listing."""
+        stream = "blob\nmark :1\ndata 0\n\ncommit refs/heads/main\n" \
+            "committer Fixture <fixture@example.invalid> 1700000000 +0000\n" \
+            f"data {len(message)}\n{message}\ndeleteall\n"
+        stream += "".join(f"M 100644 :1 {name}\n" for name in names)
+        sp.run(["git", "fast-import", "--quiet", "--force"], cwd=repo, env=env,
+               input=stream.encode(), check=True, capture_output=True, timeout=60)
+        return len(run("git", "ls-tree", "-r", "-t", "-z", "HEAD"))
+
+    modules = [f"node_modules/pkg{i // 100:03}/lib/component-{i:05}-implementation.js"
+               for i in range(12000)]
+    assert large(["a", "zz/Late.O", *modules], "modules") > 1024 * 1024
+    spec.write_text("jarvis-spec 1\nrequire a\nforbid node_modules\nforbid *.o\nrequire zz/late.O\n"
+                    "forbid *.js\nexecutable zz/Late.O\n")
+    case = "this revision has the path with different letter case"
+    expected = [
+        ("required_file", "PASS", "a", None), ("forbidden_path", "FAIL", "node_modules", None),
+        ("forbidden_path", "PASS", "*.o", "this revision has a match in different letter case"),
+        ("required_file", "FAIL", "zz/late.O", case),
+        ("forbidden_path", "FAIL", "*.js", None),
+        ("executable_file", "FAIL", "zz/Late.O",
+         "this revision has the file without the executable bit")]
+
+    def verdicts(report, *ids):
+        return [(c["id"], c["status"], c["detail"], c.get("hint")) for c in report["checks"]
+                if c["id"] in ("required_file", "executable_file", "forbidden_path", *ids)]
+
+    def local(*args, code):
+        report = json.loads(run(binary, "spec", "check", spec, "--json", *args, code=code))
+        assert report["exit_code"] == code
+        return report
+
+    assert verdicts(local(code=1), "tree_listing") == expected
+    shown = {c["detail"]: c for c in local("--show-paths", code=1)["checks"]}
+    assert shown["node_modules"]["matches"] == ["node_modules"]
+    assert shown["node_modules"]["match_count"] == 1
+    assert shown["*.js"]["matches"] == modules[:10] and shown["*.js"]["match_count"] == 12000
+    assert shown["zz/late.O"]["observed"] == "absent"
     env["GIT_ALLOW_PROTOCOL"] = "file"  # Receipt needs a local bare remote.
-    git("clone", "-q", "--bare", ".", str(tmp / "oversized.git"))
-    git("remote", "add", "origin", str(tmp / "oversized.git"))
-    receipt = (binary, "receipt", "--spec", spec, "--require", "Makefile")
-    report = json.loads(run(*receipt, "--json", code=2))
-    rows = [(c["id"], c["status"], c["detail"]) for c in report["checks"]]
-    assert ("required_file", "PASS", "Makefile") in rows
-    assert ("required_file", "UNKNOWN", "Makefile") in rows
-    assert ("forbidden_path", "UNKNOWN", "*.o") in rows
-    assert ("tree_listing", "UNKNOWN", reason) in rows and report["exit_code"] == 2
-    assert reason.encode() in run(*receipt, code=2)
-    print("ok oversized tree listing stays unknown and names the limit")
+    git("clone", "-q", "--bare", ".", str(tmp / "large.git"))
+    git("remote", "add", "origin", str(tmp / "large.git"))
+    git("read-tree", "HEAD")  # Every file is then deleted, which only adds a warning.
+    receipt = json.loads(run(binary, "receipt", "--require", "a", "--require", "zz/late.O",
+                             "--spec", spec, "--json", code=1))
+    assert verdicts(receipt, "tree_listing") == [expected[0], expected[3], *expected], receipt
+    print("ok rules in a commit with more than 1 MiB of tree records")
+
+    # Nothing is published before Git ends well after a complete record, however much
+    # it listed. A record can arrive in two reads.
+    tools = tmp / "tools"
+    tools.mkdir()
+    (tools / "git").write_text(f"#!{sys.executable}\n" + '''
+import os, signal, subprocess as sp, sys, time
+real, mode = os.environ["REAL_GIT"], os.environ["MODE"]
+if "-t" not in sys.argv:
+    os.execv(real, ["git", *sys.argv[1:]])
+reply = sp.run([real, *sys.argv[1:]], stdout=sp.PIPE).stdout
+def write(data):
+    while data:
+        data = data[os.write(1, data):]
+if mode == "split":
+    middle = reply.index(b"zz/Late.O")
+    write(reply[:middle + 4])
+    time.sleep(0.3)
+    write(reply[middle + 4:])
+elif mode == "cut":
+    write(reply[:-1])
+elif mode == "malformed":
+    write(reply + b"100644 blob bad\\tz\\0")
+else:
+    write(reply)
+    if mode == "fail":
+        raise SystemExit(1)
+    if mode == "stall":
+        time.sleep(30)
+    if mode == "kill":
+        os.kill(os.getpid(), signal.SIGKILL)
+''')
+    (tools / "git").chmod(0o700)
+    saved = dict(env)
+    env.update(REAL_GIT=shutil.which("git"), PATH=f"{tools}{os.pathsep}{env['PATH']}",
+               MODE="split")
+    assert verdicts(local(code=1), "tree_listing") == expected
+    for mode in ("cut", "malformed", "fail", "kill", "stall"):
+        env["MODE"] = mode
+        if mode == "stall":
+            env["JALONNE_GIT_TIMEOUT"] = "2"
+        rows = verdicts(local("--show-paths", code=2), "tree_listing")
+        assert [c[1:] for c in rows[:-1]] == [("UNKNOWN", c[2], None) for c in expected], mode
+        assert rows[-1][:2] == ("tree_listing", "UNKNOWN"), mode
+    env.clear()
+    env.update(saved)
+    print("ok a large listing without a proper end leaves every rule unknown")
+
+    # Both sides of the former limit of 1 MiB give the same results.
+    spec.write_text("jarvis-spec 1\nrequire a\nforbid zzz\nforbid pad\n")
+    names = ["a", *(f"pad/{i:05}-{'x' * 180}" for i in range(4296))]
+    room = 1024 * 1024 - large(names, "limit") - len(f"100644 blob {'a' * 40}\t\0")
+    assert 0 < room < 250, room
+    for extra in range(2):
+        assert large([*names, "z" * (room + extra)], "limit") == 1024 * 1024 + extra
+        assert verdicts(local(code=1), "tree_listing") == [
+            ("required_file", "PASS", "a", None), ("forbidden_path", "PASS", "zzz", None),
+            ("forbidden_path", "FAIL", "pad", None)]
+    print("ok the former limit of 1 MiB changes nothing")
+
+    # A name full of dots offers a suffix many places to start. Only one can match.
+    large(["." * 4000 + f"z{i:03}" for i in range(100)] + ["....e\u0301x"], "dots")
+    spec.write_text("jarvis-spec 1\n" + "".join(f"forbid *{'.' * (1000 - i)}x\n" for i in range(60)) +
+                    "forbid *...\u00e9x\n", encoding="utf-8")
+    hints = [c.get("hint") for c in local(code=0)["checks"][1:]]
+    assert hints == [None] * 60 + [
+        "this revision has a match with its accented letters stored in another form"], hints
+    print("ok suffix hints stay quick for names full of dots")
 
     # Only --show-paths names entries behind a failure. Default output never does.
     repo = tmp / "paths"

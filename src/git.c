@@ -20,12 +20,24 @@ static volatile sig_atomic_t interrupted;
 static int (*cancel_requested)(void);
 static const char *ssh_command;
 static int input_fd = -1; /* Set by git_feed for one call. */
+static bool packets_wanted, packets_seen;
+static int packet_fd = -1; /* Write end of the trace pipe during one ls-remote. */
 static int limit_ms = 10000;
 static enum git_failure failure;
 
 void git_set_ssh_command(const char *command)
 {
     ssh_command = command;
+}
+
+void git_watch_packets(bool wanted)
+{
+    packets_wanted = wanted;
+}
+
+bool git_answered(void)
+{
+    return !packets_wanted || packets_seen;
 }
 
 enum git_failure git_last_failure(void)
@@ -168,6 +180,14 @@ static char *git_executable(void)
     return candidate;
 }
 
+/* Git also traces to a file or an open descriptor chosen by the user. Leave that
+ * choice alone. Other values are off or lead to the discarded stderr. */
+static bool packets_traced(void)
+{
+    const char *value = getenv("GIT_TRACE_PACKET");
+    return value && (*value == '/' || (*value >= '3' && *value <= '9' && !value[1]));
+}
+
 static void child(int fd[2], int err[2], int dirfd, const char *executable,
                   char *const argv[], int remote)
 {
@@ -217,6 +237,16 @@ static void child(int fd[2], int err[2], int dirfd, const char *executable,
         (remote ? restrict_protocols() : setenv("GIT_ALLOW_PROTOCOL", "", 1)) ||
         setenv("LC_ALL", "C", 1))
         _exit(125);
+    /* Git accepts only a one-digit descriptor. The ones closed above are free. */
+    int trace = packet_fd > 9 ? fcntl(packet_fd, F_DUPFD, STDERR_FILENO + 1) : packet_fd;
+    if (trace != packet_fd)
+        close(packet_fd);
+    if (trace >= 0 && trace <= 9) {
+        const char digit[] = {(char)('0' + trace), 0};
+        if (setenv("GIT_TRACE_PACKET", digit, 1))
+            _exit(125);
+    } else if (trace >= 0)
+        close(trace); /* Without one, no packet is ever seen. */
     execvp(executable, argv); /* A path. Most C libraries also run a script without #!. */
     _exit(127);
 }
@@ -305,6 +335,18 @@ static bool drain(int fd, struct diagnostic *d, struct output *out)
     return n > 0;
 }
 
+/* Any traced packet proves that a Git server answered. Its content can be
+ * private, so drop it at once. False means that none is available. */
+static bool drain_packets(int fd)
+{
+    char block[4096];
+    if (fd < 0)
+        return false;
+    ssize_t n = read(fd, block, sizeof block);
+    packets_seen = packets_seen || n > 0;
+    return n > 0 || (n < 0 && errno == EINTR);
+}
+
 /* Git has exited. Classify what is left without following a stray writer. */
 static void finish(int fd, struct diagnostic *d, struct output *out)
 {
@@ -323,12 +365,12 @@ enum { STEP_MS = 200 };
 /* Limit both the reply and the time spent waiting for a transport. A consumer
  * receives each read and may refuse it. Only the deadline then limits the
  * total, since out is reused for every read. */
-static int collect(pid_t pid, int fd, int errfd, struct output *out,
+static int collect(pid_t pid, int fd, int errfd, int tracefd, struct output *out,
                    git_consumer consume, void *context)
 {
     int64_t last = millis(), used = 0;
     struct diagnostic d = {.len = 0};
-    struct pollfd p[] = {{fd, POLLIN, 0}, {errfd, POLLIN, 0}};
+    struct pollfd p[] = {{fd, POLLIN, 0}, {errfd, POLLIN, 0}, {tracefd, POLLIN, 0}};
     out->len = 0;
     out->warned = false;
     int eof = 0;
@@ -343,13 +385,14 @@ static int collect(pid_t pid, int fd, int errfd, struct output *out,
             break;
         }
         if (eof) {
-            if (drain(errfd, &d, out))
+            if (drain(errfd, &d, out) || drain_packets(tracefd))
                 continue;
             int status;
             pid_t r = waitpid(pid, &status, WNOHANG);
             if (r == pid) {
                 out->data[out->len] = 0;
                 finish(errfd, &d, out);
+                drain_packets(tracefd);
                 if (!WIFEXITED(status)) {
                     failure = GIT_KILLED;
                     return -1;
@@ -366,7 +409,7 @@ static int collect(pid_t pid, int fd, int errfd, struct output *out,
         }
         /* Bound the race between testing interrupted and entering poll. */
         int remaining = (int)(limit_ms - used);
-        int ready = poll(p, 2, remaining < 100 ? remaining : 100);
+        int ready = poll(p, 3, remaining < 100 ? remaining : 100);
         if (ready == 0)
             continue;
         if (ready < 0 && errno == EINTR)
@@ -376,6 +419,8 @@ static int collect(pid_t pid, int fd, int errfd, struct output *out,
         /* Stop polling a closed stderr. poll ignores negative descriptors. */
         if (p[1].revents && !drain(errfd, &d, out))
             p[1].fd = -1;
+        if (p[2].revents && !drain_packets(tracefd))
+            p[2].fd = -1;
         if (!p[0].revents)
             continue;
         size_t room = consume ? CAP : CAP + 1 - out->len;
@@ -424,6 +469,21 @@ static int open_pipe(int fd[2])
     return 0;
 }
 
+/* Let Git trace packets into a pipe read by collect. */
+static int trace_pipe(void)
+{
+    int fd[2];
+    if (open_pipe(fd))
+        return -1;
+    if (fcntl(fd[0], F_SETFL, O_NONBLOCK) < 0) {
+        close(fd[0]);
+        close(fd[1]);
+        return -1;
+    }
+    packet_fd = fd[1]; /* Never a standard stream. */
+    return fd[0];
+}
+
 static int run(struct output *out, int dirfd, const char *executable,
                char *const argv[], int remote, git_consumer consume, void *context)
 {
@@ -436,16 +496,25 @@ static int run(struct output *out, int dirfd, const char *executable,
         close(fd[1]);
         return -1;
     }
+    packets_seen = false;
+    int tracefd = remote && packets_wanted && !packets_traced() ? trace_pipe() : -1;
     pid_t pid = remote || fcntl(err[0], F_SETFL, O_NONBLOCK) >= 0 ? fork() : -1;
+    if (pid == 0 && tracefd >= 0)
+        close(tracefd);
     if (pid == 0)
         child(fd, err, dirfd, executable, argv, remote);
     close(fd[1]);
     if (!remote)
         close(err[1]);
+    if (packet_fd >= 0)
+        close(packet_fd);
+    packet_fd = -1;
     if (pid < 0)
         failure = GIT_NOT_STARTED;
-    int result = pid < 0 ? -1 : collect(pid, fd[0], err[0], out, consume, context);
+    int result = pid < 0 ? -1 : collect(pid, fd[0], err[0], tracefd, out, consume, context);
     close(fd[0]);
+    if (tracefd >= 0)
+        close(tracefd);
     if (!remote)
         close(err[0]);
     return result;

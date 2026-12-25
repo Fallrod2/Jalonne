@@ -46,7 +46,7 @@ int main(void)
 {
     active = 1;
     for (int i = 0; i < 2; i++) {
-        assert(terminal_key() == 'j');
+        assert(terminal_key() == KEY_DOWN);
         assert(terminal_key() == 'w');
     }
     assert(terminal_key() == 27);

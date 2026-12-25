@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "missing.h"
-#include "rules.h"
+#include "names.h"
 #include "snapshot.h"
 #include <dirent.h>
 #include <fcntl.h>
@@ -10,6 +10,8 @@
 #include <unistd.h>
 
 static const char other_case[] = "this revision has the path with different letter case";
+static const char accents[] =
+    "this revision has the path with its accented letters stored in another form";
 static const char ignored[] = "in the working tree, but ignored by Git and not in this revision";
 static const char uncommitted[] = "in the working tree, but not in this revision";
 
@@ -28,16 +30,7 @@ static bool same_letters(const char *a, const char *b)
     return *a == *b;
 }
 
-static bool complete(const struct output *listing, size_t width)
-{
-    const char *name;
-    for (size_t pos = 0, n; pos < listing->len; pos += n + 1)
-        if (!(n = tree_record(listing, pos, width, &name)))
-            return false;
-    return true;
-}
-
-/* The modes that tree_record accepts. A regular file with the executable bit
+/* The modes that tree_header accepts. A regular file with the executable bit
  * satisfies every requirement, so it explains nothing. */
 const char *entry_hint(const char *record)
 {
@@ -52,20 +45,20 @@ const char *entry_hint(const char *record)
     return NULL;
 }
 
-/* True for an entry with the exact name, which failed for its kind or mode. */
-static bool listed(const struct output *listing, const char *path, const char **hint)
+void compare_name(struct near_name *near, const char *record, const char *name,
+                  const char *path)
 {
-    for (size_t pos = 0; pos < listing->len; pos += strlen(listing->data + pos) + 1) {
-        const char *record = listing->data + pos, *name = strchr(record, '\t') + 1;
-        if (!strcmp(name, path)) {
-            *hint = entry_hint(record);
-            return true;
-        }
-        if ((!strncmp(record, "100644 ", 7) || !strncmp(record, "100755 ", 7)) &&
-            same_letters(name, path))
-            *hint = other_case;
+    if (!strcmp(name, path)) {
+        near->exact = true;
+        near->hint = entry_hint(record);
+    } else if (!near->exact && !near->letters &&
+               (!strncmp(record, "100644 ", 7) || !strncmp(record, "100755 ", 7))) {
+        near->letters = same_letters(name, path);
+        if (near->letters)
+            near->hint = other_case;
+        else if (same_name(name, path, true))
+            near->hint = accents;
     }
-    return false;
 }
 
 /* Open the top level only if Git finds the same repository from there and can
@@ -247,23 +240,20 @@ static void worktree(struct output *o, int root, const char *paths[], const char
             hints[i] = ignored;
 }
 
-void missing_hints(const struct output *listing, size_t width, const char *const paths[],
-                   const char *hints[], size_t count)
+void missing_hints(const char *const paths[], const char *hints[], size_t count)
 {
     /* A stuck Git costs one time limit in a report, even for two sets of paths. */
     static bool stalled;
     const char *present[MISSING_LIMIT];
-    bool usable = listing && complete(listing, width), any = false;
+    bool any = false;
     stalled = stalled || git_last_failure() == GIT_TIMEOUT;
     for (size_t i = 0; i < count; i++) {
-        hints[i] = NULL;
-        bool known = !paths[i] || (usable && listed(listing, paths[i], &hints[i]));
-        present[i] = known || hints[i] ? NULL : paths[i];
+        present[i] = hints[i] ? NULL : paths[i];
         any = any || present[i];
     }
     if (!any || stalled)
         return;
-    struct output *scratch = malloc(sizeof *scratch); /* The caller may need the listing. */
+    struct output *scratch = malloc(sizeof *scratch);
     if (!scratch)
         return;
     int root = open_root(scratch);

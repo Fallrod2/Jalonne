@@ -19,6 +19,8 @@ void session_json(const struct session *s, bool note);
 void current_json(const struct session *s);
 /* The operation member, after a comma. Null without complete evidence. */
 void operation_json(const struct operation *op);
+/* Two members about the submodule folders, null when folders does not tell. */
+void submodules_json(int folders);
 /* "1 conflict" followed by gap, or empty when none are known. */
 void conflict_label(const struct session *s, const char *gap, char text[32]);
 void recent_json(const struct history *h);
@@ -40,12 +42,31 @@ const char *load_changes(const struct session *s, struct changed_paths *paths);
 /* NULL after printing a complete comparison, otherwise a static diagnostic and
  * its code from codes.h. */
 const char *show_changes(const struct session *s, bool json, const char **code);
+/* Where the commit saved at pause is now. Zero when it does not apply: no commit was
+ * saved, or the worktree could not be compared. */
+enum saved_commit {
+    SAVED_COMMIT_NONE,
+    SAVED_COMMIT_CONTAINED,    /* In the current commit, a branch or a tag. */
+    SAVED_COMMIT_UNREFERENCED, /* Readable, but in none of them. */
+    SAVED_COMMIT_MISSING,      /* Not in this object store. */
+    SAVED_COMMIT_UNKNOWN       /* A query failed, or cut history hides the answer. */
+};
+/* head is the current commit, empty when unborn. Equal commits need no Git call,
+ * others at most four. Uses local objects and refs only. */
+enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *saved,
+                                     const char *head);
+/* The saved_commit member, after a comma. */
+void saved_commit_json(enum saved_commit commit);
+/* What was found and what to do, one sentence each. False if nothing to add. */
+bool saved_commit_text(enum saved_commit commit, const char **fact, const char **advice);
 /* Inspect the saved root now. The caller first checks saved_git_allowed().
  * now->root is empty unless Git reports the saved root and it stayed in place.
  * A null op stops at the branch and commit. Otherwise op->kind is NULL unless
- * the worktree is available and its operation state is readable. */
+ * the worktree is available and its operation state is readable. A null commit
+ * skips that question. */
 enum saved_worktree_state session_now(const struct session *s, struct session *now,
-                                     struct output *o, struct operation *op);
+                                     struct output *o, struct operation *op,
+                                     enum saved_commit *commit);
 /* number is the one-based session position named in suggested commands. */
 int show_session(const struct session *s, size_t number, bool json, bool path_only);
 
