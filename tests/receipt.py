@@ -285,7 +285,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     refused = [(("--require", path), path_form) for path in
                (f"./{MARKER}", f"{MARKER}/", f"/{MARKER}", f"../{MARKER}", f"a//{MARKER}")]
     refused += [((f"--require={path}",), path_form) for path in
-                ("", f"./{MARKER}", f"{MARKER}/", f"/{MARKER}", f"--{MARKER}/../x", f"--{MARKER}//x")]
+                (f"./{MARKER}", f"{MARKER}/", f"/{MARKER}", f"--{MARKER}/../x", f"--{MARKER}//x")]
     refused += [((f"{option}={value}", *rest), f"{option} needs a space before its value, not =")
                 for option in ("--remote", "--branch", "--tag", "--spec", "--expect")
                 for value in (MARKER, f"{MARKER}=x", "") for rest in ((), ("x",))]
@@ -300,9 +300,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     options = ("--remote", "--branch", "--tag", "--require", "--spec", "--expect")
     refused += [((option, *value), f"{option} needs a value that does not start with --")
                 for option in options for value in ((), ("--json",), (f"--{MARKER}",))]
-    refused += [((option, ""), f"{option} needs a value, but the value is empty "
-                                "(a shell variable may not be set)")
-                for option in options]
+    empty = "needs a value, but the value is empty (a shell variable may not be set)"
+    refused += [((option, ""), f"{option} {empty}") for option in options]
+    refused.append((("--require=",), f"--require {empty}"))
     refused += [((option, value, option, value), f"{option} can be used only once")
                 for option in options if option != "--require"
                 for value in (pinned if option == "--expect" else "name",)]
