@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Keep the interactive list cursor on the selected project when the current folder is deleted or replaced, or when a bare layout adds an advice line (#496).
+
 ## [0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) — 2026-12-25
 
 ### What you will notice

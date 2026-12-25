@@ -156,13 +156,15 @@ static const char *folder_line(const struct board *b, const struct screen *v)
            submodule_warning(&b->here, v->width - (stacked(v) ? 3 : 13));
 }
 
-static void current(const struct board *b, const struct screen *v)
+/* Whether the NOW section adds a line beyond the two-line fallback. */
+static bool current(const struct board *b, const struct screen *v)
 {
     const struct session *s = &b->here;
     label(v, "NOW");
     if (b->failed) {
+        bool gone = folder_gone();
         puts("Git worktree unavailable");
-        if (folder_gone())
+        if (gone)
             puts(v->width < 64 ? "            Folder deleted/replaced.\n"
                                  "            Enter the project again." :
                                  "            The current folder was deleted or replaced.\n"
@@ -178,13 +180,13 @@ static void current(const struct board *b, const struct screen *v)
             puts(v->width < 64 ? "            Git inspection failed." :
              *s->root ? "            Inspection failed. Cannot read branch or commit." :
                         "            Inspection failed. Check Git and repository access.");
-        return;
+        return gone || b->bare;
     }
     if (!b->repo) {
         puts("No active Git worktree");
         puts(v->width >= 52 ? "            Open a clone to inspect local changes." :
                               "            Open a trusted clone.");
-        return;
+        return false;
     }
     bool stack = stacked(v);
     int indent = stack ? 2 : 12, room = v->width - indent - 1;
@@ -249,6 +251,7 @@ static void current(const struct board *b, const struct screen *v)
         putchar('\n');
     } else
         puts("No upstream evidence");
+    return true;
 }
 
 /* Name the cause of unreadable history within a 38-column view. */
@@ -361,7 +364,7 @@ static void draw(const struct board *b, const struct screen *v)
         return;
     }
     rule(v);
-    current(b, v);
+    bool extra = current(b, v);
     /* The first warning takes the place of this blank line, so that the smallest
      * terminal still fits and the selected row does not move. */
     bool pending = b->repo && unsettled(&b->operation), folders = folder_line(b, v);
@@ -414,9 +417,9 @@ static void draw(const struct board *b, const struct screen *v)
         else
             puts("  j/k move  Enter  c paths  s sweep\n"
                  "  d depart  r reload  q quit");
-        /* Five lines precede the section, and a readable worktree adds one. */
+        /* The current section reports its extra line, if any. */
         if (marker)
-            place_cursor(5 + b->repo + (pending && folders) + marker, 3);
+            place_cursor(5 + extra + (pending && folders) + marker, 3);
         else
             place_cursor(1, 1);
     }

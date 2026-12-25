@@ -557,6 +557,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-cursor-") as tmp:
         os.write(master, key)
         lines, (row, column) = screen(until(FRAME), *size)
         assert lines[row][:column + 1] == "  >" and name in lines[row], (size, row, column, lines)
+        return lines
 
     def corner(text, size, key=b""):
         os.write(master, key)
@@ -652,9 +653,50 @@ with tempfile.TemporaryDirectory(prefix="jarvis-cursor-") as tmp:
         sp.run([binary, "pause"], cwd=repo, env=env, capture_output=True, check=True)
     follow(home, views)
     follow(home, split)
-    # A readable worktree adds a line above the list. An unreadable one does not.
+    # A readable worktree adds a line above the list. Ordinary failures do not.
     follow(repo, moves)
     follow(repo, moves, GIT_TEST_ASSUME_DIFFERENT_OWNER="1")
+
+    for replace in (False, True):
+        gone = home / ("replaced" if replace else "deleted")
+        sp.run(["git", "init", "-q", "-b", "main", gone], env=env, check=True)
+
+        def missing_cwd(size, change):
+            on("p12", size)
+            (gone / ".git").rename(home / (gone.name + "-git"))
+            gone.rmdir()
+            if replace:
+                gone.mkdir()
+            for frame_size in (size, (14, 38)):
+                if frame_size != size:
+                    on("p12", change(*frame_size))
+                lines = on("p12", frame_size, b"r")
+                assert any("deleted" in line and "replaced" in line for line in lines), lines
+                on("p11", frame_size, b"j")
+                on("p12", frame_size, b"k")
+
+        follow(gone, missing_cwd)
+
+    # The new bare-layout message also occupies an extra row.
+    lab = home / "lab"
+    lab.mkdir()
+    store = lab / ".bare"
+    sp.run(["git", "init", "-q", "--bare", "-b", "main", store], env=env, check=True)
+    (lab / ".git").write_text("gitdir: ./.bare\n")
+
+    def bare_cwd(size, change):
+        lines = on("p12", size)
+        assert any("Bare repository layout" in line for line in lines), lines
+        on("p11", size, b"j")
+        on("p12", size, b"k")
+        narrow = change(14, 38)
+        lines = on("p12", narrow)
+        assert any("Bare layout not opened" in line for line in lines), lines
+        on("p12", narrow, b"r")
+        on("p11", narrow, b"j")
+        on("p12", narrow, b"k")
+
+    follow(store, bare_cwd)
     os.close(master)
     os.close(slave)
     print("ok cursor on the selection after moving, paging and resizing the list and sweep, "
