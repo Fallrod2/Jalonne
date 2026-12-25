@@ -4,6 +4,8 @@
 
 - `j spec check` and `j receipt --spec` add a hint when a script required with `executable` has a first line that ends with a carriage return, because it may not start on Linux or macOS. They also say when the first line was not checked, because the file is 64 KiB or larger or a Git object cannot be read. Results and exit codes do not change ([#622](https://github.com/Fallrod2/Jalonne/issues/622)).
 - The compact view test no longer fails when the minute changes between two runs ([#635](https://github.com/Fallrod2/Jalonne/issues/635)).
+- `j receipt` without `--tag` says when a local tag is on one of the five commits before HEAD but none is on HEAD, as after a last fix. The line is SKIPPED and does not change the exit code ([#620](https://github.com/Fallrod2/Jalonne/issues/620)).
+- After `ref not advertised`, `j receipt` no longer suggests a push that cannot help when `--branch` names a local tag, `--tag` names a local branch, or the local tag has different letter case ([#621](https://github.com/Fallrod2/Jalonne/issues/621)).
 
 ## [0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) — 2026-12-25
 
