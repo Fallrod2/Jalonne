@@ -25,6 +25,8 @@
 - Departure says how to end the tags alert for tags that are already on the server ([#636](https://github.com/Fallrod2/Jalonne/issues/636)).
 - Departure no longer leads to a push of a pull or merge request branch that you only reviewed, and names the fetch setting to compare it ([#637](https://github.com/Fallrod2/Jalonne/issues/637)).
 - The hint about an old branch's submodule commit also offers to delete the branch, after a check ([#639](https://github.com/Fallrod2/Jalonne/issues/639)).
+- Changes are counted in projects with an unused Git filter, such as a global Git LFS setup, when the path list exceeds 1 MiB. The new limit is 8 MiB, and beyond it the text names the limit instead of a filter ([#646](https://github.com/Fallrod2/Jalonne/issues/646)).
+- Doctor, departure, sweep and receipt treat Git settings, remote addresses, submodule settings and hidden file lists that lost their end as unknown evidence ([#650](https://github.com/Fallrod2/Jalonne/issues/650)).
 
 ## [0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) — 2026-12-25
 
