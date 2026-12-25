@@ -144,11 +144,13 @@ def unfinished(repo):
     for nth in (2, 3):
         for mode in ("stall", "unstarted"):
             check(folder, nth, mode)
-        # A Git that dies only on this query leaves the decision to the separate ones.
-        env.update(QUERY=folder, NTH=str(nth), MODE="kill", DAMAGE="", JALONNE_GIT_TIMEOUT="20")
-        calls.write_text("")
-        assert sweep(0)[0]["status"] == "CLEAN", nth
-        assert calls.read_text().count("call") == 3, nth
+    # After a Git that dies only on the second scan, the last query still compares every fact.
+    env.update(QUERY=folder, NTH="2", MODE="kill", DAMAGE="", JALONNE_GIT_TIMEOUT="20")
+    calls.write_text("")
+    assert sweep(0)[0]["status"] == "CLEAN"
+    assert calls.read_text().count("call") == 3
+    # Nothing replaces the last one: the upstream or the shallow state could have changed.
+    check(folder, 3, "kill")
     # Without a usable combined reply, the last checks ask one question at a time.
     for query, nth in (("symbolic-ref --quiet HEAD", 3), ("rev-parse --verify HEAD^{commit}", 1),
                        ("rev-parse --show-toplevel --absolute-git-dir ", 2),

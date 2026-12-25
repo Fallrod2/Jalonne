@@ -959,9 +959,11 @@ static const char not_a_branch[] =
     "--add remote.REMOTE.fetch '+refs/pull/*/head:refs/remotes/REMOTE/pr/*', then git fetch " \
     "REMOTE. GitLab uses refs/merge-requests/*/head. Delete the branch after the review"
 
-/* A value pattern for git config, where ! selects the values that do not match. With it,
- * names has a line branch.NAME.merge for each upstream that is no branch of a server. */
+/* Value patterns for git config, where ! selects the values that do not match. With the
+ * second, names has a line branch.NAME.merge for each upstream that is no branch of a
+ * server. A name without refs/, as written by hand, is a branch for git pull. */
 #define NOT_HEADS "!^refs/heads/"
+#define SERVER_REFS "!^(refs/(heads|remotes)/|[^r]|r[^e]|re[^f]|ref[^s]|refs[^/]|.{0,4}$)"
 static bool follows_request(const char *names, const char *branch, const char *upstream)
 {
     size_t n = strlen(branch);
@@ -1018,8 +1020,13 @@ static const char *unpushed(const char *path, int dirfd, const char *branch, cha
         }
     }
     if (request) {
-        result = not_a_branch;
-        goto done;
+        /* The first query also had to list addresses, so its pattern was wider. */
+        rc = DEPARTURE_GIT(o, dirfd, path, "config", "--name-only", "--get-regexp",
+                           "^branch\\..*\\.merge$", SERVER_REFS);
+        if (!rc && follows_request(o->data, branch, upstream))
+            result = not_a_branch;
+        if ((rc && rc != 1) || result == not_a_branch)
+            goto done;
     }
     /* The same name under any remote may come from an earlier push. */
     snprintf(pattern, size, "refs/remotes/**/%s", branch);
@@ -1238,7 +1245,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                 if (!lost && !merges && strncmp(sep + 1, "refs/heads/", 11) &&
                     (merges = malloc(sizeof *merges))) {
                     int rc = DEPARTURE_GIT(merges, dirfd, path, "config", "--name-only",
-                                           "--get-regexp", "^branch\\..*\\.merge$", NOT_HEADS);
+                                           "--get-regexp", "^branch\\..*\\.merge$", SERVER_REFS);
                     if (rc) /* Git exits 1 when there is none. */
                         *merges->data = 0;
                     if (rc && rc != 1)
@@ -1772,8 +1779,9 @@ static char *other_tips(struct output *o, int dirfd, const char *path, const cha
     return list;
 }
 
-#define DELETE_INSTEAD ". If BRANCH is finished and git diff there shows that the server has " \
-                       "the work, delete BRANCH instead"
+/* A bare git diff there would show nothing, whatever the server has. */
+#define DELETE_INSTEAD ". If BRANCH is finished and git diff REMOTE/main COMMIT there shows no " \
+                       "work that you still need, delete BRANCH instead"
 
 /* The submodule commits that only other local branches record. A commit that its
  * submodule does not have here says nothing about this machine. */

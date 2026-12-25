@@ -280,6 +280,18 @@ def requests():
     current(cwd, 2, "UNKNOWN", text)
     git(cwd, "switch", "-qc", "pr", "--no-track")
     current(cwd, 2, "UNKNOWN", "no remote configured")
+    # A short name or a cached ref written by hand says nothing about a request.
+    cwd = clone("review-short")
+    git(cwd, "switch", "-qc", "mine")
+    commit(cwd, "mine")
+    for remote, merge in (("origin", "mine"), ("origin", "r"), ("origin", "refs"), ("origin", ""),
+                          (".", "refs/remotes/origin/lost")):
+        git(cwd, "config", "branch.mine.remote", remote)
+        git(cwd, "config", "branch.mine.merge", merge)
+        assert advice not in current(cwd, 2, "UNKNOWN", never), merge
+        git(cwd, "switch", "-q", "main")
+        others(cwd, 2, 1, missing=1)
+        git(cwd, "switch", "-q", "mine")
     # A ref of this repository is on no server, and names must match in full.
     cwd = review("review-local")
     git(cwd, "tag", "base", "main")
@@ -302,6 +314,10 @@ def requests():
     row = departure(cwd, 2, PATH=f"{shim.parent}{os.pathsep}{env['PATH']}")["other_branches"]
     assert row[0] == "UNKNOWN" and row[1].endswith(
         " 2 without cached upstream, cannot read the branch settings"), row
+
+    git(cwd, "switch", "-q", "pr-7")
+    row = departure(cwd, 2, PATH=f"{shim.parent}{os.pathsep}{env['PATH']}")["current_branch"]
+    assert row[:2] == ("UNKNOWN", "cannot read remotes or cached remote branches"), row
 
     # One more Git call at most, only when a branch has no other explanation.
     def calls(code):
@@ -351,7 +367,7 @@ def old_branch():
         assert (row and row[:2]) == (warning if code else None), row
         if row:  # Both ways out, and a check before the second one.
             push, check, delete = (row[2].index(t) for t in (
-                "push the commit", "git diff", "delete BRANCH"))
+                "push the commit", "git diff REMOTE/main COMMIT", "delete BRANCH"))
             assert push < check < delete and "git branch -D" not in row[2], row
         return row and row[2]
 
