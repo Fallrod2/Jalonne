@@ -437,6 +437,34 @@ static struct output *unpublished_commits(const struct evidence *e, const char *
 
 #define UPSTREAM_GONE "cached upstream is gone, the branch may have been merged and deleted"
 
+/* Whether the cached ref of a configured upstream is gone. The clone of an empty
+ * server also has an upstream without a cached ref, but no other cached branch of
+ * that remote. Only exit 2 of show-ref proves absence. seen names a remote already
+ * found to have one, or NULL, so that many branches need one Git call each. */
+enum upstream_ref { REF_FAILED, REF_CACHED, REF_GONE, REF_NEVER_CACHED };
+
+static enum upstream_ref upstream_ref(struct output *o, const char *path, int dirfd,
+                                      char *upstream, const char *remote,
+                                      const char **seen)
+{
+    int rc = DEPARTURE_GIT(o, dirfd, path, "show-ref", "--exists", upstream);
+    if (rc != 2)
+        return rc ? REF_FAILED : REF_CACHED;
+    if (*seen && !strcmp(*seen, remote))
+        return REF_GONE;
+    size_t size = strlen(remote) + sizeof "refs/remotes//";
+    char *pattern = malloc(size);
+    if (!pattern)
+        return REF_FAILED;
+    snprintf(pattern, size, "refs/remotes/%s/", remote);
+    rc = DEPARTURE_GIT(o, dirfd, path, "for-each-ref", "--count=1", "--format=cached", pattern);
+    free(pattern);
+    if (rc || !o->len)
+        return rc ? REF_FAILED : REF_NEVER_CACHED;
+    *seen = remote;
+    return REF_GONE;
+}
+
 /* Say why the current branch has no usable cached upstream, from configuration
  * and cached refs only. They cannot show what a server holds. */
 static const char *unpushed(const char *path, int dirfd, const char *branch, char *upstream,
@@ -444,7 +472,7 @@ static const char *unpushed(const char *path, int dirfd, const char *branch, cha
 {
     static const char unusable[] = "no usable cached remote upstream";
     const char *result = "cannot read remotes or cached remote branches";
-    size_t size = strlen(branch) + strlen(remote) + sizeof "refs/remotes/**/";
+    size_t size = strlen(branch) + sizeof "refs/remotes/**/";
     char *pattern = malloc(size);
     struct output *o = malloc(sizeof *o);
     if (!pattern || !o)
@@ -456,21 +484,12 @@ static const char *unpushed(const char *path, int dirfd, const char *branch, cha
         result = "no remote configured";
     if (rc)
         goto done;
-    /* A configured upstream can have another name. Only exit 2 proves absence. */
+    /* A configured upstream can have another name. */
     if (*upstream && strncmp(upstream, "refs/heads/", 11)) {
-        rc = DEPARTURE_GIT(o, dirfd, path, "show-ref", "--exists", upstream);
-        if (rc != 2) {
-            result = rc ? result : unusable;
-            goto done;
-        }
-        /* The clone of an empty server also has an upstream without a cached ref,
-         * but no other cached branch of that remote. */
-        snprintf(pattern, size, "refs/remotes/%s/", remote);
-        if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref", "--count=1", "--format=cached",
-                          pattern))
-            goto done;
-        if (o->len) {
-            result = UPSTREAM_GONE;
+        const char *seen = NULL;
+        enum upstream_ref ref = upstream_ref(o, path, dirfd, upstream, remote, &seen);
+        if (ref != REF_NEVER_CACHED) {
+            result = ref == REF_GONE ? UPSTREAM_GONE : ref == REF_CACHED ? unusable : result;
             goto done;
         }
     }
@@ -546,11 +565,11 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     for (const char *p = o->data; (p = strchr(p, '\n')); p++)
         lines++;
     struct ref_names names = {.items = malloc((lines + 1) * sizeof *names.items)};
-    const char *current = NULL;
+    const char *current = NULL, *seen = NULL;
     enum state status = UNKNOWN;
     int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0, circular = 0;
-    int folders = 0, unreadable = 0;
-    struct output *unpublished = NULL, *unhosted = NULL;
+    int folders = 0, unreadable = 0, gone = 0;
+    struct output *unpublished = NULL, *unhosted = NULL, *reply = NULL;
     bool failed = false, warned = false, compared = false, unjudged = false, cut = !complete;
     enum remote_note note = NO_NOTE;
     char *save = NULL;
@@ -619,7 +638,16 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             ahead += local;
             behind += older;
             circular += own;
-            missing += !equal && !local && !older && !own;
+            if (equal || local || older || own)
+                continue;
+            /* A gone upstream proves neither a merge nor that later commits arrived,
+             * so it only changes the text. Git gives no relation to an absent ref. */
+            bool absent_ref = sep[1] && !*track && strncmp(sep + 1, "refs/heads/", 11) &&
+                              (reply || (reply = malloc(sizeof *reply))) &&
+                              upstream_ref(reply, path, dirfd, sep + 1, source, &seen) ==
+                              REF_GONE;
+            gone += absent_ref;
+            missing += !absent_ref;
             continue;
         }
         if (published || diverged)
@@ -680,6 +708,9 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         snprintf(summary, sizeof summary,
                  "%d total, %d ahead or divergent, %d behind, %d without cached upstream",
                  other, ahead, behind, missing);
+    if (gone && n > 0 && (size_t)n < sizeof summary)
+        n += snprintf(summary + n, sizeof summary - (size_t)n,
+                      ", %d whose cached upstream is gone", gone);
     if (elsewhere && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n,
                       ", %d on a cached remote branch", elsewhere);
@@ -690,10 +721,10 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         n += snprintf(summary + n, sizeof summary - (size_t)n, ", remotes not compared");
     if (!all_listed && n > 0 && (size_t)n < sizeof summary)
         snprintf(summary + n, sizeof summary - (size_t)n, ", list incomplete");
-    status = missing || !all_listed || unjudged ? UNKNOWN :
+    status = missing || gone || !all_listed || unjudged ? UNKNOWN :
              ahead || behind || circular ? WARNING : clear;
     check(r, "other_branches", status, summary);
-    if (missing || ahead || behind || circular || !all_listed || unjudged)
+    if (missing || gone || ahead || behind || circular || !all_listed || unjudged)
         hint(r, status, "Review individual branches with git branch -vv");
     /* A path can be a network share, so this never changes the verdict. */
     if (folders || unreadable) {
@@ -707,6 +738,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
 done:
     free(unpublished);
     free(unhosted);
+    free(reply);
     return note;
 }
 

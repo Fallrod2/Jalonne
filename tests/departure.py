@@ -1211,6 +1211,68 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     config("core.bare", "true")
     check(1, cwd=root / "beside", other_branches="PASS", worktrees="WARNING")
 
+    # Squash-merged branches deleted on the server, then one that was never pushed.
+    repo = root
+    team = root / "team.git"
+    git("init", "--bare", "-b", "main", team)
+    git("clone", team, root / "squashed")
+    repo = root / "squashed"
+    git("switch", "-C", "main")
+    commit("start")
+    git("push", "-u", "origin", "main")
+    for name in ("done-1", "done-2"):
+        git("switch", "-c", name)
+        commit(name + "-a")
+        commit(name + "-b")
+        git("push", "-u", "origin", name)
+        git("switch", "main")
+        git("merge", "--squash", name)
+        git("commit", "-m", "squash")
+        git("push", "origin", "main")
+        git("push", "origin", "--delete", name)
+    git("fetch", "--prune")
+
+    def finished(gone, missing=0, elsewhere=0):
+        text = summary(gone + missing + elsewhere, missing=missing)
+        text += f", {gone} whose cached upstream is gone" if gone else ""
+        return text + (f", {elsewhere} on a cached remote branch" if elsewhere else "")
+
+    def others(text):
+        assert check(2, other_branches="UNKNOWN")["other_branches"] == text
+        plain = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True, timeout=15)
+        assert plain.returncode == 2 and b"git branch -vv" in plain.stdout, plain
+
+    others(finished(2))
+    # A commit added after the merge looks the same.
+    git("switch", "done-2")
+    commit("late")
+    details(2, current_branch="cached upstream is gone, the branch may have been merged and deleted",
+            other_branches=summary(2) + ", 1 whose cached upstream is gone")
+    git("switch", "main")
+    others(finished(2))
+    git("branch", "contained")
+    git("switch", "-c", "scratch")
+    commit("scratch")
+    git("switch", "main")
+    others(finished(2, missing=1, elsewhere=1))
+    # A local upstream that was deleted was never on a server.
+    git("branch", "base")
+    git("branch", "--set-upstream-to=base", "scratch")
+    git("branch", "-D", "base")
+    others(finished(2, missing=1, elsewhere=1))
+    # A failed query proves no absence.
+    env["PATH"] = f"{shim}{os.pathsep}{path}"
+    for query in (" show-ref --exists refs/remotes/origin/done-", " refs/remotes/origin/ "):
+        env["FAIL_ON"] = query
+        others(finished(0, missing=3, elsewhere=1))
+    del env["FAIL_ON"]
+    env["PATH"] = path
+    # No branch of this remote was ever cached, so nothing shows a deletion.
+    git("remote", "add", "empty", "https://example.invalid/empty.git")
+    git("config", "branch.scratch.remote", "empty")
+    git("config", "branch.scratch.merge", "refs/heads/scratch")
+    others(finished(2, missing=1, elsewhere=1))
+
     # Shallow history never relaxes a verdict.
     repo = root
     git("clone", "--depth=1", "--no-single-branch", "file://" + str(server), root / "shallow")
