@@ -96,7 +96,9 @@ static const char *head_problem(struct output *o)
     return unborn ? "no local commit" : why("current commit unreadable");
 }
 
-static bool worktree(struct report *r, struct output *o, struct session *s, const char *root)
+/* in holds the index links listed before the scan. */
+static bool worktree(struct report *r, struct output *o, struct session *s, const char *root,
+                     const struct inspection *in)
 {
     int rc = scan_changes(s, o, ".", root);
     /* Name the cause before the next Git call replaces it. */
@@ -117,7 +119,7 @@ static bool worktree(struct report *r, struct output *o, struct session *s, cons
     check(r, "untracked", s->untracked ? WARNING : PASS,
           s->untracked ? "files present" : "none");
     char detail[80];
-    if (submodule_changes(o, -1, ".", s->modified, detail)) {
+    if (!inspection_no_links(in) && submodule_changes(o, -1, ".", s->modified, detail)) {
         r->hint = SUBMODULE_CHANGES_HINT;
         check(r, "submodule_changes", SKIPPED, detail);
     }
@@ -1329,11 +1331,14 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "repository", UNKNOWN, detail);
         return;
     }
-    enum submodule_folders folders = unusable_submodules(o, -1, root, false);
+    struct inspection in = {0};
+    enum submodule_folders folders = !inspection_list(&in, o, -1) ? SUBMODULES_UNKNOWN :
+                                     inspected_submodules(&in, o, -1, root, false);
     const char *unread = folders == SUBMODULES_UNKNOWN ? why("submodule folders unavailable") :
                          "files in a submodule folder without a usable .git";
     if (folders == SUBMODULE_HERE) {
         check(r, "repository", UNKNOWN, "submodule folder without a usable .git");
+        inspection_close(&in);
         return;
     }
     const char *name = strrchr(root, '/');
@@ -1346,7 +1351,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     bool has_head = resolve_commit(o, NULL, local);
     check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : head_problem(o));
     struct session initial_worktree;
-    bool worktree_known = worktree(r, o, &initial_worktree, root);
+    bool worktree_known = worktree(r, o, &initial_worktree, root, &in);
+    inspection_close(&in);
     unfinished(r, o);
     check(r, "submodules", SKIPPED, "not inspected");
     if (folders)

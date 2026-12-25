@@ -1247,13 +1247,18 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "repository", UNKNOWN, cause);
         return;
     }
-    enum submodule_folders folders = *s.root ? unusable_submodules(o, dirfd, s.root, false) :
-                                               SUBMODULES_USABLE;
+    /* One listing of the index for every question about submodules before the closing
+     * scan. If it failed, that is the answer here, and the others ask Git again. */
+    struct inspection in = {0};
+    enum submodule_folders folders = !*s.root ? SUBMODULES_USABLE :
+                                     !inspection_list(&in, o, dirfd) ? SUBMODULES_UNKNOWN :
+                                     inspected_submodules(&in, o, dirfd, s.root, false);
     const char *unlisted = folders == SUBMODULES_UNKNOWN ?
                            git_problem("submodule folders unavailable") : NULL;
     if (folders == SUBMODULE_HERE) {
         check(r, "repository", UNKNOWN, OUTER_PROJECT_ONLY);
         hint(r, UNKNOWN, "Copy this folder before any repair or git submodule update");
+        inspection_close(&in);
         return;
     }
     /* A confirmed root can still hold readable branches and stashes. */
@@ -1268,6 +1273,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
                 hint(r, UNKNOWN, GONE_HINT);
             else if (!cause && !unsupported && repository_refused(o, dirfd))
                 hint(r, UNKNOWN, REFUSED_HINT);
+            inspection_close(&in);
             return;
         }
         s.staged = s.modified = s.untracked = -1;
@@ -1284,7 +1290,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     changes(r, "modified", s.modified, reason);
     changes(r, "untracked", s.untracked, reason);
     char pointers[80];
-    if (submodule_changes(o, dirfd, path, s.modified, pointers)) {
+    if (!inspection_no_links(&in) &&
+        submodule_changes(o, dirfd, path, s.modified, pointers)) {
         check(r, "submodule_changes", SKIPPED, pointers);
         hint(r, SKIPPED, SUBMODULE_CHANGES_HINT);
     }
@@ -1294,7 +1301,9 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "conflicts", s.conflicts ? FAIL : PASS,
               s.conflicts ? "unmerged entries" : "none");
 
-    int local, embedded = embedded_repositories(o, dirfd, path, &local);
+    if (in.listed)
+        git_forget_failure();
+    int local, embedded = inspected_embedded(&in, o, dirfd, path, &local);
     if (embedded < 0)
         check(r, "embedded_repos", UNKNOWN, git_problem("index or .gitmodules unavailable"));
     else if (embedded) {
@@ -1312,9 +1321,12 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         hint(r, UNKNOWN, "Find it with git submodule status, copy it before any repair");
     } else if (folders)
         check(r, "submodule_files", UNKNOWN, unlisted);
+    if (in.listed)
+        git_forget_failure();
     /* A folder without a usable .git has no repository to ask. */
     enum submodule_refs refs = folders || damaged || !s.head[0] ? SUBMODULE_REFS_FOUND :
-                               submodule_refs(NULL, o, dirfd, s.root, s.head);
+                               submodule_refs(&in, o, dirfd, s.root, s.head);
+    inspection_close(&in);
     if (refs) {
         const char *detail;
         enum state state = submodule_refs_row(refs, &detail);

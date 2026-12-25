@@ -41,6 +41,8 @@ enum git_failure git_last_failure(void)
     return GIT_COMPLETED;
 }
 
+void git_forget_failure(void) {}
+
 #define A "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #define B "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #define SAME(x) (!strcmp(scenario,x))

@@ -46,6 +46,11 @@ enum git_failure git_last_failure(void)
     return failure;
 }
 
+void git_forget_failure(void)
+{
+    failure = GIT_COMPLETED;
+}
+
 void git_set_cancel(int (*requested)(void))
 {
     cancel_requested = requested;
