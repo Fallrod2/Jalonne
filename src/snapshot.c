@@ -1662,10 +1662,11 @@ void remotes_unfinished(struct remotes *b)
         b->cause = git_problem(NULL);
 }
 
-/* The answer of remote_place. */
+/* The answer of remote_place. served is that of served_remote. */
 static int remote_is_local(struct remotes *b, int dirfd, const char *root,
-                           const char *remote)
+                           const char *remote, bool *served)
 {
+    *served = false;
     char url[4096], tried[4096] = "";
     int result = -1;
     size_t length = strlen(remote);
@@ -1685,6 +1686,10 @@ static int remote_is_local(struct remotes *b, int dirfd, const char *root,
         bool local = local_url(url);
         if (!push && result == -1)
             result = local;
+        else if (push && !result && local) {
+            result = 1; /* A push there moves the cached refs too. */
+            *served = true;
+        }
         /* Most push addresses repeat the fetch address. */
         if (!local || !whole || !strcmp(url, tried))
             continue;
@@ -1790,9 +1795,18 @@ int remote_place(struct remotes *b, int dirfd, const char *path, const char *roo
     char *name = items ? strdup(remote) : NULL;
     if (!name)
         return -2;
-    int place = remote_is_local(b, dirfd, root, remote);
-    items[b->count++] = (struct remote_item){name, place};
+    bool served;
+    int place = remote_is_local(b, dirfd, root, remote, &served);
+    items[b->count++] = (struct remote_item){name, place, served};
     return place;
+}
+
+bool served_remote(const struct remotes *b, const char *remote)
+{
+    for (size_t i = 0; i < b->count; i++)
+        if (!strcmp(b->items[i].name, remote))
+            return b->items[i].place == 1 && b->items[i].served;
+    return false;
 }
 
 bool remote_refspecs(struct remotes *b, int dirfd, const char *path)
@@ -2360,6 +2374,20 @@ int cached_ref_place(struct remotes *b, int dirfd, const char *path, const char 
             place = combined_place(place, remote_place(b, dirfd, path, root,
                                                        b->specs[i].name));
     return place;
+}
+
+bool served_ref(const struct remotes *b, const char *remote, const char *ref)
+{
+    bool served = true;
+    for (size_t i = 0; served && i < b->count; i++) {
+        const struct remote_item *item = &b->items[i];
+        if (item->place != 1 || item->served)
+            continue;
+        served = strcmp(item->name, remote);
+        for (size_t k = 0; served && k < b->spec_count; k++)
+            served = strcmp(b->specs[k].name, item->name) || !writes_ref(&b->specs[k], ref);
+    }
+    return served;
 }
 
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,

@@ -268,6 +268,8 @@ static int same_repository(struct output *o, struct remotes *places, const char 
     *local = place > 0;
     if (place != 1)
         return place != 0;
+    if (served_remote(places, remote)) /* No folder to fetch from, so no closer look. */
+        return 0;
     if (DEPARTURE_GIT(o, dirfd, path, "remote", "get-url", "--", remote) ||
         !o->len || o->data[o->len - 1] != '\n') {
         remotes_unfinished(places);
@@ -389,7 +391,7 @@ static void read_evidence(struct evidence *e, const char *path, const char *root
         const char *spec = e->places.specs[i].source, *ref = e->places.specs[i].ref;
         if (refspec_caches(spec, ref)) {
             int place = remote_place(&e->places, dirfd, path, root, name);
-            if (place)
+            if (place && !served_remote(&e->places, name))
                 exclude_target(e, place, name, ref);
             if (place == -1 && no_address(&e->places, name))
                 e->unaddressed = true;
@@ -422,6 +424,17 @@ static void read_evidence(struct evidence *e, const char *path, const char *root
         e->globs[e->count++] = glob;
     }
     e->known = e->known && frozen_refs(&e->places, exclude_frozen, e);
+    /* These only refine the count of branches in a folder, so they come last and
+     * reaching the limit does no harm. */
+    for (size_t i = 0; e->known && i < e->places.spec_count; i++) {
+        const struct refspec *spec = &e->places.specs[i];
+        if (refspec_caches(spec->source, spec->ref) && served_remote(&e->places, spec->name))
+            exclude_target(e, 1, spec->name, spec->ref);
+        if (!e->known) {
+            e->known = true;
+            break;
+        }
+    }
     free(o);
 }
 
@@ -934,6 +947,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     bool other_gaps[GAP_COUNT] = {false};
     struct output *unpublished = NULL, *unhosted = NULL, *reply = NULL;
     bool failed = false, warned = false, compared = false, unjudged = false, cut = !complete;
+    bool skipped = false; /* Git warned while it compared with the hosted remotes. */
     enum remote_note note = NO_NOTE;
     /* Why the commits could not be compared, for all, other and local-path branches. */
     const char *cause = NULL, *doubt = NULL, *unhosted_cause = NULL;
@@ -1006,11 +1020,14 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             if (review && complete && !compared) {
                 unhosted = unpublished_commits(evidence, path, dirfd, true, NULL, &tips,
                                                &warned);
-                unjudged |= warned;
+                skipped = warned;
                 compared = true;
                 if (!unhosted)
                     unhosted_cause = evidence->known ? git_problem(NULL) : cause;
             }
+            /* A push address alone adds a notice, never a doubt. */
+            unjudged |= review && skipped &&
+                        !(equal && place == 1 && served_ref(&evidence->places, source, sep + 1));
             if (review && (!unhosted || strstr(unhosted->data, tip))) {
                 folders += !equal || place > 0;
                 unreadable += equal && place < 0;

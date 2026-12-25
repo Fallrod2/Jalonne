@@ -151,7 +151,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-same-remote-") as directory:
         sweep(1, True, True)
         git("config", "--unset", key, f"^{re.escape(value)}$")
     git("config", "remote.origin.pushurl", str(root / "old"))
-    current("hosted", 0)
+    current("folder", 0)
+    sweep(0, True, False)
     git("config", "--unset", "remote.origin.pushurl")
     # A marker of git remote -v can be part of the folder name.
     for name in ("odd (fetch)", "odd (push)"):

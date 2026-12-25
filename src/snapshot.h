@@ -74,6 +74,7 @@ struct remotes {
     struct remote_item {
         char *name;
         int place;
+        bool served; /* See served_remote. */
     } *items;
     struct refspec { /* +source:ref */
         char *name, *source, *ref;
@@ -93,12 +94,18 @@ struct remotes {
 void remotes_unfinished(struct remotes *b);
 /* Whether a remote is a path or file:// URL: 1 if so, 2 if it is the inspected
  * repository or one of its worktrees, 0 for another address, -1 if none can be
- * read, -2 if a Git query failed. A push address also gives 2, because a push
+ * read, -2 if a Git query failed. A push address also gives 1 or 2, because a push
  * updates the cached refs. A path can still be a network share. root is the top
  * level. Uses dirfd unless it is negative, else path. */
 int remote_place(struct remotes *b, int dirfd, const char *path, const char *root,
                  const char *remote);
-/* The same for the refs/remotes/ ref that a branch of this remote tracks, combined
+/* Whether remote_place gave 1 although Git fetches this remote from another address,
+ * so that only a push address is a path. Call it after remote_place. */
+bool served_remote(const struct remotes *b, const char *remote);
+/* The same for a cached_ref_place of 1: no remote that writes the ref is fetched from
+ * a path. */
+bool served_ref(const struct remotes *b, const char *remote, const char *ref);
+/* The same as remote_place for the refs/remotes/ ref that a branch of this remote tracks, combined
  * with every other remote that writes that ref. The only place that decides this. */
 int cached_ref_place(struct remotes *b, int dirfd, const char *path, const char *root,
                      const char *remote, const char *ref);
