@@ -95,15 +95,15 @@ static int dispatch(int argc, char **argv)
             int skip = c->run == dashboard;
             return c->run(argc - skip, argv + skip);
         }
-        if ((argc == 2 || argc == 3) && !strcmp(argv[0], "help") && !strcmp(argv[1], "spec") &&
+        if (argc == 3 && !strcmp(argv[0], "help") && !strcmp(argv[1], "spec") &&
             c->run == rules_command) {
-            if (argc == 2) {
-                char *help[] = {"spec", "--help", NULL};
-                return c->run(2, help);
-            } else {
-                char *help[] = {argv[1], argv[2], "--help", NULL};
-                return c->run(3, help);
-            }
+            char *help[] = {argv[1], argv[2], "--help", NULL};
+            return c->run(3, help);
+        }
+        if (argc == 3 && !strcmp(argv[0], "help") && !strcmp(argv[1], "spec") &&
+            (!strcmp(argv[2], "check") || !strcmp(argv[2], "validate") || !strcmp(argv[2], "template"))) {
+            char *help[] = {argv[1], argv[2], "--help", NULL};
+            return rules_command(3, help);
         }
         if (argc == 2 && !strcmp(argv[0], "help") && !strcmp(c->name, argv[1])) {
             char *help[] = {argv[1], "--help", NULL};
