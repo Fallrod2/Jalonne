@@ -2063,7 +2063,8 @@ bool remote_refspecs(struct remotes *b, int dirfd, const char *path)
         remotes_unfinished(b);
         return b->specs_known = rc == 1; /* Git exits 1 when there is none. */
     }
-    if (!ends_with(b->config, 0))
+    /* Git exits 1 when nothing matches, so an empty reply is no answer either. */
+    if (!b->config->len || !ends_with(b->config, 0))
         return false;
     size_t entries = 1;
     for (size_t i = 0; i < b->config->len; i++)
@@ -2263,7 +2264,7 @@ static bool read_tracked(struct remotes *b, int dirfd, const char *path)
         remotes_unfinished(b);
         return b->tracked_known = rc == 1; /* Git exits 1 when there is none. */
     }
-    if (!ends_with(b->settings, 0))
+    if (!b->settings->len || !ends_with(b->settings, 0))
         return false;
     size_t entries = 1;
     for (size_t i = 0; i < b->settings->len; i++)

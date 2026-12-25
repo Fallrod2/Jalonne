@@ -159,7 +159,7 @@ int https_unverified(struct output *o, const char *url)
     if (getenv("GIT_SSL_NO_VERIFY")) /* Git ignores its value. */
         return 1;
     int rc = GIT(o, "config", "-z", "--type=bool", "--get-regexp", "^http\\.(.*\\.)?sslverify$");
-    if (rc)
+    if (rc || !o->len || o->data[o->len - 1])
         return rc == 1 ? 0 : -1;
     for (size_t pos = 0; pos < o->len;) {
         char *name = o->data + pos, *value = strchr(name, '\n');

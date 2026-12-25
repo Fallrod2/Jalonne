@@ -207,7 +207,7 @@ static const char *redirected(struct output *o, char *branch, const char *remote
     char key[WIDTH + 32], mode[WIDTH] = "";
     snprintf(key, sizeof key, "remote.%s.push", remote);
     int rc = GIT(o, "config", "--null", "--get-all", key);
-    if (!rc) {
+    if (!rc && o->len && !o->data[o->len - 1]) { /* Else unread: Git exits 1 for none. */
         for (size_t pos = 0; pos < o->len; pos += strlen(o->data + pos) + 1)
             if (redirects(o->data + pos, branch, ref))
                 return elsewhere;
@@ -236,7 +236,7 @@ static bool default_remote(struct output *o, char *remote, bool *several)
     if (rc)
         return rc == 1; /* Git exits 1 when there is none. */
     size_t length = strlen(o->data);
-    if (length < sizeof "remote..url" || length >= WIDTH)
+    if (length < sizeof "remote..url" || length >= WIDTH || o->data[o->len - 1])
         return false;
     for (size_t at = length + 1; at < o->len; at += strlen(o->data + at) + 1)
         if (strcmp(o->data, o->data + at)) { /* A remote can have several addresses. */
@@ -685,6 +685,8 @@ static bool saves_cookies(struct output *o)
     bool saves = false, file = false, repository = false;
     int rc = GIT(o, "config", "--show-scope", "--show-origin", "-z", "--get-regexp",
                  "^http\\.(.*\\.)?(savecookies|cookiefile)$");
+    if (!rc && (!o->len || o->data[o->len - 1]))
+        return true;
     for (size_t pos = 0; !rc && pos < o->len;) {
         const char *field[3]; /* Scope, origin, then key and value. */
         for (size_t i = 0; i < 3; i++) {
@@ -728,7 +730,8 @@ static bool suffixed(const char *name, size_t length, const char *ref, size_t re
  * branch has its name in another letter case. */
 static bool miscased(struct output *o, const char *ref)
 {
-    if (GIT(o, "for-each-ref", "--format=%(refname)", "refs/heads") || o->warned)
+    if (GIT(o, "for-each-ref", "--format=%(refname)", "refs/heads") || o->warned ||
+        (o->len && o->data[o->len - 1] != '\n'))
         return false;
     size_t variants = 0;
     char *save = NULL;
@@ -1168,6 +1171,11 @@ static const char *other_branches(struct output *o, const struct destination *ds
         free(config);
         return rc == 1 ? NULL : why("branch settings unreadable");
     }
+    /* Git exits 1 when there is none, and ends each setting with a NUL byte. */
+    if (!config->len || config->data[config->len - 1]) {
+        free(config);
+        return "branch settings unreadable";
+    }
     struct upstream *branches = tracking(config, dst, &count);
     if (!branches) {
         free(config);
@@ -1289,6 +1297,8 @@ static bool pushes_to(struct output *o, struct destination *dst)
     char key[WIDTH + 32], mode[WIDTH] = "", remote[WIDTH] = "", merge[WIDTH] = "";
     snprintf(key, sizeof key, "remote.%s.push", dst->remote);
     int rc = GIT(o, "config", "--null", "--get-all", key);
+    if (!rc && (!o->len || o->data[o->len - 1]))
+        return false;
     for (size_t pos = 0; !rc && pos < o->len; pos += strlen(o->data + pos) + 1)
         /* A refspec for another source redirects from neither name. */
         if (redirects(o->data + pos, dst->branch, dst->branch) &&
@@ -1322,7 +1332,7 @@ static int held_elsewhere(struct output *o, struct remotes *remotes, const char 
             continue;
         memcpy(prefix, spec->ref, length);
         prefix[length] = 0;
-        if (GIT(o, "for-each-ref", contains, "--format=%(refname)", prefix)) {
+        if (GIT(o, "for-each-ref", contains, "--format=%(refname)", prefix) || !whole_lines(o)) {
             unchecked = true;
             if (why(NULL)) /* Do not wait for a stalled Git once per remote. */
                 break;

@@ -289,6 +289,30 @@ static bool upstream_selects(struct output *o, char remote[RECEIPT_REMOTE])
            usable_remotes(o, remote, &listed, &usable, last) && usable;
 }
 
+/* What Git said about @{upstream}. The remotes and upstream rows go by one answer. */
+struct upstream_reply {
+    int rc;
+    bool line, cached, empty_remote; /* cached: a ref below refs/remotes/. */
+};
+
+static struct upstream_reply read_upstream(struct output *o)
+{
+    static const char prefix[] = "refs/remotes/";
+    struct upstream_reply reply = {0};
+    size_t length;
+    reply.rc = GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}");
+    reply.line = !reply.rc && complete_line(o, &length);
+    reply.cached = reply.line && !strncmp(o->data, prefix, sizeof prefix - 1);
+    reply.empty_remote = reply.cached && length == sizeof prefix - 1;
+    return reply;
+}
+
+/* Exit 128 means that there is none. */
+static bool upstream_answered(const struct upstream_reply *reply)
+{
+    return reply->line || reply->rc == 128;
+}
+
 static bool whole_lines(const struct output *o)
 {
     return o->len && o->data[o->len - 1] == '\n' && !memchr(o->data, 0, o->len);
@@ -348,7 +372,8 @@ static int follows_another(struct output *o, const char *remote)
 
 /* One remote with a URL. Receipt can still refuse to choose it, or follow the
  * upstream to another that Git lists or that only a branch names. */
-static void single_remote(struct report *r, struct output *o, char *remote, bool others)
+static void single_remote(struct report *r, struct output *o, char *remote, bool others,
+                          struct upstream_reply *upstream)
 {
     int chosen = receipt_chooses(o, remote, &others);
     if (chosen < 0) {
@@ -356,16 +381,15 @@ static void single_remote(struct report *r, struct output *o, char *remote, bool
         return;
     }
     if (!chosen || others) {
-        size_t length;
         char selected[RECEIPT_REMOTE];
-        int rc = GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}");
+        *upstream = read_upstream(o);
         /* Without a cached upstream, the upstream check has the other advice. */
-        int another = rc == 128 ? follows_another(o, remote) : 0;
-        if (another < 0 || (rc != 128 && (rc || !complete_line(o, &length)))) {
+        int another = upstream->rc == 128 ? follows_another(o, remote) : 0;
+        if (another < 0 || !upstream_answered(upstream)) {
             check(r, "remotes", UNKNOWN, git_problem("cannot inspect local tracking configuration"));
             return;
         }
-        bool cached = !rc && !strncmp(o->data, "refs/remotes/", 13);
+        bool cached = upstream->cached;
         if (cached && !chosen) {
             check(r, "remotes", WARNING, "plain receipt cannot choose a target, "
                   "use j receipt --remote NAME with --branch BRANCH or --tag TAG");
@@ -489,6 +513,7 @@ static bool worktree_checks(struct report *r, struct output *o)
     rc = GIT(o, "remote", "-v");
     size_t remotes, usable;
     char remote[RECEIPT_REMOTE];
+    struct upstream_reply upstream = {0};
     if (rc)
         check(r, "remotes", UNKNOWN, git_problem("cannot list remotes"));
     else if (!usable_remotes(o, NULL, &remotes, &usable, remote))
@@ -496,21 +521,21 @@ static bool worktree_checks(struct report *r, struct output *o)
     else if (!usable)
         check(r, "remotes", WARNING, "no remote with a URL configured for receipt");
     else if (usable == 1)
-        single_remote(r, o, remote, remotes > 1);
+        single_remote(r, o, remote, remotes > 1, &upstream);
     else if (upstream_selects(o, remote))
         remote_addresses(r, o, remote, "upstream selects one of several, connectivity untested");
     else
         check(r, "remotes", WARNING, git_problem(
               "several remotes, use j receipt --remote NAME with --branch BRANCH or --tag TAG"));
 
-    rc = GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}");
-    line = !rc && complete_line(o, &length);
-    bool empty_remote = line && length == sizeof "refs/remotes/" - 1 &&
-                        !memcmp(o->data, "refs/remotes/", length);
+    if (upstream_answered(&upstream))
+        git_forget_failure(); /* Calls since then are not about this row. */
+    else
+        upstream = read_upstream(o);
     enum fetch_gap gap = GAP_NONE;
-    bool absent = rc == 128 || (line && !empty_remote && strncmp(o->data, "refs/remotes/", 13));
+    bool absent = upstream.rc == 128 || (upstream.line && !upstream.cached);
     /* Git versions differ on whether they name an upstream that is left out. */
-    if (!no_exclusion && (absent || (line && !empty_remote)))
+    if (!no_exclusion && (absent || (upstream.line && !upstream.empty_remote)))
         gap = current_exclusion(o);
     if (gap == GAP_EXCLUDED) {
         r->hint = fetch_gap_hint(gap);
@@ -518,7 +543,7 @@ static bool worktree_checks(struct report *r, struct output *o)
               "upstream left out by the fetch settings, its cached copy can be out of date");
     } else if (absent)
         check(r, "upstream", WARNING, "no usable cached upstream, specify a remote and ref");
-    else if (rc || !line || empty_remote || gap == GAP_UNREAD)
+    else if (!upstream.line || upstream.empty_remote || gap == GAP_UNREAD)
         check(r, "upstream", UNKNOWN, git_problem("cannot inspect local tracking configuration"));
     else
         check(r, "upstream", PASS, "cached tracking ref present, possibly stale");

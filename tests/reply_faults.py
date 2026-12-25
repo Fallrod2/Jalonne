@@ -26,6 +26,10 @@ mode = os.environ.get("FAULT_MODE")
 command = next((name for name in ("status", "ls-tree", "version") if name in args), None)
 if "config" in args and any("clean|process" in arg for arg in args):
     command = "filters"
+elif "config" in args and args[-1].endswith("(remote|merge)$"):
+    command = "branches"
+elif "config" in args and args[-1] == "remote.origin.push":
+    command = "push"
 elif args[-2:] == ["remote", "-v"]:
     command = "remotes"
 if mode == "fail-batch" and args[-2:-1] == ["--"]:
@@ -41,6 +45,9 @@ reply = proc.stdout
 if command in ("status", "remotes"):
     os.write(1, reply)
     raise SystemExit(1)
+if command in ("branches", "push"):
+    os.write(1, reply[:-3] if mode == "cut" else b"")
+    raise SystemExit(proc.returncode)
 tab = reply.index(b"\t")
 if mode == "no-nul":
     reply = reply[:-1]
@@ -151,6 +158,26 @@ with tempfile.TemporaryDirectory(prefix="jarvis-faults-") as directory:
     assert statuses(checks("receipt", code=2), "target") == ["UNKNOWN"]
     git("config", "branch.main.merge", "refs/heads/main")
     checks("receipt")
+
+    # A branch that tracks the target has an unpushed commit. A reply about the branch
+    # settings that lost its end, or has nothing although Git found some, cannot hide it.
+    git("switch", "-q", "-c", "other")
+    git("branch", "-q", "--set-upstream-to=origin/main")
+    git("commit", "-q", "--allow-empty", "-m", "unpushed")
+    git("switch", "-q", "main")
+    assert statuses(checks("receipt", code=1), "local_branch") == ["WARNING"]
+    for mode in ("cut", "empty"):
+        rows = checks("receipt", code=2, fault="branches", mode=mode)
+        assert statuses(rows, "local_branch") == ["UNKNOWN"], (mode, rows)
+    git("branch", "-q", "-D", "other")
+
+    # The same for the push refspec that sends the branch to another ref.
+    git("config", "remote.origin.push", "refs/heads/main:refs/heads/submit")
+    checks("receipt", code=2)
+    for mode in ("cut", "empty"):
+        rows = checks("receipt", code=2, fault="push", mode=mode)
+        assert statuses(rows, "target") == ["UNKNOWN"], (mode, rows)
+    git("config", "--unset", "remote.origin.push")
 
     # Doctor keeps failed and interrupted replies unknown.
     checks("doctor")
