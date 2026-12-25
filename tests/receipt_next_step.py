@@ -1,7 +1,9 @@
 """Check the next step named after a failed comparison with the remote."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess as sp
 import sys
@@ -35,7 +37,7 @@ def hint(row, status, detail, *args, code=1, cwd=None):
     assert after == f"  hint: {text}" if text else not after.startswith("  hint:"), after
     for check in report["checks"]:
         words = check.get("hint", "").lower()
-        assert "force" not in words and "move" not in words, words
+        assert not re.search(r"\b(?:force|move)", words), words
         assert str(root) not in words and "origin" not in words, words
     return text
 
@@ -367,8 +369,13 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
 
     def dropped(*args):
         text = hint("remote_commit", "FAIL", "ref not advertised", *args)
-        assert "merged and deleted" in text and "check the main branch" in text, text
+        assert text == gone_there, text
 
+    gone_there = ("the branch may have been renamed, or merged and deleted; run git fetch "
+                  "--prune REMOTE, check its name with your team, and push it again only if "
+                  "its work is missing on the server")
+    renamed = ("the branch may have been renamed or merged; find where with git branch -r "
+               "--contains HEAD, switch to the branch your team uses now, then run receipt again")
     gone = "cached upstream is gone, the branch may have been merged and deleted"
     git(repo, "tag", "-d", "handin")  # Its commit is on every remote branch anyway.
     git(repo, "switch", "-C", "main", "origin/main")
@@ -392,16 +399,126 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
         dropped()
         departure("PASS", "matches cached upstream", 0)  # Not fetched yet.
         git(repo, "fetch", "--prune", "origin")
-        dropped()
         if squash:
+            dropped()
             departure("UNKNOWN", gone, 2)
         else:
+            assert hint("remote_commit", "FAIL", "ref not advertised") == renamed
             departure("PASS", "commits on a cached remote branch", 1)  # main is behind
         git(repo, "switch", "main")
         dropped("--branch", "topic")
         git(repo, "branch", "-D", "topic")
         assert hint("remote_commit", "FAIL", "ref not advertised",
                     "--branch", "topic") == no_branch
+
+    # Two students share a server. Each case gets its own clones.
+    def pair(name):
+        shared, alice, bob = (root / f"{name}-{part}" for part in ("server.git", "alice", "bob"))
+        git(root, "init", "--bare", "-b", "main", shared)
+        git(root, "clone", shared, alice)
+        add(alice, "main.c")
+        git(alice, "push", "-u", "origin", "main")
+        git(root, "clone", shared, bob)
+        return shared, alice, bob
+
+    def add(clone, name):
+        (clone / name).write_text(f"{name}\n")
+        git(clone, "add", name)
+        git(clone, "commit", "-m", name)
+
+    def drop(*paths):
+        for path in paths:
+            shutil.rmtree(path)
+
+    @contextmanager
+    def broken(pattern, action):
+        """Replace the answer to the Git calls whose arguments match a shell pattern."""
+        fake, usual_path = root / "broken/git", env["PATH"]
+        fake.parent.mkdir(exist_ok=True)
+        fake.write_text(f"#!/bin/sh\ncase \"$*\" in {pattern}) {action};; esac\n"
+                        f"exec '{shutil.which('git')}' \"$@\"\n")
+        fake.chmod(0o700)
+        env["PATH"] = f"{fake.parent}{os.pathsep}{usual_path}"
+        try:
+            yield
+        finally:
+            env["PATH"] = usual_path
+
+    def unadvertised(clone, *args):
+        return hint("remote_commit", "FAIL", "ref not advertised", *args, cwd=clone)
+
+    # A teammate renames the work branch. The old name must not come back.
+    shared, alice, bob = pair("rename")
+    git(alice, "switch", "-c", "dev")
+    add(alice, "a1.c")
+    git(alice, "push", "-u", "origin", "dev")
+    git(bob, "fetch")
+    git(bob, "switch", "dev")
+    git(bob, "branch", "-m", "rendu")
+    git(bob, "push", "-u", "origin", "rendu")
+    git(bob, "push", "origin", ":dev")
+    assert unadvertised(alice) == gone_there
+    git(alice, "fetch")  # The cached copy of dev is left over beside the new branch.
+    assert git(alice, "for-each-ref", "refs/remotes/origin/dev")
+    assert unadvertised(alice) == renamed
+    git(alice, "update-ref", "-d", "refs/remotes/origin/rendu")
+    git(alice, "remote", "set-head", "origin", "dev")  # A name for the copy that is left.
+    assert unadvertised(alice) == gone_there
+    git(alice, "fetch", "--prune", "origin")
+    assert unadvertised(alice) == renamed
+    git(alice, "branch", "-m", "mine")  # Its upstream still has the old name.
+    assert unadvertised(alice) == renamed
+    git(alice, "branch", "-m", "dev")
+    git(alice, "tag", "dev")  # A tag of the same name changes nothing.
+    git(alice, "tag", "rendu")
+    assert unadvertised(alice) == renamed
+    contains = "*--contains=*refs/remotes/origin/*"
+    for action in ("exit 128", "kill -9 $$", "echo warning: fixture >&2; exit 0",
+                   "printf refs/remotes/origin/rendu; exit 0"):
+        with broken(contains, action):
+            assert unadvertised(alice) == gone_there, action
+    # A ref that no fetch updates, or that two settings write, proves nothing.
+    for value in ("^refs/heads/rendu", "+refs/pull/*:refs/remotes/origin/*"):
+        git(alice, "config", "--add", "remote.origin.fetch", value)
+        assert unadvertised(alice) == gone_there, value
+        git(alice, "config", "--fixed-value", "--unset", "remote.origin.fetch", value)
+    # Pruning would delete local tags or branches that these settings write.
+    for value in ("+refs/tags/*:refs/tags/*", "+refs/heads/*:refs/heads/copy/*"):
+        with broken(contains, "exit 128"):
+            git(alice, "config", "--add", "remote.origin.fetch", value)
+            assert unadvertised(alice) == gone_there.replace(
+                "run git fetch --prune REMOTE, ", ""), value
+            git(alice, "config", "--fixed-value", "--unset", "remote.origin.fetch", value)
+    # Another branch in HEAD says nothing about the missing one.
+    git(alice, "switch", "main")
+    assert unadvertised(alice, "--branch", "dev") == gone_there
+    git(alice, "switch", "dev")
+    add(alice, "later.c")
+    assert unadvertised(alice) == gone_there  # The new commit is nowhere else.
+    git(alice, "reset", "--hard", "HEAD~1")
+    # Follow the hint.
+    assert "origin/rendu" in git(alice, "branch", "-r", "--contains", "HEAD")
+    git(alice, "switch", "-c", "rendu", "--track", "refs/remotes/origin/rendu")
+    assert hint("revision", "PASS", "synchronized", code=0, cwd=alice) is None
+    assert git(shared, "for-each-ref", "--format=%(refname)", "refs/heads") == (
+        "refs/heads/main\nrefs/heads/rendu")
+    drop(shared, alice, bob)
+
+    # The default branch gets another name, so no hint can send the reader to main.
+    shared, alice, bob = pair("default")
+    git(bob, "branch", "-m", "main", "master")
+    git(bob, "push", "-u", "origin", "master")
+    git(shared, "symbolic-ref", "HEAD", "refs/heads/master")
+    git(bob, "push", "origin", ":main")
+    assert unadvertised(alice, "--branch", "main") == gone_there
+    git(alice, "fetch", "--prune", "origin")  # origin/HEAD can now lead nowhere.
+    assert unadvertised(alice, "--branch", "main") == renamed
+    add(alice, "more.c")
+    assert unadvertised(alice) == gone_there
+    git(alice, "reset", "--hard", "HEAD~1")
+    git(alice, "switch", "master")
+    assert hint("revision", "PASS", "synchronized", code=0, cwd=alice) is None
+    drop(shared, alice, bob)
 
     # The clone of an empty server names an upstream that was never there.
     git(root, "init", "--bare", "-b", "main", root / "empty.git")

@@ -106,7 +106,7 @@ The `revision` words describe your local HEAD as seen against the commit on the 
 
 | Detail | What it means | For a branch | For a tag |
 | --- | --- | --- | --- |
-| `ref not advertised` (on `remote_commit`) | The server has no ref with that name. | Check the name, then push the branch: `git push origin main`. | Check the name and [the tag's commit](#before-the-first-push-of-a-tag), then push the tag by name: `git push origin submission`. Pushing the branch does not send it. |
+| `ref not advertised` (on `remote_commit`) | The server has no ref with that name. | Check the name, then push the branch: `git push origin main`. If the server had it before, it may have been [renamed or deleted](#a-branch-that-was-renamed-or-deleted-on-the-server): do not push it again yet. | Check the name and [the tag's commit](#before-the-first-push-of-a-tag), then push the tag by name: `git push origin submission`. Pushing the branch does not send it. |
 | `ahead` | You have commits that the server's commit lacks. | If they belong there, push the branch, then run receipt again. | The tag does not follow your new commits, and pushing the branch does not move it. This is normal if you kept working after a submission. |
 | `behind` | The server's commit has everything you have, and more. Nothing is left to push. | Review the new commits with `git log HEAD..origin/main`, then run `git pull --ff-only`. | The tag leads to later work than your HEAD. Review it before you continue. |
 | `divergent` | Both sides have commits that the other lacks. | Review the server's commits, integrate them with a merge or a rebase of your unpushed commits, then push. If Git says `refusing to merge unrelated histories`, [start from a new clone](#a-project-that-shares-no-history-with-the-server). | Compare both commits. The tag does not contain your HEAD. |
@@ -139,9 +139,23 @@ The hint for a missing branch uses `git push REMOTE HEAD:refs/heads/NAME`, which
 
 Receipt never checks the other ref for you, and these hints do not say whether the server has it. If your clone has both kinds, has no commit yet, or the lookup fails, the usual hint stays. A remote that mirrors and a branch that was on the server before keep their own hints.
 
-After `ref not advertised`, the hint can say that the branch may have been merged and deleted. The server had it before: your clone still holds its cached ref, or a local branch names it as upstream beside other cached branches of that remote. Teams often delete a branch once a pull request is merged, and pushing it again brings it back. Run `git fetch origin`, look for your work in `origin/main` and check that branch instead with `j receipt --branch main` from an updated `main`. Push the old branch only if work is missing. Receipt cannot tell a merge from another deletion.
-
 Replace `origin`, `main` and `submission` with your remote, branch and tag. Run `git fetch origin` before you read `origin/main`. If a push is rejected, the server has commits that you lack: fetch and review them. Do not force the push, because that can delete a teammate's work. Do not move a published tag either. If it lacks a correction, follow the resubmission rules of your course.
+
+### A branch that was renamed or deleted on the server
+
+After `ref not advertised`, the hint can say that the branch may have been renamed, or merged and deleted. The server had it before: your clone still holds its cached ref, or a local branch names it as upstream beside other cached branches of that remote. Do not push it again yet. After a rename, the server would have two branches: you would work on the old one, with clean receipts, while your team submits the other. Update your cached branches and look for your work first:
+
+    git fetch --prune origin
+    git branch -r --contains HEAD
+
+`--prune` deletes the cached refs of branches that the server no longer has. It also deletes local tags that the server lacks if `fetch.pruneTags` is on, and local branches or tags if your fetch settings write there. The hint leaves the command out in that second case.
+
+- If the second command lists another branch of this remote, your commits are there. The hint then says so itself: `the branch may have been renamed or merged; find where with git branch -r --contains HEAD, switch to the branch your team uses now, then run receipt again`. For a new branch `submission`, run `git switch -c submission --track origin/submission`, or `git switch submission` if you already have it. After a merge, switch to the branch that received the work and update it with `git pull --ff-only`.
+- If it lists nothing, the work can still be there in other commits, as after a squash merge, or without your last commits. Compare with each candidate, for example `git log origin/submission..HEAD` and `git diff origin/submission HEAD`, and ask your team which name counts. Push the old name again only if the work is missing and the team still uses that name.
+
+If the missing branch is the one your team submits, such as `main`, the server's default branch may have a new name, such as `master`. Check the name with your team, then use it with `--branch`.
+
+Receipt cannot tell a rename from a merge or another deletion. The hint with `--contains` appears only when the branch in HEAD is the one you asked about, or has it as upstream. A failed query, or a cached branch that your fetches no longer update, keeps the general hint. If you pushed the branch without `-u`, nothing shows after `--prune` that it was on the server, and the hint is the one for a new branch: run `git branch -r --contains HEAD` before you push it.
 
 ### Before the first push of a tag
 

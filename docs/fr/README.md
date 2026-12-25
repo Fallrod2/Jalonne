@@ -341,7 +341,7 @@ La ligne `revision` compare ton HEAD local au commit du serveur. Une ligne `hint
 
 | Détail | Signification | Pour une branche | Pour un tag |
 | --- | --- | --- | --- |
-| `ref not advertised` (ligne `remote_commit`) | Le serveur n’a aucune référence de ce nom. | Vérifie le nom, puis envoie la branche avec `git push origin main`. Si elle [n’existe pas dans ton clone](#quand-le-nom-demandé-nexiste-pas-dans-ton-clone), envoie ta branche sous ce nom. | Vérifie le nom et [le commit du tag](#avant-le-premier-envoi-dun-tag), puis envoie le tag par son nom. Envoyer la branche ne suffit pas. |
+| `ref not advertised` (ligne `remote_commit`) | Le serveur n’a aucune référence de ce nom. | Vérifie le nom, puis envoie la branche avec `git push origin main`. Si elle [n’existe pas dans ton clone](#quand-le-nom-demandé-nexiste-pas-dans-ton-clone), envoie ta branche sous ce nom. Si le serveur l’avait avant, elle a pu être [renommée ou supprimée](#une-branche-renommée-ou-supprimée-sur-le-serveur) : ne la renvoie pas tout de suite. | Vérifie le nom et [le commit du tag](#avant-le-premier-envoi-dun-tag), puis envoie le tag par son nom. Envoyer la branche ne suffit pas. |
 | `ahead` | Tu as des commits que le serveur n’a pas. | S’ils font partie du rendu, envoie la branche et relance le reçu. | Le tag ne suit pas tes nouveaux commits. Envoyer la branche ne le déplace pas. |
 | `behind` | Le serveur a tous tes commits, et d’autres en plus. Tu n’as rien à envoyer. | Relis-les avec `git log HEAD..origin/main`, puis lance `git pull --ff-only`. | Le tag désigne un travail plus récent que ton HEAD. Relis-le avant de continuer. |
 | `divergent` | Chaque côté a des commits que l’autre n’a pas. | Relis les commits du serveur, intègre-les avec un merge ou un rebase de tes commits non envoyés, puis envoie la branche. Si Git répond `refusing to merge unrelated histories`, [repars d’un nouveau clone](#un-projet-sans-historique-commun-avec-le-serveur). | Compare les deux commits. Le tag ne contient pas ton HEAD. |
@@ -359,6 +359,22 @@ Après `ref not advertised`, l’indice peut dire que ton clone n’a pas de bra
 | Le tag demandé | Vérifie le nom, crée le tag sur le commit à rendre, par exemple avec `git tag rendu-final`, puis envoie-le avec `git push origin rendu-final`. |
 
 Si l’indice signale une branche dont seule la casse diffère, ou une copie venue d’un autre remote, place-toi d’abord sur cette branche avec `git switch`, sinon tu enverrais un autre travail. Donne aussi le nom seul, `--branch main` et non `--branch origin/main` : un push créerait une branche inutile sur le serveur.
+
+### Une branche renommée ou supprimée sur le serveur
+
+Après `ref not advertised`, l’indice peut dire `the branch may have been renamed, or merged and deleted`. Le serveur avait cette branche avant. Ne la renvoie pas tout de suite : si un camarade l’a renommée, le serveur aurait deux branches, et tu travaillerais sur l’ancienne avec des reçus sans erreur pendant que l’équipe rend l’autre. Mets d’abord à jour ton cache, puis cherche ton travail :
+
+```sh
+git fetch --prune origin
+git branch -r --contains HEAD
+```
+
+`--prune` retire du cache les branches que le serveur n’a plus. Si `fetch.pruneTags` est actif, il supprime aussi les tags locaux absents du serveur. Si tes réglages de fetch écrivent sur des branches ou des tags locaux, il peut les supprimer aussi : l’indice ne propose alors pas cette commande.
+
+- Si la seconde commande affiche une autre branche de ce remote, tes commits y sont, et l’indice le signale avec `the branch may have been renamed or merged`. Pour une nouvelle branche `rendu`, lance `git switch -c rendu --track origin/rendu`, ou `git switch rendu` si tu l’as déjà. Après une fusion, place-toi sur la branche qui a reçu le travail et lance `git pull --ff-only`.
+- Si elle n’affiche rien, ton travail peut quand même y être sous d’autres commits, par exemple après un « squash merge », ou sans tes derniers commits. Compare avec `git log origin/rendu..HEAD` et `git diff origin/rendu HEAD`, et demande à ton équipe quel nom compte. Ne renvoie l’ancienne branche que si le travail manque et que l’équipe utilise encore ce nom.
+
+Si la branche absente est celle du rendu, par exemple `main`, la branche par défaut du serveur a peut-être changé de nom, par exemple pour `master`. Vérifie le nom avec ton équipe, puis passe-le à `--branch`. Si tu avais envoyé la branche sans `-u`, l’indice après `--prune` est celui d’une nouvelle branche : lance `git branch -r --contains HEAD` avant de l’envoyer.
 
 ### Avant le premier envoi d’un tag
 
