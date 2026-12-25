@@ -1253,6 +1253,20 @@ const char *git_unfinished(struct output *o)
     }
 }
 
+const char *git_problem(const char *otherwise)
+{
+    switch (git_last_failure()) {
+    case GIT_TIMEOUT: return "Git check timed out, see JALONNE_GIT_TIMEOUT";
+    case GIT_OUTPUT_LIMIT: return "Git output limit exceeded";
+    case GIT_NOT_STARTED: return "Git could not start";
+    case GIT_KILLED: return "Git process was killed";
+    case GIT_FAILED: return "Git process unavailable";
+    case GIT_REFUSED:
+    case GIT_COMPLETED: break;
+    }
+    return otherwise;
+}
+
 const char *git_probe_failure(int rc)
 {
     return rc == 127 || rc == 129 ? "Git 2.45 or newer required" :

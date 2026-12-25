@@ -44,6 +44,8 @@ For a branch target, the live query also asks for the server's `HEAD`, without a
 
 After the required paths and rules, receipt looks for Git LFS pointers among the paths of `--require` and `require` rules. A regular file of the advertised commit is a pointer when it is under 1,024 bytes and holds a Git LFS version 1 line, optional `ext-` lines, a SHA-256 `oid` line and a `size` line, in that order. Each one adds an lfs_content check with status SKIPPED, the path as detail and a fixed `hint` saying that its content was not verified. A path given twice is reported once, and any other file adds nothing. Only local objects are read, with at most two Git calls for every 16 paths. If a size or a small file cannot be read, one lfs_content check with status SKIPPED and the detail `some required files not checked for Git LFS pointers` ends the search. The required_file results and exit_code never change. No Git LFS program or server is contacted, so the absence of this check does not prove that LFS content is available.
 
+A closing query that Git did not finish shows no change: the snapshot detail then names the timeout, the killed process or the failed start, as other checks do. A change that another closing query found is reported first.
+
 The before-and-after samples are not an atomic repository snapshot. A transition restored before the final sample can remain undetected.
 
 Only when supplied, `--expect OID` adds an expected_commit check after resolving the target. An advertised ID different from the supplied commit fails even when the local object is unavailable. A match passes only for a locally verified commit. An object known to have another type fails. Missing advertisement or an unverified matching object skips this comparison, leaving the underlying missing or failed evidence visible. An annotated tag is compared by its peeled revision. Supplying the advertised tag object ID still fails, with the detail `ID is the advertised tag object; use remote_commit ID` instead of `different advertised revision`. This cannot detect a changed tag annotation, an intervening move back to the same commit, a changed checklist or a different remote advertising the same revision.
@@ -94,6 +96,6 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `lfs_content` | SKIPPED | A required path whose file is only a Git LFS pointer, or a fixed text when this could not be checked. Absent otherwise. |
 | `tree_listing` | UNKNOWN | Why the files could not be listed for `--spec`. Absent otherwise. |
 | `submodule_commit` | UNKNOWN | A submodule repository has [no commit that Git can read](../departure.md#submodule-repositories-without-a-commit). Absent otherwise. |
-| `snapshot` | UNKNOWN | What changed during the check. Absent otherwise. |
+| `snapshot` | UNKNOWN | What changed during the check, or why Git did not finish checking it. Absent otherwise. |
 
 Only `remote`, `remote_commit`, `revision`, `required_file`, `executable_file`, `forbidden_path` and `lfs_content` can have the optional `hint` field. The same ID can appear several times. [`j departure`](../departure.md#check-reference) reports unstaged changes under the ID `modified`, with a count. Both names are kept so that existing scripts still work.

@@ -80,16 +80,7 @@ static bool line(struct output *o, char *dest, size_t size)
 /* Prefer a process failure of the latest Git call over a claim about its cause. */
 static const char *why(const char *otherwise)
 {
-    switch (git_last_failure()) {
-    case GIT_TIMEOUT: return "Git check timed out, see JALONNE_GIT_TIMEOUT";
-    case GIT_OUTPUT_LIMIT: return "Git output limit exceeded";
-    case GIT_NOT_STARTED: return "Git could not start";
-    case GIT_KILLED: return "Git process was killed";
-    case GIT_FAILED: return "Git process unavailable";
-    case GIT_REFUSED:
-    case GIT_COMPLETED: break;
-    }
-    return otherwise;
+    return git_problem(otherwise);
 }
 
 /* HEAD still resolves to an ID, or its ref is invalid, when a commit exists but
@@ -137,7 +128,7 @@ static void unfinished(struct report *r, struct output *o)
     if (!rc && !operation_pending(&op))
         return;
     operation_text(&op, sizeof detail, detail);
-    check(r, "operation", rc ? UNKNOWN : WARNING, detail);
+    check(r, "operation", rc ? UNKNOWN : WARNING, rc ? why(detail) : detail);
 }
 
 /* Like Git, take the last value of a single-valued key. Git keeps every
@@ -511,7 +502,7 @@ static bool destination_url(struct report *r, struct output *o, const char *root
     if (identity != DISTINCT) {
         if (r)
             check(r, "remote", UNKNOWN, identity == INSPECTED ?
-                  "remote is the inspected repository" : "local remote unverified");
+                  "remote is the inspected repository" : why("local remote unverified"));
         return false;
     }
     return true;
@@ -1265,7 +1256,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     int ignored = directory_ignored(o, root);
     if (ignored)
         check(r, "directory", ignored < 0 ? UNKNOWN : WARNING, ignored < 0 ?
-              "cannot tell whether Git ignores this directory" :
+              why("cannot tell whether Git ignores this directory") :
               "files here are ignored by Git, not in this receipt. Run j departure here");
     bool has_head = resolve_commit(o, NULL, local);
     check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : head_problem(o));
@@ -1294,7 +1285,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
             else if (strstr(fetch, "://") && !ssh_url(fetch) &&
                      strncmp(fetch, "file://", 7) && saves_cookies(o))
                 check(r, "remote_commit", UNKNOWN,
-                      "repository cookie settings; remote not queried");
+                      why("repository cookie settings; remote not queried"));
             else {
                 queried = true;
                 char ssh[SSH_WIDTH];
@@ -1304,7 +1295,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
                 int unverified = https_unverified(o, fetch);
                 if (unverified)
                     check(r, "https_identity", unverified < 0 ? UNKNOWN : WARNING,
-                          unverified < 0 ? "certificate check settings unclear" :
+                          unverified < 0 ? why("certificate check settings unclear") :
                           "certificate checks off; server identity not verified");
                 git_set_ssh_command(*ssh ? ssh : NULL);
                 git_watch_packets(https_url(fetch));
@@ -1390,13 +1381,21 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     else if (queried && (!destination_url(NULL, o, root, remote, final_fetch) ||
                          strcmp(fetch, final_fetch)))
         snapshot_error = "remote destination changed or unavailable";
+    /* A change seen by any closing check outweighs a Git call that did not finish. */
+    const char *stopped = snapshot_error ? why(NULL) : NULL;
+    if (stopped)
+        snapshot_error = NULL;
     if (worktree_known) {
         struct session final_worktree;
-        if (scan_changes(&final_worktree, o, ".", root) ||
-            initial_worktree.staged != final_worktree.staged ||
-            initial_worktree.modified != final_worktree.modified ||
-            initial_worktree.untracked != final_worktree.untracked ||
-            initial_worktree.conflicts != final_worktree.conflicts) {
+        int failed = scan_changes(&final_worktree, o, ".", root);
+        const char *cause = failed ? why(NULL) : NULL;
+        if (cause)
+            stopped = stopped ? stopped : cause;
+        else if (failed ||
+                 initial_worktree.staged != final_worktree.staged ||
+                 initial_worktree.modified != final_worktree.modified ||
+                 initial_worktree.untracked != final_worktree.untracked ||
+                 initial_worktree.conflicts != final_worktree.conflicts) {
             if (!snapshot_error)
                 snapshot_error = "worktree changed or unavailable during inspection";
         }
@@ -1414,10 +1413,15 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     /* Last, to cover every answer above. If .git was damaged meanwhile, Git gave
      * them from a repository above it. */
     char final_root[WIDTH];
-    if (worktree_root(o, ".", final_root, sizeof final_root) || strcmp(root, final_root))
-        snapshot_error = "repository changed or unavailable during inspection";
-    if (snapshot_error)
-        check(r, "snapshot", UNKNOWN, snapshot_error);
+    if (worktree_root(o, ".", final_root, sizeof final_root) || strcmp(root, final_root)) {
+        const char *cause = why(NULL);
+        if (!cause)
+            snapshot_error = "repository changed or unavailable during inspection";
+        else if (!stopped)
+            stopped = cause;
+    }
+    if (snapshot_error || stopped)
+        check(r, "snapshot", UNKNOWN, snapshot_error ? snapshot_error : stopped);
 }
 
 /* Store the value of one option. On failure, name the option and the expected
