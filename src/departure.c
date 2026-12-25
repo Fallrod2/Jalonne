@@ -974,13 +974,37 @@ static enum submodule_refs recorded_commit(struct output *o, int dirfd, char *id
     return e->count && o->len ? SUBMODULE_REFS_UNCACHED : SUBMODULE_REFS_ABSENT;
 }
 
+/* Whether a remote that can hold the commit fetches only some of its branches. After
+ * a complete comparison, the place of each such remote is known without Git. */
+static bool branches_left_out(struct evidence *e, int dirfd, const char *root)
+{
+    for (size_t i = 0; i < e->places.spec_count; i++) {
+        const struct refspec *spec = &e->places.specs[i];
+        if (strncmp(spec->ref, "refs/remotes/", 13) ||
+            fetch_gap(&e->places, spec->name, "refs/heads/*") != GAP_BRANCH)
+            continue;
+        int place = remote_place(&e->places, dirfd, ".", root, spec->name);
+        if (place == 0 || place == 1)
+            return true;
+    }
+    return false;
+}
+
+struct recorded {
+    enum submodule_refs refs;
+    bool left_out;
+};
+
 static bool compare_recorded(void *context, struct output *o, int dirfd, const char *root,
                              char *id)
 {
-    enum submodule_refs *all = context;
+    struct recorded *found = context;
+    enum submodule_refs *all = &found->refs;
     struct evidence evidence = {0};
     read_evidence(&evidence, ".", root, dirfd);
     enum submodule_refs refs = recorded_commit(o, dirfd, id, &evidence);
+    if (refs == SUBMODULE_REFS_UNCACHED)
+        found->left_out = branches_left_out(&evidence, dirfd, root);
     evidence_free(&evidence);
     if (refs == SUBMODULE_REFS_UNCACHED || *all == SUBMODULE_REFS_FOUND ||
         (*all == SUBMODULE_REFS_ELSEWHERE && refs < 0))
@@ -990,19 +1014,25 @@ static bool compare_recorded(void *context, struct output *o, int dirfd, const c
 }
 
 enum submodule_refs submodule_refs(const struct inspection *in, struct output *o, int dirfd,
-                                   const char *root, const char *commit)
+                                   const char *root, const char *commit, bool *left_out)
 {
-    enum submodule_refs refs = SUBMODULE_REFS_FOUND;
-    if (visit_submodules(in, o, dirfd, root, commit, compare_recorded, &refs) &&
-        refs != SUBMODULE_REFS_UNCACHED)
-        refs = SUBMODULE_REFS_UNKNOWN;
-    return refs;
+    struct recorded found = {SUBMODULE_REFS_FOUND, false};
+    if (visit_submodules(in, o, dirfd, root, commit, compare_recorded, &found) &&
+        found.refs != SUBMODULE_REFS_UNCACHED)
+        found.refs = SUBMODULE_REFS_UNKNOWN;
+    if (left_out)
+        *left_out = found.left_out;
+    return found.refs;
 }
 
 /* A report from inside the submodule covers its own HEAD, which can be another commit. */
-const char *submodule_refs_hint(enum submodule_refs refs)
+const char *submodule_refs_hint(enum submodule_refs refs, bool left_out)
 {
-    return refs == SUBMODULE_REFS_UNCACHED ?
+    return refs == SUBMODULE_REFS_UNCACHED && left_out ?
+               "Find the commit with git submodule status --cached. In that submodule, run "
+               "git remote set-branches REMOTE '*', then git fetch REMOTE. If this line "
+               "stays, push the commit from there" :
+           refs == SUBMODULE_REFS_UNCACHED ?
                "Push the commit listed by git submodule status --cached from that submodule" :
            refs == SUBMODULE_REFS_SHALLOW ?
                "Run git fetch --unshallow inside each shallow submodule" :
@@ -1354,14 +1384,15 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     if (in.listed)
         git_forget_failure();
     /* A folder without a usable .git has no repository to ask. */
+    bool left_out = false;
     enum submodule_refs refs = folders || damaged || !s.head[0] ? SUBMODULE_REFS_FOUND :
-                               submodule_refs(&in, o, dirfd, s.root, s.head);
+                               submodule_refs(&in, o, dirfd, s.root, s.head, &left_out);
     inspection_close(&in);
     if (refs) {
         const char *detail;
         enum state state = submodule_refs_row(refs, &detail);
         check(r, "submodule_uncached", state, detail);
-        hint(r, state, submodule_refs_hint(refs));
+        hint(r, state, submodule_refs_hint(refs, left_out));
     }
 
     /* Without a readable commit, another check already says so. */

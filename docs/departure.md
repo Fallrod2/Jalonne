@@ -129,7 +129,14 @@ git -C PATH push origin ID:refs/heads/NAME
 
 The first prints the ID recorded for each submodule, which may be followed by a tag or branch name. The second prints nothing for the submodule concerned. The third publishes that commit under a new branch name and clears the warning. Push only to a repository that is yours to change, and check that others can fetch from the url in `.gitmodules`.
 
-No server is contacted, so a WARNING does not prove that the server lacks the commit. Run `git fetch` in the submodule if someone else pushed it. A submodule cloned with `--single-branch`, or with `--depth` together with the project, can be limited to one branch, and then neither `git fetch` nor `git fetch --unshallow` brings the others: run `git remote set-branches origin '*'` in it first.
+No server is contacted, so a WARNING does not prove that the server lacks the commit. Run `git fetch` in the submodule if someone else pushed it. A submodule cloned with `--single-branch`, or with `--depth` together with the project, can be limited to one branch, and then neither `git fetch` nor `git fetch --unshallow` brings the others. A push of the commit answers `Everything up-to-date` if it is already published, and the warning stays. When the fetch settings of a remote of the submodule leave branches out like this, the hint in departure and receipt therefore starts with these commands, with your own PATH and remote:
+
+```sh
+git -C PATH remote set-branches origin '*'
+git -C PATH fetch origin
+```
+
+If the warning stays after both, nothing shows that the commit was pushed: push it as above.
 
 A submodule pinned to a commit that only a tag or a merge request holds gives the same WARNING, because a local tag does not show that it was pushed. For a tag `v1`, this asks the server for it and keeps the answer as a remote branch name:
 

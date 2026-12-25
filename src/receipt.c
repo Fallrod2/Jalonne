@@ -1326,12 +1326,13 @@ static void symbolic_links(struct report *r, struct output *o, const char *live)
 static void submodule_commits(struct report *r, struct output *o, const char *root,
                               const char *live)
 {
-    enum submodule_refs refs = submodule_refs(NULL, o, -1, root, live);
+    bool left_out;
+    enum submodule_refs refs = submodule_refs(NULL, o, -1, root, live, &left_out);
     if (!refs)
         return;
     const char *detail;
     enum state state = submodule_refs_row(refs, &detail);
-    r->hint = submodule_refs_hint(refs);
+    r->hint = submodule_refs_hint(refs, left_out);
     check(r, "submodule_uncached", state, detail);
 }
 
