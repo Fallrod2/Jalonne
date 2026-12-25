@@ -4,7 +4,7 @@
 
 [Accueil du projet](../../README.md) · [Commandes](../commands.md) · [Confidentialité](../privacy.md) · [Contribuer](../../CONTRIBUTING.md)
 
-La [version 0.8.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.0) ne se fie plus à une copie en cache que tes réglages de fetch ne mettent plus à jour, et ne conseille plus un simple `git push` depuis un clone miroir, où il peut effacer les branches de tes camarades. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
+La [version 0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) vérifie le serveur réglé pour la branche que tu nommes, ou te demande de choisir s’il y en a plusieurs, et prévient quand un dépôt parent ignore tout ton projet. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
 
 ## Essayer Jalonne en deux minutes
 
@@ -412,7 +412,7 @@ Avec `ahead`, la ligne `unpushed` est aussi en `FAIL`, même si ta branche est d
 
 ## Noms, variables Git et codes de sortie
 
-Cette partie décrit la version 0.8.0.
+Cette partie décrit la version 0.8.1.
 
 ### Un nom qui commence par un tiret
 

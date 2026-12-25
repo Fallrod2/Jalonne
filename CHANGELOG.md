@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## [0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) — 2026-12-25
+
+### What you will notice
+
+- **The right server.** With several remotes, a receipt for a named branch or tag checks the remote that your settings give, or asks for `--remote`. It could check `origin` and pass while the submission server lacked your work.
+- **Fewer hidden projects.** Departure and receipt warn when a surrounding repository ignores your whole project, and departure warns when `core.bare` hides another checkout or when another branch records an unpublished submodule commit.
+- **Advice that ends the alert.** Several Git commands in the hints and guides did not work in every clone.
 
 ### Compatibility changes
 
@@ -17,10 +23,6 @@
 - `make install` stops when `./j` does not match VERSION. Run `make clean`, then `make` (#610).
 - `j departure` can exit 1 instead of 0 when another local branch records an unpublished submodule commit, and 2 when that comparison is incomplete, for example in a shallow submodule. The new JSON check ID is `other_submodules` (#604).
 - A shallow submodule can go from exit 0 to 1 or 2 after a change of address, and from 0 to 2 when its commit was fetched by ID after the clone or when Git's log of that clone expired. It can go from 2 to 1 when the cached branches have their full history. Fresh `--shallow-submodules` clones keep exit 0 (#605).
-
-### Added
-
-- Departure warns when another local branch records a submodule commit that is on no cached remote branch of that submodule, as after a switch back to `main` (#604).
 
 ### Fixed
 
@@ -46,6 +48,7 @@
 - Departure and sweep treat a remote address such as `C:/Users/me/backup.git` as a folder, for clones on a Windows drive opened from WSL (#608).
 - `make install` no longer reports success for an older program than the source tree (#610).
 - Departure, receipt and sweep no longer pass a shallow submodule whose address changed when only the old server sent the recorded commit (#605).
+- Departure warns when another local branch records a submodule commit that is on no cached remote branch of that submodule, as after a switch back to `main` (#604).
 
 ## [0.8.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.0) — 2026-12-25
 

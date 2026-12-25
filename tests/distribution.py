@@ -600,7 +600,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     inspect, replace, rollback = (part.split("```")[0] for part in section.split("```sh\n")[1:])
     home = tmp / "upgrade home"
     installed = home / ".local/bin/j"
-    backup = installed.with_name("j-0.7.0")
+    backup = installed.with_name("j-0.8.0")
     make = ["make", f"PREFIX={home / '.local'}"]
 
     def documented(*blocks, fail=False):
@@ -608,7 +608,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
                    extra_env={"HOME": str(home)})
 
     run("make", "clean", cwd=checkout)
-    run(*make, "VERSION=0.7.0", "install", cwd=checkout)
+    run(*make, "VERSION=0.8.0", "install", cwd=checkout)
     old_binary = installed.read_bytes()
     run("make", "clean", cwd=checkout)
     run("make", cwd=checkout)
@@ -621,7 +621,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     documented(inspect, replace, fail=True)
     assert backup.read_text() == "unrelated backup" and installed.read_bytes() == old_binary
     backup.unlink()
-    assert b"Jalonne 0.7.0" in documented(inspect)
+    assert b"Jalonne 0.8.0" in documented(inspect)
     documented(inspect, replace)
     assert backup.read_bytes() == old_binary
     assert run(installed, "--version").decode().strip() == f"Jalonne {version}"
