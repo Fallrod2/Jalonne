@@ -17,6 +17,20 @@ For a two-line checklist with the header followed by `require Makefile`, a missi
 }
 ```
 
+## Check reference
+
+| ID | Possible statuses | What the detail says |
+| --- | --- | --- |
+| `commit` | PASS, UNKNOWN | Full ID of the checked commit, or why there is none. Always the first check. |
+| `required_file` | PASS, FAIL, UNKNOWN | The path from a `require` rule. |
+| `executable_file` | PASS, FAIL, UNKNOWN | The path from an `executable` rule. |
+| `forbidden_path` | PASS, FAIL, UNKNOWN | The path or pattern from a `forbid` rule. |
+| `tree_listing` | UNKNOWN | Why the files could not be listed. Absent otherwise. |
+| `snapshot` | UNKNOWN | What changed during the check, or why Git did not finish checking it. Absent otherwise. |
+| `submodules` | SKIPPED | Files inside submodules are not inspected. Absent without a submodule. |
+
+## Details
+
 The first check identifies the commit on success or reports `UNKNOWN`. Its detail is then `Git 2.45 or newer required` when Git is missing or refuses a required option, `Git timed out, see JALONNE_GIT_TIMEOUT`, `Git was killed before it finished` or `Git could not start, retry or run j doctor` when Git did not finish, `Git cannot start, run j doctor` when the version probe fails in another way, `Git worktree unavailable` when no repository is found, or `local commit unavailable` otherwise. It is also `UNKNOWN` when Git passed over a damaged `.git` and selected a repository above it, and every rule check is then `UNKNOWN`. The same applies in a [submodule folder that holds files but no `.git`](../departure.md#submodule-folders-without-a-usable-git), with the detail `submodule folder without a usable .git, Git only sees the outer project`, even with `--commit`. The detail is `submodule folders unavailable` when the command starts below the top of the worktree and the index cannot be read. Setting `GIT_DIR` selects a repository explicitly and skips both comparisons. The rule checks follow in checklist order. Each has a one-based physical `line` including blank lines and comments, an operand in `detail`, and an ID of `required_file`, `executable_file` or `forbidden_path`. Byte escaping follows the [receipt encoding](receipt.md). Repeated IDs are significant.
 
 With `--show-paths`, failed rule checks gain optional fields. A `required_file` or `executable_file` check has `observed`, one of `absent`, `mode 100644`, `symlink`, `directory` or `submodule`. A `forbidden_path` check has `matches`, an array of at most 10 committed paths in the same byte encoding, and `match_count`, the number of matching entries including those not listed. A path longer than 4,095 bytes is counted but not listed, so `matches` can be empty. Other checks and reports without the option never contain these fields.
