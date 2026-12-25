@@ -152,13 +152,27 @@ void lfs_pointers(struct report *r, struct output *o, char *commit,
         check(r, "lfs_content", SKIPPED, "some required files not checked for Git LFS pointers");
 }
 
-static void note_line_end(void *context, size_t index, const char *data, size_t size)
+#define MARKED "a UTF-8 byte order mark comes before #!"
+#define RETURNED "the first line ends with a carriage return"
+#define NO_START "; the script may not start on Linux or macOS"
+
+/* A byte order mark or a carriage return can each stop a script from starting. */
+static void note_script(void *context, size_t index, const char *data, size_t size)
 {
     const char **notes = context;
-    const char *end = size > 2 && !memcmp(data, "#!", 2) ? memchr(data, '\n', size) : NULL;
-    notes[index] = end && end[-1] == '\r' ?
-        "first line ends with a carriage return; the script may not start on Linux or macOS" :
-        NULL;
+    bool marked = size >= 3 && !memcmp(data, "\xef\xbb\xbf", 3);
+    if (marked) {
+        data += 3;
+        size -= 3;
+    }
+    bool script = size >= 2 && !memcmp(data, "#!", 2);
+    const char *end = script ? memchr(data, '\n', size) : NULL;
+    bool returned = end && end[-1] == '\r';
+    notes[index] = NULL;
+    if (script && marked)
+        notes[index] = returned ? MARKED " and " RETURNED NO_START : MARKED NO_START;
+    else if (returned)
+        notes[index] = "first line ends with a carriage return" NO_START;
 }
 
 void script_line_ends(struct output *o, char *commit, char *const paths[],
@@ -171,5 +185,5 @@ void script_line_ends(struct output *o, char *commit, char *const paths[],
     for (size_t first = 0; complete && first < count; first += BATCH)
         complete = inspect(o, commit, paths + first,
                            count - first < BATCH ? count - first : BATCH,
-                           SCRIPT_LIMIT, note_line_end, notes + first);
+                           SCRIPT_LIMIT, note_script, notes + first);
 }

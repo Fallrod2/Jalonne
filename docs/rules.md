@@ -26,7 +26,7 @@ Use a regular file up to 65,536 bytes. The final path component cannot be a syml
 - `forbid` rejects any matching entry including trees and symlinks. A literal path starts at the repository root. The only pattern syntax is a leading `*.` followed by a literal suffix without slashes. A suffix pattern applies at every depth, including hidden names.
 - `allow` lists files that may be there. With at least one such rule, every other file fails. See [hand in only these files](#hand-in-only-these-files).
 
-`require` and `executable` decide from the tracked entry and its mode, never from file contents. Only the [note about Windows line ends](#scripts-with-windows-line-ends) reads a file that `executable` names, and it changes no result. An empty regular file satisfies `require`, and it also satisfies `executable` if its tracked mode is 100755. For example, in a commit with an empty `main.c` and a directory `src/build`, `require main.c` and `forbid build` both pass if there is no root `build`. Add a separate `forbid src/build` rule to reject that nested directory.
+`require` and `executable` decide from the tracked entry and its mode, never from file contents. Only the [note about Windows line ends and byte order marks](#scripts-with-windows-line-ends) reads a file that `executable` names, and it changes no result. An empty regular file satisfies `require`, and it also satisfies `executable` if its tracked mode is 100755. For example, in a commit with an empty `main.c` and a directory `src/build`, `require main.c` and `forbid build` both pass if there is no root `build`. Add a separate `forbid src/build` rule to reject that nested directory.
 
 Trailing comments are not supported. Put each comment on its own line starting with #. A `forbid` operand that contains a space, a joiner or an invisible character (listed below) followed by #, or starts with # followed by one of them, is invalid because the comment would become part of the name and the rule would never match. This also excludes real names of that form. Forbid its parent directory or a `*.` suffix instead. A name at the repository root without a suffix, such as `notes #1`, cannot be forbidden in this version. A # without that spacing is part of the name, as in `a#b` or `#main.c#`. `require` and `executable` accept names such as `TP #1.pdf`, so a trailing comment there reports `FAIL` unless a file has that exact name.
 
@@ -182,7 +182,19 @@ The rule stays `PASS`, because your instructions decide whether this matters. To
 
 `tr` removes every carriage return, so review `git diff --cached` before you commit. Using `cat` keeps the executable bit. If Git converts line ends in your clone, the file on disk can differ from the committed one: check the commit again with `j spec check`. To keep LF in every clone, add the line `*.sh text eol=lf` to `.gitattributes`.
 
-Jalonne reads only local Git objects under 64 KiB (65,536 bytes), with at most two Git calls for every 16 `executable` rules. It never reads the working copy for this, runs the script or prints its content. The hint `first line not checked for a carriage return: file too large, or a Git object unreadable` means that nothing is known about the line ends. Files are read in groups of 16, so one unreadable object also gives this hint to the others of its group. Only the first line is examined: no hint does not mean that the script works.
+A UTF-8 byte order mark, which some Windows editors add at the start of a file, also hides `#!` from the system. When the committed file starts with that mark followed by `#!`, the hint is:
+
+      hint: a UTF-8 byte order mark comes before #!; the script may not start on Linux or macOS
+
+A shell can then read the file as shell commands, even if `#!` names another program. When the first line also ends with a carriage return, one hint names both:
+
+      hint: a UTF-8 byte order mark comes before #! and the first line ends with a carriage return; the script may not start on Linux or macOS
+
+To remove the mark, first run `od -An -tx1 -N3 run.sh`. Only if it prints `ef bb bf`, run the commands above with `tail -c +4 run.sh > run.sh.new` as the first one, because it drops the first three bytes of any file. For both problems, use `tail -c +4 run.sh | tr -d '\r' > run.sh.new` instead. A script without `#!` gets neither hint about the mark.
+
+The hints describe the committed bytes, not what `.gitattributes` does at checkout. Run `git check-attr eol -- run.sh` as well: if it prints `run.sh: eol: crlf` because of a committed `.gitattributes`, every clone, also on Linux and macOS, gets CR LF line ends and a script that does not start, even when `j` gives no hint. Change that line to `eol=lf` for your scripts.
+
+Jalonne reads only local Git objects under 64 KiB (65,536 bytes), with at most two Git calls for every 16 `executable` rules. It never reads the working copy for this, runs the script or prints its content. The hint `first line not checked for a carriage return: file too large, or a Git object unreadable` means that nothing is known about the line ends or a byte order mark. Files are read in groups of 16, so one unreadable object also gives this hint to the others of its group. Only the first line is examined: no hint does not mean that the script works.
 
 ### What a pass does not tell
 
