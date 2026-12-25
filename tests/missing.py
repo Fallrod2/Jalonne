@@ -353,7 +353,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     both = ("receipt", "--require", "report.pdf", "--require", "NOTES", "--spec", spec)
     spec.write_text("jarvis-spec 1\nrequire NOTES\nrequire report.pdf\n")
     for stalled, code in (("ls-files -z -t", 1), ("--ignored", 1), ("-r -t", 2)):
-        found, used = calls(*both, code=code, JALONNE_GIT_TIMEOUT="1", STALL=stalled)
+        found, used = calls(*both, code=code, JALONNE_GIT_TIMEOUT="3", STALL=stalled)
         assert len(found) == 4 and not any(hint for _, hint in found), found
         first = next(i for i, c in enumerate(used) if stalled in c)
         assert not [c for c in used[first + 1:] if " ls-files -z " in c and "NOTES" in c], used

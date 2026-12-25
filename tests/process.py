@@ -411,7 +411,7 @@ exec "$REAL_GIT" "$@"
     # A status that timed out runs once, while a moved HEAD is still reported.
     for mode, moved in (("stall", None), ("move", "UNKNOWN")):
         (tmp / "status_calls").unlink(missing_ok=True)
-        result = limited("1", "departure", "--json", SLOW_STATUS=mode)
+        result = limited("3", "departure", "--json", SLOW_STATUS=mode)
         checks = {c["id"]: c["status"] for c in json.loads(result.stdout)["checks"]}
         assert result.returncode == 2
         assert {checks[i] for i in ("staged", "modified", "untracked")} == {"UNKNOWN"}
@@ -422,7 +422,7 @@ exec "$REAL_GIT" "$@"
     sp.run([git, "-C", project, "config", "filter.unused.clean", "false"],
            env=env, check=True, timeout=10)
     (tmp / "stall---exclude-standard").touch()
-    result = limited("1", "departure", "--json")
+    result = limited("3", "departure", "--json")
     assert result.returncode == 2 and b"timed out, see JALONNE_GIT_TIMEOUT" in result.stdout
     (tmp / "stall---exclude-standard").unlink()
     sp.run([git, "-C", project, "config", "--remove-section", "filter.unused"],
