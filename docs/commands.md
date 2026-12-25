@@ -128,6 +128,21 @@ If that is where you submit, `git push -u origin main` makes it the default for 
 
 If a Git query about your other remotes fails or times out, or Git cannot read one of their cached branches, receipt cannot tell whether one of them has these commits. The `ahead` hint is then `could not check your other remotes; check the submission remote with git remote -v before you push`. Compare the addresses, then run receipt again with `--remote NAME`.
 
+### A remote that mirrors every ref
+
+`git clone --mirror` and `git remote add --mirror=push` set `remote.NAME.mirror` to true. A plain `git push` to that remote then sends every local branch and tag, and deletes each branch of the server that your clone does not have, for example one that a teammate pushed since. Git also refuses to push a single branch by name while the setting is on.
+
+When the setting is true for the target's remote, receipt never suggests a plain push. The hint starts with `git push mirrors all refs here and can delete branches on the server`. To send one branch only, turn the setting off, then name the branch, with your own remote and branch names:
+
+    git config remote.origin.mirror false
+    git push origin main
+
+The setting is shared by all linked worktrees of the clone. Leave it on only if the remote is a backup that must equal this clone. A plain `git fetch` in such a clone can write over your local branches, or fails when one of them is checked out. If the server's commits are missing here, the hint therefore uses `git fetch --refmap= origin main`, which changes no branch. Review them with `git log HEAD..FETCH_HEAD`. The departure guide explains how to [cache remote branches](departure.md#branches-that-a-clone-does-not-cache) in such a clone.
+
+If another remote of the clone has the setting, for example when you check `--remote own` in a mirror clone, a plain `git push` can still go there. The hint then asks for `git push REMOTE BRANCH` with both names.
+
+If the settings cannot be read, the hint is `could not check whether git push mirrors all refs; check git config remote.REMOTE.mirror before you push`.
+
 ### Different fetch and push addresses
 
 Receipt compares one address. It exits 2 with `multiple or different fetch and push URLs` when a push goes elsewhere, for example with a `pushInsteadOf` rule that turns HTTPS into SSH. Your work arrives at the push address, so add it as a second remote and check that one:

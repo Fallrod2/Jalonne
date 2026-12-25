@@ -246,17 +246,18 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-view-") as directory:
     git(home, "clone", "-q", "--depth", "1", remote.as_uri(), root)
     git(root, "commit", "-q", "--allow-empty", "-m", "ahead")
     for name, setting in (("leftout", "+refs/heads/main:refs/remotes/origin/main"),
-                          ("norefspec", None)):
+                          ("excluded", "^refs/heads/topic"), ("norefspec", None)):
         root = project(name)
         git(root, "switch", "-q", "-c", "topic", "--no-track")
         git(root, "config", "branch.topic.remote", "origin")
         git(root, "config", "branch.topic.merge", "refs/heads/topic")
         if setting:
-            git(root, "config", "remote.origin.fetch", setting)
+            git(root, "config", *(["--add"] if setting[0] == "^" else []),
+                "remote.origin.fetch", setting)
         else:
             git(root, "config", "--unset-all", "remote.origin.fetch")
     for name in ("detached", "nobranch", "gone", "unborn", "shallow", "leftout",
-                 "norefspec"):
+                 "excluded", "norefspec"):
         pause(home / name)
     root = project("store")
     pause(root)
@@ -269,6 +270,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-view-") as directory:
             ("unborn", "Unknown, no local commit", "no local commit", DEPARTURE),
             ("shallow", "Unknown, shallow history", "shallow history", "j doctor"),
             ("leftout", "Upstream left out", "upstream left out by the fetch settings",
+             DEPARTURE),
+            ("excluded", "Upstream excluded", "upstream left out by a negative fetch refspec",
              DEPARTURE),
             ("norefspec", "No fetch settings", "remote without fetch settings", DEPARTURE),
             ("store", "Store unavailable", "alternate store unavailable", "j doctor")):

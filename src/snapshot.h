@@ -78,8 +78,12 @@ struct remotes {
     struct refspec { /* +source:ref */
         char *name, *source, *ref;
     } *specs;
+    struct remote_rule { /* A setting that is no such refspec. */
+        char *name, *value;
+        enum { RULE_MIRROR, RULE_EXCLUDE /* ^source */, RULE_UNSTORED /* source */ } kind;
+    } *rules;
     struct branch_setting *tracked; /* Sorted. See upstream_gap. */
-    size_t count, spec_count, tracked_count;
+    size_t count, spec_count, rule_count, tracked_count;
     bool listed, unlisted;   /* The addresses were read, or could not be. */
     bool specs_read, specs_known;
     bool tracked_read, tracked_known;
@@ -98,23 +102,38 @@ int remote_place(struct remotes *b, int dirfd, const char *path, const char *roo
  * with every other remote that writes that ref. The only place that decides this. */
 int cached_ref_place(struct remotes *b, int dirfd, const char *path, const char *root,
                      const char *remote, const char *ref);
-/* Fill specs with the fetch refspecs that name a target. False if unreadable. */
+/* Fill specs with the fetch refspecs that name a target, and rules with the settings
+ * that change what a push does or leave refs out. False if unreadable. */
 bool remote_refspecs(struct remotes *b, int dirfd, const char *path);
+/* Whether remote.NAME.mirror makes git push send every ref to this remote and delete
+ * there those that are not here. Call it after remote_refspecs succeeded. */
+bool push_mirrors(const struct remotes *b, const char *remote);
 /* Whether the fetch settings of a remote leave out a branch, given by its full name
- * there, so that no fetch or push gives it a cached ref. Call it after
- * remote_refspecs succeeded. */
+ * there, so that no fetch or push gives it a cached ref that later fetches update.
+ * Call it after remote_refspecs succeeded. */
 enum fetch_gap {
     GAP_UNREAD = -1, /* A query failed. */
     GAP_NONE,        /* Fetched, or nothing shows the opposite. */
     GAP_BRANCH,      /* The remote fetches other branches only. */
     GAP_REMOTE,      /* The remote has no fetch refspec, as in a bare clone. */
+    GAP_EXCLUDED,    /* A negative refspec. A push can still write a cached ref. */
+    GAP_OUTSIDE,     /* It is fetched, but not to a ref below refs/remotes. */
+    GAP_MIRROR,      /* The same, and a push to this remote mirrors every ref. */
+    GAP_COUNT
 };
 enum fetch_gap fetch_gap(const struct remotes *b, const char *remote, const char *ref);
-/* The same for the configured upstream of a local branch for which Git reports none.
+/* The same for the configured upstream of a local branch for which Git reports none
+ * below refs/remotes. Without a configured one, only GAP_OUTSIDE and GAP_MIRROR are
+ * reported, for the branch of the same name on the default remote.
  * It needs one more Git call for all branches, and none when the addresses were
  * listed and every remote fetches all branches. */
 enum fetch_gap upstream_gap(struct remotes *b, int dirfd, const char *path,
                             const char *branch);
+/* For a branch for which Git does report a cached upstream: GAP_EXCLUDED if no fetch
+ * updates it, GAP_UNREAD if that is unknown, else GAP_NONE. The branch settings are
+ * read only if some remote has a negative refspec. */
+enum fetch_gap upstream_exclusion(struct remotes *b, int dirfd, const char *path,
+                                  const char *branch);
 /* The commands that end such a gap, or NULL. */
 const char *fetch_gap_hint(enum fetch_gap gap);
 void remotes_free(struct remotes *b);
@@ -129,9 +148,9 @@ int combined_place(int a, int b);
  * refs/remotes. A mirror of this repository copies each ref onto itself. */
 bool refspec_caches(const char *spec, const char *ref);
 /* cached_ref_place for the upstream of a branch, or -1 without one. several receives
- * several_push_addresses for its remote. */
+ * several_push_addresses for its remote, and gap its upstream_exclusion. */
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
-                      const char *branch, int *several);
+                      const char *branch, int *several, enum fetch_gap *gap);
 int snapshot(struct session *s, struct output *o);
 /* Why Git opened a repository and puts the current directory in no worktree. */
 enum no_worktree {

@@ -64,7 +64,7 @@ def sweep(repo, code, **extra):
     return row, len(log.read_text().splitlines())
 
 
-def check(repo, code, reason=None, counts=None, limit=12, **current):
+def check(repo, code, reason=None, counts=None, limit=13, **current):
     row, calls = sweep(repo, code)
     assert row["reason"] == reason, row
     assert row["cached_upstream"] == (counts and dict(zip(("ahead", "behind"), counts))), row
@@ -95,18 +95,18 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-processes-") as directory
     check(repo, 0, counts=(0, 0), branch="main", head=git(seed, "rev-parse", "HEAD"))
     # A local path takes two more, to compare it with this same repository.
     git(repo, "remote", "set-url", "origin", remote.as_uri())
-    check(repo, 0, counts=(0, 0), limit=14)
+    check(repo, 0, counts=(0, 0), limit=15)
     git(repo, "remote", "set-url", "origin", repo)
     row, calls = sweep(repo, 1)
-    assert row["upstream_same_repository"] is True and calls <= 10, (row, calls)
+    assert row["upstream_same_repository"] is True and calls <= 11, (row, calls)
     git(repo, "remote", "set-url", "origin", "https://example.invalid/project")
     git(repo, "commit", "-q", "--allow-empty", "-m", "ahead")
-    check(repo, 1, counts=(1, 0), limit=8)
+    check(repo, 1, counts=(1, 0), limit=9)
     git(repo, "config", "status.aheadBehind", "false")
-    check(repo, 1, counts=(1, 0), limit=8)
+    check(repo, 1, counts=(1, 0), limit=9)
     git(repo, "reset", "-q", "--hard", "HEAD^")
     git(repo, "checkout", "-q", "-b", "(detached)", "--track", "origin/main")
-    check(repo, 1, counts=(0, 0), limit=8, branch="(detached)")
+    check(repo, 1, counts=(0, 0), limit=9, branch="(detached)")
     git(repo, "checkout", "-q", "--detach")
     check(repo, 2, "detached_head", branch="", limit=9)
     git(repo, "checkout", "-q", "--orphan", "fresh")
@@ -131,12 +131,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-processes-") as directory
     git(repo, "commit", "-q", "-am", "side")
     git(repo, "checkout", "-q", "main")
     run(repo, real_git, "merge", "-q", "side", code=1)
-    check(repo, 1, counts=(0, 0), limit=8, conflicts=1)
+    check(repo, 1, counts=(0, 0), limit=9, conflicts=1)
     repo = project("shallow", "--depth", "1")
     check(repo, 0, counts=(0, 0))
     git(repo, "commit", "-q", "--allow-empty", "-m", "cut")
     check(repo, 2, "shallow_history", limit=12)
-    print("ok sweep needs at most 12 Git processes for a clean project")
+    print("ok sweep needs at most 13 Git processes for a clean project")
 
     # The combined reply is used whole or not at all.
     repo = project("damaged")

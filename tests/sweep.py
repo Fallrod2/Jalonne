@@ -450,13 +450,36 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         assert b"COUNT-server" not in out and b"secret-note" not in out, out
 
     limited(b"upstream unknown (upstream left out by the fetch settings)",
-            b"git remote set-branches --add REMOTE BRANCH")
+            b"git remote set-branches --add REMOTE BRANCH, then git fetch REMOTE. "
+            b"BRANCH is the name on the server.")
     run(narrow, "git", "config", "--unset-all", "remote.origin.fetch")
     limited(b"upstream unknown (remote without fetch settings)",
             b"git config remote.REMOTE.fetch")
     run(narrow, "git", "config", "remote.origin.fetch", fetched)
     run(narrow, "git", "remote", "set-branches", "--add", "origin", "hidden-name")
     run(narrow, "git", "fetch", "-q", "origin")
+    # A push writes the cached copy of an excluded branch, but no fetch updates it.
+    run(narrow, "git", "remote", "set-branches", "origin", "*")
+    run(narrow, "git", "config", "--add", "remote.origin.fetch", "^refs/heads/hidden-*")
+    run(server, "git", "branch", "-D", "hidden-name")
+    run(narrow, "git", "fetch", "-q", "--prune", "origin")
+    limited(b"upstream unknown (upstream left out by a negative fetch refspec)",
+            b"git config --unset-all --fixed-value remote.REMOTE.fetch 'VALUE'")
+    run(narrow, "git", "config", "--unset-all", "--fixed-value", "remote.origin.fetch",
+        "^refs/heads/hidden-*")
+    run(narrow, "git", "push", "-q", "origin", "hidden-name")
+    # Fetched, but not to refs/remotes, so nothing is cached.
+    run(narrow, "git", "config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*")
+    limited(b"upstream unknown (fetch settings write nothing below refs/remotes)",
+            b"git config --replace-all remote.REMOTE.fetch")
+    run(narrow, "git", "config", "remote.origin.mirror", "true")
+    limited(b"upstream unknown (fetch settings write nothing below refs/remotes)",
+            b"Run git config remote.REMOTE.mirror false, then")
+    run(narrow, "git", "config", "remote.origin.mirror", "false")
+    run(narrow, "git", "config", "--replace-all", "remote.origin.fetch",
+        "+refs/heads/*:refs/remotes/origin/*")
+    run(narrow, "git", "fetch", "-q", "origin")
+    run(narrow, "git", "config", "--add", "remote.origin.fetch", "^refs/heads/other")
     raw = run(tmp, binary, "sweep", "--json", code=2)  # The other project stays unknown.
     row = json.loads(raw)["projects"][0]
     assert row["status"] == "CLEAN" and row["cached_upstream"] == {"ahead": 0, "behind": 0}, row
