@@ -226,7 +226,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-same-remote-tags-") as director
                                                   "0 without a commit, remotes not compared")):
         for action in ("kill -9 $$", "exit 3"):
             if action == "exit 3" and "git-dir" in pattern:
-                continue  # A folder that Git refuses is not this repository.
+                continue  # Its files still identify it, see same_remote.py.
             reset()
             remote("self", ".")
             fetch("self")

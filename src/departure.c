@@ -369,9 +369,11 @@ static int same_repository(struct output *o, struct remotes *places, const char 
     char *dir = strdup(o->data + (file ? 7 : 0)), *found = NULL;
     int rc = 0, same = !dir || !folder_repository(o, dirfd, root, dir, &rc) ? -1 : 0;
     if (!same && !rc)
-        same = !(found = strdup(o->data)) ||
+        /* A cut line would differ from the whole one, like another repository. */
+        same = !o->len || o->data[o->len - 1] != '\n' || !(found = strdup(o->data)) ||
                DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--path-format=absolute",
-                             "--git-common-dir") ? -1 : !strcmp(o->data, found);
+                             "--git-common-dir") ||
+               !o->len || o->data[o->len - 1] != '\n' ? -1 : !strcmp(o->data, found);
     else if (!same && git_last_failure() != GIT_COMPLETED)
         same = -1; /* An unfinished query proves no other copy. */
     if (same < 0)
