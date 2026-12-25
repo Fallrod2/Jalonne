@@ -7,9 +7,9 @@ Pick one trusted parent directory containing your repositories. A scan replaces 
     j find tmap
     j go team/api
 
-The standalone executable prints one absolute path for `j go`. It cannot change a parent shell's working directory. With no shell integration, use the following in a POSIX shell.
+The standalone executable prints one absolute path for `j go`. It cannot change a parent shell's working directory. In a POSIX shell, use `command j go` to get the path whether or not the shell function is loaded.
 
-    destination=$(j go team/api) && cd -- "$destination"
+    destination=$(command j go team/api) && cd -- "$destination"
 
 ## Matching
 
