@@ -5,7 +5,7 @@
 #include "report.h"
 
 enum { RULE_LIMIT = 64, RULE_BYTES = 65536 };
-enum rule_kind { REQUIRE, EXECUTABLE, FORBID };
+enum rule_kind { REQUIRE, EXECUTABLE, FORBID, ALLOW };
 
 struct rule {
     enum rule_kind kind;

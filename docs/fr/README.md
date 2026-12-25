@@ -217,9 +217,21 @@ j receipt --remote origin --branch main --spec "$HOME/rendu.rules"
 
 Essaie `j spec check "$HOME/rendu.rules"` avant de pousser. Chaque résultat indique la ligne de la règle. Seul le dernier commit local est examiné. Si tu viens de faire `git add Makefile`, le fichier peut donc encore manquer. Pour vérifier un ancien commit hors ligne, utilise `j spec check "$HOME/rendu.rules" --commit "$COMMIT_ATTENDU" --json` avec son identifiant complet. Cette commande ne confirme aucun envoi au serveur.
 
-Dans `--require` et dans la liste de règles, les chemins partent de la racine du dépôt, même depuis un sous-dossier. Depuis `ex1/`, indique donc `ex1/Makefile` pour vérifier le Makefile de l’exercice. Écris des chemins littéraux, sans guillemets dans le fichier de règles. Le seul motif accepté est `*.suffixe` après `forbid` (par exemple `forbid *.o`), à n’importe quelle profondeur. Les motifs comme `forbid *~`, les chemins terminés par une barre comme `forbid build/` et les jokers dans `require src/*.c` sont invalides.
+Dans `--require` et dans la liste de règles, les chemins partent de la racine du dépôt, même depuis un sous-dossier. Depuis `ex1/`, indique donc `ex1/Makefile` pour vérifier le Makefile de l’exercice. Écris des chemins littéraux, sans guillemets dans le fichier de règles. Après `forbid`, le seul motif accepté est `*.suffixe` (par exemple `forbid *.o`), à n’importe quelle profondeur. Les motifs comme `forbid *~`, les chemins terminés par une barre comme `forbid build/` et les jokers dans `require src/*.c` sont invalides.
 
-Certaines consignes ne peuvent pas s’écrire en règles : « seulement ces fichiers », une taille maximale, aucun programme compilé, un dossier interdit à toute profondeur ou un modèle de nom de tag. Le contrôle peut alors réussir même si la consigne n’est pas respectée. Le guide des règles donne pour chacune [une commande Git à lancer toi-même](../rules.md#what-a-checklist-cannot-check) (en anglais).
+Pour une consigne « rendre seulement ces fichiers », ajoute des règles `allow` :
+
+```text
+jarvis-spec 1
+require Makefile
+require src/main.c
+allow src/*.c
+allow src/*.h
+```
+
+Dès qu’il y a une règle `allow`, tout fichier du commit qui n’est cité par aucune règle `allow`, `require` ou `executable` fait échouer le contrôle `unlisted_files`, y compris `.gitignore`. `allow docs` accepte `docs` et tout son contenu, `allow *.c` ce suffixe à toute profondeur, et `allow src/*.c` seulement les fichiers placés directement dans `src`. `allow` n’exige aucun fichier : garde `require` pour ceux qui sont obligatoires. Pour voir les noms en trop, ajoute `--show-paths` à `j spec check`. Le [guide des règles](../rules.md#hand-in-only-these-files) (en anglais) donne les détails.
+
+Certaines consignes ne peuvent pas s’écrire en règles, ou seulement en partie : une taille maximale, aucun programme compilé, un dossier interdit à toute profondeur ou un modèle de nom de tag. Le contrôle peut alors réussir même si la consigne n’est pas respectée. Le guide des règles donne pour chacune [une commande Git à lancer toi-même](../rules.md#what-a-checklist-cannot-check) (en anglais).
 
 La validation contrôle la syntaxe. Le reçu vérifie les [règles](../rules.md) sans lancer la compilation ni les tests du projet. **Seule la plateforme d’évaluation peut confirmer l’acceptation du rendu.**
 

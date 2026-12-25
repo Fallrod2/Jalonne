@@ -91,7 +91,7 @@ static void mutate(struct input *in)
                                           '*', '#', '?', '\\', '0', 'a', 'g', 127, 255};
     static const char *const tokens[] = {
         "..", "/", "//", "^{}", "refs/tags/", "refs/heads/", "100644 blob ",
-        "160000 commit ", "require ", "forbid *.", "executable ", "jarvis-spec 1\n",
+        "160000 commit ", "require ", "forbid *.", "allow ", "executable ", "jarvis-spec 1\n",
         "?? ", "MM ", A, A64, "\xff\xff\xff\xff", "\nrequire z\n"
     };
     for (unsigned edits = 1 + pick(4); edits; edits--) {
@@ -464,6 +464,7 @@ static const struct seed spec_seeds[] = {
     SEED("jarvis-spec 1\nrequire Makefile\nexecutable tests/run.sh\nforbid *.o\n"),
     SEED("# comment\r\n\r\njarvis-spec 1\r\nrequire src/a b\r\nforbid build\r\n"
          "forbid *.class\r\nrequire last"),
+    SEED("jarvis-spec 1\nrequire Makefile\nallow src/*.c\nallow *.h\nallow docs\nforbid *.o\n"),
     /* Exactly the rule limit: one more line must be refused. */
     SEED("jarvis-spec 1\n" EIGHT("a") EIGHT("b") EIGHT("c") EIGHT("d")
          EIGHT("e") EIGHT("f") EIGHT("g") EIGHT("h")),
@@ -484,7 +485,7 @@ static bool fuzz_spec(struct input *in, bool mutated)
             const struct rule *r = &rules->entries[i];
             REQUIRE_THAT(r->path > rules->text && r->path < rules->text + RULE_BYTES);
             REQUIRE_THAT(r->len && r->len <= 4095 && strlen(r->path) == r->len);
-            REQUIRE_THAT(*r->path != '/' && r->line && r->kind <= FORBID);
+            REQUIRE_THAT(*r->path != '/' && r->line && r->kind <= ALLOW);
         }
     }
     free(rules);
@@ -1035,7 +1036,7 @@ int main(int argc, char **argv)
     build_history_seeds();
     static const char rules[] =
         "jarvis-spec 1\nrequire Makefile\nexecutable tests/run.sh\n"
-        "forbid *.o\nforbid build\n";
+        "forbid *.o\nforbid build\nallow src/*.c\nallow *.h\nallow docs\n";
     static struct input in;
     in.len = sizeof rules - 1;
     memcpy(in.data, rules, in.len);

@@ -19,15 +19,56 @@ Try the [synthetic C checklist](../examples/c.rules) with `./j spec validate exa
 
 ## Format and limits
 
-Use a regular file up to 65,536 bytes. The final path component cannot be a symlink. Empty lines and lines beginning with # are ignored. Use LF or CRLF. One UTF-8 byte order mark (U+FEFF), which some editors add at the start of a file, is skipped. Anywhere else it is an ordinary character. Start with the exact version header and add 1 to 64 rules. Separate each keyword and its operand with one space. Paths are literal (with [one exception](#unseen-characters) for `forbid`), case-sensitive, repository-relative and at most 4,095 bytes. Spaces inside names are allowed. Do not quote names: quotes are matched as part of the name, and a `forbid` operand wrapped in matching single or double quotes is invalid because it would pass while the unquoted file is committed. A file really named that way cannot be listed; forbid its parent directory or a `*.` suffix instead. Leading or trailing spaces, control bytes, backslashes, glob characters, empty components and dot segments are invalid. So is a [brace list](#finding-a-mistake) such as `*.{o,a}` in a `forbid` rule.
+Use a regular file up to 65,536 bytes. The final path component cannot be a symlink. Empty lines and lines beginning with # are ignored. Use LF or CRLF. One UTF-8 byte order mark (U+FEFF), which some editors add at the start of a file, is skipped. Anywhere else it is an ordinary character. Start with the exact version header and add 1 to 64 rules. Separate each keyword and its operand with one space. Paths are literal (with [one exception](#unseen-characters) for `forbid`), case-sensitive, repository-relative and at most 4,095 bytes. Spaces inside names are allowed. Do not quote names: quotes are matched as part of the name, and a `forbid` operand wrapped in matching single or double quotes is invalid because it would pass while the unquoted file is committed. A file really named that way cannot be listed; forbid its parent directory or a `*.` suffix instead. Leading or trailing spaces, control bytes, backslashes, glob characters, empty components and dot segments are invalid. So is a [brace list](#finding-a-mistake) such as `*.{o,a}` in a `forbid` or `allow` rule.
 
 - `require` checks for a regular file. Symlinks and directories fail.
 - `executable` also requires the tracked Git mode 100755. It never runs the file. A [note](#scripts-with-windows-line-ends) can follow a passing rule.
 - `forbid` rejects any matching entry including trees and symlinks. A literal path starts at the repository root. The only pattern syntax is a leading `*.` followed by a literal suffix without slashes. A suffix pattern applies at every depth, including hidden names.
+- `allow` lists files that may be there. With at least one such rule, every other file fails. See [hand in only these files](#hand-in-only-these-files).
 
 `require` and `executable` decide from the tracked entry and its mode, never from file contents. Only the [note about Windows line ends](#scripts-with-windows-line-ends) reads a file that `executable` names, and it changes no result. An empty regular file satisfies `require`, and it also satisfies `executable` if its tracked mode is 100755. For example, in a commit with an empty `main.c` and a directory `src/build`, `require main.c` and `forbid build` both pass if there is no root `build`. Add a separate `forbid src/build` rule to reject that nested directory.
 
 Trailing comments are not supported. Put each comment on its own line starting with #. A `forbid` operand that contains a space, a joiner or an invisible character (listed below) followed by #, or starts with # followed by one of them, is invalid because the comment would become part of the name and the rule would never match. This also excludes real names of that form. Forbid its parent directory or a `*.` suffix instead. A name at the repository root without a suffix, such as `notes #1`, cannot be forbidden in this version. A # without that spacing is part of the name, as in `a#b` or `#main.c#`. `require` and `executable` accept names such as `TP #1.pdf`, so a trailing comment there reports `FAIL` unless a file has that exact name.
+
+### Hand in only these files
+
+Suppose that the instructions ask for a Makefile, a script and the C files of `src`, and nothing else:
+
+    jarvis-spec 1
+    require Makefile
+    executable run.sh
+    require src/main.c
+    allow src/*.c
+    allow src/*.h
+
+A commit that also has `notes.docx` and a program `src/lexer` then fails, although no rule names them:
+
+    FAIL     unlisted_files   2 committed files not listed
+      hint: add --show-paths to list these names
+
+One `allow` rule is enough to turn this check on. Every file, symbolic link and submodule of the commit must then be listed by an `allow`, `require` or `executable` rule. `allow` takes three forms:
+
+| Rule | What it lists |
+| --- | --- |
+| `allow docs` | The entry `docs` and everything below it, not `docs2` |
+| `allow *.c` | Names that end in `.c`, at any depth |
+| `allow src/*.c` | Names that end in `.c` directly in `src`, not in `src/sub` |
+
+- `allow` requires nothing. A checklist with `allow` rules only is valid and passes for a missing file, and even for an empty commit. Add `require` for each file that must be there.
+- For an exact list of files, use `require` for each of them and `allow` for one that is optional, for example `allow README.md`. Without any `allow` rule, extra files are not checked. If no file is optional, write one of the required names again: `require AUTHORS` and `allow AUTHORS` can stand together.
+- `forbid` still applies. A name that is both allowed and forbidden fails. The order of the rules has no effect.
+- No file is an exception. List `.gitignore`, `.gitattributes`, `.gitmodules` and the checklist itself if they are committed and may be handed in.
+- Names are compared byte for byte. `allow src` does not list `Src/main.c`. The check fails, and a [hint](#check-a-local-commit) says so.
+- A suffix looks at the last name of the path only. `allow *.c` does not list `old.c/program`, which is in a folder named `old.c`. A symbolic link counts by its own name, wherever it leads.
+- A submodule is one entry. List its path or a folder above it. A suffix never lists a submodule, because its files are not inspected.
+- Write a folder without a trailing slash: `allow docs`, not `allow docs/`.
+- `allow docs` accepts everything in that folder, a compiled program too. Prefer the narrowest rule.
+
+`allow` rules count towards the limit of 64. If you split a checklist, an `allow` rule in one part makes that part refuse the files of the others. Keep `allow` in one part only, which must then list every file of the submission.
+
+`j receipt --spec` applies the same check to the commit that the server announces. A path given with `--require` on the command line does not list a file.
+
+Jalonne 0.9.0 and older versions refuse `allow` with `unknown rule` and exit 64. They never ignore it.
 
 ### Unseen characters
 
@@ -44,7 +85,7 @@ Retype the operand by hand to remove an unwanted character. A real name that con
 
 ### Other invalid input
 
-Invalid input, duplicate operands and a required path matching a forbidden operand return 64. Use executable alone for a required executable. Validate the rules against your instructions separately. The parser cannot infer which files or destinations your instructor intended.
+Invalid input, duplicate operands and a required path matching a forbidden operand return 64. An `allow` rule conflicts with no other rule, but the same one twice is a duplicate. Use executable alone for a required executable. Validate the rules against your instructions separately. The parser cannot infer which files or destinations your instructor intended.
 
 ## Finding a mistake
 
@@ -59,7 +100,8 @@ A refused path or pattern has one of these reasons. The message never repeats yo
 | `trailing slash in path` | `forbid build`, not `forbid build/`. |
 | `backslash in path` | `src/build`, not `src\build`. |
 | `unsupported wildcard, only forbid *.SUFFIX is accepted` | One line per file. Only `forbid *.o` and similar suffixes are patterns. |
-| `brace list in forbid rule, write one rule per name or suffix` | `forbid *.o` and `forbid *.a` on two lines, not `forbid *.{o,a}`. |
+| `unsupported wildcard, only allow *.SUFFIX and allow DIR/*.SUFFIX are accepted` | `allow src` for everything in a folder, not `allow src/*`. |
+| `brace list in forbid rule, write one rule per name or suffix` | `forbid *.o` and `forbid *.a` on two lines, not `forbid *.{o,a}`. The same applies to `allow`. |
 | `empty, . or .. component in path` | `Makefile`, not `./Makefile`, and one slash between names. |
 | `path longer than 4095 bytes` | A shorter path. |
 | `missing operand` | A path after the keyword. |
@@ -103,6 +145,8 @@ A passing `forbid` rule can also have a hint: `this revision has a match in diff
 
 The third hint is `this revision has this name in a subfolder; paths start at the repository root`. The rule `forbid build` covers only a `build` at the root, and the commit has for example `lib/build`. If your instructions exclude that name everywhere, add a rule for each path, such as `forbid lib/build`. To find them, run `git -c core.quotePath=false ls-tree -r -t --name-only --full-tree HEAD` and look for the name, or replace `HEAD` with the commit ID you checked. The hint needs a complete tree listing and an entry whose path ends with a slash and the whole operand: `lib/rebuild` does not count, and a `*.` rule already covers every depth. The other two hints take priority.
 
+A failed `unlisted_files` check, which comes from [`allow` rules](#hand-in-only-these-files), names no file either. Its hint says how to list the names, with the same option as below. It can start with `this revision has a listed name in different letter case` or `this revision has a listed name with its accented letters stored in another form`. At least one file is then missing from the list for that reason only: rename it as described above, or correct the rule.
+
 A failed `forbid` rule names no file. Its hint says how to list them:
 
 - In `j spec check`: `add --show-paths to list the matching names`. The hint is absent when you use that option.
@@ -112,7 +156,7 @@ A passing `executable` rule can have a hint about the [first line of a script](#
 
 A hint never changes a result. It never names another file. No hint means that no reason was certain. `j receipt` gives the same hints for its rules and for `--require`.
 
-Results follow checklist order and show physical line numbers. Missing objects, an incomplete listing or a change to HEAD during a default check produce exit 2. An incomplete listing also adds a [`tree_listing` row](#evidence). When the nearest `.git` is damaged, Git can silently use a repository in a parent directory. The command then reports UNKNOWN and exits 2 instead of checking that other project, also with `--commit`. A commit can satisfy the rules even with uncommitted changes. The command never checks remote status.
+Results follow checklist order and show physical line numbers. All `allow` rules share one result after the others, without a line number. Missing objects, an incomplete listing or a change to HEAD during a default check produce exit 2. An incomplete listing also adds a [`tree_listing` row](#evidence). When the nearest `.git` is damaged, Git can silently use a repository in a parent directory. The command then reports UNKNOWN and exits 2 instead of checking that other project, also with `--commit`. A commit can satisfy the rules even with uncommitted changes. The command never checks remote status.
 
 Submodule contents are not inspected. When the commit contains a submodule, the report ends with `SKIPPED submodules not inspected` and the exit code is unchanged. Inside a submodule directory the command checks that submodule's repository, so run it from the project you intend to submit. A bare repository must be [named with `GIT_DIR`](privacy.md).
 
@@ -151,17 +195,16 @@ After the push, `j receipt --spec "$HOME/handin.rules"` reports all three. It lo
 
 ## What a checklist cannot check
 
-Some instructions have no rule, and others only have one in part. The checklist then passes although the instruction is broken, so exit 0 does not cover the whole instruction sheet. Go through this table by hand.
+For "hand in only these files", use [`allow`](#hand-in-only-these-files). Some other instructions have no rule, or only have one in part. The checklist then passes although the instruction is broken, so exit 0 does not cover the whole instruction sheet. Go through this table by hand.
 
 | Instruction | What the rules can do | Command below |
 | --- | --- | --- |
-| Hand in only the listed files | `require` each file. An extra `notes.docx` still passes. | Files |
-| No editor backups such as `main.c~` | `forbid` one exact path. `forbid *~` is invalid. | Files |
+| No editor backups such as `main.c~` | `forbid` one exact path. `forbid *~` is invalid. [`allow`](#hand-in-only-these-files) refuses every name that you did not list. | Files |
 | At least one source file in `src` | `require src/main.c` if you know a name. `require src/` is invalid. | Files |
-| No `*.o` in one folder only | `forbid *.o` covers the whole repository. `forbid src/*.o` is invalid. | Files |
-| No folder named `build` at any depth | `forbid` each known path. `forbid **/build` is invalid. | Folders |
+| No `*.o` in one folder only | `forbid *.o` covers the whole repository. `forbid src/*.o` is invalid. `allow` can list what each folder may hold. | Files |
+| No folder named `build` at any depth | `forbid` each known path. `forbid **/build` is invalid. `allow *.c` also accepts `build/x.c`. | Folders |
 | No file above a size | Nothing | Sizes |
-| No compiled program | `forbid` a known name, not `solver2` or another new one | Files that are not text |
+| No compiled program | `forbid` a known name, not `solver2` or another new one. `allow` refuses every unlisted name, but a program named `main.c` passes. | Files that are not text |
 | One login per line in `AUTHORS` | `require AUTHORS`, even if it is empty | Text of a file |
 | A tag named after a pattern | Nothing. `j receipt --tag` takes one exact name. | Tags |
 
@@ -199,7 +242,7 @@ A checklist holds at most 64 rules. One more gives the error `more than 64 rules
     j spec check "$HOME/handin-1.rules"
     j spec check "$HOME/handin-2.rules"
 
-`j receipt` takes one `--spec`, so run it once per file too.
+`j receipt` takes one `--spec`, so run it once per file too. If you use `allow`, read [how to split such a checklist](#hand-in-only-these-files).
 
 ## See why a rule failed
 
@@ -211,8 +254,10 @@ A report normally names only what the checklist names. Add `--show-paths` to `j 
       found symlink
     FAIL     forbidden_path   line 5    *.o
       match src/main.o
+    FAIL     unlisted_files   1 committed file not listed
+      unlisted notes.docx
 
-For `require` and `executable`, `found` is the entry that the commit has at that exact path: `absent`, `mode 100644` (a regular file without the executable bit), `symlink`, `directory` or `submodule`. Submodule contents are not listed, so a path below a submodule is `absent`. For `forbid`, up to 10 matching entries are listed per rule in Git tree order, followed by the number of other matches. A name longer than 4,095 bytes is counted without being printed. A matching directory is listed by its own name, not by the files inside it. Names use the same byte escaping as other report output. Nothing is added to passing or `UNKNOWN` rules, and `j receipt` has no such option because its report is meant to be shared. Its [hint](#check-a-local-commit) names this command instead. Read [privacy and limits](privacy.md) before sharing this output.
+For `require` and `executable`, `found` is the entry that the commit has at that exact path: `absent`, `mode 100644` (a regular file without the executable bit), `symlink`, `directory` or `submodule`. Submodule contents are not listed, so a path below a submodule is `absent`. For `forbid`, up to 10 matching entries are listed per rule in Git tree order, followed by the number of other matches. A name longer than 4,095 bytes is counted without being printed. A matching directory is listed by its own name, not by the files inside it. For `unlisted_files`, the files that no rule lists follow the same limits. Each file of an unlisted folder is one of them. Names use the same byte escaping as other report output. Nothing is added to passing or `UNKNOWN` rules, and `j receipt` has no such option because its report is meant to be shared. Its [hint](#check-a-local-commit) names this command instead. Read [privacy and limits](privacy.md) before sharing this output.
 
 ## Evidence
 
@@ -228,6 +273,7 @@ Jalonne does not inspect submodule contents:
 
 - A `forbid` path inside a submodule is UNKNOWN and the command exits 2. Forbid the submodule path itself to reject the whole submodule.
 - A `*.` pattern covers only entries listed in this repository and can pass even if a submodule contains a match.
+- An allowed submodule can hold any file. Its path must be listed like any other.
 - A path inside a submodule fails `require` and `executable` because these rules need a file tracked by this repository.
 
-The JSON rule check IDs are `required_file`, `executable_file` and `forbidden_path`. Each detail is the supplied operand.
+The JSON rule check IDs are `required_file`, `executable_file` and `forbidden_path`. Each detail is the supplied operand. `unlisted_files` appears only with an `allow` rule, and its detail has the number of files that no rule lists.
