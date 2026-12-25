@@ -143,6 +143,7 @@ bool saved_root_selected(struct output *o, int dirfd, const char *root);
  * Both return 0 on success, SNAPSHOT_COMMIT_UNREADABLE when HEAD names an ID
  * that Git cannot read as a commit, and -1 on other failures. */
 enum { SNAPSHOT_COMMIT_UNREADABLE = -2 };
+struct inspection;
 int revision_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
 int snapshot_at_fd(struct session *s, struct output *o, int dirfd, const char *root);
 /* Look for index links whose folder holds files although Git cannot open a
@@ -163,6 +164,17 @@ enum submodule_folders {
  * so ask once per inspection. */
 enum submodule_folders unusable_submodules(struct output *o, int dirfd, const char *root,
                                            bool commits);
+/* Give visit each submodule that has a usable .git and a declaration, with the ID that
+ * commit records for it. dirfd is its folder and root the path of that folder. Until
+ * visit returns, every Git call inspects the repository of that .git, wherever it
+ * runs, and only a fixed number of them can start. False from visit ends the pass.
+ * in can hold the links of a scan, or is NULL. 0 when every such submodule was
+ * visited, or visit ended the pass, -1 otherwise. */
+typedef bool (*submodule_visitor)(void *context, struct output *o, int dirfd,
+                                  const char *root, char *id);
+int visit_submodules(const struct inspection *in, struct output *o, int dirfd,
+                     const char *root, const char *commit, submodule_visitor visit,
+                     void *context);
 /* The SUBMODULE_HERE case alone. 1 if so, 0 if not, -1 if the links could not be
  * listed. No Git call when started at the top. */
 int inside_unusable_submodule(struct output *o, const char *root);

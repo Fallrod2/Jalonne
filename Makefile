@@ -67,6 +67,7 @@ TEST_SCRIPTS = \
 	tests/unfinished.py \
 	tests/linked_git.py \
 	tests/submodule_folder.py \
+	tests/submodule_push.py \
 	tests/dashboard.py \
 	tests/dashboard_changes.py \
 	tests/compact_view.py \

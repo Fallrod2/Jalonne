@@ -238,9 +238,14 @@ Ces lignes n’apparaissent que s’il y a quelque chose à signaler, sauf `igno
 | `local_submodules` | `receipt`, `departure` : `WARNING` (`UNKNOWN` possible avec `departure`) | L’adresse d’un sous-module ne fonctionne que sur ta machine ou dans ton dépôt. Publie ce dépôt, lance `git submodule set-url CHEMIN ADRESSE`, puis fais un commit et un push. Voir [les sous-modules locaux](../departure.md#submodules-on-this-machine). |
 | `submodule_files` | `receipt`, `departure` : `UNKNOWN` | Un dossier de sous-module contient des fichiers sans `.git` utilisable, ou les dossiers sont illisibles. Copie d’abord ce dossier ailleurs, car `git submodule update` peut [remplacer tes modifications](../departure.md#submodule-folders-without-a-usable-git). |
 | `submodule_commit` | `receipt`, `departure` : `UNKNOWN` | Git ne peut lire aucun commit dans un dépôt de sous-module. Copie le dossier avant toute réparation, puis lance `git log -1` dans chaque sous-module pour [le trouver](../departure.md#submodule-repositories-without-a-commit). |
+| `submodule_uncached` | `receipt`, `departure` : `WARNING`, `UNKNOWN` ou `SKIPPED` | Ton projet enregistre un commit de sous-module absent des branches distantes en cache, ou la comparaison est impossible. Lance `j departure` dans chaque sous-module, puis [pousse le commit depuis le sous-module](#sous-modules). |
 | `history` | `departure` : `UNKNOWN` | L’historique est incomplet ou n’a pas pu être vérifié. C’est le cas de tout clone superficiel (shallow) : `git fetch --unshallow` récupère l’historique complet depuis le serveur. |
 
 La [référence du reçu](../specifications/receipt.md#check-reference) et la [référence du départ](../departure.md#check-reference) décrivent chaque ligne en anglais.
+
+### Sous-modules
+
+Un commit fait dans un sous-module se pousse depuis ce sous-module. Si tu ne pousses que le projet principal, le rendu désigne un commit qui n’existe que sur ta machine et un clone récursif échoue. `submodule_uncached` le signale à partir des branches distantes en cache, sans contacter de serveur. Si un camarade a poussé ce commit, lance d’abord `git fetch` dans le sous-module. Si HEAD y est détaché, crée une branche avec `git switch -c NOM` avant de pousser.
 
 ### Quand la révision diffère
 

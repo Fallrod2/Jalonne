@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "snapshot.h"
+#include "departure.h"
 #include "links.h"
 #include "missing.h"
 #include "modules.h"
@@ -1234,6 +1235,21 @@ static void symbolic_links(struct report *r, struct output *o, const char *live)
               "symbolic link leads outside the repository; its target is not in the submission");
 }
 
+/* The checkouts here tell whether others can fetch what the target commit records. */
+static void submodule_commits(struct report *r, struct output *o, const char *root,
+                              const char *live)
+{
+    enum submodule_refs refs = submodule_refs(NULL, o, -1, root, live);
+    if (!refs)
+        return;
+    const char *detail;
+    enum state state = submodule_refs_row(refs, &detail);
+    if (refs == SUBMODULE_REFS_UNKNOWN && git_last_failure() != GIT_FAILED)
+        detail = why(detail); /* A limit is no failure of Git. */
+    r->hint = SUBMODULE_REFS_HINT;
+    check(r, "submodule_uncached", state, detail);
+}
+
 static void inspect(struct report *r, struct output *o, struct options *opt, bool offline)
 {
     char root[WIDTH], local[65], live[65], tag_object[65], type[16], after[65];
@@ -1363,6 +1379,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "unpushed", known && has_head ? UNKNOWN : SKIPPED, "no comparison");
     }
     submodule_links(r, o, commit ? live : NULL, fetch);
+    if (commit && !folders)
+        submodule_commits(r, o, root, live);
     if (commit)
         symbolic_links(r, o, live);
     if (absent) {

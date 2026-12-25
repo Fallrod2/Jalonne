@@ -146,6 +146,8 @@ static const char *reason(const struct observation *o)
         return o->embedded < 0 ? "Index unavailable" : "Embedded Git repo";
     if (o->local_modules)
         return o->local_modules < 0 ? "Submodule unknown" : "Local submodule";
+    if (o->refs == SUBMODULE_REFS_UNCACHED || o->refs < 0)
+        return o->refs < 0 ? "Submodule unknown" : "Submodule not cached";
     if (o->now.staged || o->now.modified || o->now.untracked)
         return "Local edits";
     if (o->ahead && o->behind)
@@ -300,7 +302,7 @@ static void details(const struct history *h, const struct review *r, const struc
          !o->operation.kind || operation_pending(&o->operation) ? "j departure" :
          s->hidden ? "git ls-files -v :/" :
          s->staged || s->modified || s->untracked ? "git status --short" :
-         !o->tracked ? "j doctor" : o->embedded || o->submodules || o->local_modules ?
+         !o->tracked ? "j doctor" : o->embedded || o->submodules || o->local_modules || o->refs ?
              "j departure" :
          o->ahead || o->behind ? "j receipt (live)" :
          o->changed ? "Review branch and HEAD" : "j departure");

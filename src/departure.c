@@ -364,6 +364,21 @@ static void evidence_free(struct evidence *e)
     remotes_free(&e->places);
 }
 
+/* Add the options that select the counted refs. */
+static size_t cached_options(const struct evidence *e, bool hosted, char **args, size_t n)
+{
+    for (size_t i = 0; i < e->count; i++) {
+        if (hosted && e->folder[i])
+            continue;
+        /* A glob can also match the refs of a remote named below this one. */
+        for (size_t k = 0; k < e->excluded; k++)
+            if (hosted || e->writers[k] != 1)
+                args[n++] = e->excludes[k];
+        args[n++] = e->globs[i];
+    }
+    return n;
+}
+
 /* Commits of local branches, or at most one of head if it is not NULL, that no
  * cached remote branch contains. NULL when that cannot be established. A tip
  * absent from the list is published, so stay in path: from the root, Git could
@@ -388,15 +403,7 @@ static struct output *unpublished_commits(const struct evidence *e, const char *
         args[n++] = "-1";
     args[n++] = head ? (char *)head : "--branches";
     args[n++] = "--not";
-    for (size_t i = 0; i < e->count; i++) {
-        if (hosted && e->folder[i])
-            continue;
-        /* A glob can also match the refs of a remote named below this one. */
-        for (size_t k = 0; k < e->excluded; k++)
-            if (hosted || e->writers[k] != 1)
-                args[n++] = e->excludes[k];
-        args[n++] = e->globs[i];
-    }
+    n = cached_options(e, hosted, args, n);
     args[n++] = "--";
     args[n] = NULL;
     bool answered = !(dirfd < 0 ? git_run(list, args) : git_run_at(list, dirfd, args));
@@ -684,6 +691,80 @@ done:
     return note;
 }
 
+/* Compare one recorded commit as detached does with HEAD. Without a complete answer,
+ * tell what is missing. */
+static enum submodule_refs recorded_commit(struct output *o, int dirfd, char *id,
+                                           const struct evidence *e)
+{
+    bool warned = false;
+    struct output *list = unpublished_commits(e, ".", dirfd, false, id, &warned);
+    bool answered = list, found = list && !list->len;
+    free(list);
+    if (found)
+        return SUBMODULE_REFS_FOUND;
+    if (!answered) {
+        char commit[65 + sizeof "^{commit}"];
+        snprintf(commit, sizeof commit, "%s^{commit}", id);
+        return e->known && !warned && git_last_failure() == GIT_COMPLETED &&
+               GIT_AT(o, dirfd, "rev-parse", "--verify", "--quiet", commit) == 1 ?
+               SUBMODULE_REFS_ELSEWHERE : SUBMODULE_REFS_UNKNOWN;
+    }
+    if (GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository") ||
+        (strcmp(o->data, "true\n") && strcmp(o->data, "false\n")))
+        return SUBMODULE_REFS_UNKNOWN;
+    if (*o->data == 't')
+        return SUBMODULE_REFS_SHALLOW;
+    /* A remote that was not compared or not counted could hold the commit. */
+    if (e->unjudged || e->count == GLOBS)
+        return SUBMODULE_REFS_UNKNOWN;
+    char *args[GLOBS * (EXCLUDES + 1) + 4] = {"rev-list", "-1"};
+    size_t n = cached_options(e, false, args, 2);
+    args[n++] = "--";
+    if (e->count && (git_run_at(o, dirfd, args) || o->warned))
+        return SUBMODULE_REFS_UNKNOWN;
+    return e->count && o->len ? SUBMODULE_REFS_UNCACHED : SUBMODULE_REFS_ABSENT;
+}
+
+static bool compare_recorded(void *context, struct output *o, int dirfd, const char *root,
+                             char *id)
+{
+    enum submodule_refs *all = context;
+    struct evidence evidence = {0};
+    read_evidence(&evidence, ".", root, dirfd);
+    enum submodule_refs refs = recorded_commit(o, dirfd, id, &evidence);
+    evidence_free(&evidence);
+    if (refs == SUBMODULE_REFS_UNCACHED || *all == SUBMODULE_REFS_FOUND ||
+        (*all == SUBMODULE_REFS_ELSEWHERE && refs < 0))
+        *all = refs;
+    return refs != SUBMODULE_REFS_UNCACHED &&
+           (refs != SUBMODULE_REFS_UNKNOWN || git_last_failure() != GIT_TIMEOUT);
+}
+
+enum submodule_refs submodule_refs(const struct inspection *in, struct output *o, int dirfd,
+                                   const char *root, const char *commit)
+{
+    enum submodule_refs refs = SUBMODULE_REFS_FOUND;
+    if (visit_submodules(in, o, dirfd, root, commit, compare_recorded, &refs) &&
+        refs != SUBMODULE_REFS_UNCACHED)
+        refs = SUBMODULE_REFS_UNKNOWN;
+    return refs;
+}
+
+enum state submodule_refs_row(enum submodule_refs refs, const char **detail)
+{
+    *detail = refs == SUBMODULE_REFS_UNCACHED ?
+                  "recorded submodule commit not found on a cached remote branch" :
+              refs == SUBMODULE_REFS_ELSEWHERE ?
+                  "recorded submodule commit not in its checkout, not compared" :
+              refs == SUBMODULE_REFS_SHALLOW ?
+                  "submodule history may be incomplete, recorded commit not compared" :
+              refs == SUBMODULE_REFS_ABSENT ?
+                  "submodule without a cached remote branch, recorded commit not compared" :
+                  "recorded submodule commits not compared with cached remote branches";
+    return refs == SUBMODULE_REFS_UNCACHED ? WARNING :
+           refs == SUBMODULE_REFS_ELSEWHERE ? SKIPPED : UNKNOWN;
+}
+
 static void operation(struct report *r, struct output *o, int dirfd)
 {
     struct operation op;
@@ -959,6 +1040,15 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         hint(r, UNKNOWN, "Find it with git submodule status, copy it before any repair");
     } else if (folders)
         check(r, "submodule_files", UNKNOWN, "submodule folders unavailable");
+    /* A folder without a usable .git has no repository to ask. */
+    enum submodule_refs refs = folders || damaged || !s.head[0] ? SUBMODULE_REFS_FOUND :
+                               submodule_refs(NULL, o, dirfd, s.root, s.head);
+    if (refs) {
+        const char *detail;
+        enum state state = submodule_refs_row(refs, &detail);
+        check(r, "submodule_uncached", state, detail);
+        hint(r, state, SUBMODULE_REFS_HINT);
+    }
 
     /* Without a readable commit, another check already says so. */
     unsigned links = damaged || !s.head[0] ? 0 : outside_links(o, dirfd, s.head);

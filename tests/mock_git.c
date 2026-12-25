@@ -30,6 +30,12 @@ int git_set_limit(const char *seconds)
     return 0;
 }
 
+int git_set_allowance(int calls)
+{
+    (void)calls;
+    return calls;
+}
+
 enum git_failure git_last_failure(void)
 {
     return GIT_COMPLETED;

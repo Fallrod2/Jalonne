@@ -23,6 +23,7 @@ static int input_fd = -1; /* Set by git_feed for one call. */
 static bool packets_wanted, packets_seen;
 static int packet_fd = -1; /* Write end of the trace pipe during one ls-remote. */
 static int limit_ms = 10000;
+static int allowance = -1;
 static enum git_failure failure;
 
 void git_set_ssh_command(const char *command)
@@ -61,6 +62,13 @@ int git_set_limit(const char *seconds)
         return -1;
     limit_ms = value * 1000;
     return 0;
+}
+
+int git_set_allowance(int calls)
+{
+    int left = allowance;
+    allowance = calls;
+    return left;
 }
 
 static int cancelled(void)
@@ -382,6 +390,7 @@ static int collect(pid_t pid, int fd, int errfd, int tracefd, struct output *out
         last = now;
         if (used >= limit_ms) {
             failure = GIT_TIMEOUT;
+            allowance = allowance > 0 ? 0 : allowance;
             break;
         }
         if (eof) {
@@ -523,6 +532,14 @@ static int run(struct output *out, int dirfd, const char *executable,
 static int git_run_from(struct output *out, int dirfd, char *const args[],
                         git_consumer consume, void *context, bool plain)
 {
+    if (!allowance) {
+        out->len = 0;
+        out->warned = false;
+        out->data[0] = 0;
+        failure = failure == GIT_TIMEOUT ? GIT_TIMEOUT : GIT_FAILED;
+        return -1;
+    }
+    allowance -= allowance > 0;
     failure = GIT_FAILED;
     char *executable = git_executable();
     if (!executable) {

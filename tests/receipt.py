@@ -1204,6 +1204,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     (module / ".gitattributes").write_text("* filter=trap\n")
     git(module, "add", ".")
     git(module, "commit", "-m", "base")
+    git(module, "remote", "add", "origin", "https://example.invalid/module")
+    git(module, "update-ref", "refs/remotes/origin/main", "HEAD")
     git(parent, "add", "--force", "module")
     receipt(1, cwd=parent, staged="WARNING", unstaged="PASS")
     git(parent, "commit", "-m", "module")

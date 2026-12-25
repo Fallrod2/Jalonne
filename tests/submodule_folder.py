@@ -158,6 +158,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     top, folder, away = root / "outer", root / "outer/libs/mod", root / "away"
     git(root, "init", "-b", "main", "leaf")
     git(root / "leaf", "commit", "--allow-empty", "-m", "leaf")
+    git(root / "leaf", "remote", "add", "origin", "https://example.invalid/leaf")
+    git(root / "leaf", "update-ref", "refs/remotes/origin/main", "HEAD")
     git(root, "init", "-b", "main", "lib")
     (root / "lib/src").mkdir()
     (root / "lib/src/lib.c").write_text("one\n")
@@ -449,10 +451,11 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     checks(top, "departure", code=0, GIT_TRACE2_EVENT=str(trace))
     checks(top, "receipt", "--offline", code=2, GIT_TRACE2_EVENT=str(trace))
     events = trace.read_text()
-    # One process checks up to 64 folders. Departure and receipt each look twice.
+    # One process checks up to 64 folders. Departure and receipt each look twice, and
+    # departure once more before it compares the recorded commits.
     asked = [line for line in events.splitlines()
              if '"event":"start"' in line and "--resolve-git-dir" in line]
-    assert len(asked) == 8, len(asked)
+    assert len(asked) == 10, len(asked)
     assert '"event":"start"' in events and '"event":"child_start"' not in events
     last = top / names[-1]
     (last / ".git").write_text("gitdir: absent\n")
@@ -463,7 +466,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     (last / "draft").touch()
     refused(last)
     # A neighbor stays usable, even next to unusable ones.
-    assert "repository" not in checks(top / names[0], "departure", code=2)
+    assert "repository" not in checks(top / names[0], "departure", code=0)
     (last / "draft").unlink()
 
     # The number of folders that Git checks is bounded. Failures stay unknown.
