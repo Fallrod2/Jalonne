@@ -43,6 +43,7 @@ unit: j-mock
 TEST_SCRIPTS = \
 	tests/check_reference.py \
 	tests/receipt.py \
+	tests/receipt_branch_remote.py \
 	tests/receipt_next_step.py \
 	tests/receipt_operation.py \
 	tests/lfs_pointer.py \
