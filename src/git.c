@@ -25,6 +25,7 @@ static int packet_fd = -1; /* Write end of the trace pipe during one ls-remote. 
 static int limit_ms = 10000;
 static int allowance = -1;
 static enum git_failure failure;
+static bool missing_git;
 
 void git_set_ssh_command(const char *command)
 {
@@ -49,6 +50,12 @@ enum git_failure git_last_failure(void)
 void git_forget_failure(void)
 {
     failure = GIT_COMPLETED;
+    missing_git = false;
+}
+
+bool git_missing(void)
+{
+    return missing_git;
 }
 
 void git_set_cancel(int (*requested)(void))
@@ -543,16 +550,19 @@ static int git_run_from(struct output *out, int dirfd, char *const args[],
         out->warned = false;
         out->data[0] = 0;
         failure = failure == GIT_TIMEOUT ? GIT_TIMEOUT : GIT_FAILED;
+        missing_git = false;
         return -1;
     }
     allowance -= allowance > 0;
     failure = GIT_FAILED;
+    missing_git = false;
     char *executable = git_executable();
     if (!executable) {
         out->len = 0;
         out->warned = false;
         out->data[0] = 0;
         failure = GIT_NOT_STARTED;
+        missing_git = true;
         return 127;
     }
     char *argv[2100] = {
@@ -644,6 +654,7 @@ int git_feed(struct output *out, int dirfd, char *const args[], const char *line
     close(fd[1]);
     int result = -1;
     failure = GIT_NOT_STARTED;
+    missing_git = false;
     if (*sent) {
         input_fd = fd[0];
         result = git_run_from(out, dirfd, args, consume, context, false);

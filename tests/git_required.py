@@ -109,9 +109,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-git-required-") as directory:
                           ({"GIT_CONFIG_GLOBAL": str(config)}, "Git cannot start, run j doctor")):
         for args in (("spec", "check", str(rules)), ("receipt", "--offline")):
             text = run(*args, **extra)
-            if args[0] == "receipt" and detail.startswith("Git 2.45") and extra is not old:
-                detail = "Git could not start" # Its older wording for a missing Git.
-            assert detail in text and str(home) not in text, (args, text)
+            expected = ROW if args[0] == "receipt" and extra is not old and detail.startswith("Git 2.45") else detail
+            assert expected in text and str(home) not in text, (args, text)
+    # Missing Git in receipt JSON must keep UNKNOWN, exit 2, and name j doctor.
+    report = json.loads(run("receipt", "--offline", "--json", PATH=str(empty)))
+    assert report["exit_code"] == 2, report
+    assert report["checks"] == [{"id": "git", "status": "UNKNOWN", "detail": ROW}], report
     # A stalled Git is not asked for its version: that could cost a second limit.
     log = home / "calls"
     stalled = dict(fake(f'echo "$*" >> {shlex.quote(str(log))}; exec sleep 30'),
