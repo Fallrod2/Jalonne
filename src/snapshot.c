@@ -2053,13 +2053,157 @@ enum fetch_gap upstream_gap(struct remotes *b, int dirfd, const char *path,
                GAP_NONE : gap;
 }
 
+/* A ref name or a pattern, cut at its star. */
+struct pattern {
+    const char *head, *tail;
+    size_t before, after;
+    bool star;
+};
+
+enum { PATTERN_LIMIT = 1024 };
+
+/* False for what Git refuses in a refspec, or if --exclude would read it otherwise. */
+static bool read_pattern(struct pattern *p, const char *text, size_t size)
+{
+    const char *star = memchr(text, '*', size);
+    p->head = text;
+    p->star = star;
+    p->before = star ? (size_t)(star - text) : size;
+    p->tail = text + p->before + p->star;
+    p->after = size - p->before - p->star;
+    return size && size <= PATTERN_LIMIT && !memchr(p->tail, '*', p->after) &&
+           strcspn(text, "?[\\") >= size;
+}
+
+struct frozen {
+    bool (*add)(void *context, const char *ref);
+    void *context;
+    bool any;
+};
+
+/* Give the ref that this target makes of the text that the star stands for. */
+static bool freeze(struct frozen *f, const struct pattern *to, const char *text, size_t size)
+{
+    static const char below[] = "refs/remotes/";
+    char ref[2 * PATTERN_LIMIT + sizeof "refs/"];
+    /* Git completes the short form, but only without a pattern. */
+    bool complete = to->star || (to->before > 5 && !strncmp(to->head, "refs/", 5));
+    snprintf(ref, sizeof ref, "%s%.*s%.*s%.*s", complete ? "" : "refs/", (int)to->before,
+             to->head, (int)size, text, (int)to->after, to->tail);
+    size_t fixed = strcspn(ref, "*");
+    if (strncmp(ref, below, fixed < sizeof below - 1 ? fixed : sizeof below - 1))
+        return true;
+    f->any = true;
+    return f->add(f->context, ref);
+}
+
+/* Whether the exclusion can cover the ref that a source without a star names. Git
+ * completes a short one, other than HEAD, from what the server has, so any completion
+ * counts. */
+static bool names_excluded(const char *rule, const struct pattern *from)
+{
+    static const char *const forms[][2] = {
+        {"", ""}, {"refs/", ""}, {"refs/tags/", ""}, {"refs/heads/", ""},
+        {"refs/remotes/", ""}, {"refs/remotes/", "/HEAD"},
+    };
+    char ref[PATTERN_LIMIT + sizeof "refs/remotes//HEAD"];
+    bool full = (from->before > 5 && !strncmp(from->head, "refs/", 5)) ||
+                (from->before == 4 && !strncmp(from->head, "HEAD", 4));
+    size_t count = full ? 1 : sizeof forms / sizeof *forms;
+    for (size_t i = 0; i < count; i++) {
+        snprintf(ref, sizeof ref, "%s%.*s%s", forms[i][0], (int)from->before, from->head,
+                 forms[i][1]);
+        if (source_covers(rule, strlen(rule), ref))
+            return true;
+    }
+    return false;
+}
+
+/* Give the refs that this refspec writes from the sources that rule excludes. */
+static bool freeze_targets(struct frozen *f, const char *rule, const struct refspec *spec)
+{
+    const char *source = spec->source + (*spec->source == '+');
+    size_t size = (size_t)(spec->ref - 1 - source);
+    if (!size || (size == 1 && *source == '@')) { /* Both mean HEAD. */
+        source = "HEAD";
+        size = 4;
+    }
+    if (!strcmp(rule, "@"))
+        rule = "HEAD";
+    struct pattern out, from, to;
+    if (!read_pattern(&out, rule, strlen(rule)) || !read_pattern(&from, source, size) ||
+        !read_pattern(&to, spec->ref, strlen(spec->ref)) || from.star != to.star)
+        return false;
+    if (!from.star)
+        return !names_excluded(rule, &from) || freeze(f, &to, "", 0);
+    if (!out.star)
+        return !source_covers(source, size, rule) ||
+               freeze(f, &to, rule + from.before, out.before - from.before - from.after);
+    /* Both are patterns. The shorter start and the shorter end must fit the other. */
+    size_t start = out.before < from.before ? out.before : from.before;
+    size_t end = out.after < from.after ? out.after : from.after;
+    if (memcmp(out.head, from.head, start) ||
+        memcmp(out.tail + out.after - end, from.tail + from.after - end, end))
+        return true;
+    /* What the exclusion still asks of the text that the star of the source stands for. */
+    const char *first = out.head + start, *last = out.tail;
+    size_t head = out.before - start, tail = out.after - end;
+    char text[PATTERN_LIMIT + 2], ref[2 * PATTERN_LIMIT + 1];
+    int n = snprintf(text, sizeof text, "%.*s*%.*s", (int)head, first, (int)tail, last);
+    if (!freeze(f, &to, text, (size_t)n))
+        return false;
+    /* A shorter text can fit too, as the fixed parts of the source complete it: with
+     * refs/heads/ before the star, wip fits the exclusion of refs/, a star and /wip. */
+    for (size_t length = 0; length < head + tail; length++) {
+        for (size_t i = 0; i < length; i++)
+            text[i] = i < head ? first[i] : last[tail - (length - i)];
+        snprintf(ref, sizeof ref, "%.*s%.*s%.*s", (int)from.before, from.head, (int)length,
+                 text, (int)from.after, from.tail);
+        if (source_covers(rule, strlen(rule), ref) && !freeze(f, &to, text, length))
+            return false;
+    }
+    return true;
+}
+
+bool frozen_refs(const struct remotes *b, bool (*add)(void *context, const char *ref),
+                 void *context)
+{
+    struct frozen f = {add, context, false};
+    for (size_t i = 0; i < b->rule_count; i++)
+        for (size_t k = 0; b->rules[i].kind == RULE_EXCLUDE && k < b->spec_count; k++) {
+            const struct refspec *spec = &b->specs[k];
+            /* A mirror that copies each ref onto itself writes no cached ref. */
+            if (!strcmp(spec->name, b->rules[i].name) &&
+                (refspec_caches(spec->source, spec->ref) ||
+                 !strncmp(spec->ref, "refs/remotes/", 13)) &&
+                !freeze_targets(&f, b->rules[i].value, spec))
+                return false;
+        }
+    return !f.any || add(context, "refs/remotes/*/HEAD");
+}
+
+/* Stop at the pattern that covers the ref. */
+static bool leaves_out(void *context, const char *ref)
+{
+    return !source_covers(ref, strlen(ref), context);
+}
+
+bool cached_ref_frozen(const struct remotes *b, const char *ref)
+{
+    return !frozen_refs(b, leaves_out, (void *)ref);
+}
+
 enum fetch_gap upstream_exclusion(struct remotes *b, int dirfd, const char *path,
-                                  const char *branch)
+                                  const char *branch, const char *cached)
 {
     if (!remote_refspecs(b, dirfd, path))
         return GAP_UNREAD;
-    enum fetch_gap gap = any_exclusion(b) ? upstream_gap(b, dirfd, path, branch) : GAP_NONE;
-    return gap == GAP_EXCLUDED || gap == GAP_UNREAD ? gap : GAP_NONE;
+    if (!any_exclusion(b))
+        return GAP_NONE;
+    enum fetch_gap gap = upstream_gap(b, dirfd, path, branch);
+    return gap == GAP_EXCLUDED || gap == GAP_UNREAD ? gap :
+           !strncmp(cached, "refs/remotes/", 13) && cached_ref_frozen(b, cached) ?
+               GAP_EXCLUDED : GAP_NONE;
 }
 
 #define FETCH_ALL "git config --replace-all remote.REMOTE.fetch " \
@@ -2171,7 +2315,7 @@ int upstream_is_local(struct output *o, int dirfd, const char *path, const char 
                 cached_ref_place(&remotes, dirfd, path, root, remote, upstream);
     *several = several_push_addresses(&remotes, remote);
     if (local > -2) /* Do not ask a stalled Git again. */
-        *gap = upstream_exclusion(&remotes, dirfd, path, branch);
+        *gap = upstream_exclusion(&remotes, dirfd, path, branch, upstream);
     remotes_free(&remotes);
     return local;
 }

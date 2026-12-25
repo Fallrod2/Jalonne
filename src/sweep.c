@@ -101,14 +101,14 @@ static const struct sweep_cause *upstream_cause(const struct session *s, struct 
     if (!o->len || o->len > sizeof ref) /* The branch itself disappeared. */
         return &not_established;
     bool named = !strncmp(o->data, "refs/remotes/", 13);
+    memcpy(ref, o->data, o->len);
+    ref[o->len - 1] = 0;
     struct remotes remotes = {0};
-    enum fetch_gap gap = named ? upstream_exclusion(&remotes, dirfd, NULL, s->branch) :
+    enum fetch_gap gap = named ? upstream_exclusion(&remotes, dirfd, NULL, s->branch, ref) :
                          upstream_gap(&remotes, dirfd, NULL, s->branch);
     remotes_free(&remotes);
     if (!named || gap)
         return gap_cause(gap);
-    memcpy(ref, o->data, o->len);
-    ref[o->len - 1] = 0;
     /* The ref is there, so a query failed instead of finding nothing. */
     return missing_ref(o, dirfd, ref) ? &no_upstream : &query_failed;
 }

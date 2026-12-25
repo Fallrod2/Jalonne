@@ -80,6 +80,7 @@ TEST_SCRIPTS = \
 	tests/departure.py \
 	tests/departure_unknown.py \
 	tests/commit_dates.py \
+	tests/frozen_refs.py \
 	tests/terminal_escape.py \
 	tests/ownership.py \
 	tests/deleted_folder.py \
