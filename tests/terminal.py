@@ -593,16 +593,43 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pages-") as tmp:
         browse(size, unreadable)
     head.write_bytes(intact)
 
-    # A missing worktree keeps its warning above the same note.
+    # A missing worktree keeps its warning above the same note and shares resume's advice.
+    old_root = repo
     repo.rename(home / "moved")
     repo = home / "moved"
+    plain_missing = " ".join(sp.run([binary, "resume", "1"], cwd=home, env=env,
+                                    capture_output=True, text=True).stdout.split())
+    missing_cause = "Nothing exists at the saved path. The saved note is kept."
+    missing_next = ("Reconnect the disk if the project is on one. If the project moved, "
+                    "run j pause there with the note, then forget the old entry.")
+    assert missing_cause in plain_missing and missing_next in plain_missing, plain_missing
 
     def missing(proc):
-        pages(size, frame(size, b"\r"),
-              ("RESUME   project", old, "Warning  Saved worktree unavailable."))
+        text, _ = pages(size, frame(size, b"\r"),
+                        ("RESUME   project", old, "Warning  Saved worktree unavailable."))
+        assert missing_cause in text and missing_next in text, (size, text)
+        assert "word001 word002" in text, (size, text)
 
     for size in SIZES[:3]:
         browse(size, missing)
+
+    # A folder without .git also shares plain resume's cause and next step.
+    old_root.mkdir()
+    plain_nogit = " ".join(sp.run([binary, "resume", "1"], cwd=home, env=env,
+                                  capture_output=True, text=True).stdout.split())
+    nogit_cause = "The path exists, but cannot be opened as the saved repository."
+    nogit_next = "Check its .git before you change anything there. This saved entry is kept."
+    assert nogit_cause in plain_nogit and nogit_next in plain_nogit, plain_nogit
+
+    def no_git(proc):
+        text, _ = pages(size, frame(size, b"\r"),
+                        ("RESUME   project", old, "Warning  Saved worktree unavailable."))
+        assert nogit_cause in text and nogit_next in text, (size, text)
+        assert "word001 word002" in text, (size, text)
+
+    for size in SIZES[:3]:
+        browse(size, no_git)
+    old_root.rmdir()
 
     # Opened views name the right one of two equal folders. Notes that terminals
     # may draw wider than wcwidth reports must not scroll the pinned rows away.
