@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- When an absolute path matches no saved project, `j find` and `j go` explain how to search by physical path or folder name (#558).
+
 ## [0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) — 2026-12-25
 
 ### What you will notice
