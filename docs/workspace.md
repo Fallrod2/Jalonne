@@ -26,7 +26,7 @@ Pause, resume, `resume --path` and `resume --changes` name the cause and exit 2,
 - `Git was killed before it finished`: often a processor or memory limit of a shared machine. Try again.
 - `Git could not start, retry or run j doctor`: often a limit on the number of processes. Close some programs and try again.
 
-Pause then keeps the previous entry, and a saved project is not lost: do not forget its entry for this reason. `j spec check` and `j departure` use the same words. If the time runs out before the branch and commit are known, none of these commands waits for Git a second time.
+Pause then keeps the previous entry, and a saved project is not lost: do not forget its entry for this reason. `j spec check` and `j departure` use the same words. If the time runs out before the branch and commit are known, none of these commands waits for Git a second time. In `j -i`, a saved context opened with Enter names the same causes above the saved note.
 
 ## Unfinished Git operations
 

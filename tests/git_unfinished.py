@@ -1,13 +1,21 @@
 """Say that Git timed out, was killed or could not start instead of blaming the project."""
+import fcntl
 import json
 import os
 from pathlib import Path
+import pty
 import resource
+import select
 import shlex
 import shutil
+import struct
 import subprocess as sp
 import sys
 import tempfile
+import termios
+import time
+
+from pty_checks import FRAME, visible
 
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -16,6 +24,7 @@ if not __debug__:
 STALLED = "Git timed out, see JALONNE_GIT_TIMEOUT"
 KILLED = "Git was killed before it finished"
 IDLE = "Git could not start, retry or run j doctor"
+REQUIRED = "Git 2.45 or newer is required. Run j doctor"
 UNCHANGED = " Saved context is unchanged."
 
 
@@ -56,6 +65,51 @@ def every_command(cause, **options):
         text = run("departure", *project, **options)
         assert cause in text and "hint" not in text, text
     assert state.read_bytes() == db
+
+
+def warning(lines):
+    """The first warning, with the rows that continue it under its label."""
+    start = next(i for i, line in enumerate(lines) if line.startswith("Warning  "))
+    text = lines[start][9:]
+    for line in lines[start + 1:]:
+        if not line.startswith(" " * 9):
+            break
+        text += " " + line.strip()
+    return text
+
+
+def saved_context(size, **extra):
+    """Open the saved project in j -i. Return the warning of its first two pages."""
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
+    proc = sp.Popen([binary, "-i"], cwd=home, stdin=slave, stdout=slave, stderr=slave,
+                    env={**env, "TERM": "xterm", "NO_COLOR": "1", **extra})
+    shown = []
+    try:
+        for key in (b"", b"\r", b"j"):
+            if key:
+                os.write(master, key)
+            data, deadline = b"", time.monotonic() + 30
+            while not FRAME.search(data):
+                left = max(0, deadline - time.monotonic())
+                assert select.select([master], [], [], left)[0], (key, data)
+                data += os.read(master, 8192)
+            assert b"PRIVATE" not in data, data
+            if key:
+                lines = visible(data, *size)
+                assert lines[0] == "RESUME   api" and lines[1].startswith("Saved    main"), lines
+                assert any("Enter back    q quit" in line for line in lines), lines
+                shown.append((warning(lines), lines))
+    finally:
+        # Unread output can keep a child from exiting, so close the terminal first.
+        proc.kill()
+        os.close(slave)
+        os.close(master)
+        proc.wait(timeout=10)
+    (first, page), (second, after) = shown
+    assert first == second and any("  MORE  1-" in line for line in page), shown
+    assert page != after, shown
+    return first
 
 
 with tempfile.TemporaryDirectory(prefix="jalonne-git-unfinished-") as directory:
@@ -177,6 +231,32 @@ with tempfile.TemporaryDirectory(prefix="jalonne-git-unfinished-") as directory:
         assert failure("pause", GIT_DIR=str(repo / ".git"), **fake(body)) == (
             f"Cannot verify the GIT_DIR override. {cause}.{UNCHANGED}", "query_failed")
     print("ok a later call that does not finish is named too")
+
+    # The saved context of j -i uses the words of plain resume, on every page.
+    run("pause", "\n".join(f"step {i}" for i in range(40)), code=0)
+    unnamed = "Saved worktree unavailable."
+    for size in ((14, 38), (24, 80)):
+        for cause, body, match in ((STALLED, last, "*"), (KILLED, "kill -9 $$", "*"),
+                                   (IDLE, "exit 125", '*" rev-parse "*'),
+                                   (REQUIRED, "exit 129", "*"),
+                                   (KILLED, "kill -9 $$", '*"HEAD^{commit} "*')):
+            extra = fake(body, match)
+            seen = saved_context(size, **extra)
+            assert seen == cause + ".", (size, cause, seen)
+            assert seen == warning(run("resume", "1", cwd=home, **extra).splitlines())
+        # Git fails for the list, then never runs in a folder that cannot be opened.
+        extra = fake("kill -9 $$")
+        if os.getuid():
+            repo.chmod(0)
+            try:
+                assert saved_context(size, **extra) == unnamed
+            finally:
+                repo.chmod(0o700)
+        assert saved_context(size, **fake("exit 128")) == unnamed
+        repo.rename(home / "moved")
+        assert saved_context(size, **fake("kill -9 $$")) == unnamed
+        (home / "moved").rename(repo)
+    print("ok the saved context view names the cause like plain resume")
 
     # A complete answer still describes the project.
     assert failure("pause", cwd=plain) == ("Run j pause in a trusted Git worktree.",

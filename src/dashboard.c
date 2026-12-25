@@ -6,6 +6,7 @@
 #include "snapshot.h"
 #include "terminal.h"
 #include "workspace.h"
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -470,6 +471,7 @@ struct page {
     struct operation operation;
     enum saved_worktree_state state;
     enum saved_commit commit;
+    char cause[96];             /* Saved context only: warning when Git gave no commit. */
     char *text;
     size_t first, room, total;  /* Rows, as last drawn. */
     struct history *latest;     /* Saved context only: history as it opened. */
@@ -545,7 +547,18 @@ static int load_detail(struct page *p, const struct session *s)
     struct output *o = malloc(sizeof *o);
     if (!o)
         return -1;
+    /* If the folder cannot be opened, no Git runs. The list's last call is not the cause. */
+    git_forget_failure();
     p->state = session_now(s, &p->now, o, &p->operation, &p->commit, NULL);
+    if (p->state != SAVED_WORKTREE_AVAILABLE) {
+        /* The words of plain resume. Ask before any other Git call. */
+        bool error = p->state == SAVED_WORKTREE_ERROR;
+        const char *unfinished = error ? git_unfinished(o) : NULL;
+        snprintf(p->cause, sizeof p->cause, "Warning  %s%s", unfinished ? unfinished :
+                 *p->now.root ? "Current commit unreadable." :
+                 error && git_unsupported(o) ? GIT_REQUIRED_SENTENCE :
+                 "Saved worktree unavailable.", unfinished ? "." : "");
+    }
     free(o);
     size_t length;
     FILE *out = open_memstream(&p->text, &length);
@@ -687,13 +700,12 @@ static int detail_header(const struct page *p, const struct history *h,
             return used;
     }
     paint(v, REVIEW);
-    fputs(!available && *p->now.root ? "Warning  Current commit unreadable." :
-          !available ? "Warning  Saved worktree unavailable." :
-          v->width > 46 ? "Warning  Branch or commit changed since pause." :
-                          "Warning  Branch or commit changed.", stdout);
+    used += (int)rows(!available ? p->cause :
+                      v->width > 46 ? "Warning  Branch or commit changed since pause." :
+                                      "Warning  Branch or commit changed.",
+                      v->width - 1, 0, SIZE_MAX);
     paint(v, NORMAL);
-    putchar('\n');
-    return used + 1;
+    return used;
 }
 
 static int departure_header(const struct page *p, const struct history *h,
