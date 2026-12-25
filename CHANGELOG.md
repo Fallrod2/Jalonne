@@ -5,6 +5,7 @@
 - Keep the interactive list cursor on the selected project when the current folder is deleted or replaced, or when a bare layout adds an advice line (#496).
 - Fail `make check-format` when a script in `tests/` is missing from `TEST_SCRIPTS` and would never run (#462).
 - Name the Git command, the scenario and `tests/mock_git.c` when `make unit` meets a Git call without a scripted reply (#461).
+- Point to `git status` in `j doctor` when Git cannot open a repository, for example because a newer Git added an extension. The status and exit code are unchanged (#456).
 
 ## [0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) — 2026-12-25
 
