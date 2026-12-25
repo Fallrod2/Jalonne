@@ -35,6 +35,8 @@
 - Receipt warns before a push or merge that would bring back commits that someone may have removed from the server ([#701](https://github.com/Fallrod2/Jalonne/issues/701)).
 - The `local_tag` warning names the next step in a new optional `hint` ([#702](https://github.com/Fallrod2/Jalonne/issues/702)).
 - The guides warn that `git pull --rebase` can drop published commits after a forced push, and show how to recover them ([#703](https://github.com/Fallrod2/Jalonne/issues/703)).
+- When a tag or branch list is incomplete, departure names the Git command whose warning can show the file, and the guides cover extra files that iCloud Drive or a USB disk adds inside .git ([#713](https://github.com/Fallrod2/Jalonne/issues/713)).
+- Resume says when a paused folder was renamed only by letter case, and how to keep its note ([#714](https://github.com/Fallrod2/Jalonne/issues/714)).
 
 ## [0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) — 2026-12-25
 
