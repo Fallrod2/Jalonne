@@ -1202,6 +1202,41 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     broken.write_text("")
     loose("detached HEAD", other_branches="UNKNOWN")
     broken.unlink()
+    # A global fetch setting names a remote that this clone does not have.
+    absent = root / "absent-remote"
+    env["GIT_CONFIG_GLOBAL"] = str(absent)
+    kept = (repo / ".git/config").read_bytes()
+    for target in ("refs/remotes/upstream/pr/*", "refs/remotes/upstream/one",
+                   "remotes/upstream/one"):
+        source = "refs/pull/*/head" if "*" in target else "refs/heads/one"
+        absent.write_text(f'[remote "upstream"]\n\tfetch = +{source}:{target}\n')
+        loose(on_none, True)
+        # Its cached refs may come from anywhere, so they still count against certainty.
+        ref = target.replace("*", "7").replace("refs/", "", 1)
+        for name in (f"refs/{ref}", "refs/remotes/upstream/HEAD"):
+            git("update-ref", name, "HEAD")
+            loose("detached HEAD")
+            git("pack-refs", "--all")
+            loose("detached HEAD")
+            git("update-ref", "-d", name)
+        # Git leaves out this file without an error.
+        odd = repo / ".git/refs/remotes/upstream/HEAD"
+        odd.parent.mkdir(exist_ok=True)
+        odd.write_text("ref: refs/remotes/upstream/nowhere\n")
+        loose("detached HEAD")
+        odd.unlink()
+        loose(on_none, True)
+    # A failed look, or any address, even one that cannot be read.
+    env["PATH"] = f"{shim}{os.pathsep}{path}"
+    env["FAIL_ON"] = " --format=cached refs/remotes/upstream"
+    loose("detached HEAD")
+    del env["FAIL_ON"]
+    env["PATH"] = path
+    for key, value in (("pushurl", "git@example.invalid:x"), ("url", "\nx"), ("url", "x\ny")):
+        config(f"remote.upstream.{key}", value)
+        loose("detached HEAD")
+        (repo / ".git/config").write_bytes(kept)
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
     # An unfinished rebase has its own line.
     stop("rebase", "--exec", "false", "origin/main")
     loose("detached HEAD", operation="WARNING")

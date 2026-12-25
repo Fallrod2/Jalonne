@@ -308,6 +308,7 @@ struct evidence {
     size_t excluded, bytes;
     bool read, known, nearby; /* One of the counted remotes is a path. */
     bool unjudged; /* Refs that do not count may come from another repository. */
+    bool unaddressed; /* The same for remotes without any address. See all_judged. */
     bool several; /* The match of the current branch covers several push addresses. */
     bool malformed; /* Git gave a commit list that is not made of whole lines. */
     bool unconfirmed; /* A second look for listed commits did not finish. */
@@ -348,6 +349,23 @@ static void exclude_target(struct evidence *e, int place, const char *remote,
         exclude(e, place, "refs/remotes/", remote, "/HEAD");
 }
 
+/* Whether Git lists this remote without any address, as when only a global fetch
+ * setting names it. An address on several lines is listed twice. */
+static bool no_address(const struct remotes *b, const char *remote)
+{
+    size_t length = strlen(remote), bare = 0;
+    const char *next;
+    for (const char *p = b->list->data; length && *p; p = next) {
+        size_t n = strcspn(p, "\n");
+        next = p + n + (p[n] == '\n');
+        if (n <= length || strncmp(p, remote, length) || p[length] != '\t')
+            continue;
+        if (n > length + 1 || !p[n] || bare++)
+            return false;
+    }
+    return bare;
+}
+
 /* Any other ref below refs/remotes can be hand-made or left by a removed remote.
  * Skipping one only hides evidence of publication. */
 static void read_evidence(struct evidence *e, const char *path, const char *root, int dirfd)
@@ -362,7 +380,10 @@ static void read_evidence(struct evidence *e, const char *path, const char *root
             int place = remote_place(&e->places, dirfd, path, root, name);
             if (place)
                 exclude_target(e, place, name, ref);
-            e->unjudged |= place < 0;
+            if (place == -1 && no_address(&e->places, name))
+                e->unaddressed = true;
+            else
+                e->unjudged |= place < 0;
             if (place && place != 1)
                 continue;
         }
@@ -390,6 +411,56 @@ static void read_evidence(struct evidence *e, const char *path, const char *root
         e->globs[e->count++] = glob;
     }
     free(o);
+}
+
+/* Whether no cached ref exists that this refspec, or the HEAD of its remote, writes.
+ * A pattern counts for its whole directory. */
+static bool nothing_cached(struct evidence *e, struct output *o, const char *path,
+                           int dirfd, int common, bool reftable, const struct refspec *spec)
+{
+    size_t size = strlen(spec->name) + strlen(spec->ref) + sizeof "refs/remotes//HEAD";
+    char *below = malloc(size), *head = malloc(size), *item;
+    struct ref_names names = {.items = &item};
+    bool empty = false;
+    if (below && head) {
+        snprintf(head, size, "refs/remotes/%s/HEAD", spec->name);
+        snprintf(below, size, "%s%s", strncmp(spec->ref, "refs/", 5) ? "refs/" : "", spec->ref);
+        char *star = strchr(below, '*');
+        if (star) {
+            *star = 0;
+            *strrchr(below, '/') = 0;
+        }
+        int rc = DEPARTURE_GIT(o, dirfd, path, "for-each-ref", "--count=1",
+                               "--format=cached", below, head);
+        if (rc)
+            remotes_unfinished(&e->places);
+        empty = !rc && !o->len && !o->warned && refs_complete(&names, below, common, reftable) &&
+                refs_complete(&names, head, common, reftable);
+    }
+    free(below);
+    free(head);
+    return empty;
+}
+
+/* Whether every remote that could hold a commit was compared. One without an address
+ * and without a cached ref cannot. Asks Git only about remotes without an address, and
+ * once. Overwrites o. */
+static bool all_judged(struct evidence *e, struct output *o, const char *path, int dirfd)
+{
+    if (e->unjudged || !e->unaddressed)
+        return !e->unjudged;
+    bool reftable = false, complete;
+    int common = open_common(o, path, dirfd, &reftable, &complete), asked = 0;
+    for (size_t i = 0; !e->unjudged && i < e->places.spec_count; i++) {
+        const struct refspec *spec = &e->places.specs[i];
+        if (refspec_caches(spec->source, spec->ref) && no_address(&e->places, spec->name))
+            e->unjudged = common < 0 || ++asked > GLOBS ||
+                          !nothing_cached(e, o, path, dirfd, common, reftable, spec);
+    }
+    if (common >= 0)
+        close(common);
+    e->unaddressed = false;
+    return !e->unjudged;
 }
 
 static void evidence_free(struct evidence *e)
@@ -772,8 +843,8 @@ static const char *detached(struct output *o, const struct session *s, const cha
                                               &warned);
     *published = list && !list->len;
     /* A remote that was not compared or not counted could hold the commit. */
-    bool certain = list && !evidence->unjudged && !evidence->unconfirmed && listed &&
-                   evidence->count < GLOBS;
+    bool certain = list && list->len && !evidence->unconfirmed && listed &&
+                   evidence->count < GLOBS && all_judged(evidence, o, path, dirfd);
     free(list);
     if (*published)
         return "detached HEAD, commits on a cached remote branch";
@@ -1110,11 +1181,12 @@ static enum submodule_refs recorded_commit(struct output *o, int dirfd, char *id
     if (GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository") ||
         (strcmp(o->data, "true\n") && strcmp(o->data, "false\n")))
         return SUBMODULE_REFS_UNKNOWN;
-    if (*o->data == 't') /* git submodule update --depth fetches a commit by its ID. */
-        return e->count && !e->unjudged && cut_by_remote(o, dirfd, id) ?
+    bool shallow = *o->data == 't', judged = all_judged(e, o, ".", dirfd);
+    if (shallow) /* git submodule update --depth fetches a commit by its ID. */
+        return e->count && judged && cut_by_remote(o, dirfd, id) ?
                SUBMODULE_REFS_FOUND : SUBMODULE_REFS_SHALLOW;
     /* A remote that was not compared or not counted could hold the commit. */
-    if (e->unjudged || e->unconfirmed || e->count == GLOBS)
+    if (!judged || e->unconfirmed || e->count == GLOBS)
         return SUBMODULE_REFS_UNKNOWN;
     char *args[GLOBS * (EXCLUDES + 1) + 4] = {"rev-list", "-1"};
     size_t n = cached_options(e, false, args, 2);
@@ -1302,7 +1374,7 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
         valid = evidence->known && find_outside(&scan, reply, evidence, path, dirfd, true);
         outside = count_outside(&scan);
         /* A remote that could not be compared matters only if its refs hold a tag. */
-        if (valid && outside && evidence->unjudged)
+        if (valid && outside && (evidence->unjudged || evidence->unaddressed))
             unjudged = !find_outside(&scan, reply, evidence, path, dirfd, false) ||
                        count_outside(&scan) != outside;
     }
