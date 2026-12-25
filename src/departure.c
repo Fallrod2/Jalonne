@@ -497,6 +497,73 @@ static enum upstream_ref upstream_ref(struct output *o, const char *path, int di
     return REF_GONE;
 }
 
+/* Every cached ref in one Git reply, so that many gone upstreams need one call. */
+struct cached_refs {
+    struct output *list;
+    struct ref_names names; /* Sorted. */
+    bool read, usable; /* usable: absence from names means something. */
+    bool failed; /* Git did not answer, so do not ask it once per branch either. */
+};
+
+static void read_cached(struct cached_refs *c, const char *path, int dirfd)
+{
+    char below[] = "refs/remotes/";
+    c->read = true;
+    if (!(c->list = malloc(sizeof *c->list)))
+        return;
+    if (DEPARTURE_GIT(c->list, dirfd, path, "for-each-ref", "--format=%(refname)", below)) {
+        c->failed = git_last_failure() != GIT_OUTPUT_LIMIT;
+        return;
+    }
+    /* A warning can stand for an omitted ref, a cut line for several. */
+    size_t length = c->list->len, lines = 0;
+    if (c->list->warned || strlen(c->list->data) != length ||
+        (length && c->list->data[length - 1] != '\n'))
+        return;
+    for (const char *p = c->list->data; (p = strchr(p, '\n')); p++)
+        lines++;
+    if (!(c->names.items = malloc((lines + 1) * sizeof *c->names.items)))
+        return;
+    char *save = NULL;
+    for (char *p = strtok_r(c->list->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
+        if (strncmp(p, below, sizeof below - 1))
+            return;
+        c->names.items[c->names.count++] = p;
+    }
+    qsort(c->names.items, c->names.count, sizeof *c->names.items, compare_names);
+    c->usable = true;
+}
+
+/* The answer of upstream_ref from that list, or REF_FAILED if only Git can tell. Git
+ * can omit a loose ref that it cannot read, so its file must be absent too. */
+static enum upstream_ref listed_upstream(const struct cached_refs *c, int common,
+                                         bool reftable, char *upstream, const char *remote)
+{
+    enum { BELOW = sizeof "refs/remotes/" - 1 };
+    struct stat st;
+    if (!c->usable || common < 0 || strncmp(upstream, "refs/remotes/", BELOW) ||
+        bsearch(&upstream, c->names.items, c->names.count, sizeof upstream, compare_names) ||
+        (!reftable && (!fstatat(common, upstream, &st, AT_SYMLINK_NOFOLLOW) ||
+                       errno != ENOENT)))
+        return REF_FAILED;
+    /* Any other cached branch of this remote? */
+    size_t n = strlen(remote), low = 0, high = c->names.count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        const char *ref = c->names.items[middle] + BELOW;
+        int order = strncmp(ref, remote, n);
+        if (!order)
+            order = (unsigned char)ref[n] - '/';
+        if (!order)
+            return REF_GONE;
+        if (order < 0)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return REF_NEVER_CACHED;
+}
+
 /* Say why the current branch has no usable cached upstream, from configuration
  * and cached refs only. They cannot show what a server holds. */
 static const char *unpushed(const char *path, int dirfd, const char *branch, char *upstream,
@@ -600,6 +667,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         lines++;
     struct ref_names names = {.items = malloc((lines + 1) * sizeof *names.items)};
     const char *current = NULL, *seen = NULL;
+    struct cached_refs cached = {0};
     enum state status = UNKNOWN;
     int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0, circular = 0;
     int folders = 0, unreadable = 0, gone = 0;
@@ -695,9 +763,17 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             enum upstream_ref ref = REF_FAILED;
             if (!lost && sep[1] && !*track && strncmp(sep + 1, "refs/heads/", 11) &&
                 (reply || (reply = malloc(sizeof *reply)))) {
-                ref = upstream_ref(reply, path, dirfd, sep + 1, source, &seen);
-                if (ref == REF_FAILED)
-                    lost = git_problem(NULL);
+                if (!cached.read) {
+                    read_cached(&cached, path, dirfd);
+                    if (cached.failed)
+                        lost = git_problem(NULL);
+                }
+                ref = listed_upstream(&cached, common, reftable, sep + 1, source);
+                if (ref == REF_FAILED && !cached.failed) {
+                    ref = upstream_ref(reply, path, dirfd, sep + 1, source, &seen);
+                    if (ref == REF_FAILED)
+                        lost = git_problem(NULL);
+                }
             }
             gone += ref == REF_GONE;
             missing += ref != REF_GONE;
@@ -805,6 +881,8 @@ done:
     free(unpublished);
     free(unhosted);
     free(reply);
+    free(cached.list);
+    free(cached.names.items);
     return note;
 }
 
