@@ -226,8 +226,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-same-remote-") as directory:
             git("config", f"remote.{name}.url", address)
             current("folder", 0)
             sweep(0, True, False)
+        # Git for Windows writes a folder like this. Git here never reads C:/x, so
+        # that it leads back to this repository is not recognized.
+        for address in ("C:/x", "C:\\x", "z:/", "z:\\private-marker/x"):
+            git("config", f"remote.{name}.url", address)
+            current("folder", 0)
+            sweep(0, True, False)
         # Git takes the text before such a colon for a host.
-        for address in ("C:/x", "C:x", "file:me", "file:/me", "host.invalid:me"):
+        for address in ("C:x", "file:me", "file:/me", "host.invalid:me"):
             git("config", f"remote.{name}.url", address)
             current("hosted", 0)
             sweep(0, False, False)

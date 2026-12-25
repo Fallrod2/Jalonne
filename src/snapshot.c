@@ -1662,6 +1662,13 @@ void remotes_unfinished(struct remotes *b)
         b->cause = git_problem(NULL);
 }
 
+/* A path for any Git that can have written the cached refs. Git for Windows may have
+ * done so in a clone that is opened from WSL. */
+static bool folder_url(const char *url)
+{
+    return local_url(url) || drive_path(url);
+}
+
 /* The answer of remote_place. served is that of served_remote. */
 static int remote_is_local(struct remotes *b, int dirfd, const char *root,
                            const char *remote, bool *served)
@@ -1683,13 +1690,12 @@ static int remote_is_local(struct remotes *b, int dirfd, const char *root,
             continue;
         bool whole = n < sizeof url;
         snprintf(url, sizeof url, "%.*s", (int)(whole ? n : sizeof url - 1), p);
-        bool local = local_url(url);
-        if (!push && result == -1)
-            result = local;
-        else if (push && !result && local) {
+        bool local = local_url(url), folder = folder_url(url);
+        if (!push && result == -1) {
+            result = folder;
+            *served = !local;
+        } else if (push && !result && folder)
             result = 1; /* A push there moves the cached refs too. */
-            *served = true;
-        }
         /* Most push addresses repeat the fetch address. */
         if (!local || !whole || !strcmp(url, tried))
             continue;
@@ -1754,7 +1760,7 @@ static bool other_path_remote(const struct output *list, const char *remote)
         /* Only this address counts, never the lines after it. */
         snprintf(url, sizeof url, "%.*s", (int)(size < sizeof url ? size : sizeof url - 1),
                  tab + 1);
-        if (!size || local_url(url))
+        if (!size || folder_url(url))
             return true;
     }
     return false;

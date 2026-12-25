@@ -335,13 +335,15 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-upstream-") as directory:
         assert (b"upstream is a local path" in plain) is (local is True), plain
 
     noticed, silent = (folder, only(1), True), (None, None, False)
-    for push in (str(usb), "../private-marker-usb.git", usb.as_uri(), str(root / "absent")):
+    for push in (str(usb), "../private-marker-usb.git", usb.as_uri(), str(root / "absent"),
+                 "C:/private-marker.git", "c:\\private-marker.git"):
         git("config", "remote.origin.pushurl", push)
         served(*noticed)
     # One path among several push addresses may be the only one that accepted.
     git("config", "--add", "remote.origin.pushurl", hosted)
     served(*noticed)
-    for push in (hosted, "git@example.invalid:private-marker.git"):
+    for push in (hosted, "git@example.invalid:private-marker.git", "C:private-marker.git",
+                 "CD:/private-marker.git", "1:/private-marker.git"):
         git("config", "--replace-all", "remote.origin.pushurl", push)
         served(*silent)
     git("config", "--unset", "remote.origin.pushurl")
@@ -393,3 +395,20 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-upstream-") as directory:
            ("SKIPPED", "1 with an unreadable upstream address"), None, 2)
     env["GIT_CONFIG_GLOBAL"] = os.devnull
     print("ok a push address that is a folder, behind a hosted fetch address")
+
+    # A remote on a Windows drive, in a clone that is opened from WSL.
+    config.write_text(kept)
+    git("config", "--unset", "remote.origin.pushurl")
+    for drive in ("C:/Users/private-marker.git", "C:\\Users\\private-marker.git", "d:/x"):
+        git("config", "remote.origin.url", drive)
+        served(folder, only(1), True)
+        text = run(repo, binary, "receipt", "--offline", "--json", code=2)
+        assert b"local_remote" not in text, text
+    # A remote of the user's settings is judged without asking Git about it.
+    git("branch", "--no-track", "loose", "main")
+    git("config", "--remove-section", "remote.origin")
+    shared.write_text('[remote "origin"]\n\turl = C:/private-marker.git\n'
+                      "\tfetch = +refs/heads/*:refs/remotes/origin/*\n")
+    env["GIT_CONFIG_GLOBAL"] = str(shared)
+    served(folder, only(2), True)
+    print("ok a remote on a Windows drive")
