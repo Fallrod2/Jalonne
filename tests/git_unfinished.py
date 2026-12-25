@@ -252,7 +252,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-git-unfinished-") as directory:
                 assert saved_context(size, **extra) == unnamed
             finally:
                 repo.chmod(0o700)
-        assert saved_context(size, **fake("exit 128")) == unnamed
+        assert saved_context(size, **fake("exit 128", '*" rev-parse "*')) == unnamed
+        assert saved_context(size, **fake("exit 69")) == "Git cannot start. Run j doctor."
         repo.rename(home / "moved")
         assert saved_context(size, **fake("kill -9 $$")) == unnamed
         (home / "moved").rename(repo)
@@ -261,7 +262,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-git-unfinished-") as directory:
     # A complete answer still describes the project.
     assert failure("pause", cwd=plain) == ("Run j pause in a trusted Git worktree.",
                                            "worktree_unavailable")
-    refused = fake("exit 128")
+    refused = fake("exit 128", '*" rev-parse "*')
     assert failure("pause", **refused)[1] == "worktree_unavailable"
     assert failure("resume", "--changes", **refused) == (
         "Saved worktree or current commit unavailable.", "worktree_unavailable")

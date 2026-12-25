@@ -420,10 +420,11 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
                                                   path_only ? NULL : &commit,
                                                   path_only || json ? NULL : &names);
     const char *unfinished = state == SAVED_WORKTREE_ERROR ? git_unfinished(o) : NULL;
+    const char *problem = state == SAVED_WORKTREE_ERROR && !unfinished && !*now.root ?
+                          git_start_problem(o) : NULL;
     char cause[80];
     snprintf(cause, sizeof cause, "%s%s", unfinished ? unfinished :
-             state == SAVED_WORKTREE_ERROR && !*now.root && git_unsupported(o) ?
-             GIT_REQUIRED_SENTENCE : "Saved worktree unavailable.", unfinished ? "." : "");
+             problem ? problem : "Saved worktree unavailable.", unfinished ? "." : "");
     free(o);
     bool available = state == SAVED_WORKTREE_AVAILABLE;
     int unavailable = state == SAVED_WORKTREE_UNAVAILABLE;
@@ -504,7 +505,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
             printf("\nWarning  %s\n", *now.root && !unfinished ?
                    "Current branch or commit unreadable. Try git fsck there." : cause);
             if (!*now.root && !unfinished)
-                path_advice(s, state, strcmp(cause, GIT_REQUIRED_SENTENCE));
+                path_advice(s, state, !problem);
         }
         if (*s->note) {
             fputs("Note     ", stdout);
@@ -654,16 +655,16 @@ static int pause_project(const char *note, bool json, bool keep_note)
     const char *override = pause_override(o);
     if (override) {
         char message[200];
-        const char *cause = git_unfinished(o);
+        const char *cause = git_unfinished(o), *problem;
         if (cause)
             snprintf(message, sizeof message, "Cannot verify the %s override. %s. "
                      "Saved context is unchanged.", override, cause);
+        else if ((problem = git_start_problem(o)))
+            snprintf(message, sizeof message, "Cannot verify the %s override. %s "
+                     "Saved context is unchanged.", override, problem);
         else
-            snprintf(message, sizeof message, git_unsupported(o) ?
-                     "Cannot verify the %s override. " GIT_REQUIRED_SENTENCE
-                     " Saved context is unchanged." :
-                     "%s override does not match this worktree. Saved context is unchanged.",
-                     override);
+            snprintf(message, sizeof message, "%s override does not match this worktree. "
+                     "Saved context is unchanged.", override);
         free(o);
         return error_result(json, 2, cause ? CODE_QUERY_FAILED : CODE_GIT_OVERRIDE, message);
     }
@@ -674,9 +675,9 @@ static int pause_project(const char *note, bool json, bool keep_note)
         pending_operation(&op, o, -1);
     int ignored = rc ? -1 : directory_ignored(o, s.root);
     bool outer = !rc && inside_unusable_submodule(o, s.root) > 0;
-    bool unsupported = rc && !cause && !*s.root && git_unsupported(o);
+    const char *problem = rc && !cause && !*s.root ? git_start_problem(o) : NULL;
     bool gone = rc && !cause && !*s.root && folder_gone();
-    bool refused = rc && !cause && !*s.root && !gone && !unsupported && repository_refused(o, -1);
+    bool refused = rc && !cause && !*s.root && !gone && !problem && repository_refused(o, -1);
     free(o);
     if (outer)
         return error_result(json, 2, CODE_SUBMODULE, "This submodule folder has no usable .git. "
@@ -686,11 +687,15 @@ static int pause_project(const char *note, bool json, bool keep_note)
         snprintf(message, sizeof message, "%s. Saved context is unchanged.", cause);
         return error_result(json, 2, CODE_QUERY_FAILED, message);
     }
+    if (problem && !gone) {
+        char message[120];
+        snprintf(message, sizeof message, "%s Saved context is unchanged.", problem);
+        return error_result(json, 2, CODE_WORKTREE_UNAVAILABLE, message);
+    }
     if (rc)
         return error_result(json, 2, CODE_WORKTREE_UNAVAILABLE, *s.root ?
             "Cannot read the current branch or commit. Saved context is unchanged." :
             gone ? GONE_SENTENCE " Saved context is unchanged." :
-            unsupported ? GIT_REQUIRED_SENTENCE " Saved context is unchanged." :
             refused ? REFUSED_SENTENCE " Saved context is unchanged." :
             "Run j pause in a trusted Git worktree.");
     strcpy(s.note, note);

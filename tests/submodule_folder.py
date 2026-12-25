@@ -388,6 +388,42 @@ with tempfile.TemporaryDirectory(prefix="jalonne-submodule-") as home:
     outer(2, loose, "UNKNOWN")
     refused(build)
     (build / "draft").unlink()
+    # Finder leaves this file where it shows a folder. It hides nothing beside it.
+    finder = [path / ".DS_Store" for path in (folder, build.parent, build)]
+    for path in finder:
+        path.write_bytes(b"Bud1")
+        outer()
+    views()
+    described(build, "outer")
+    for path in (folder / "a", folder / "z", build / ".ds_store2", build / ".DS_Store.c"):
+        path.touch()
+        outer(2, loose, "UNKNOWN")
+        refused(build)
+        path.unlink()
+    for path in finder:
+        path.unlink()
+        path.symlink_to("absent")  # A link, even a dangling one, is no such file.
+        outer(2, loose, "UNKNOWN")
+        path.unlink()
+        path.mkdir()
+        outer()  # An empty directory, like any other.
+        (path / "draft").touch()
+        outer(2, loose, "UNKNOWN")
+        (path / "draft").unlink()
+        path.rmdir()
+        path.write_bytes(b"Bud1")
+    outer()
+    for path in finder:
+        path.unlink()
+    # An unusable .git that holds only this file is as good as an empty one.
+    marker.mkdir()
+    (marker / ".DS_Store").touch()
+    outer()
+    (marker / "config").touch()
+    outer(2, loose, "UNKNOWN")
+    (marker / "config").unlink()
+    (marker / ".DS_Store").unlink()
+    marker.rmdir()
     if os.geteuid():
         build.chmod(0)
         outer(2, unread, "UNKNOWN")
