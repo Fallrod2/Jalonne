@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Explain empty option values in receipt, including an unset shell variable and an empty `--require=` (#486).
+- Handle spaces in the temporary directory used by the terminal and HTTPS tests (#520).
 - Keep the interactive list cursor on the selected project when the current folder is deleted or replaced, or when a bare layout adds an advice line (#496).
 - Fail `make check-format` when a script in `tests/` is missing from `TEST_SCRIPTS` and would never run (#462).
 - Name the Git command, the scenario and `tests/mock_git.c` when `make unit` meets a Git call without a scripted reply (#461).
