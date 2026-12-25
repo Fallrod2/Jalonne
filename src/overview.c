@@ -142,10 +142,23 @@ static void summary(const struct review *r, const struct screen *v)
     putchar('\n');
 }
 
+/* The alert to name when there is room for one. Folders that Git never compared come
+ * last in the plain row, but they can hide an edit. */
+static const struct sweep_alert *leading(const struct observation *o,
+                                         const struct sweep_alert *alerts, size_t n)
+{
+    size_t i = 0;
+    while (o->submodules && i + 1 < n && !alerts[i + 1].operation)
+        i++;
+    return &alerts[i];
+}
+
 static const char *reason(const struct observation *o)
 {
-    if (!o->available)
-        return "Path unavailable";
+    if (o->worktree) /* Set exactly when no snapshot is available. */
+        return o->worktree->brief;
+    if (o->upstream && sweep_store_unavailable(o))
+        return o->upstream->brief;
     if (o->now.conflicts > 0)
         return "Merge conflicts";
     if (o->now.staged < 0)
@@ -158,16 +171,10 @@ static const char *reason(const struct observation *o)
         return "Operation unknown";
     if (operation_pending(&o->operation))
         return "Operation pending";
-    if (o->submodules)
-        return o->submodules == SUBMODULE_NO_COMMIT ? "Submodule no commit" :
-                                                      "Submodule unusable";
-    if (o->embedded)
-        return o->embedded == MODULES_NOT_FETCHED ? "Modules not fetched" :
-               o->embedded < 0 ? "Index unavailable" : "Embedded Git repo";
-    if (o->local_modules)
-        return o->local_modules < 0 ? "Submodule unknown" : "Local submodule";
-    if (o->refs == SUBMODULE_REFS_UNCACHED || o->refs < 0)
-        return o->refs < 0 ? "Submodule unknown" : "Submodule not cached";
+    struct sweep_alert alerts[SWEEP_ALERTS];
+    size_t n = sweep_alerts(o, alerts);
+    if (n) /* Only submodules are left. */
+        return leading(o, alerts, n)->brief;
     if (o->now.staged || o->now.modified || o->now.untracked)
         return "Local edits";
     if (o->ahead && o->behind)
@@ -252,13 +259,139 @@ static void note_preview(const struct screen *v, const char *note)
     line(v, "NOTE", text);
 }
 
+#define RESCAN "Press r to sweep again"
+
+static void sentence(const struct screen *v, const char *name, char *text)
+{
+    *text = (char)toupper((unsigned char)*text);
+    line(v, name, text);
+}
+
+/* Join the alerts after what precedes them. False if that needs more than room columns or
+ * would show the same word for two of them. */
+static bool join(char text[256], const char *first, const struct sweep_alert *alerts, size_t n,
+                 int length, const char *gap, int room)
+{
+    int used = snprintf(text, 256, "%s", first);
+    const char *last = "";
+    for (size_t i = 0; i < n; i++) {
+        const struct sweep_alert *a = &alerts[i];
+        const char *word = length > 1 ? a->text : length ? a->brief : a->word;
+        if (!strcmp(word, last))
+            return false;
+        used += snprintf(text + used, 256 - (size_t)used, "%s%s%s", used ? gap : "", word,
+                         length > 1 ? a->kind : "");
+        if (used > room)
+            return false;
+        last = word;
+    }
+    return used <= room;
+}
+
+/* Describe the changes and every alert in room columns. True if some are only counted. */
+static bool worktree(const struct observation *o, int room, char text[256])
+{
+    const struct session *s = &o->now;
+    struct sweep_alert alerts[SWEEP_ALERTS];
+    size_t n = sweep_alerts(o, alerts);
+    bool wide = room >= 43, edits = s->staged || s->modified || s->untracked;
+    const char *gap = wide ? "   " : "  ";
+    char first[128] = "", conflicts[32];
+    if (n && !edits && alerts->operation) {
+        operation_text(&o->operation, room, text);
+        return false;
+    }
+    conflict_label(s, gap, conflicts);
+    if (s->staged < 0) {
+        char cause[48];
+        scan_text(s, room - (int)strlen(conflicts) - (n ? 11 : 0), cause);
+        snprintf(first, sizeof first, "%s%s", conflicts, cause);
+    } else if (edits || !n)
+        snprintf(first, sizeof first, wide ? "%s%d staged   %d modified   %d new" :
+                 "%sS%d  M%d  ?%d", conflicts, s->staged, s->modified, s->untracked);
+    for (int length = 2; length >= 0; length--)
+        if (join(text, first, alerts, n, length, gap, room))
+            return false;
+    if (!n)
+        return false;
+    /* Conflicts are edits, so their number is enough when space is short. */
+    conflict_label(s, "", conflicts);
+    if (*conflicts && s->staged >= 0 && join(text, conflicts, alerts, n, 0, gap, room))
+        return false;
+    /* Name the leading alert if it fits and count the others. */
+    const struct sweep_alert *a = leading(o, alerts, n);
+    const char *const names[] = {a->brief, a->word};
+    for (int i = 0; n > 1 && i < 2; i++)
+        if (snprintf(text, 256, "%s%s%s%s+%zu more", first, *first ? gap : "", names[i], gap,
+                     n - 1) <= room)
+            return true;
+    if (snprintf(text, 256, "%s%s+%zu more", first, gap, n) <= room)
+        return true;
+    /* A scan cause without room counts as one more. */
+    snprintf(text, 256, "%s%s+%zu more", *conflicts ? conflicts : "edits", gap,
+             n + (s->staged < 0));
+    return true;
+}
+
+/* The cached counts, or why there are none, in the longest words that fit. */
+static void cached(const struct observation *o, int room, char text[128])
+{
+    if (!o->tracked) {
+        const struct sweep_cause *cause = o->upstream;
+        if (!cause || !cause->brief)
+            strcpy(text, "upstream unknown");
+        else if (snprintf(text, 128, "upstream unknown (%s)", cause->why.text) > room &&
+                 snprintf(text, 128, "unknown, %s", cause->brief) > room)
+            snprintf(text, 128, "%s", cause->brief);
+        return;
+    }
+    bool several = o->several > 0;
+    const char *place = o->local < 0 ? "address unknown" : o->local > 1 ? "same repository" :
+                        o->local ? "local path" : "";
+    const char *brief = o->local < 0 ? place : o->local > 1 ? "same repo" :
+                        o->local ? "local" : "";
+    if (snprintf(text, 128, "%u ahead   %u behind%s%s%s", o->ahead, o->behind,
+                 *place ? "   " : "", place, several ? "   several push addresses" : "") <= room ||
+        snprintf(text, 128, "%u ahead   %u behind%s%s%s", o->ahead, o->behind,
+                 *brief ? "  " : "", brief, several ? "  several pushes" : "") <= room ||
+        snprintf(text, 128, "+%u -%u%s%s%s", o->ahead, o->behind,
+                 *brief ? "  " : "", brief, several ? "  several pushes" : "") <= room)
+        return;
+    if (several && snprintf(text, 128, "+%u -%u %s 2+ pushes", o->ahead, o->behind,
+                            o->local < 0 ? "address?" : brief) <= room)
+        return;
+    /* A local path alone never needs a review, the counts do. Otherwise the place does. */
+    if (o->local == 0 || o->local == 1)
+        snprintf(text, 128, "+%u -%u%s", o->ahead, o->behind, several ? "  2+ pushes" : "");
+    else
+        snprintf(text, 128, "%s%s", brief, several ? "  2+ pushes" : "");
+}
+
+/* A command for this checkout, or NULL to sweep again. */
+static const char *step(const struct observation *o, bool narrow)
+{
+    const struct session *s = &o->now;
+    const struct scan_cause *cause = scan_cause(s);
+    struct sweep_alert alerts[SWEEP_ALERTS];
+    return o->upstream && sweep_store_unavailable(o) ? o->upstream->next :
+           s->conflicts > 0 ? "git status" :
+           cause ? narrow ? cause->narrow : cause->next :
+           sweep_alerts(o, alerts) ? "j departure" :
+           s->hidden ? "git ls-files -v :/" :
+           !o->tracked && o->upstream ? o->upstream->next :
+           s->staged || s->modified || s->untracked ? "git status --short" :
+           o->ahead || o->behind ? "j receipt (live)" :
+           o->changed ? "Review branch and HEAD" : "j departure";
+}
+
 static void details(const struct history *h, const struct review *r, const struct screen *v)
 {
     size_t i = r->index[r->cursor];
     const struct session *saved = &h->items[i];
     const struct observation *o = &r->results[i];
     const struct session *s = &o->now;
-    char text[128];
+    int room = v->width - 13;
+    char text[256];
     if (r->note) {
         char date[32];
         local_date(saved->saved, date);
@@ -271,39 +404,23 @@ static void details(const struct history *h, const struct review *r, const struc
         line(v, "FULL", text);
         return;
     }
-    if (!o->available) {
-        line(v, "WORKTREE", "Path unavailable");
+    if (o->worktree) {
+        const char *next = o->worktree->next;
+        snprintf(text, sizeof text, "%s", o->worktree->brief);
+        sentence(v, "WORKTREE", text);
         line(v, "CACHED", "Unknown");
         line(v, "SAVED", *saved->branch ? saved->branch : "detached");
-        line(v, "NEXT", "Check the saved path");
+        if (next && !strcmp(next, SWEEP_RESUME)) {
+            snprintf(text, sizeof text, "%s %zu", next, i + 1);
+            line(v, "NEXT", text);
+        } else
+            line(v, next ? "IN REPO" : "NEXT", next ? next : RESCAN);
         return;
     }
-    char conflicts[32];
-    conflict_label(s, v->width < 56 ? "  " : "   ", conflicts);
-    if (s->staged < 0) {
-        char cause[48];
-        scan_text(s, v->width - 13 - (int)strlen(conflicts), cause);
-        snprintf(text, sizeof text, "%s%s", conflicts, cause);
-    } else if (!s->staged && !s->modified && !s->untracked && !o->embedded &&
-             !o->submodules && (!o->operation.kind || operation_pending(&o->operation)))
-        operation_text(&o->operation, v->width - 13, text);
-    else if (v->width < 56)
-        snprintf(text, sizeof text, "%sS%d  M%d  ?%d%s", conflicts,
-                 s->staged, s->modified, s->untracked,
-                 o->submodules ? "  submodule" : o->embedded > 0 ? "  embedded" : "");
-    else
-        snprintf(text, sizeof text, "%s%d staged   %d modified   %d new%s", conflicts,
-                 s->staged, s->modified, s->untracked,
-                 o->submodules ? "   submodule" : o->embedded > 0 ? "   embedded" : "");
+    bool more = worktree(o, room, text);
     line(v, "WORKTREE", text);
-    if (o->tracked)
-        snprintf(text, sizeof text, "%u ahead   %u behind%s", o->ahead, o->behind,
-                 o->local < 0 ? "   address unknown" : !o->local ? "" :
-                 o->local > 1 ? v->width < 56 ? "  same repo" : "   same repository" :
-                 v->width < 56 ? "  local" : "   local path");
-    else
-        strcpy(text, "Upstream unknown");
-    line(v, "CACHED", text);
+    cached(o, room, text);
+    sentence(v, "CACHED", text);
     if (o->changed && !strcmp(saved->head, s->head))
         strcpy(text, "Branch changed");
     else if (o->commit > SAVED_COMMIT_CONTAINED) /* 25 columns at most. */
@@ -316,16 +433,14 @@ static void details(const struct history *h, const struct review *r, const struc
     else
         snprintf(text, sizeof text, "%.9s  unchanged", *s->head ? s->head : "unborn");
     line(v, "REVISION", text);
-    const struct scan_cause *cause = scan_cause(s);
-    line(v, "IN REPO", s->conflicts > 0 ? "git status" :
-         cause ? v->width < 54 ? cause->narrow : cause->next :
-         !o->operation.kind || operation_pending(&o->operation) ? "j departure" :
-         s->hidden ? "git ls-files -v :/" :
-         s->staged || s->modified || s->untracked ? "git status --short" :
-         !o->tracked ? "j doctor" : o->embedded || o->submodules || o->local_modules || o->refs ?
-             "j departure" :
-         o->ahead || o->behind ? "j receipt (live)" :
-         o->changed ? "Review branch and HEAD" : "j departure");
+    const char *next = step(o, v->width < 54);
+    /* Only departure names the alerts that the panel could not. */
+    if (more && next && strcmp(next, "j departure") &&
+        snprintf(text, sizeof text, "%s, j departure", next) <= room)
+        next = text;
+    else if (more)
+        next = "j departure";
+    line(v, next ? "IN REPO" : "NEXT", next ? next : RESCAN);
 }
 
 static void draw(const struct history *h, const struct review *r, const struct screen *v)

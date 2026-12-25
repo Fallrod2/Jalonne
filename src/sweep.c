@@ -13,28 +13,38 @@ const char *sweep_status(int code)
 }
 
 /* A worktree cause is the whole message, the others qualify unknown evidence. */
+static const struct sweep_cause
+    unavailable = {{CODE_WORKTREE_UNAVAILABLE, "worktree unavailable"},
+                   "path unavailable", SWEEP_RESUME},
+    unreadable = {{CODE_QUERY_FAILED, "worktree unavailable (Git query failed)"},
+                  "Git query failed", "j doctor"},
+    no_git = {{CODE_QUERY_FAILED, GIT_REQUIRED}, "Git 2.45+ required", "j doctor"},
+    commit_unreadable = {{CODE_COMMIT_UNREADABLE, "current commit unreadable"},
+                         "commit unreadable", "git fsck"},
+    replaced = {{CODE_CHANGED, "worktree changed during inspection"}, "worktree changed", NULL},
+    unchecked = {{CODE_QUERY_FAILED, "cannot recheck worktree"}, "recheck failed", NULL},
+    moved = {{CODE_CHANGED, "repository changed or unavailable during inspection"},
+             "repository changed", NULL},
+    head_moved = {{CODE_CHANGED, "HEAD changed during inspection"}, "HEAD changed", NULL},
+    no_commit = {{CODE_NO_COMMIT, "no local commit"}, "no local commit", "j departure"},
+    detached = {{CODE_DETACHED, "detached HEAD"}, "detached HEAD", "j departure"},
+    shallow = {{CODE_SHALLOW, "shallow history"}, "shallow history", "j doctor"},
+    no_store = {{CODE_OBJECTS, "alternate store unavailable"}, "store unavailable", "j doctor"},
+    no_upstream = {{CODE_NO_UPSTREAM, "no cached remote upstream"},
+                   "no cached upstream", "j departure"},
+    left_out = {{CODE_NO_UPSTREAM, "upstream left out by the fetch settings"},
+                "upstream left out", "j departure"},
+    no_refspec = {{CODE_NO_UPSTREAM, "remote without fetch settings"},
+                  "no fetch settings", "j departure"},
+    query_failed = {{CODE_QUERY_FAILED, "Git query failed"}, "Git query failed", NULL},
+    not_established = {{CODE_OTHER, NULL}, NULL, NULL};
+
+/* The row already names this evidence. */
 static const struct cause
-    unavailable = {CODE_WORKTREE_UNAVAILABLE, "worktree unavailable"},
-    unreadable = {CODE_QUERY_FAILED, "worktree unavailable (Git query failed)"},
-    no_git = {CODE_QUERY_FAILED, GIT_REQUIRED},
-    commit_unreadable = {CODE_COMMIT_UNREADABLE, "current commit unreadable"},
-    replaced = {CODE_CHANGED, "worktree changed during inspection"},
-    unchecked = {CODE_QUERY_FAILED, "cannot recheck worktree"},
-    moved = {CODE_CHANGED, "repository changed or unavailable during inspection"},
-    head_moved = {CODE_CHANGED, "HEAD changed during inspection"},
-    loose = {CODE_SUBMODULE, NULL}, /* The row already names this evidence. */
+    loose = {CODE_SUBMODULE, NULL},
     unborn = {CODE_SUBMODULE_COMMIT, NULL},
     uncompared = {CODE_SUBMODULE_REFS, NULL},
-    no_commit = {CODE_NO_COMMIT, "no local commit"},
-    detached = {CODE_DETACHED, "detached HEAD"},
-    shallow = {CODE_SHALLOW, "shallow history"},
-    no_store = {CODE_OBJECTS, "alternate store unavailable"},
-    no_upstream = {CODE_NO_UPSTREAM, "no cached remote upstream"},
-    left_out = {CODE_NO_UPSTREAM, "upstream left out by the fetch settings"},
-    no_refspec = {CODE_NO_UPSTREAM, "remote without fetch settings"},
-    unresolved = {CODE_SUBMODULE_ADDRESS, NULL},
-    query_failed = {CODE_QUERY_FAILED, "Git query failed"},
-    not_established = {CODE_OTHER, NULL};
+    unresolved = {CODE_SUBMODULE_ADDRESS, NULL};
 
 /* NULL when the changes were counted. */
 static const struct cause *changes_cause(const struct session *s)
@@ -50,7 +60,7 @@ static bool missing_ref(struct output *o, int dirfd, char *ref)
 }
 
 /* Call only after the cached counts failed. Claim a cause on positive evidence. */
-static const struct cause *upstream_cause(const struct session *s, struct output *o, int dirfd)
+static const struct sweep_cause *upstream_cause(const struct session *s, struct output *o, int dirfd)
 {
     if (!*s->branch)
         return &detached;
@@ -81,7 +91,7 @@ static const struct cause *upstream_cause(const struct session *s, struct output
 }
 
 /* NULL while HEAD still names the observed branch and commit. */
-static const struct cause *revision_cause(const struct session *s, struct output *o, int dirfd)
+static const struct sweep_cause *revision_cause(const struct session *s, struct output *o, int dirfd)
 {
     int rc = GIT_AT(o, dirfd, "symbolic-ref", "--quiet", "HEAD");
     if (rc)
@@ -105,7 +115,7 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
     }
     int result = 2;
     struct inspection first = {0}, last = {0};
-    const struct cause *mixed = NULL; /* Why the observation may combine two repositories. */
+    const struct sweep_cause *mixed = NULL; /* Why the observation may combine two repositories. */
     int snapshot = inspect_at_fd(&obs->now, o, worktree.fd, saved->root, &first);
     obs->available = !snapshot;
     if (!obs->available) {
@@ -205,22 +215,74 @@ done:
     return result;
 }
 
+bool sweep_store_unavailable(const struct observation *obs)
+{
+    return obs->upstream == &no_store;
+}
+
 static const char *reason(const struct observation *obs)
 {
-    /* An unavailable object store can also make the scan fail. */
-    const struct cause *first = obs->worktree ? obs->worktree :
-                                obs->upstream == &no_store ? obs->upstream :
+    const struct cause *upstream = obs->upstream ? &obs->upstream->why : NULL;
+    const struct cause *first = obs->worktree ? &obs->worktree->why :
+                                sweep_store_unavailable(obs) ? upstream :
                                 obs->changes ? obs->changes :
                                 obs->submodules == SUBMODULE_NO_COMMIT ? &unborn :
-                                obs->submodules > 0 ? &loose : obs->upstream;
+                                obs->submodules > 0 ? &loose : upstream;
     if (!first && obs->embedded >= 0 && obs->local_modules < 0)
         first = &unresolved;
     if (!first && obs->embedded >= 0 && obs->refs < 0)
-        first = obs->refs == SUBMODULE_REFS_UNKNOWN ? &query_failed : &uncompared;
+        first = obs->refs == SUBMODULE_REFS_UNKNOWN ? &query_failed.why : &uncompared;
     if (!first && (!obs->operation.kind || obs->local < 0 || obs->embedded < 0 ||
                    obs->submodules < 0))
-        first = &query_failed;
+        first = &query_failed.why;
     return first ? first->code : CODE_OTHER;
+}
+
+size_t sweep_alerts(const struct observation *obs, struct sweep_alert found[SWEEP_ALERTS])
+{
+    static const struct sweep_alert
+        unfetched = {"embedded repositories unknown (.gitmodules not fetched)", "",
+                     "modules not fetched", "submodule", false},
+        no_index = {"embedded repositories unknown", "", "index unavailable", "embedded", false},
+        embedded = {"embedded repository without its files", "",
+                    "embedded Git repo", "embedded", false},
+        address = {"submodule address unknown", "", "unknown module url", "submodule", false},
+        local = {"submodule url only works here", "", "local submodule", "submodule", false},
+        folders = {"submodule folders unknown", "", "submodule unchecked", "submodule", false},
+        no_tip = {NO_SUBMODULE_COMMIT, "", "submodule no commit", "submodule", false},
+        unusable = {LOOSE_SUBMODULE_FILES, "", "submodule unusable", "submodule", false},
+        uncached = {"submodule commit on no cached remote branch", "",
+                    "submodule not cached", "submodule", false},
+        elsewhere = {"submodule commit not in its checkout", "",
+                     "submodule not here", "submodule", false},
+        cut = {"submodule history may be incomplete", "", "submodule shallow", "submodule", false},
+        no_remote = {"submodule without a cached remote branch", "",
+                     "submodule no remote", "submodule", false},
+        failed = {"submodule commits not compared", "", "submodule unknown", "submodule", false},
+        state = {"operation unknown", "", "operation unknown", "operation", true},
+        autostash = {"autostash pending", "", "autostash pending", "autostash", true};
+    size_t n = 0;
+    if (obs->embedded)
+        found[n++] = obs->embedded == MODULES_NOT_FETCHED ? unfetched :
+                     obs->embedded < 0 ? no_index : embedded;
+    if (obs->local_modules && obs->embedded >= 0)
+        found[n++] = obs->local_modules < 0 ? address : local;
+    if (obs->submodules)
+        found[n++] = obs->submodules < 0 ? folders :
+                     obs->submodules == SUBMODULE_NO_COMMIT ? no_tip : unusable;
+    else if (obs->refs)
+        found[n++] = obs->refs == SUBMODULE_REFS_UNCACHED ? uncached :
+                     obs->refs == SUBMODULE_REFS_ELSEWHERE ? elsewhere :
+                     obs->refs == SUBMODULE_REFS_SHALLOW ? cut :
+                     obs->refs == SUBMODULE_REFS_ABSENT ? no_remote : failed;
+    const char *kind = obs->operation.kind;
+    if (!kind)
+        found[n++] = state;
+    else if (strcmp(kind, "none"))
+        found[n++] = (struct sweep_alert){"unfinished ", kind, kind, kind, true};
+    if (obs->operation.autostash)
+        found[n++] = autostash;
+    return n;
 }
 
 static void unknown(const char *evidence, const char *conflicts, const struct cause *cause)
@@ -274,7 +336,7 @@ static void row(const struct session *s, const struct observation *obs,
     printf("%-8s  j resume %-2zu   ", status, number);
     write_string(project_name(s), false);
     if (!obs->available) {
-        printf("   %s\n", obs->worktree->text);
+        printf("   %s\n", obs->worktree->why.text);
         return;
     }
     if (obs->changed)
@@ -290,25 +352,10 @@ static void row(const struct session *s, const struct observation *obs,
     else if (obs->now.staged || obs->now.modified || obs->now.untracked)
         printf("   %s%d staged, %d modified, %d new", conflicts, obs->now.staged,
                obs->now.modified, obs->now.untracked);
-    if (obs->embedded)
-        fputs(obs->embedded == MODULES_NOT_FETCHED ?
-                  "   embedded repositories unknown (.gitmodules not fetched)" :
-              obs->embedded < 0 ? "   embedded repositories unknown" :
-                                  "   embedded repository without its files", stdout);
-    if (obs->local_modules && obs->embedded >= 0)
-        fputs(obs->local_modules < 0 ? "   submodule address unknown" :
-                               "   submodule url only works here", stdout);
-    if (obs->submodules)
-        fputs(obs->submodules < 0 ? "   submodule folders unknown" :
-              obs->submodules == SUBMODULE_NO_COMMIT ? "   " NO_SUBMODULE_COMMIT :
-              "   " LOOSE_SUBMODULE_FILES, stdout);
-    else if (obs->refs)
-        fputs(obs->refs == SUBMODULE_REFS_UNCACHED ?
-                  "   submodule commit on no cached remote branch" :
-              obs->refs == SUBMODULE_REFS_ELSEWHERE ? "   submodule commit not in its checkout" :
-              obs->refs == SUBMODULE_REFS_SHALLOW ? "   submodule history may be incomplete" :
-              obs->refs == SUBMODULE_REFS_ABSENT ? "   submodule without a cached remote branch" :
-                  "   submodule commits not compared", stdout);
+    struct sweep_alert alerts[SWEEP_ALERTS];
+    size_t count = sweep_alerts(obs, alerts), i = 0;
+    for (; i < count && !alerts[i].operation; i++)
+        printf("   %s%s", alerts[i].text, alerts[i].kind);
     if (obs->tracked)
         printf("   %u ahead, %u behind%s%s", obs->ahead, obs->behind,
                obs->local < 0 ? "   upstream address unknown" :
@@ -316,13 +363,9 @@ static void row(const struct session *s, const struct observation *obs,
                obs->local ? "   upstream is a local path" : "",
                obs->several > 0 ? "   upstream has several push addresses" : "");
     else
-        unknown("upstream unknown", "", obs->upstream);
-    if (!obs->operation.kind)
-        fputs("   operation unknown", stdout);
-    else if (strcmp(obs->operation.kind, "none"))
-        printf("   unfinished %s", obs->operation.kind);
-    if (obs->operation.autostash)
-        fputs("   autostash pending", stdout);
+        unknown("upstream unknown", "", obs->upstream ? &obs->upstream->why : NULL);
+    for (; i < count; i++)
+        printf("   %s%s", alerts[i].text, alerts[i].kind);
     putchar('\n');
 }
 
