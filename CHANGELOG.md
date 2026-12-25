@@ -42,6 +42,7 @@
 - Departure and receipt warn, and sweep asks for a review, when a file or folder was renamed only by letter case on a volume that ignores case, as on macOS. Exit 0 becomes 1 ([#711](https://github.com/Fallrod2/Jalonne/issues/711)).
 - On such volumes the result is UNKNOWN when tracked names cannot be compared, including beyond fixed limits ([#711](https://github.com/Fallrod2/Jalonne/issues/711)).
 - On such volumes the warning also covers a folder that Git tracks in two letter cases, and says what to do when a pull brought the rename ([#711](https://github.com/Fallrod2/Jalonne/issues/711)).
+- A passing `executable` rule has a hint when a UTF-8 byte order mark before `#!` can stop the script from starting. The guide covers scripts that `eol=crlf` breaks at checkout ([#727](https://github.com/Fallrod2/Jalonne/issues/727)).
 
 ## [0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) — 2026-12-25
 
