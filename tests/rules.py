@@ -74,6 +74,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
 
     edge = "space at edge of path"
     wildcard = "unsupported wildcard, only forbid *.SUFFIX is accepted"
+    one_file = "unsupported wildcard, require and executable name one file each"
     component = "empty, . or .. component in path"
     for ending in (b"\n", b"\r\n"):
         prefix = ending.join([b"# sample", b"", b"jarvis-spec 1", b"require private",
@@ -91,9 +92,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
                              (b"require private2/", "trailing slash in path"),
                              (b"forbid src\\private2", "backslash in path"),
                              (b"forbid *.a\\b", "backslash in path"),
-                             (b"require *.private", wildcard), (b"forbid **/*.a", wildcard),
+                             (b"require *.private", one_file), (b"forbid **/*.a", wildcard),
                              (b"forbid *.", wildcard), (b"forbid *.a/b", wildcard),
-                             (b"forbid private?", wildcard), (b"require a[1].c", wildcard),
+                             (b"forbid private?", wildcard), (b"require a[1].c", one_file),
+                             (b"executable bin/*.sh", one_file),
                              (b"require ./private2", component), (b"require ..", component),
                              (b"require ../private", component), (b"forbid a/./b", component),
                              (b"forbid a//b", component), (b"forbid a//", component),
