@@ -308,6 +308,7 @@ struct evidence {
     size_t excluded, bytes;
     bool read, known, nearby; /* One of the counted remotes is a path. */
     bool unjudged; /* Refs that do not count may come from another repository. */
+    bool several; /* The match of the current branch covers several push addresses. */
     bool malformed; /* Git gave a commit list that is not made of whole lines. */
 };
 
@@ -497,10 +498,78 @@ static enum upstream_ref upstream_ref(struct output *o, const char *path, int di
     return REF_GONE;
 }
 
+/* Every cached ref in one Git reply, so that many gone upstreams need one call. */
+struct cached_refs {
+    struct output *list;
+    struct ref_names names; /* Sorted. */
+    bool read, usable; /* usable: absence from names means something. */
+    bool failed; /* Git did not answer, so do not ask it once per branch either. */
+};
+
+static void read_cached(struct cached_refs *c, const char *path, int dirfd)
+{
+    char below[] = "refs/remotes/";
+    c->read = true;
+    if (!(c->list = malloc(sizeof *c->list)))
+        return;
+    if (DEPARTURE_GIT(c->list, dirfd, path, "for-each-ref", "--format=%(refname)", below)) {
+        c->failed = git_last_failure() != GIT_OUTPUT_LIMIT;
+        return;
+    }
+    /* A warning can stand for an omitted ref, a cut line for several. */
+    size_t length = c->list->len, lines = 0;
+    if (c->list->warned || strlen(c->list->data) != length ||
+        (length && c->list->data[length - 1] != '\n'))
+        return;
+    for (const char *p = c->list->data; (p = strchr(p, '\n')); p++)
+        lines++;
+    if (!(c->names.items = malloc((lines + 1) * sizeof *c->names.items)))
+        return;
+    char *save = NULL;
+    for (char *p = strtok_r(c->list->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
+        if (strncmp(p, below, sizeof below - 1))
+            return;
+        c->names.items[c->names.count++] = p;
+    }
+    qsort(c->names.items, c->names.count, sizeof *c->names.items, compare_names);
+    c->usable = true;
+}
+
+/* The answer of upstream_ref from that list, or REF_FAILED if only Git can tell. Git
+ * can omit a loose ref that it cannot read, so its file must be absent too. */
+static enum upstream_ref listed_upstream(const struct cached_refs *c, int common,
+                                         bool reftable, char *upstream, const char *remote)
+{
+    enum { BELOW = sizeof "refs/remotes/" - 1 };
+    struct stat st;
+    if (!c->usable || common < 0 || strncmp(upstream, "refs/remotes/", BELOW) ||
+        bsearch(&upstream, c->names.items, c->names.count, sizeof upstream, compare_names) ||
+        (!reftable && (!fstatat(common, upstream, &st, AT_SYMLINK_NOFOLLOW) ||
+                       errno != ENOENT)))
+        return REF_FAILED;
+    /* Any other cached branch of this remote? */
+    size_t n = strlen(remote), low = 0, high = c->names.count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        const char *ref = c->names.items[middle] + BELOW;
+        int order = strncmp(ref, remote, n);
+        if (!order)
+            order = (unsigned char)ref[n] - '/';
+        if (!order)
+            return REF_GONE;
+        if (order < 0)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return REF_NEVER_CACHED;
+}
+
 /* Say why the current branch has no usable cached upstream, from configuration
- * and cached refs only. They cannot show what a server holds. */
+ * and cached refs only. They cannot show what a server holds. gap tells whether the
+ * fetch settings leave its upstream out. */
 static const char *unpushed(const char *path, int dirfd, const char *branch, char *upstream,
-                            const char *remote)
+                            const char *remote, struct remotes *places, enum fetch_gap *gap)
 {
     static const char unusable[] = "no usable cached remote upstream";
     static const char unread[] = "cannot read remotes or cached remote branches";
@@ -517,6 +586,11 @@ static const char *unpushed(const char *path, int dirfd, const char *branch, cha
         result = "no remote configured";
     if (rc)
         goto done;
+    if (!*upstream && (*gap = upstream_gap(places, dirfd, path, branch))) {
+        result = *gap == GAP_UNREAD ? unread :
+                 "this clone keeps no cached copy of this branch, its fetch settings leave it out";
+        goto done;
+    }
     /* A configured upstream can have another name. */
     if (*upstream && strncmp(upstream, "refs/heads/", 11)) {
         const char *seen = NULL;
@@ -600,9 +674,11 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         lines++;
     struct ref_names names = {.items = malloc((lines + 1) * sizeof *names.items)};
     const char *current = NULL, *seen = NULL;
+    struct cached_refs cached = {0};
     enum state status = UNKNOWN;
     int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0, circular = 0;
-    int folders = 0, unreadable = 0, gone = 0;
+    int folders = 0, unreadable = 0, gone = 0, unfetched = 0;
+    enum fetch_gap gap = GAP_NONE, other_gap = GAP_NONE;
     struct output *unpublished = NULL, *unhosted = NULL, *reply = NULL;
     bool failed = false, warned = false, compared = false, unjudged = false, cut = !complete;
     enum remote_note note = NO_NOTE;
@@ -695,12 +771,29 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             enum upstream_ref ref = REF_FAILED;
             if (!lost && sep[1] && !*track && strncmp(sep + 1, "refs/heads/", 11) &&
                 (reply || (reply = malloc(sizeof *reply)))) {
-                ref = upstream_ref(reply, path, dirfd, sep + 1, source, &seen);
-                if (ref == REF_FAILED)
-                    lost = git_problem(NULL);
+                if (!cached.read) {
+                    read_cached(&cached, path, dirfd);
+                    if (cached.failed)
+                        lost = git_problem(NULL);
+                }
+                ref = listed_upstream(&cached, common, reftable, sep + 1, source);
+                if (ref == REF_FAILED && !cached.failed) {
+                    ref = upstream_ref(reply, path, dirfd, sep + 1, source, &seen);
+                    if (ref == REF_FAILED)
+                        lost = git_problem(NULL);
+                }
             }
+            /* Git reports no upstream that the fetch settings leave out. */
+            enum fetch_gap left_out = lost || sep[1] ? GAP_NONE :
+                                      upstream_gap(&evidence->places, dirfd, path, name);
+            if (left_out == GAP_UNREAD)
+                lost = evidence->places.cause;
             gone += ref == REF_GONE;
-            missing += ref != REF_GONE;
+            if (left_out > GAP_NONE) {
+                unfetched++;
+                other_gap = left_out;
+            } else
+                missing += ref != REF_GONE;
             continue;
         }
         if (published || diverged)
@@ -710,6 +803,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         if (equal) {
             current = "matches cached upstream";
             status = PASS;
+            evidence->several = several_push_addresses(&evidence->places, source) > 0;
         } else if (published) {
             current = "commits on a cached remote branch";
             status = PASS;
@@ -732,7 +826,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                                  "behind cached upstream";
             status = WARNING;
         } else {
-            current = cause ? cause : unpushed(path, dirfd, name, sep + 1, source);
+            current = cause ? cause : unpushed(path, dirfd, name, sep + 1, source,
+                                               &evidence->places, &gap);
         }
     }
     /* A cut history can hide a merge base, so only unequal tips are certain. */
@@ -756,10 +851,12 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     /* Git can omit damaged refs from a successful list. Never pass on absence. */
     enum state clear = damaged ? UNKNOWN : PASS;
     check(r, "current_branch", status == PASS ? clear : status, current);
+    if (gap > GAP_NONE)
+        hint(r, status, fetch_gap_hint(gap));
     if (unsaved)
         hint(r, status, "Keep them with git switch -c NAME before you switch to another branch");
     free(names.items);
-    char summary[320];
+    char summary[384];
     int n = !complete && (ahead || behind) ?
         snprintf(summary, sizeof summary,
                  "%d total, %d differ with relation unknown, %d without cached upstream",
@@ -770,6 +867,9 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     if (gone && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n,
                       ", %d whose cached upstream is gone", gone);
+    if (unfetched && n > 0 && (size_t)n < sizeof summary)
+        n += snprintf(summary + n, sizeof summary - (size_t)n,
+                      ", %d left out by the fetch settings of this clone", unfetched);
     if (elsewhere && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n,
                       ", %d on a cached remote branch", elsewhere);
@@ -784,11 +884,13 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         n += snprintf(summary + n, sizeof summary - (size_t)n, ", %s", doubt);
     if (!all_listed && n > 0 && (size_t)n < sizeof summary)
         snprintf(summary + n, sizeof summary - (size_t)n, ", list incomplete");
-    status = missing || gone || !all_listed || unjudged || (doubt && evidence->malformed) ?
-             UNKNOWN :
+    status = missing || gone || unfetched || !all_listed || unjudged ||
+             (doubt && evidence->malformed) ? UNKNOWN :
              ahead || behind || circular ? WARNING : clear;
     check(r, "other_branches", status, summary);
-    if (missing || gone || ahead || behind || circular || !all_listed || unjudged)
+    if (other_gap > GAP_NONE && other_gap != gap)
+        hint(r, status, fetch_gap_hint(other_gap));
+    if (missing || gone || unfetched || ahead || behind || circular || !all_listed || unjudged)
         hint(r, status, "Review individual branches with git branch -vv");
     /* A path can be a network share, so this never changes the verdict. */
     if (folders || unreadable) {
@@ -805,6 +907,8 @@ done:
     free(unpublished);
     free(unhosted);
     free(reply);
+    free(cached.list);
+    free(cached.names.items);
     return note;
 }
 
@@ -1170,13 +1274,18 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "repository", UNKNOWN, cause);
         return;
     }
-    enum submodule_folders folders = *s.root ? unusable_submodules(o, dirfd, s.root, false) :
-                                               SUBMODULES_USABLE;
+    /* One listing of the index for every question about submodules before the closing
+     * scan. If it failed, that is the answer here, and the others ask Git again. */
+    struct inspection in = {0};
+    enum submodule_folders folders = !*s.root ? SUBMODULES_USABLE :
+                                     !inspection_list(&in, o, dirfd) ? SUBMODULES_UNKNOWN :
+                                     inspected_submodules(&in, o, dirfd, s.root, false);
     const char *unlisted = folders == SUBMODULES_UNKNOWN ?
                            git_problem("submodule folders unavailable") : NULL;
     if (folders == SUBMODULE_HERE) {
         check(r, "repository", UNKNOWN, OUTER_PROJECT_ONLY);
         hint(r, UNKNOWN, "Copy this folder before any repair or git submodule update");
+        inspection_close(&in);
         return;
     }
     /* A confirmed root can still hold readable branches and stashes. */
@@ -1191,6 +1300,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
                 hint(r, UNKNOWN, GONE_HINT);
             else if (!cause && !unsupported && repository_refused(o, dirfd))
                 hint(r, UNKNOWN, REFUSED_HINT);
+            inspection_close(&in);
             return;
         }
         s.staged = s.modified = s.untracked = -1;
@@ -1207,7 +1317,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     changes(r, "modified", s.modified, reason);
     changes(r, "untracked", s.untracked, reason);
     char pointers[80];
-    if (submodule_changes(o, dirfd, path, s.modified, pointers)) {
+    if (!inspection_no_links(&in) &&
+        submodule_changes(o, dirfd, path, s.modified, pointers)) {
         check(r, "submodule_changes", SKIPPED, pointers);
         hint(r, SKIPPED, SUBMODULE_CHANGES_HINT);
     }
@@ -1217,8 +1328,13 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "conflicts", s.conflicts ? FAIL : PASS,
               s.conflicts ? "unmerged entries" : "none");
 
-    int local, embedded = embedded_repositories(o, dirfd, path, &local);
-    if (embedded < 0)
+    if (in.listed)
+        git_forget_failure();
+    int local, embedded = inspected_embedded(&in, o, dirfd, path, &local);
+    if (embedded == MODULES_NOT_FETCHED) {
+        check(r, "embedded_repos", UNKNOWN, ".gitmodules not fetched by this partial clone");
+        hint(r, UNKNOWN, "Fetch it with git show HEAD:.gitmodules");
+    } else if (embedded < 0)
         check(r, "embedded_repos", UNKNOWN, git_problem("index or .gitmodules unavailable"));
     else if (embedded) {
         check(r, "embedded_repos", WARNING, "embedded Git repository recorded without its files");
@@ -1235,9 +1351,12 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         hint(r, UNKNOWN, "Find it with git submodule status, copy it before any repair");
     } else if (folders)
         check(r, "submodule_files", UNKNOWN, unlisted);
+    if (in.listed)
+        git_forget_failure();
     /* A folder without a usable .git has no repository to ask. */
     enum submodule_refs refs = folders || damaged || !s.head[0] ? SUBMODULE_REFS_FOUND :
-                               submodule_refs(NULL, o, dirfd, s.root, s.head);
+                               submodule_refs(&in, o, dirfd, s.root, s.head);
+    inspection_close(&in);
     if (refs) {
         const char *detail;
         enum state state = submodule_refs_row(refs, &detail);
@@ -1247,7 +1366,11 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
 
     /* Without a readable commit, another check already says so. */
     unsigned links = damaged || !s.head[0] ? 0 : outside_links(o, dirfd, s.head);
-    if (links & LINKS_UNREAD)
+    if (links & LINKS_UNFETCHED) {
+        check(r, "outside_links", UNKNOWN, "symbolic links not fetched by this partial clone");
+        hint(r, UNKNOWN, "Fetch with git ls-tree -r --full-tree HEAD | awk '/^120000/{print $3}' | "
+                         "git cat-file --batch-check");
+    } else if (links & LINKS_UNREAD)
         check(r, "outside_links", UNKNOWN,
               git_problem("symbolic links of the current commit unreadable"));
     if (links & LINKS_OUTSIDE) {
@@ -1271,6 +1394,11 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     else if (note == LOCAL_PATH)
         check(r, "upstream_remote", SKIPPED,
               "one remote is a local path, commits may exist only on this machine");
+    if (evidence.several) {
+        check(r, "push_addresses", SKIPPED,
+              "several push addresses, a match proves only that one got the commits");
+        hint(r, SKIPPED, "Add each as a remote, then run j receipt --remote NAME for each");
+    }
     if (!complete)
         check(r, "history", UNKNOWN, cut);
     if (!alternates_available(o, dirfd))

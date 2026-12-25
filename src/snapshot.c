@@ -1617,6 +1617,30 @@ static int remote_is_local(struct remotes *b, int dirfd, const char *root,
     return result;
 }
 
+int several_push_addresses(const struct remotes *b, const char *remote)
+{
+    if (!b->listed || b->unlisted)
+        return -1;
+    const char *first = NULL, *next;
+    size_t length = strlen(remote), size = 0;
+    for (const char *p = b->list->data; length && *p; p = next) {
+        size_t n = strcspn(p, "\n");
+        next = p + n + (p[n] == '\n');
+        if (n <= length || strncmp(p, remote, length) || p[length] != '\t')
+            continue;
+        p += length + 1;
+        bool push;
+        n = listed_url(p, n - length - 1, &push);
+        if (!push)
+            continue;
+        if (first && (n != size || memcmp(first, p, n)))
+            return 1;
+        first = p;
+        size = n;
+    }
+    return 0;
+}
+
 int combined_place(int a, int b)
 {
     if (a > 1 || b > 1)
@@ -1720,8 +1744,159 @@ bool remote_refspecs(struct remotes *b, int dirfd, const char *path)
     return b->specs_known = true;
 }
 
+enum fetch_gap fetch_gap(const struct remotes *b, const char *remote, const char *ref)
+{
+    enum fetch_gap gap = GAP_REMOTE;
+    for (size_t i = 0; i < b->spec_count; i++) {
+        const struct refspec *spec = &b->specs[i];
+        if (strcmp(spec->name, remote))
+            continue;
+        gap = GAP_BRANCH;
+        const char *source = spec->source + (*spec->source == '+');
+        const char *end = spec->ref - 1, *star = memchr(source, '*', (size_t)(end - source));
+        size_t n = strlen(ref), size = (size_t)(end - source);
+        size_t before = star ? (size_t)(star - source) : size;
+        size_t after = star ? size - before - 1 : 0;
+        if (star ? n >= before + after && !memcmp(ref, source, before) &&
+                   !memcmp(ref + n - after, star + 1, after) :
+                   /* Git completes a short name such as main or heads/main. */
+                   n >= size && !memcmp(ref + n - size, source, size) &&
+                   (n == size || n - size == 5 || n - size == 11))
+            return GAP_NONE;
+    }
+    return gap;
+}
+
+/* Whether every listed remote fetches all branches. */
+static bool all_fetched(const struct remotes *b)
+{
+    if (!b->listed || b->unlisted)
+        return false;
+    const char *next;
+    for (const char *p = b->list->data; *p; p = next) {
+        size_t n = strcspn(p, "\n"), length = strcspn(p, "\t\n"), i = 0;
+        next = p + n + (p[n] == '\n');
+        for (; i < b->spec_count; i++) {
+            const struct refspec *spec = &b->specs[i];
+            const char *source = spec->source + (*spec->source == '+');
+            if (strlen(spec->name) == length && !memcmp(spec->name, p, length) &&
+                (!strncmp(source, "refs/heads/*:", 13) || !strncmp(source, "refs/*:", 7)))
+                break;
+        }
+        if (i == b->spec_count)
+            return false;
+    }
+    return true;
+}
+
+/* One value of branch.NAME.remote, branch.NAME.merge or remote.NAME.url. The name
+ * keeps its section, and names point into one reply, which keeps the file order. */
+struct branch_setting {
+    const char *name, *value;
+    bool merge;
+};
+
+static int setting_order(const void *left, const void *right)
+{
+    const struct branch_setting *a = left, *b = right;
+    int order = strcmp(a->name, b->name);
+    return order ? order : (a->name > b->name) - (a->name < b->name);
+}
+
+static bool read_tracked(struct remotes *b, int dirfd, const char *path)
+{
+    if (b->tracked_read)
+        return b->tracked_known;
+    b->tracked_read = true;
+    b->settings = malloc(sizeof *b->settings);
+    int rc = !b->settings ? -1 :
+             UPSTREAM_GIT(b->settings, dirfd, path, "config", "-z", "--get-regexp",
+                          "^(branch\\..*\\.(remote|merge)|remote\\..*\\.url)$");
+    if (rc) {
+        remotes_unfinished(b);
+        return b->tracked_known = rc == 1; /* Git exits 1 when there is none. */
+    }
+    size_t entries = 1;
+    for (size_t i = 0; i < b->settings->len; i++)
+        entries += !b->settings->data[i];
+    b->tracked = malloc(entries * sizeof *b->tracked);
+    if (!b->tracked)
+        return false;
+    for (size_t at = 0; at < b->settings->len;) {
+        char *name = b->settings->data + at, *value = strchr(name, '\n');
+        at += strlen(name) + 1;
+        if (!value)
+            continue;
+        *value++ = 0;
+        char *key = strrchr(name, '.');
+        *key++ = 0;
+        b->tracked[b->tracked_count++] =
+            (struct branch_setting){name, value, !strcmp(key, "merge")};
+    }
+    qsort(b->tracked, b->tracked_count, sizeof *b->tracked, setting_order);
+    return b->tracked_known = true;
+}
+
+/* The first setting of a branch or remote, or the end of the list. */
+static size_t find_setting(const struct remotes *b, const char *section, const char *name)
+{
+    size_t low = 0, high = b->tracked_count, length = strlen(section);
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        const char *found = b->tracked[middle].name;
+        int order = strncmp(found, section, length);
+        if (!order)
+            order = strcmp(found + length, name);
+        if (order < 0)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return low < b->tracked_count && !strncmp(b->tracked[low].name, section, length) &&
+           !strcmp(b->tracked[low].name + length, name) ? low : b->tracked_count;
+}
+
+enum fetch_gap upstream_gap(struct remotes *b, int dirfd, const char *path,
+                            const char *branch)
+{
+    if (!remote_refspecs(b, dirfd, path))
+        return GAP_UNREAD;
+    if (all_fetched(b))
+        return GAP_NONE;
+    if (!read_tracked(b, dirfd, path))
+        return GAP_UNREAD;
+    const char *remote = NULL, *merge = NULL;
+    size_t first = find_setting(b, "branch.", branch);
+    for (size_t i = first; i < b->tracked_count &&
+                           !strcmp(b->tracked[i].name, b->tracked[first].name); i++) {
+        if (!b->tracked[i].merge)
+            remote = b->tracked[i].value; /* The last one counts. */
+        else if (merge)
+            return GAP_NONE; /* Several upstreams. */
+        else
+            merge = b->tracked[i].value;
+    }
+    /* An upstream can also be an address, which has no fetch settings. */
+    if (!remote || !merge || strncmp(merge, "refs/heads/", 11) ||
+        find_setting(b, "remote.", remote) == b->tracked_count)
+        return GAP_NONE;
+    return fetch_gap(b, remote, merge);
+}
+
+const char *fetch_gap_hint(enum fetch_gap gap)
+{
+    return gap == GAP_BRANCH ?
+               "Once the branch is pushed, run git remote set-branches --add REMOTE BRANCH, "
+               "then git fetch REMOTE" :
+           gap == GAP_REMOTE ?
+               "Once the branch is pushed, run git config remote.REMOTE.fetch "
+               "'+refs/heads/*:refs/remotes/REMOTE/*', then git fetch REMOTE" : NULL;
+}
+
 void remotes_free(struct remotes *b)
 {
+    free(b->tracked);
+    free(b->settings);
     for (size_t i = 0; i < b->count; i++)
         free(b->items[i].name);
     free(b->items);
@@ -1785,8 +1960,9 @@ int cached_ref_place(struct remotes *b, int dirfd, const char *path, const char 
 }
 
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
-                      const char *branch)
+                      const char *branch, int *several)
 {
+    *several = -1;
     char ref[sizeof ((struct session *)0)->branch + 11], remote[8192];
     int n = snprintf(ref, sizeof ref, "refs/heads/%s", branch);
     if (n < 0 || (size_t)n >= sizeof ref ||
@@ -1802,6 +1978,7 @@ int upstream_is_local(struct output *o, int dirfd, const char *path, const char 
     int local = strncmp(upstream, "refs/remotes/", 13) ?
                 remote_place(&remotes, dirfd, path, root, remote) :
                 cached_ref_place(&remotes, dirfd, path, root, remote, upstream);
+    *several = several_push_addresses(&remotes, remote);
     remotes_free(&remotes);
     return local;
 }
@@ -1962,7 +2139,33 @@ static const struct declaration *declared(const struct declaration *found, size_
     return low < count && !strcmp(found[low].path, path) && found[low].url ? &found[low] : NULL;
 }
 
-/* 1 if a link has no usable declaration, 0 if all do, -1 if unavailable. Collect
+bool only_unfetched(struct output *o, int dirfd, const char *dir, const char *commit,
+                    const char *path)
+{
+    char tree[80];
+    snprintf(tree, sizeof tree, "%s^{tree}", commit);
+    /* Git knows the objects that a promisor remote sent or referred to. */
+    return !SCAN_GIT(o, dirfd, dir, "--no-literal-pathspecs", "rev-list", "--objects",
+                     "--quiet", "--missing=allow-promisor", tree, "--", (char *)path) &&
+           !o->warned;
+}
+
+bool modules_not_fetched(struct output *o, int dirfd, const char *dir, const char *commit,
+                         const char *id)
+{
+    char name[80];
+    size_t length = strlen(id);
+    if (git_last_failure() != GIT_COMPLETED) /* Keep that cause. */
+        return false;
+    snprintf(name, sizeof name, "%s:.gitmodules", commit);
+    /* Git prints an error for an object that is here but damaged. */
+    return SCAN_GIT(o, dirfd, dir, "cat-file", "-t", (char *)id) == 128 && !o->warned &&
+           !SCAN_GIT(o, dirfd, dir, "rev-parse", "--verify", "--quiet", name) &&
+           o->len == length + 1 && !strncmp(o->data, id, length) &&
+           only_unfetched(o, dirfd, dir, commit, ":(top).gitmodules");
+}
+
+/* 1 if a link has no usable declaration, 0 if all do, negative if unavailable. Collect
  * the sources of the declared ones. */
 static int undeclared(const struct link_scan *scan, struct output *o, int dirfd,
                       const char *directory, unsigned *sources)
@@ -1977,7 +2180,8 @@ static int undeclared(const struct link_scan *scan, struct output *o, int dirfd,
     snprintf(blob, sizeof blob, "--blob=%s", scan->modules);
     if (SCAN_GIT(o, dirfd, directory, "config", blob, "--no-includes", "-z", "--list") ||
         o->warned)
-        return -1;
+        return modules_not_fetched(o, dirfd, directory, "HEAD", scan->modules) ?
+               MODULES_NOT_FETCHED : -1;
     size_t count;
     struct declaration *found = submodule_declarations(o, &count);
     if (!found)
@@ -2455,6 +2659,18 @@ int inspect_at_fd(struct session *s, struct output *o, int dirfd, const char *ro
     in->listed = false;
     in->links = malloc(sizeof *in->links); /* Without memory, list them separately. */
     return observe_at_fd(s, o, dirfd, root, in);
+}
+
+bool inspection_list(struct inspection *in, struct output *o, int dirfd)
+{
+    in->links = malloc(sizeof *in->links);
+    in->listed = in->links && !read_links(in->links, o, dirfd, ".");
+    return in->listed;
+}
+
+bool inspection_no_links(const struct inspection *in)
+{
+    return in->listed && !in->links->used;
 }
 
 void inspection_close(struct inspection *in)

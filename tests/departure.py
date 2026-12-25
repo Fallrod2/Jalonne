@@ -1266,9 +1266,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     others(finished(2, missing=1, elsewhere=1))
     # A failed query proves no absence.
     env["PATH"] = f"{shim}{os.pathsep}{path}"
-    for query in (" show-ref --exists refs/remotes/origin/done-", " refs/remotes/origin/ "):
-        env["FAIL_ON"] = query
-        others(finished(0, missing=3, elsewhere=1))
+    env["FAIL_ON"] = " --format=%(refname) refs/remotes/ "
+    others(finished(0, missing=3, elsewhere=1))
     del env["FAIL_ON"]
     env["PATH"] = path
     # No branch of this remote was ever cached, so nothing shows a deletion.
@@ -1276,6 +1275,70 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     git("config", "branch.scratch.remote", "empty")
     git("config", "branch.scratch.merge", "refs/heads/scratch")
     others(finished(2, missing=1, elsewhere=1))
+
+    # One list answers for any number of gone upstreams.
+    log = root / "calls"
+    logged = root / "logged"
+    logged.mkdir()
+    (logged / "git").write_text(
+        "#!/bin/sh\n"
+        f"echo \" $* \" >> '{log}'\n"
+        'case " $* " in *" --format=%(refname) refs/remotes/ "*)\n'
+        '    case "$LIST" in\n'
+        "    fail) exit 128 ;;\n"
+        "    warn) echo 'warning: ignoring broken ref refs/remotes/x' >&2 ;;\n"
+        "    cut) printf refs/remotes/origin/ma; exit 0 ;;\n"
+        "    long) exec head -c 2000000 /dev/zero ;;\n"
+        "    esac ;;\n"
+        "esac\n"
+        f"exec '{shutil.which('git')}' \"$@\"\n")
+    (logged / "git").chmod(0o700)
+
+    def asked(text, fault=""):
+        """The number of Git calls, and of those about one cached ref."""
+        log.write_text("")
+        env.update(PATH=f"{logged}{os.pathsep}{path}", LIST=fault)
+        try:
+            proc = sp.run([binary, "departure", "--json"], env=env, cwd=repo,
+                          capture_output=True, timeout=30)
+        finally:
+            env["PATH"] = path
+            del env["LIST"]
+        rows = {c["id"]: (c["status"], c["detail"]) for c in json.loads(proc.stdout)["checks"]}
+        assert proc.returncode == 2 and rows["other_branches"] == ("UNKNOWN", text), (fault, rows)
+        calls = log.read_text().splitlines()
+        return len(calls), sum("--exists refs/" in c and "refs/stash" not in c for c in calls)
+
+    few, single = asked(finished(2, missing=1, elsewhere=1))
+    assert not single
+    for number in range(20):
+        git("branch", f"more-{number}", "scratch")
+        git("config", f"branch.more-{number}.remote", "origin")
+        git("config", f"branch.more-{number}.merge", f"refs/heads/more-{number}")
+    assert asked(finished(22, missing=1, elsewhere=1)) == (few, 0)
+    # An incomplete list proves no absence, so each branch is asked about.
+    for fault in ("warn", "cut", "long"):
+        assert asked(finished(22, missing=1, elsewhere=1), fault)[1] == 23, fault
+    # A list that failed is not replaced by one query per branch.
+    assert asked(finished(0, missing=23, elsewhere=1), "fail") == (few, 0)
+    # Git can omit a ref whose file is there. Only its own query tells.
+    odd = repo / ".git/refs/remotes/origin/more-0"
+    odd.write_text("")
+    assert asked(finished(21, missing=3))[1] == 23
+    odd.write_text("ref: refs/remotes/origin/nowhere\n")
+    asked(finished(21, missing=2, elsewhere=1))
+    odd.unlink()
+    odd.mkdir()  # As an empty folder left by a deleted ref.
+    assert asked(finished(22, missing=1, elsewhere=1))[1] == 1
+    odd.rmdir()
+    # The list covers refs/remotes only. This packed ref exists, although its commit is lost.
+    git("config", "remote.empty.fetch", "+refs/heads/*:refs/mirror/*")
+    packed = repo / ".git/packed-refs"
+    git("update-ref", "refs/mirror/scratch", "HEAD")
+    git("pack-refs", "--all")
+    tip = git("rev-parse", "HEAD").decode().strip()
+    packed.write_text(packed.read_text().replace(f"{tip} refs/mirror/", "1" * 40 + " refs/mirror/"))
+    assert asked(finished(22, missing=1, elsewhere=1))[1] == 1
 
     # Shallow history never relaxes a verdict.
     repo = root
@@ -1288,3 +1351,98 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     details(2, current_branch="detached HEAD")
     git("commit", "--allow-empty", "-m", "cut")
     details(2, current_branch="detached HEAD")
+
+    # A clone limited to some branches caches no other one, even after a push.
+    hidden = "file://" + str(server)
+    left_out = "this clone keeps no cached copy of this branch, its fetch settings leave it out"
+    add = "run git remote set-branches --add REMOTE BRANCH, then git fetch REMOTE"
+    configure = ("run git config remote.REMOTE.fetch '+refs/heads/*:refs/remotes/REMOTE/*', "
+                 "then git fetch REMOTE")
+
+    def limited(total, count, missing=0):
+        return summary(total, missing=missing) + (
+            f", {count} left out by the fetch settings of this clone")
+
+    def advice(*expected):
+        out = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True,
+                     timeout=15).stdout.decode()
+        assert "narrow" not in out and str(root) not in out and "file://" not in out, out
+        for text in (add, configure):
+            assert out.count(text) == expected.count(text), out
+
+    def queries():
+        trace = root / "queries"
+        trace.unlink(missing_ok=True)
+        sp.run([binary, "departure"], env={**env, "GIT_TRACE2_EVENT": str(trace)}, cwd=repo,
+               capture_output=True, timeout=15)
+        starts = [event["argv"] for event in map(json.loads, trace.read_text().splitlines())
+                  if event["event"] == "start"]
+        return sum("(remote|merge)" in word for argv in starts for word in argv)
+
+    for index, options in enumerate((["--single-branch"], ["--depth=1"])):
+        shallow = bool(index)
+        repo = root
+        git("clone", *options, hidden, root / f"limited-{index}")
+        repo = root / f"limited-{index}"
+        name = f"narrow-{index}"
+        git("switch", "-c", name)
+        commit(name)
+        details(2, current_branch=never_cached)  # No upstream yet.
+        advice()
+        git("push", "-u", "origin", name)
+        for _ in range(2):  # The earlier advice changes nothing.
+            details(2, current_branch=left_out)
+            git("fetch", "origin")
+            git("push", "-u", "origin", name)
+        advice(add)
+        git("switch", "main")
+        details(2, current_branch="matches cached upstream", other_branches=limited(1, 1))
+        advice(add)
+        git("branch", "never")
+        git("branch", "unsent")
+        for key, value in (("remote", "origin"), ("merge", "refs/heads/unsent")):
+            git("config", f"branch.unsent.{key}", value)
+        if shallow:  # Nothing tells that main has the same commits.
+            details(2, other_branches=limited(3, 2, missing=1))
+        assert queries() == 1
+        # An upstream that is an address is another cause.
+        git("branch", "-D", "never", "unsent")
+        git("config", f"branch.{name}.remote", hidden)
+        details(2, other_branches=summary(1, missing=1))
+        advice()
+        git("config", f"branch.{name}.remote", "origin")
+        git("config", "--unset-all", "remote.origin.fetch")
+        details(2, other_branches=limited(1, 1))
+        advice(configure)
+        git("config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+        git("remote", "set-branches", "--add", "origin", name)
+        git("fetch", "origin")
+        git("switch", name)
+        found = check(2 if shallow else 0)
+        assert found["current_branch"] == "matches cached upstream", found
+        advice()
+
+    # A bare clone behind linked worktrees has no fetch refspec at all.
+    repo = root
+    git("clone", "--bare", hidden, root / "hub-limited.git")
+    repo = root / "hub-limited.git"
+    git("worktree", "add", "-b", "narrow-bare", root / "hub-work")
+    repo = root / "hub-work"
+    commit("narrow-bare")
+    git("push", "-u", "origin", "narrow-bare")
+    details(2, current_branch=left_out)
+    advice(configure)
+    git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    git("fetch", "origin")
+    details(0, current_branch="matches cached upstream")
+    advice()
+
+    # A normal clone keeps its text and needs no look at the branch settings.
+    repo = root
+    git("clone", hidden, root / "whole")
+    repo = root / "whole"
+    git("switch", "-c", "narrow-unsent")
+    commit("unsent")
+    details(2, current_branch=never_cached)
+    assert queries() == 0
+    advice()

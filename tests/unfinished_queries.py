@@ -70,6 +70,11 @@ def details(command, *fault, code=2, **options):
     return {row["id"]: (row["status"], row["detail"]) for row in rows}
 
 
+def hint(*fault):
+    rows = json.loads(run(["receipt", "--json"], *fault, code=1))["checks"]
+    return {row["id"]: row.get("hint") for row in rows}["revision"]
+
+
 def expect(command, row, query, nth=1, modes=("kill",), status="UNKNOWN", code=2, text="{}"):
     for mode in modes:
         found = details(command, query, mode, nth, code=code)
@@ -116,12 +121,36 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     (repo / "new").unlink()
     found = details(receipt, "ls-remote", "\"$REAL_GIT\" commit -q --allow-empty -m two")
     assert found["snapshot"] == ("UNKNOWN", "HEAD changed during inspection"), found
+    # With one remote there is nothing else to ask about.
+    PUSH = "push your latest commits to this branch, then run receipt again"
+    UNCHECKED = ("could not check your other remotes; check the submission remote with "
+                 "git remote -v before you push")
+    assert hint() == PUSH
     # Each remote needs a query for the push advice, but a stalled Git is asked once.
     for name in ("one", "two", "three"):
         git("remote", "add", name, f"https://example.invalid/{name}.git")
     expect(receipt, "revision", "for-each-ref --contains", 1, ("stall", "kill"),
            status="FAIL", code=1, text="ahead")
     assert calls.read_text().count("call") == 1
+    # A query that did not finish is not an answer, so no plain push is advised.
+    assert hint() == PUSH
+    for mode in (*ALL, "exit 128"):
+        assert hint("for-each-ref --contains", mode) == UNCHECKED, mode
+    assert hint("config|.fetch$", "kill") == UNCHECKED
+    # Git only warns about a cached branch that it cannot read, and leaves it out.
+    damaged = repo / ".git/refs/remotes/one/main"
+    damaged.parent.mkdir(parents=True, exist_ok=True)
+    damaged.write_text("damaged\n")
+    assert hint() == UNCHECKED
+    damaged.unlink()
+    assert hint() == PUSH
+    # Another remote has the commit, but Git cannot say what that remote is.
+    git("update-ref", "refs/remotes/one/main", "HEAD")
+    assert hint().startswith("another remote already has these commits")
+    assert hint("remote -v", "kill") == UNCHECKED
+    # One failed query does not hide what a later one finds.
+    git("update-ref", "refs/remotes/two/main", "HEAD")
+    assert hint("for-each-ref --contains", "exit 128").startswith("another remote already")
     for name in ("one", "two", "three"):
         git("remote", "remove", name)
     # A comparison that did not finish says nothing about the history.
@@ -155,18 +184,31 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
         expect(leave, row, query, nth, ALL)
     for row, query, nth in (
             ("directory", "check-ignore", 1), ("staged", " status --porcelain", 1),
-            ("embedded_repos", "--format=%(objectmode)", 2), ("history", "--is-shallow", 1),
+            ("history", "--is-shallow", 1),
             ("submodule_files", "--format=%(objectmode)", 1),
-            ("submodule_uncached", "--format=%(objectmode)", 3),
-            ("submodule_files", "--format=%(objectmode)", 4),
+            ("submodule_files", "--format=%(objectmode)", 2),
             ("outside_links", "ls-tree", 1), ("stash", "--exists refs/stash", 1),
             ("operation", "--show-ref-format --git-dir", 1), ("tags", "refs/tags", 1),
             ("worktrees", "worktree list", 1), ("snapshot", " status --porcelain", 2),
             ("snapshot", "--show-toplevel", 2), ("snapshot", "--show-toplevel", 3)):
         expect(leave, row, query, nth)
-    # The index is asked again only after the scan failed.
+    # A shared listing that did not finish answers nothing, so the next check asks again.
+    for mode in ALL:
+        found = details(leave, "--format=%(objectmode)", mode)
+        assert found["submodule_files"] == ("UNKNOWN", CAUSES[mode]), found
+        assert "embedded_repos" not in found and len(calls.read_text().splitlines()) == 2, found
     index = repo / ".git/index"
     intact = index.read_bytes()
+    # A conflicted .gitmodules is not blamed on a query about something else.
+    blob = git("hash-object", "-w", "a")
+    sp.run([real, "update-index", "--index-info"], cwd=repo, env=env, check=True, timeout=30,
+           input="".join([f"160000 {git('rev-parse', 'HEAD')} 0\tlink\n",
+                          *(f"100644 {blob} {n}\t.gitmodules\n" for n in (1, 2, 3))]).encode())
+    found = details(leave, "check-ignore", "kill")
+    assert found["directory"] == ("UNKNOWN", KILLED), found
+    assert found["embedded_repos"] == ("UNKNOWN", "index or .gitmodules unavailable"), found
+    index.write_bytes(intact)
+    # The index is asked again only after the scan failed.
     index.write_bytes(b"garbage")
     expect(leave, "conflicts", "--unmerged")
     assert details(leave)["conflicts"] == ("UNKNOWN", "index unavailable")
@@ -204,7 +246,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     git("switch", "-q", "main")
     git("branch", "-q", "-D", "side")
     git("tag", "-d", "v1")
-    # Finished branches need a query each, but a stalled Git is asked once.
+    # One list answers for every finished branch, and a stalled Git is asked once.
     git("commit", "-q", "--allow-empty", "-m", "three")
     for name in ("one", "two", "three"):
         git("branch", "-q", name)
@@ -214,7 +256,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     GONE = "3 total, 0 ahead or divergent, 0 behind, "
     assert details(leave)["other_branches"][1] == (
         GONE + "0 without cached upstream, 3 whose cached upstream is gone")
-    expect(leave, "other_branches", "--exists refs/remotes/origin/", 1, ("stall", "kill"),
+    CACHED = "for-each-ref --format=%(refname) refs/remotes/"
+    expect(leave, "other_branches", CACHED, 1, ALL,
            text=GONE + "3 without cached upstream, {}")
     assert calls.read_text().count("call") == 1
     for name in ("one", "two", "three"):

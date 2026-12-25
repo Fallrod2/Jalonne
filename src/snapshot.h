@@ -70,7 +70,7 @@ int worktree_root(struct output *o, const char *path, char *root, size_t size);
 /* The remotes of one project. Start with {0}. Git lists the addresses and the fetch
  * settings at most once and compares each remote once, whatever the branches. */
 struct remotes {
-    struct output *list, *scratch, *config;
+    struct output *list, *scratch, *config, *settings;
     struct remote_item {
         char *name;
         int place;
@@ -78,9 +78,11 @@ struct remotes {
     struct refspec { /* +source:ref */
         char *name, *source, *ref;
     } *specs;
-    size_t count, spec_count;
+    struct branch_setting *tracked; /* Sorted. See upstream_gap. */
+    size_t count, spec_count, tracked_count;
     bool listed, unlisted;   /* The addresses were read, or could not be. */
     bool specs_read, specs_known;
+    bool tracked_read, tracked_known;
     const char *cause; /* The first git_problem behind missing evidence, or NULL. */
 };
 /* Keep the git_problem of a query about these remotes that just failed. */
@@ -98,16 +100,38 @@ int cached_ref_place(struct remotes *b, int dirfd, const char *path, const char 
                      const char *remote, const char *ref);
 /* Fill specs with the fetch refspecs that name a target. False if unreadable. */
 bool remote_refspecs(struct remotes *b, int dirfd, const char *path);
+/* Whether the fetch settings of a remote leave out a branch, given by its full name
+ * there, so that no fetch or push gives it a cached ref. Call it after
+ * remote_refspecs succeeded. */
+enum fetch_gap {
+    GAP_UNREAD = -1, /* A query failed. */
+    GAP_NONE,        /* Fetched, or nothing shows the opposite. */
+    GAP_BRANCH,      /* The remote fetches other branches only. */
+    GAP_REMOTE,      /* The remote has no fetch refspec, as in a bare clone. */
+};
+enum fetch_gap fetch_gap(const struct remotes *b, const char *remote, const char *ref);
+/* The same for the configured upstream of a local branch for which Git reports none.
+ * It needs one more Git call for all branches, and none when the addresses were
+ * listed and every remote fetches all branches. */
+enum fetch_gap upstream_gap(struct remotes *b, int dirfd, const char *path,
+                            const char *branch);
+/* The commands that end such a gap, or NULL. */
+const char *fetch_gap_hint(enum fetch_gap gap);
 void remotes_free(struct remotes *b);
+/* 1 if git push sends to more than one address of this remote, 0 if not, -1 if the
+ * addresses were not read. Git moves one cached ref once any of them accepts. Runs
+ * no Git: call it after remote_place or cached_ref_place. */
+int several_push_addresses(const struct remotes *b, const char *remote);
 /* Merge the results of two remotes that can write the same cached ref. This
  * repository outweighs missing evidence, which outweighs a path. */
 int combined_place(int a, int b);
 /* Whether a refspec such as +source:ref can put another ref's commit below
  * refs/remotes. A mirror of this repository copies each ref onto itself. */
 bool refspec_caches(const char *spec, const char *ref);
-/* cached_ref_place for the upstream of a branch, or -1 without one. */
+/* cached_ref_place for the upstream of a branch, or -1 without one. several receives
+ * several_push_addresses for its remote. */
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
-                      const char *branch);
+                      const char *branch, int *several);
 int snapshot(struct session *s, struct output *o);
 /* After snapshot fails, tell a directory without a worktree from one that Git
  * cannot inspect. False for incomplete evidence. */
@@ -232,6 +256,12 @@ int inspect_revision(struct session *s, struct output *o, int dirfd, const char 
 /* As snapshot_at_fd. Call inspection_close afterwards, even on failure. */
 int inspect_at_fd(struct session *s, struct output *o, int dirfd, const char *root,
                   struct inspection *in);
+/* For a caller without a scan: list the links of the index once, for the inspected_
+ * functions and visit_submodules. in starts as {0}. False if the listing failed. Those
+ * functions then make their own. */
+bool inspection_list(struct inspection *in, struct output *o, int dirfd);
+/* Whether a complete listing has no link, so that no change can be a submodule. */
+bool inspection_no_links(const struct inspection *in);
 void inspection_close(struct inspection *in);
 /* Whether both saw the same repository. Compare its commit and names separately. */
 bool inspection_same(const struct inspection *a, const struct inspection *b);
@@ -293,13 +323,25 @@ void index_conflicts(struct session *s, struct output *o, int dirfd, const char 
  * would otherwise expand a sparse index and can write objects. */
 #define KEEP_SPARSE_INDEX "-c", "core.sparseCheckout=true", \
                           "-c", "sparse.expectFilesOutsideOfPatterns=true"
+/* Unavailable for one certain cause: see modules_not_fetched. */
+enum { MODULES_NOT_FETCHED = -2 };
 /* Look for index entries that link to another repository without a path and url
  * in the index's .gitmodules. Inspect the whole worktree at dirfd, or the one that
  * contains path if it is negative. From its root, Git could discover another one.
- * 0 if none, 1 if found, -1 if unavailable. Git never enters the linked repository.
+ * 0 if none, 1 if found, negative if unavailable. Git never enters the linked repository.
  * local receives the same values for declared links whose url can only be fetched
  * from this machine. */
 int embedded_repositories(struct output *o, int dirfd, const char *path, int *local);
+/* Whether a partial clone can still fetch every object that the tree of commit lacks,
+ * limited to a pathspec unless that is NULL. False for an object that no server promised, such
+ * as one made here and then lost, and without certain evidence. Nothing is fetched.
+ * Git skips a damaged object here, so first establish that none is. */
+bool only_unfetched(struct output *o, int dirfd, const char *dir, const char *commit,
+                    const char *path);
+/* The same for .gitmodules, when a call that read the object id has just failed. Rules
+ * out damage, and an id that is not the one in commit. */
+bool modules_not_fetched(struct output *o, int dirfd, const char *dir, const char *commit,
+                         const char *id);
 /* 1 if Git ignores the current directory below root and nothing in it is tracked
  * or could be added without force, 0 otherwise, -1 if unavailable. */
 int directory_ignored(struct output *o, const char *root);

@@ -216,6 +216,8 @@ enum git_failure git_last_failure(void)
     return GIT_COMPLETED;
 }
 
+void git_forget_failure(void) {}
+
 int git_version(struct output *out)
 {
     (void)out;
@@ -674,6 +676,10 @@ static bool fuzz_modules(struct input *in, bool mutated)
     REQUIRE_THAT(listed >= -1 && listed <= 1);
     REQUIRE_THAT(mutated || listed == (which == 2 ? -1 : 1));
     memcpy(out->data, in->data, in->len);
+    struct remotes remotes = {.list = out, .listed = true};
+    int several = several_push_addresses(&remotes, "origin");
+    REQUIRE_THAT(several == 0 || several == 1);
+    REQUIRE_THAT(mutated || !several);
     size_t count;
     unsigned sources = 0;
     struct declaration *found = submodule_declarations(out, &count);
@@ -714,7 +720,7 @@ static bool fuzz_batch(struct input *in, bool mutated)
     unsigned found = outside_links(out, -1, A);
     free(out);
     batch_reply = NULL;
-    REQUIRE_THAT(found <= (LINKS_OUTSIDE | LINKS_UNREAD));
+    REQUIRE_THAT(found <= (LINKS_OUTSIDE | LINKS_UNREAD | LINKS_UNFETCHED));
     REQUIRE_THAT(mutated || !found);
     if (found & LINKS_UNREAD)
         return false;

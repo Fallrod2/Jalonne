@@ -1,10 +1,14 @@
 """Verify the shell adapters in temporary homes, without editing shell profiles."""
 import os
 from pathlib import Path
+import pty
+import select
+import signal
 import shutil
 import subprocess as sp
 import sys
 import tempfile
+import time
 
 binary = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -40,6 +44,94 @@ def fish_history(cmd, prefix, extra):
         (home / "calls").write_bytes(b"")
         assert run(*cmd, code, extra=extra) == target * 2, body
         assert (home / "calls").read_bytes() == b"call\n" * 2, body
+
+
+def tab_completion(shell, flags, extra):
+    """Press Tab in a real terminal, type X, and see which arguments j receives."""
+    empty, one = home / "empty", home / "one"
+    for path in (empty, one, one / "child"):
+        path.mkdir(exist_ok=True)
+    record = home / "line"
+    setup = {
+        "bash": '''bind "set enable-bracketed-paste off"; source "$HOME/comp"
+j() { printf '%s\\n' "$*" >"$HOME/line"; }''',
+        # A relocated Zsh, as in a local toolchain, must be told where its line
+        # editor and functions are. Without them Tab is only a character.
+        "zsh": '''zmodload zsh/zle 2>/dev/null || { p=${ZSH_ARGZERO:h:h}; module_path=($p/lib/*/zsh/$ZSH_VERSION); fpath=($p/share/zsh/functions/**/*(N/) $fpath); }
+zmodload zsh/zle && setopt zle
+unset zle_bracketed_paste; autoload -Uz compinit; compinit -u -d "$HOME/.zcompdump"
+source "$HOME/comp"; j() { print -r -- "$*" >"$HOME/line" }''',
+        "fish": '''source "$HOME/comp"; function j; string join ' ' -- $argv >"$HOME/line"; end''',
+    }[shell]
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execvpe(shell, [shell, *flags, "-i"],
+                   {**env, **extra, "TERM": "xterm", "INPUTRC": os.devnull})
+    seen = b""
+
+    def drain(wait):
+        nonlocal seen
+        if not select.select([fd], [], [], wait)[0]:
+            return False
+        data = os.read(fd, 65536)
+        seen = seen[-4000:] + data
+        # Fish waits for the terminal to answer a device attributes query.
+        if b"\x1b[c" in data or b"\x1b[0c" in data:
+            os.write(fd, b"\x1b[?62;22c")
+        return bool(data)
+
+    def send(keys):
+        os.write(fd, keys)
+        while drain(0.3):
+            pass
+
+    def entered(keys):
+        record.unlink(missing_ok=True)
+        send(keys)
+        os.write(fd, b"X\r")
+        deadline = time.monotonic() + 15
+        while not (record.exists() and record.read_bytes().endswith(b"\n")):
+            assert time.monotonic() < deadline, (shell, keys, seen)
+            drain(0.05)
+        return record.read_text()[:-1]
+
+    def check(line, expected=None):
+        got = entered(f"j {line}\t".encode())
+        assert got == (expected or line + "X"), (shell, line, got)
+
+    try:
+        while drain(2):
+            pass
+        for command in setup.splitlines():
+            send(command.encode() + b"\r")
+        send(b'cd "$HOME/empty"\r')
+        arguments = ("go ", "find ", "pause ", "resume ", "forget ", "receipt --remote ",
+                     "receipt --branch ", "receipt --tag ", "receipt --expect ",
+                     "resume --project ", "departure --project ", "spec check rules --commit ")
+        for line in ("scan ",) + arguments:
+            check(line)
+        # A typed prefix completes as before, also where a value is expected.
+        for line, word in (("go --h", "go --help"), ("find --j", "find --json"),
+                           ("scan --c", "scan --clear"), ("pause --ke", "pause --keep-note"),
+                           ("receipt --spe", "receipt --spec"),
+                           ("receipt --branch --off", "receipt --branch --offline"),
+                           ("spec t", "spec template"), ("init b", "init bash"),
+                           ("completion f", "completion fish")):
+            check(line, word + " X")
+        send(b'cd "$HOME/one"\r')
+        check("scan ", "scan child/X")
+        check("receipt --require ", "receipt --require child/X")
+        # Bash 3.2 has no compopt, so it still offers files for names and refs.
+        if shell != "bash" or sp.run([shell, "-c", "type compopt"], env={**env, **extra},
+                                     capture_output=True).returncode == 0:
+            for line in arguments:
+                check(line)
+        if shell != "zsh":
+            check("go ch", "go child/X")
+    finally:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        os.close(fd)
 
 
 def exercise(shell, flags):
@@ -88,16 +180,21 @@ def exercise(shell, flags):
         # Stub the completion builtins to see which candidates each position requests.
         code = ('compdef() { }\ncompadd() { print -r -- flags }\n'
                 '_files() { print -r -- files "$@" }\nsource "$HOME/comp"\n'
-                'words=(${=LINE} "")\nCURRENT=${#words}\n_jarvis_complete')
-        for line, expected in (("j", b"flags\n"), ("j go", b"flags\n"), ("j spec", b"flags\n"),
-                               ("j scan", b"flags\nfiles -/\n"),
+                'words=(${=LINE} "$WORD")\nCURRENT=${#words}\n_jarvis_complete || true')
+        for line, expected in (("j", b"flags\n"), ("j go", b""), ("j spec", b"flags\n"),
+                               ("j find", b""), ("j pause", b""),
+                               ("j receipt --remote", b""), ("j resume --project", b""),
+                               ("j scan", b"files -/\n"),
                                ("j spec validate", b"flags\nfiles\n"),
                                ("j spec check", b"flags\nfiles\n"),
-                               ("j spec check rules --commit", b"flags\n"),
+                               ("j spec check rules --commit", b""),
                                ("j receipt", b"flags\n"),
                                ("j receipt --spec", b"files\n"),
                                ("j receipt --require", b"files\n")):
-            assert run(*cmd, code, extra={**extra, "LINE": line}) == expected, line
+            assert run(*cmd, code, extra={**extra, "LINE": line, "WORD": ""}) == expected, line
+        # A typed dash asks for the flags, wherever the cursor is.
+        for line in ("j go", "j find", "j pause", "j receipt --remote", "j resume --project"):
+            assert run(*cmd, code, extra={**extra, "LINE": line, "WORD": "-"}) == b"flags\n", line
         # Capture the candidates handed to compadd. Zsh applies the prefix match.
         code = ('compdef() { : }\ncompadd() { shift; print -rl -- "$@" }\nsource "$HOME/comp"\n'
                 'words=(j receipt --spe)\nCURRENT=3\n_jarvis_complete')
@@ -109,6 +206,7 @@ def exercise(shell, flags):
         assert b"receipt" in run(*cmd, code, extra=extra)
         assert b"--spec" in run(*cmd, code.replace("j rece", "j receipt --spe"), extra=extra)
         fish_history(cmd, prefix, extra)
+    tab_completion(shell, flags, extra)
     print("ok shell", shell)
 
 

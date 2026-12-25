@@ -17,7 +17,7 @@ If the nearest `.git` is damaged, Git can silently pass over it and use a reposi
 - Check index flags if all three counts are unknown. Edits to an existing skip-worktree file count as modified. An assume-unchanged file, or an absent skip-worktree file when sparse checkout is off, could hide an edit, so the counts are unknown even if nothing changed. `git ls-files -v :/` lists the whole worktree from any of its directories. It marks assume-unchanged files with a lowercase letter and skip-worktree files with S. Clear a flag with `git update-index --no-assume-unchanged FILE` or `--no-skip-worktree FILE`. Files left out by a sparse checkout raise no alert. If the repository uses a sparse index, has staged changes and holds files in a directory left out of the checkout, the counts are unknown as well: Git would have to write objects to compare those files. `git status` can show them.
 - A new file whose name differs from a tracked file only by case, such as `Notes.c` beside `notes.c`, counts as untracked on a case-sensitive filesystem. Plain `git status` omits it when `core.ignoreCase` is true, for example in a checkout copied from macOS or Windows. Use `git -c core.ignoreCase=false -c core.untrackedCache=false status -uall` to list it. On a case-insensitive filesystem, Jalonne keeps Git's setting.
 - Compare the current branch and all other local branches with their **cached** remote-tracking refs. Ahead and divergent tips can represent work missing from another machine. Behind tips indicate a newer cached history. A branch that is ahead or has no usable upstream counts as published when a cached branch of any configured remote contains all its commits, for example after a merge or a push to a fork. Such other branches are reported as `on a cached remote branch`. A diverged branch whose commits are all published counts as behind. Inspect individual branches with `git branch -vv`.
-- If current_branch says `no remote configured`, Git knows no other copy of these commits. Create or find the repository that should receive them, then add it with `git remote add origin ADDRESS`. If it says `remote configured, but no cached remote branch for the current branch`, this clone has no record of a push or fetch of a branch with that name. Confirm the destination with `git remote -v`, then run `git push -u origin BRANCH`, with your own remote and branch names. Both messages describe local configuration and cached refs only: the server may already have the commits, for example after a push from another clone. `git fetch` or `j receipt` can tell. `cached upstream is gone, the branch may have been merged and deleted` means that the branch has a configured upstream, that this clone no longer holds its cached ref, and that it still holds other branches of that remote. This is usual after a team merges a pull request, deletes its branch and you run `git fetch --prune`. Do not push it again right away, because that restores the deleted branch: compare your work with the main branch first, for example with `git diff origin/main`. After a squash merge the commits themselves are on no remote branch, so an offline check cannot confirm that the work arrived. `no usable cached remote upstream` means that a cached branch exists but does not contain all the commits, or that the evidence is incomplete. `cannot read remotes or cached remote branches` means that a Git query failed. All five are UNKNOWN and exit 2.
+- If current_branch says `no remote configured`, Git knows no other copy of these commits. Create or find the repository that should receive them, then add it with `git remote add origin ADDRESS`. If it says `remote configured, but no cached remote branch for the current branch`, this clone has no record of a push or fetch of a branch with that name. Confirm the destination with `git remote -v`, then run `git push -u origin BRANCH`, with your own remote and branch names. Both messages describe local configuration and cached refs only: the server may already have the commits, for example after a push from another clone. `git fetch` or `j receipt` can tell. `cached upstream is gone, the branch may have been merged and deleted` means that the branch has a configured upstream, that this clone no longer holds its cached ref, and that it still holds other branches of that remote. This is usual after a team merges a pull request, deletes its branch and you run `git fetch --prune`. Do not push it again right away, because that restores the deleted branch: compare your work with the main branch first, for example with `git diff origin/main`. After a squash merge the commits themselves are on no remote branch, so an offline check cannot confirm that the work arrived. `no usable cached remote upstream` means that a cached branch exists but does not contain all the commits, or that the evidence is incomplete. `cannot read remotes or cached remote branches` means that a Git query failed. `this clone keeps no cached copy of this branch, its fetch settings leave it out` has [its own steps](#branches-that-a-clone-does-not-cache). All six are UNKNOWN and exit 2.
 - other_branches counts the branches `whose cached upstream is gone` apart from those `without cached upstream`, by the same rule as for the current branch. A branch that was never pushed is in the second group and may be the only copy of your work, so look at that number first. The first group is usually finished work whose branch was deleted on the server, but the check stays UNKNOWN: **commits added after the merge look exactly the same**. Before you delete such a branch:
   1. Run `git fetch`, then `git branch -vv`, which marks these branches `gone`.
   2. Run `git log origin/main..BRANCH`, with the name of your main branch. After a squash merge it still lists the merged commits. Look for commits newer than the merge.
@@ -40,6 +40,38 @@ If the nearest `.git` is damaged, Git can silently pass over it and use a reposi
 - If the intended submission target matters, confirm its address and use `j receipt` for a live comparison. A cached match can be stale even with a clean worktree. It can also refer to a different destination. For example, a branch can track origin while `branch.<name>.pushRemote` selects a fork. Review `remote.pushDefault` and any separate push URLs as well.
 
 If the current branch tracks a remote whose address is a path or a `file://` URL, the report adds upstream_remote. The commits may then exist only on this machine, even when they match the cached upstream. The check is SKIPPED and does not change the exit code, because Jalonne cannot tell a folder on this disk from a network share or a removable drive. Confirm where that folder is before you leave. Git's `url.*.insteadOf` rewriting is applied first and the address is never printed. SSH and HTTPS remotes add no row, although they can also name this machine. If the address cannot be read, the check is UNKNOWN and the exit code is 2. When the current branch passes only because another cached remote branch holds its commits, the same row appears if any counted remote is such a path.
+
+### Branches that a clone does not cache
+
+`git clone --single-branch` and `git clone --depth 1` tell Git to fetch one branch only. If you create another branch there and run `git push -u`, the push can succeed and the upstream is set, but Git keeps no cached copy of that branch. Another push answers `Everything up-to-date` and `git fetch` changes nothing. A bare clone made with `git clone --bare`, often used with `git worktree add`, has no fetch settings at all, so this happens to each of its branches.
+
+Departure then says `this clone keeps no cached copy of this branch, its fetch settings leave it out`, and other_branches counts such branches as `left out by the fetch settings of this clone`. This describes the settings only. It is no proof that the push happened, so both checks stay UNKNOWN and exit 2. Push the branch first if you have not, because `git fetch` fails for a branch that the server lacks. Then, with your own remote and with the name of the branch on the server:
+
+    git remote set-branches --add origin BRANCH
+    git fetch origin
+
+Run both: after the first command alone, departure says that the cached upstream is gone. For all branches at once, use `git remote set-branches origin '*'` instead. In a bare clone `git remote set-branches` fails, because there is no setting to extend. `git config --get-all remote.origin.fetch` prints nothing there. Create the setting, which every linked worktree then uses:
+
+    git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+    git fetch origin
+
+The branch is then compared like any other. In a shallow clone the history check stays UNKNOWN until `git fetch --unshallow`, which on its own does not add the branch. An upstream that is an address instead of a named remote has no fetch settings, so this text does not appear for it. `git branch -vv` shows no upstream for a branch that is left out. `git config --get-regexp '^branch[.]'` lists the configured ones.
+
+### Several push addresses
+
+A remote can push to several addresses at once, for example a school server and a mirror added with `git remote set-url --add --push`. Git keeps one cached branch for all of them and moves it as soon as one address accepts. If the school server refuses, `git push` fails, but the branch still matches its cached upstream and `git status` shows no difference until the next fetch. When the current branch matches such an upstream, the report adds push_addresses:
+
+    SKIPPED  push_addresses   several push addresses, a match proves only that one got the commits
+
+The row also appears when every address accepted, because the cache cannot tell the two cases apart. It does not change the exit code. To check each address, list them, add one remote for each and compare them [live](commands.md#different-fetch-and-push-addresses):
+
+    git remote get-url --push --all origin
+    git remote add school ADDRESS
+    j receipt --remote school --branch main
+
+If one lacks the commits, run `git push` again and read its errors. An address that already has them reports that it is up to date. Several `url` values without a `pushurl` count too, because Git pushes to all of them. Addresses are compared as text after `url.*.insteadOf` and `pushInsteadOf` rewriting and are never printed: the same address listed twice adds nothing, but two spellings of one address count as two. The row covers the upstream of the current branch only, not other branches or a branch that passes through another cached remote branch.
+
+### Other branches and incomplete lists
 
 Other branches get one other_remotes row, also SKIPPED. It counts those that raise no alert but whose commits no cached branch of an SSH or HTTPS remote contains, only one of a path or `file://` remote. The count does not depend on which branch is checked out, except that the current branch has its own row. In a shallow clone the caches cannot be compared, so every branch that matches such an upstream counts. A branch that matches an upstream without a readable address is counted separately. The row names no branch, remote or address.
 
@@ -165,7 +197,7 @@ If you create or clone a repository inside another one, `git add` records only a
 
 To put the files in the outer repository, run `git rm --cached DIR`, move the inner `.git` directory outside the project, then add the directory again. To keep two repositories, publish the inner one and declare it with `git submodule add`.
 
-This check reads the index and never runs Git in the inner repository. Of the others, one asks whether the [HEAD there leads to a commit](#submodule-repositories-without-a-commit). A submodule declared in `.gitmodules` with an address on another machine adds no line, and the files inside it stay outside scope. Its recorded commit is [looked up in its cached remote branches](#submodule-commits-that-others-cannot-fetch). An unreadable, unmerged or malformed recorded `.gitmodules` gives embedded_repos UNKNOWN. The size of the index does not matter as long as each Git command finishes within the Git time limit. With a sparse index, links inside collapsed directories are found too, without expanding the index.
+This check reads the index and never runs Git in the inner repository. Of the others, one asks whether the [HEAD there leads to a commit](#submodule-repositories-without-a-commit). A submodule declared in `.gitmodules` with an address on another machine adds no line, and the files inside it stay outside scope. Its recorded commit is [looked up in its cached remote branches](#submodule-commits-that-others-cannot-fetch). An unreadable, unmerged or malformed recorded `.gitmodules` gives embedded_repos UNKNOWN, and so does one that a [partial clone has not fetched](#objects-that-a-partial-clone-has-not-fetched). The size of the index does not matter as long as each Git command finishes within the Git time limit. With a sparse index, links inside collapsed directories are found too, without expanding the index.
 
 ## Submodules on this machine
 
@@ -181,7 +213,23 @@ Only the commit counts, not the index or the worktree: a new link appears under 
 
 Each `..` is applied to the text, starting from the folder that holds the link. If one link goes through another link to a folder and then uses `..`, the system can end up elsewhere. That rare case can be missed or reported by mistake.
 
-outside_links is UNKNOWN when the commit cannot be listed, when it holds more than 16,384 links, or when the text of a link has 4096 bytes or more or is missing locally, as in a partial clone. Nothing is fetched. It can appear next to the warning when another link certainly leaves the repository. [Sweep](sweep.md) does not make this check.
+outside_links is UNKNOWN when the commit cannot be listed, when it holds more than 16,384 links, or when the text of a link has 4096 bytes or more or is missing locally. In a [partial clone](#objects-that-a-partial-clone-has-not-fetched), the report says so and names a command that fetches the text. Jalonne fetches nothing. It can appear next to the warning when another link certainly leaves the repository. [Sweep](sweep.md) does not make this check.
+
+## Objects that a partial clone has not fetched
+
+A clone made with `--filter=blob:none` leaves out file contents until Git needs them. With a sparse checkout, that includes the text of symbolic links outside your folders, and `.gitmodules` if a non-cone pattern leaves it out. Jalonne never fetches, so outside_links or embedded_repos is UNKNOWN and the exit code is 2. `git fetch` leaves the text of links out again. It can fetch `.gitmodules` while it looks for submodules, but do not count on it. These commands contact the server and fetch only what is missing, without changing your files:
+
+```sh
+# symbolic links not fetched by this partial clone
+git ls-tree -r --full-tree HEAD | awk '/^120000/{print $3}' | git cat-file --batch-check
+
+# .gitmodules not fetched by this partial clone
+git show HEAD:.gitmodules
+```
+
+Then run departure again. For [receipt](commands.md), replace HEAD with the ID in its remote_commit line if your current commit is another one. For [sweep](sweep.md), only the second command matters. Run it in the project of that row. Git fetches the links one at a time, so many of them take a while.
+
+The report says `not fetched` only when Git confirms that a server promised every object that is missing. An object that is damaged, or that was made here and then lost, keeps the text `unreadable` or `unavailable`: run `git fsck` in that case. The confirmation reads the objects received from that server, once for the links and once for `.gitmodules`. In a very large clone it can reach the [Git time limit](commands.md#git-time-limit), which the report then names. A treeless clone (`--filter=tree:0`) that lacks whole folders also keeps the general text.
 
 ## Ignored directory
 
@@ -235,8 +283,9 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `outside_links` | WARNING, UNKNOWN | The current commit has a symbolic link that [leads outside the repository](#links-that-leave-the-repository), or this could not be checked. Both rows can appear. Absent otherwise. |
 | `branches` | UNKNOWN | Branches could not be listed. Replaces the next two checks. |
 | `current_branch` | PASS, WARNING, UNKNOWN | Current branch compared with its cached upstream, or with the cached branches of every configured remote. |
-| `other_branches` | PASS, WARNING, UNKNOWN | Counts of the other local branches: total, ahead or divergent, behind, without cached upstream, whose cached upstream is gone, on a cached remote branch, matching only this same repository. The last three appear only when they are not zero. |
+| `other_branches` | PASS, WARNING, UNKNOWN | Counts of the other local branches: total, ahead or divergent, behind, without cached upstream, whose cached upstream is gone, [left out by the fetch settings](#branches-that-a-clone-does-not-cache), on a cached remote branch, matching only this same repository. The last four appear only when they are not zero. |
 | `upstream_remote` | SKIPPED, UNKNOWN | The current branch relies on a remote that is a local path, or the address cannot be read. Absent otherwise. |
+| `push_addresses` | SKIPPED | The current branch matches the cached upstream of a remote with [several push addresses](#several-push-addresses). Absent otherwise. |
 | `other_remotes` | SKIPPED | How many other branches without an alert rely only on a remote that is a local path, or on an unreadable address. Absent otherwise. |
 | `history` | UNKNOWN | History is shallow or could not be checked. Absent otherwise. |
 | `objects` | UNKNOWN | An object store this clone [borrows from](#borrowed-history) is unavailable. Absent otherwise. |

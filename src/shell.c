@@ -37,27 +37,33 @@ static const char fish_init[] =
     "    end\n"
     "end";
 
+/* An argument command expects something other than a flag, so its flags are
+   offered only once a dash is typed. */
 static const struct {
     const char *name;
     const char *words;
+    int argument;
 } commands[] = {
-    {"dashboard", "-i --interactive --plain --json --help"},
-    {"pause", "--stdin --keep-note --json --help"},
-    {"resume", "--project --path --changes --json --help"},
-    {"recent", "--json --help"},
-    {"forget", "--project --all --help"},
-    {"departure", "--project --json --help"},
-    {"spec", "template validate check --commit --json --show-paths --help"},
-    {"receipt", "--remote --branch --tag --expect --require --spec --offline --json --help"},
-    {"scan", "--json --clear --help"},
-    {"find", "--json --help"},
-    {"go", "--help"},
-    {"doctor", "--json --help"},
-    {"sweep", "--json --help"},
-    {"init", "bash zsh fish --help"},
-    {"completion", "bash zsh fish --help"},
-    {NULL, NULL}
+    {"dashboard", "-i --interactive --plain --json --help", 0},
+    {"pause", "--stdin --keep-note --json --help", 1},
+    {"resume", "--project --path --changes --json --help", 1},
+    {"recent", "--json --help", 0},
+    {"forget", "--project --all --help", 1},
+    {"departure", "--project --json --help", 0},
+    {"spec", "template validate check --commit --json --show-paths --help", 0},
+    {"receipt", "--remote --branch --tag --expect --require --spec --offline --json --help", 0},
+    {"scan", "--json --clear --help", 1},
+    {"find", "--json --help", 1},
+    {"go", "--help", 1},
+    {"doctor", "--json --help", 0},
+    {"sweep", "--json --help", 0},
+    {"init", "bash zsh fish --help", 0},
+    {"completion", "bash zsh fish --help", 0},
+    {NULL, NULL, 0}
 };
+
+/* Options whose next word is a value that is not a file. */
+#define VALUE_OPTIONS "--remote --branch --tag --expect --commit --project"
 
 static void top_level(void)
 {
@@ -75,9 +81,18 @@ static void completion(const char *shell)
         fputs("complete -c j -f -n 'test (count (commandline -opc)) -eq 1' -a '", stdout);
         top_level();
         puts("'");
+        /* On an empty word, an argument command or a value option gets no flags. */
         for (size_t i = 0; commands[i].name; i++)
-            printf("complete -c j -n 'test (count (commandline -opc)) -ge 2; and test (commandline -opc)[2] = %s' -a '%s -h'\n",
-                   commands[i].name, commands[i].words);
+            printf("complete -c j -n 'test (count (commandline -opc)) -ge 2; and test (commandline -opc)[2] = %s; and %s' -a '%s -h'\n",
+                   commands[i].name,
+                   commands[i].argument ? "string length -q -- (commandline -ct)" :
+                   "begin; string length -q -- (commandline -ct); or not contains -- (commandline -opc)[-1] "
+                   VALUE_OPTIONS " --spec --require; end",
+                   commands[i].words);
+        /* Project names, notes and refs are not files. */
+        puts("complete -c j -f -n 'not string length -q -- (commandline -ct); "
+             "and begin; contains -- (commandline -opc)[2] go find pause resume forget; "
+             "or contains -- (commandline -opc)[-1] " VALUE_OPTIONS "; end'");
         return;
     }
     int bash = !strcmp(shell, "bash");
@@ -94,7 +109,26 @@ static void completion(const char *shell)
         printf("      %s) choices=(%s -h) ;;\n", commands[i].name, commands[i].words);
     puts("    esac\n  fi");
     if (bash)
-        puts("  for jarvis_word in \"${choices[@]}\"; do\n"
+        /* An empty word takes no flag where an argument is expected. Without
+           matches, -o default offers files, wanted only for a path. compopt
+           is missing in Bash 3.2, which keeps that file fallback. --spec and
+           the other spec
+           positions are left as they were. */
+        puts("  if (( COMP_CWORD > 1 )) && [[ -z ${COMP_WORDS[COMP_CWORD]} ]]; then\n"
+             "    case ${COMP_WORDS[COMP_CWORD-1]} in\n"
+             "      --require) return 0 ;;\n"
+             "      --remote|--branch|--tag|--expect|--commit|--project)\n"
+             "        compopt +o default 2>/dev/null\n"
+             "        return 0 ;;\n"
+             "    esac\n"
+             "    case ${COMP_WORDS[1]} in\n"
+             "      scan) return 0 ;;\n"
+             "      go|find|pause|resume|forget)\n"
+             "        compopt +o default 2>/dev/null\n"
+             "        return 0 ;;\n"
+             "    esac\n"
+             "  fi\n"
+             "  for jarvis_word in \"${choices[@]}\"; do\n"
              "    if [[ $jarvis_word == \"${COMP_WORDS[COMP_CWORD]}\"* ]]; then\n"
              "      COMPREPLY+=(\"$jarvis_word\")\n"
              "    fi\n"
@@ -107,7 +141,11 @@ static void completion(const char *shell)
              "        (${words[CURRENT-1]} == --spec || ${words[CURRENT-1]} == --require) ]]; then\n"
              "    _files && ret=0\n"
              "  else\n"
-             "    compadd -- \"${choices[@]}\" && ret=0\n"
+             "    if [[ -n ${words[CURRENT]} ||\n"
+             "          (${words[2]} != (go|find|pause|resume|forget|scan) &&\n"
+             "           ${words[CURRENT-1]} != (--remote|--branch|--tag|--expect|--commit|--project)) ]]; then\n"
+             "      compadd -- \"${choices[@]}\" && ret=0\n"
+             "    fi\n"
              "    if [[ ${words[2]} == scan ]]; then\n"
              "      _files -/ && ret=0\n"
              "    elif [[ ${words[2]} == spec && ${words[3]} == validate && CURRENT -eq 4 ]]; then\n"

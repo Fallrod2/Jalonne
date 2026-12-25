@@ -71,10 +71,12 @@ TEST_SCRIPTS = \
 	tests/submodule_push.py \
 	tests/dashboard.py \
 	tests/dashboard_changes.py \
+	tests/dashboard_stale.py \
 	tests/compact_view.py \
 	tests/terminal.py \
 	tests/terminal_scroll.py \
 	tests/overview.py \
+	tests/sweep_view.py \
 	tests/departure.py \
 	tests/departure_unknown.py \
 	tests/terminal_escape.py \

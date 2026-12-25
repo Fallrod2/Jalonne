@@ -96,7 +96,9 @@ static const char *head_problem(struct output *o)
     return unborn ? "no local commit" : why("current commit unreadable");
 }
 
-static bool worktree(struct report *r, struct output *o, struct session *s, const char *root)
+/* in holds the index links listed before the scan. */
+static bool worktree(struct report *r, struct output *o, struct session *s, const char *root,
+                     const struct inspection *in)
 {
     int rc = scan_changes(s, o, ".", root);
     /* Name the cause before the next Git call replaces it. */
@@ -117,7 +119,7 @@ static bool worktree(struct report *r, struct output *o, struct session *s, cons
     check(r, "untracked", s->untracked ? WARNING : PASS,
           s->untracked ? "files present" : "none");
     char detail[80];
-    if (submodule_changes(o, -1, ".", s->modified, detail)) {
+    if (!inspection_no_links(in) && submodule_changes(o, -1, ".", s->modified, detail)) {
         r->hint = SUBMODULE_CHANGES_HINT;
         check(r, "submodule_changes", SKIPPED, detail);
     }
@@ -1017,15 +1019,16 @@ static bool pushes_to(struct output *o, struct destination *dst)
            setting(o, dst->branch + 11, "merge", merge) && !strcmp(merge, dst->ref);
 }
 
-/* Whether a cached ref of another configured remote contains the commit. The refs of
- * a remote that is this same repository are copies of local branches and prove
- * nothing. Anything unreadable counts as no. root is the top level. */
-static bool held_elsewhere(struct output *o, const char *remote, const char *local,
-                           const char *root)
+/* Whether a cached ref of another configured remote contains the commit: 1 if so, 0
+ * if not, -1 when a failed query or an unreadable ref leaves it open. The refs of a
+ * remote that is this same repository are copies of local branches and prove nothing.
+ * root is the top level. */
+static int held_elsewhere(struct output *o, const char *remote, const char *local,
+                          const char *root)
 {
     char contains[80], own[WIDTH + 16];
     struct remotes remotes = {0};
-    bool held = false, known = remote_refspecs(&remotes, -1, ".");
+    bool held = false, known = remote_refspecs(&remotes, -1, "."), unchecked = !known;
     snprintf(contains, sizeof contains, "--contains=%s", local);
     snprintf(own, sizeof own, "refs/remotes/%s/", remote);
     for (size_t i = 0; known && !held && i < remotes.spec_count; i++) {
@@ -1040,20 +1043,37 @@ static bool held_elsewhere(struct output *o, const char *remote, const char *loc
         memcpy(prefix, spec->ref, length);
         prefix[length] = 0;
         if (GIT(o, "for-each-ref", contains, "--format=%(refname)", prefix)) {
+            unchecked = true;
             if (why(NULL)) /* Do not wait for a stalled Git once per remote. */
                 break;
             continue;
         }
+        unchecked |= o->warned; /* Git skipped a ref that it cannot read. */
         char *save = NULL;
         for (char *ref = strtok_r(o->data, "\n", &save); ref && !held;
              ref = strtok_r(NULL, "\n", &save)) {
             int place = strncmp(ref, own, strlen(own)) ?
                         cached_ref_place(&remotes, -1, ".", root, spec->name, ref) : -1;
             held = place == 0 || place == 1;
+            unchecked |= place == -2; /* A query about that remote failed. */
         }
     }
     remotes_free(&remotes);
-    return held;
+    return held ? 1 : unchecked ? -1 : 0;
+}
+
+static const char fetch_first[] = "fetch missing history and review the server's commits "
+                                  "before you push";
+
+/* A plain git fetch does not bring a branch that the fetch settings leave out. */
+static const char *fetch_step(const struct destination *dst)
+{
+    struct remotes remotes = {0};
+    bool left_out = remote_refspecs(&remotes, -1, ".") &&
+                    fetch_gap(&remotes, dst->remote, dst->ref) > GAP_NONE;
+    remotes_free(&remotes);
+    return left_out ? "a plain git fetch leaves this branch out; run git fetch with the remote "
+                      "and branch names, then run receipt again" : fetch_first;
 }
 
 /* Name the next safe action for each relation of HEAD to a branch or tag. Never
@@ -1083,7 +1103,7 @@ static const char *next_step(struct output *o, struct destination *dst,
                    "the tag lacks your latest commits; check the resubmission rules"},
         [DIVERGENT] = {"review and integrate the server's commits before you push",
                        "HEAD and the tag have different commits; review both first"},
-        [UNCLEAR] = {"fetch missing history and review the server's commits before you push",
+        [UNCLEAR] = {fetch_first,
                      "fetch missing history and review the tagged commit first"},
     };
     bool tag = !strncmp(dst->ref, "refs/tags/", sizeof "refs/tags/" - 1);
@@ -1091,9 +1111,15 @@ static const char *next_step(struct output *o, struct destination *dst,
     if (!tag && strcmp(dst->branch, dst->ref) && (detached || !pushes_to(o, dst)))
         return elsewhere[relation][detached];
     /* The default can be the repository of the course, where answers do not belong. */
-    if (!tag && relation == AHEAD && root && held_elsewhere(o, dst->remote, local, root))
-        return "another remote already has these commits, as last seen; choose the "
-               "submission remote with --remote NAME before you push";
+    if (!tag && relation == AHEAD && root) {
+        int held = held_elsewhere(o, dst->remote, local, root);
+        if (held > 0)
+            return "another remote already has these commits, as last seen; choose the "
+                   "submission remote with --remote NAME before you push";
+        if (held < 0)
+            return "could not check your other remotes; check the submission remote with "
+                   "git remote -v before you push";
+    }
     return steps[relation][tag];
 }
 
@@ -1267,7 +1293,10 @@ static void submodule_links(struct report *r, struct output *o, char *live, cons
         return;
     unsigned sources = 0;
     int embedded = detail == unknown ? -1 : links ? undeclared_links(o, live, links, &sources) : 0;
-    if (embedded < 0)
+    if (embedded == MODULES_NOT_FETCHED) {
+        r->hint = "run git show ID:.gitmodules with the remote_commit ID, then run receipt again";
+        check(r, "embedded_repos", UNKNOWN, ".gitmodules not fetched by this partial clone");
+    } else if (embedded < 0)
         check(r, "embedded_repos", UNKNOWN, why(detail == unknown ? unknown :
               ".gitmodules of the target commit unreadable"));
     else if (embedded)
@@ -1283,7 +1312,11 @@ static void submodule_links(struct report *r, struct output *o, char *live, cons
 static void symbolic_links(struct report *r, struct output *o, const char *live)
 {
     unsigned found = outside_links(o, -1, live);
-    if (found & LINKS_UNREAD)
+    if (found & LINKS_UNFETCHED) {
+        r->hint = "with the remote_commit ID, run git ls-tree -r --full-tree ID | "
+                  "awk '/^120000/{print $3}' | git cat-file --batch-check";
+        check(r, "outside_links", UNKNOWN, "symbolic links not fetched by this partial clone");
+    } else if (found & LINKS_UNREAD)
         check(r, "outside_links", UNKNOWN, why("symbolic links of the target commit unreadable"));
     if (found & LINKS_OUTSIDE)
         check(r, "outside_links", WARNING,
@@ -1322,11 +1355,14 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         check(r, "repository", UNKNOWN, detail);
         return;
     }
-    enum submodule_folders folders = unusable_submodules(o, -1, root, false);
+    struct inspection in = {0};
+    enum submodule_folders folders = !inspection_list(&in, o, -1) ? SUBMODULES_UNKNOWN :
+                                     inspected_submodules(&in, o, -1, root, false);
     const char *unread = folders == SUBMODULES_UNKNOWN ? why("submodule folders unavailable") :
                          "files in a submodule folder without a usable .git";
     if (folders == SUBMODULE_HERE) {
         check(r, "repository", UNKNOWN, "submodule folder without a usable .git");
+        inspection_close(&in);
         return;
     }
     const char *name = strrchr(root, '/');
@@ -1339,7 +1375,8 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     bool has_head = resolve_commit(o, NULL, local);
     check(r, "head", has_head ? PASS : UNKNOWN, has_head ? local : head_problem(o));
     struct session initial_worktree;
-    bool worktree_known = worktree(r, o, &initial_worktree, root);
+    bool worktree_known = worktree(r, o, &initial_worktree, root, &in);
+    inspection_close(&in);
     unfinished(r, o);
     check(r, "submodules", SKIPPED, "not inspected");
     if (folders)
@@ -1426,10 +1463,12 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
         compare(r, o, local, live, &initial, opt->remote ? NULL : root);
     else {
         bool different = known && has_head && strcmp(local, live);
-        if (different && !typed) /* Another type of object already failed. */
+        if (different && !typed) { /* Another type of object already failed. */
             r->hint = foreign ? "clone the server's repository and bring your work there" :
                                 next_step(o, &initial, UNCLEAR, local, NULL);
-        else if (different)
+            if (r->hint == fetch_first)
+                r->hint = fetch_step(&initial);
+        } else if (different)
             r->hint = "check the ref name; it does not lead to a commit";
         check(r, "revision", different ? FAIL : SKIPPED,
               different ? "different" : "no comparison");
