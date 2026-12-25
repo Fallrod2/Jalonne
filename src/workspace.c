@@ -351,7 +351,7 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
         /* Containment by the current HEAD is not enough to drop the advice. */
         if (names && !inspected && !*s->branch && *commit == SAVED_COMMIT_CONTAINED &&
             strcmp(s->head, now->head))
-            names->commit_named = commit_named_at_fd(o, worktree.fd, s->head) > 0;
+            names->commit_named = commit_named_at_fd(o, worktree.fd, s->head, NULL) > 0;
         enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
         state = after != SAVED_WORKTREE_AVAILABLE ? after :
                 inspected ? SAVED_WORKTREE_ERROR : SAVED_WORKTREE_AVAILABLE;

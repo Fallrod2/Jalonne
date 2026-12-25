@@ -57,8 +57,9 @@ enum saved_commit {
 enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *saved,
                                      const char *head);
 /* Whether a local branch, cached remote branch or tag contains a commit:
- * 1 if so, 0 if none does, -1 if Git cannot tell. The current HEAD is not a name. */
-int commit_named_at_fd(struct output *o, int dirfd, const char *id);
+ * 1 if so, 0 if none does, -1 if Git cannot tell. The current HEAD is not a name. Its
+ * commit counts too when given as tip, which can be NULL or empty. */
+int commit_named_at_fd(struct output *o, int dirfd, const char *id, const char *tip);
 /* The saved_commit member, after a comma. */
 void saved_commit_json(enum saved_commit commit);
 /* What was found and what to do, one sentence each. False if nothing to add. */

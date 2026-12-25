@@ -41,7 +41,7 @@ static int search_commit(void *context, const char *data, size_t len)
     return 0;
 }
 
-int commit_named_at_fd(struct output *o, int dirfd, const char *id)
+int commit_named_at_fd(struct output *o, int dirfd, const char *id, const char *tip)
 {
     /* A walk by commit date can miss a path when clocks were wrong. This one cannot:
      * no commit between a ref and this one is an ancestor of its parents, so Git
@@ -52,6 +52,7 @@ int commit_named_at_fd(struct output *o, int dirfd, const char *id)
         return -1;
     struct commit_search search = {.id = id, .size = strlen(id)};
     if (git_stream(o, dirfd, (char *const[]){"rev-list", "--branches", "--remotes", "--tags",
+                                             tip && *tip ? (char *)tip : "--tags",
                                              "--not", parents, "--", NULL},
                    search_commit, &search) || o->warned || search.at)
         return -1;
@@ -112,7 +113,7 @@ enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *sa
     if (o->len != n + 1 || memcmp(o->data, id, n) || o->data[n] != '\n' ||
         GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository") || strcmp(o->data, "false\n"))
         return SAVED_COMMIT_UNKNOWN;
-    int named = commit_named_at_fd(o, dirfd, id);
+    int named = commit_named_at_fd(o, dirfd, id, tip);
     if (named)
         return named < 0 ? SAVED_COMMIT_UNKNOWN : SAVED_COMMIT_CONTAINED;
     /* The commit-graph can still list a pruned commit, so read the object itself. */

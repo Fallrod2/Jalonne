@@ -518,6 +518,15 @@ def replacing():
     commit(repo, "after.c")
     assert name in calm(repo)[0]
     git(repo, "switch", "-q", "main")
+    # Nor do the wrong dates of a computer that lost its clock hide the path from it.
+    git(repo, "switch", "-q", "--detach", saved)
+    for number in range(8):
+        env.update(GIT_COMMITTER_DATE=f"2001-01-01T00:00:0{number}Z")
+        git(repo, "commit", "-q", "--allow-empty", "-m", "skewed")
+    del env["GIT_COMMITTER_DATE"]
+    assert git(repo, "rev-list", "--max-count=1", saved, "--not", "HEAD", "--branches"), "found by date"
+    assert name in calm(repo)[0]
+    git(repo, "switch", "-q", "main")
     git(repo, "branch", "named", saved)
     # The current branch already is at that commit.
     git(repo, "switch", "-q", "named")
