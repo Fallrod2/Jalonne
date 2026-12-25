@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Compatibility changes
+
+- A live receipt no longer uses an SSH login that needs a terminal or `SSH_ASKPASS` for a jump host, a `ProxyCommand` or a credential helper. Load the key into an agent first ([#682](https://github.com/Fallrod2/Jalonne/issues/682)).
+- A checklist with a brace list in a `forbid` rule, such as `forbid *.{o,a}`, is invalid and exits 64 ([#677](https://github.com/Fallrod2/Jalonne/issues/677)). Failed `forbid` checks can have a `hint` ([#679](https://github.com/Fallrod2/Jalonne/issues/679)).
+- Checklists accept the keyword `allow`, which 0.9.0 and earlier refuse with exit 64 ([#681](https://github.com/Fallrod2/Jalonne/issues/681)).
+
 ### Fixed
 
 - Before the first push of a tag that is not on HEAD, the receipt hint asks which commit to submit ([#662](https://github.com/Fallrod2/Jalonne/issues/662)).
