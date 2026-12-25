@@ -261,6 +261,13 @@ typedef bool (*submodule_visitor)(void *context, struct output *o, int dirfd,
 int visit_submodules(const struct inspection *in, struct output *o, int dirfd,
                      const char *root, const char *commit, submodule_visitor visit,
                      void *context);
+/* The same for the commits that others record and commit does not. others holds lines of
+ * another commit, a space and commit, each at most 512 bytes. visit receives in id every
+ * distinct ID for its submodule, each ended by a line feed. Git reads all of others at
+ * once, so the number of processes follows the submodules. Too many IDs give -1. */
+int visit_other_records(const struct inspection *in, struct output *o, int dirfd,
+                        const char *root, const char *others, submodule_visitor visit,
+                        void *context);
 /* How many unstaged changes are index links: another commit is checked out, or the
  * folder is gone. -1 if unknown. Starts nothing in a submodule. */
 int modified_submodules(struct output *o, int dirfd, const char *path);

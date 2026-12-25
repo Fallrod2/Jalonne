@@ -230,6 +230,34 @@ git -C PATH push origin ID:refs/heads/NAME
 
 With `shallow = true` in `.gitmodules`, Git fetches a commit behind the branch tip without a depth and leaves no such trace. The result is then UNKNOWN in a fresh clone although you did nothing wrong, until you run `git fetch --unshallow` in that submodule.
 
+### Submodule commits that other branches record
+
+Another branch can record such a commit too. After `git switch main` and `git submodule update`, nothing in the checkout shows it any more, and a commit made on a detached HEAD is then only in the log of the submodule. Departure therefore compares the last commit of each other local branch with HEAD and looks up every submodule commit that only they record. The other_submodules line appears when there is something to report, once for all branches and without a name:
+
+| Status | Detail | Meaning |
+| --- | --- | --- |
+| WARNING | `another local branch records a submodule commit on no cached remote branch` | The submodule here has the commit, but none of its cached remote branches contains it. |
+| UNKNOWN | `submodule commits of other local branches not compared` | A Git query failed, a remote could not be compared, or a limit was reached. Switch to each branch that matters, then run `git submodule update` and departure. |
+| UNKNOWN | The details for a [shallow submodule](#shallow-submodules) or one without a cached remote branch | As in the table above, with the same next step. |
+
+To find the commit, list what each branch records, with the ID and the path of each submodule:
+
+```sh
+git for-each-ref --format='%(refname:short)' refs/heads |
+while read -r branch; do
+    echo "$branch"
+    git ls-tree -r --full-tree "$branch" | grep '^160000'
+done
+git -C PATH branch -r --contains ID
+git -C PATH push origin ID:refs/heads/NAME
+```
+
+The second command prints nothing for the commit concerned, and the third publishes it. Do this soon if no branch of the submodule holds the commit, because Git can delete it once its log entry expires.
+
+A commit that the submodule here does not have adds no line: it may be a teammate's, and nothing here could publish it. Only submodules that the current index declares and that are checked out are compared, and only the last commit of each branch. [Embedded repositories](#embedded-git-repositories) and [links that leave the repository](#links-that-leave-the-repository) are still checked for the current branch only, so run departure on each branch for those. Receipt and sweep do not look at other branches.
+
+The number of Git processes does not follow the branches. A project without submodules needs none, and one without another branch tip needs one more. Otherwise it takes four, plus four for each submodule for which another branch records a different commit, and a few more for a commit that is not found. Each different commit is looked up once. Departure compares up to 4096 branch tips and 6144 different commits. Beyond that the result is UNKNOWN, unless a compared commit already gives the WARNING.
+
 ### What the submodule check covers
 
 A submodule that is not checked out adds no line, and neither does a link without a usable declaration, which is an [embedded repository](#embedded-git-repositories). A branch of any remote of the submodule counts, such as your own fork, even if the url in `.gitmodules` names another repository: check that others can fetch the commit from that url. A remote on a local path counts too, as it does for your own branches. The submodules inside a submodule belong to that one: run departure there. The check needs every `.git` to be usable, see [above](#submodule-folders-without-a-usable-git).
@@ -371,6 +399,7 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `local_submodules` | WARNING, UNKNOWN | A declared submodule has a url that [only works on this machine](#submodules-on-this-machine), or the remotes leave that open. Absent otherwise. |
 | `submodule_files` | UNKNOWN | A [submodule folder](#submodule-folders-without-a-usable-git) holds files but no usable `.git`, or the folders could not be read. Absent otherwise. |
 | `submodule_uncached` | WARNING, SKIPPED, UNKNOWN | A submodule commit that HEAD records is [on no cached remote branch](#submodule-commits-that-others-cannot-fetch) of that submodule, or could not be compared. Absent otherwise. |
+| `other_submodules` | WARNING, UNKNOWN | Another local branch records a submodule commit that is [on no cached remote branch](#submodule-commits-that-other-branches-record) of that submodule, or this could not be compared. Absent otherwise. |
 | `outside_links` | WARNING, UNKNOWN | The current commit has a symbolic link that [leads outside the repository](#links-that-leave-the-repository), or this could not be checked. Both rows can appear. Absent otherwise. |
 | `branches` | UNKNOWN | Branches could not be listed. Replaces the next two checks. |
 | `current_branch` | PASS, WARNING, UNKNOWN | Current branch compared with its cached upstream, or with the cached branches of every configured remote. |
