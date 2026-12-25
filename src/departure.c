@@ -628,6 +628,14 @@ struct tag_scan {
     char id[65];
 };
 
+/* The commits of the branches as they were listed before the tags. clear tells that no
+ * other branch raised an alert. */
+struct first_list {
+    struct tag_scan tips;
+    char *text;
+    bool clear;
+};
+
 static int compare_tags(const void *a, const void *b)
 {
     return strcmp(((const struct tag *)a)->id, ((const struct tag *)b)->id);
@@ -1083,7 +1091,8 @@ enum remote_note { NO_NOTE, UPSTREAM_PATH, UPSTREAM_UNREADABLE, LOCAL_PATH };
 
 static enum remote_note branches(struct report *r, struct output *o, const struct session *s,
                      const char *path, int dirfd, bool damaged, bool complete,
-                     int common, bool reftable, struct evidence *evidence)
+                     int common, bool reftable, struct evidence *evidence,
+                     struct first_list *first)
 {
     /* Tab and LF cannot occur in ref names. Never print refs or remote URLs. */
     bool all_listed;
@@ -1095,9 +1104,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     for (const char *p = o->data; (p = strchr(p, '\n')); p++)
         lines++;
     struct ref_names names = {.items = malloc((lines + 1) * sizeof *names.items)};
-    struct tag_scan tips = {0};
-    char *tip_text;
-    branch_tips(&tips, &tip_text, o->data, lines);
+    struct tag_scan *tips = &first->tips;
+    branch_tips(tips, &first->text, o->data, lines);
     const char *current = NULL, *seen = NULL;
     struct cached_refs cached = {0};
     enum state status = UNKNOWN;
@@ -1168,7 +1176,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         if (!equal && !older && !stale) {
             if (!unpublished && complete && evidence->read && !failed) {
                 failed = !(unpublished = unpublished_commits(evidence, path, dirfd, false,
-                                                             NULL, &tips, &warned));
+                                                             NULL, tips, &warned));
                 /* Before another Git call replaces it. */
                 if (failed && evidence->known)
                     cause = git_problem(evidence->malformed ? "unexpected Git reply" : NULL);
@@ -1190,7 +1198,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                 doubt = cause;
             review |= published && evidence->nearby;
             if (review && complete && !compared) {
-                unhosted = unpublished_commits(evidence, path, dirfd, true, NULL, &tips,
+                unhosted = unpublished_commits(evidence, path, dirfd, true, NULL, tips,
                                                &warned);
                 skipped = warned;
                 compared = true;
@@ -1359,6 +1367,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     status = missing || gone || unfetched || requests || odd || !all_listed || unjudged ||
              (doubt && evidence->malformed) ? UNKNOWN :
              ahead || behind || circular ? WARNING : clear;
+    first->clear = status == PASS;
     check(r, "other_branches", status, summary);
     for (int i = GAP_NONE + 1; i < GAP_COUNT; i++)
         if (other_gaps[i] && i != (int)gap)
@@ -1382,8 +1391,6 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         check(r, "other_remotes", SKIPPED, unhosted_cause ? unhosted_cause : summary);
     }
 done:
-    free(tips.items);
-    free(tip_text);
     free(unpublished);
     free(unhosted);
     free(reply);
@@ -1876,8 +1883,50 @@ static int count_outside(const struct tag_scan *scan)
     return count;
 }
 
-/* Offline evidence covers a tag's commit, never whether the tag was pushed. */
-static void tags(struct report *r, struct output *o, const char *path, int dirfd,
+/* A branch can take over the commit of a tag after the branches were listed and before
+ * the tags were, so that neither list has it. List the branches again. Return why they
+ * do not confirm the first list, or NULL when each commit was in it or is published. */
+static const char *late_branches(struct output *o, const char *path, int dirfd,
+                                 const char *root, struct evidence *evidence,
+                                 const struct first_list *first)
+{
+    static const char unread[] = "cannot list the branches again";
+    if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref", "--format=%(objecttype) %(objectname)",
+                      "refs/heads") || o->warned)
+        return git_problem(unread);
+    size_t lines = 1;
+    for (const char *p = o->data; (p = strchr(p, '\n')); p++)
+        lines++;
+    struct tag_scan late = {.items = malloc(lines * sizeof *late.items)};
+    bool valid = late.items && first->tips.items;
+    char *save = NULL;
+    for (char *p = strtok_r(o->data, "\n", &save); p && valid;
+         p = strtok_r(NULL, "\n", &save)) {
+        valid = !strncmp(p, "commit ", 7) && valid_oid(p + 7);
+        struct tag tip = {.id = valid ? p + 7 : NULL};
+        if (valid && !bsearch(&tip, first->tips.items, first->tips.count, sizeof tip,
+                              compare_tags))
+            late.items[late.count++] = tip;
+    }
+    const char *problem = valid ? NULL : unread;
+    if (valid && late.count) {
+        qsort(late.items, late.count, sizeof *late.items, compare_tags);
+        if (!evidence->read)
+            read_evidence(evidence, path, root, dirfd);
+        bool warned;
+        struct output *list = unpublished_commits(evidence, path, dirfd, false, NULL, &late,
+                                                  &warned);
+        problem = !list ? git_problem("cannot compare a branch that changed meanwhile") :
+                  list->len ? "a branch got unpublished commits during inspection" : NULL;
+        free(list);
+    }
+    free(late.items);
+    return problem;
+}
+
+/* Offline evidence covers a tag's commit, never whether the tag was pushed. Return
+ * whether they pass. */
+static bool tags(struct report *r, struct output *o, const char *path, int dirfd,
                  bool damaged, int common, bool reftable, const char *root,
                  struct evidence *evidence)
 {
@@ -1887,7 +1936,7 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
                   "%(else)%(objecttype) %(objectname)%(end) %(refname:lstrip=2)",
                   "refs/tags", "  ", common, reftable, &complete)) {
         check(r, "tags", UNKNOWN, git_problem("cannot list tags"));
-        return;
+        return false;
     }
     size_t lines = 1;
     for (const char *p = o->data; (p = strchr(p, '\n')); p++)
@@ -1930,7 +1979,7 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
     if (!valid) {
         check(r, "tags", UNKNOWN,
               cause ? cause : "cannot compare tags with cached remote branches");
-        return;
+        return false;
     }
     char summary[192];
     snprintf(summary, sizeof summary,
@@ -1948,6 +1997,7 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
         hint(r, status, "If the server has your tags, run git config --add remote.REMOTE.fetch "
                         "'+refs/tags/*:refs/remotes/REMOTE/tags/*', then git fetch REMOTE. "
                         "A tag missing from the server still warns");
+    return status == PASS;
 }
 
 static void directory(struct report *r, struct output *o, const char *root)
@@ -2197,8 +2247,9 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     const char *cut = complete ? NULL : git_problem("history may be incomplete");
     bool shallow = common >= 0 && !strcmp(o->data, "true");
     struct evidence evidence = {0};
+    struct first_list first = {0};
     enum remote_note note = branches(r, o, &s, path, dirfd, damaged, complete, common,
-                                     reftable, &evidence);
+                                     reftable, &evidence, &first);
     /* A path can be a network share, so it never changes the verdict by itself. */
     if (note == UPSTREAM_UNREADABLE)
         check(r, "upstream_remote", UNKNOWN, evidence.places.cause ? evidence.places.cause :
@@ -2235,7 +2286,12 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     else
         check(r, "stash", rc ? PASS : WARNING, rc ? "none" : "review git stash list");
     operation(r, o, dirfd);
-    tags(r, o, path, dirfd, damaged, common, reftable, s.root, &evidence);
+    /* An alert already asks for a review and another run. */
+    const char *moved = tags(r, o, path, dirfd, damaged, common, reftable, s.root, &evidence) &&
+                        first.clear && complete ?
+                        late_branches(o, path, dirfd, s.root, &evidence, &first) : NULL;
+    free(first.tips.items);
+    free(first.text);
     evidence_free(&evidence);
 
     if (DEPARTURE_GIT(o, dirfd, path, "worktree", "list", "--porcelain", "-z") ||
@@ -2314,6 +2370,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         last == SUBMODULE_UNUSABLE || last == SUBMODULE_HERE ? WORKTREE_CHANGED :
         !final ? drift(&s, &after, unfinished) :
         unfinished ? unfinished : "cannot recheck worktree";
+    if (!problem)
+        problem = moved;
     if (problem) {
         check(r, "snapshot", UNKNOWN, problem);
         return;

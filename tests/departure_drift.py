@@ -251,16 +251,16 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-drift-") as directory
     found = during(repo, 0, "refs/heads", "git branch --no-track private-dir/new")
     assert found["other_branches"][0] == "PASS", found
     assert found["other_branches"][1].startswith("2 total, "), found
-    assert lists("refs/heads") == 2
+    assert lists("refs/heads") == 3
     found = during(repo, 2, "refs/heads", f"git branch private-new {orphan}")
     assert "1 without cached upstream" in found["other_branches"][1], found
     assert "list incomplete" not in found["other_branches"][1], found
     git(repo, "branch", "-D", "private-new")
     print("ok a ref created during the check is judged like the others")
 
-    # No second list when the first is complete, and no third.
+    # One list of the tags when it is complete. The branches are listed again after it.
     during(repo, 0, "refs/tags", ":")
-    assert lists("refs/tags") == lists("refs/heads") == 1
+    assert lists("refs/tags") == 1 and lists("refs/heads") == 2
     refs = repo / ".git/refs"
     for kind, row in (("heads", "other_branches"), ("tags", "tags")):
         damaged = refs / kind / "private-damaged"
@@ -291,3 +291,86 @@ with tempfile.TemporaryDirectory(prefix="jalonne-departure-drift-") as directory
             (damaged / "ref").unlink()
             damaged.rmdir()
     print("ok a damaged ref still makes the list incomplete")
+
+    # A ref can take over the only copy of a commit from a ref of the other kind. Do that
+    # after each Git call in turn, from the one before the first list to the last list.
+    (shim / "git").write_text(
+        f"#!/bin/sh\n'{real_git}' \"$@\"\nresult=$?\necho \"$*\" >> '{calls}'\n"
+        f"if [ \"$(wc -l < '{calls}')\" -eq \"$AT\" ]; then\n"
+        f"    env -i /bin/sh -e '{shim}/action' > /dev/null 2>&1 || : > '{shim}/failed'\n"
+        "fi\nexit $result\n")
+
+    def numbered(repo, at, action):
+        (shim / "action").write_text(f"{exports}cd '{repo}'\n{action}\n")
+        calls.write_text("")
+        proc = sp.run([binary, "departure", "--json"], cwd=repo, stdin=sp.DEVNULL,
+                      env={**env, "AT": str(at), "PATH": str(shim) + os.pathsep + env["PATH"]},
+                      capture_output=True, timeout=30)
+        assert not (shim / "failed").exists(), action
+        assert b"private-" not in proc.stdout and not proc.stderr
+        report = json.loads(proc.stdout)
+        assert proc.returncode == report["exit_code"], report
+        return (proc.returncode, calls.read_text().splitlines(),
+                {item["id"]: (item["status"], item["detail"]) for item in report["checks"]})
+
+    MOVED = ("UNKNOWN", "a branch got unpublished commits during inspection")
+    for form in ("files", "reftable"):
+        repo = root / f"private-taken-{form}"
+        git(root, "clone", f"--ref-format={form}", remote, repo)
+        git(repo, "branch", "--no-track", "private-old", "HEAD~1")
+        code, ordinary, plain = numbered(repo, 0, ":")
+        assert code == 0 and "snapshot" not in plain, plain
+        lists_at = [i for i, line in enumerate(ordinary, 1) if line.endswith("refs/heads")]
+        # The second list costs one Git call.
+        assert len(lists_at) == 2, ordinary
+        tags_at = next(i for i, line in enumerate(ordinary, 1) if line.endswith("refs/tags"))
+        every = range(lists_at[0] - 1, lists_at[1] + 1)
+        around = (lists_at[0] - 1, lists_at[0], tags_at - 1, tags_at)
+        tip = child_commit(repo)
+        moves = (
+            ("refs/tags/private-tag", "git branch private-new private-tag\n"
+             "git tag -d private-tag"),
+            ("refs/tags/private-tag", "git branch -f private-old private-tag\n"
+             "git tag -d private-tag"),
+            ("refs/heads/private-new", "git tag private-tag private-new\n"
+             "git branch -D private-new"),
+        )
+        older = git(repo, "rev-parse", "HEAD~1")
+
+        def only(ref):
+            """Leave the commit on this ref alone, or on none."""
+            lines = [f"update refs/heads/private-old {older}"]
+            lines += [f"update {name} {tip}" if name == ref else f"delete {name}"
+                      for name in ("refs/heads/private-new", "refs/tags/private-tag")]
+            sp.run([real_git, "update-ref", "--stdin"], cwd=repo, env=env, check=True,
+                   input="\n".join(lines).encode() + b"\n", capture_output=True, timeout=15)
+
+        for kind, (ref, action) in enumerate(moves):
+            seen = set()
+            for at in every if form == "files" and kind != 1 else around:
+                only(ref)
+                code, _, found = numbered(repo, at, action)
+                assert code, (form, kind, at, found)
+                seen.add(found.get("snapshot"))
+            assert (MOVED in seen) == (kind < 2) and not seen - {None, MOVED}, seen
+        only(None)
+        # Published commits raise no doubt, whichever list is the first to have them.
+        for action in ("git fetch origin main:private-new tag private-first",
+                       "git branch -f private-old origin/main~1"):
+            code, _, found = numbered(repo, lists_at[0], action)
+            assert code == 0 and "snapshot" not in found, found
+        # There is no second list after an alert.
+        git(repo, "tag", "private-tag", tip)
+        _, alerted, _ = numbered(repo, 0, ":")
+        assert sum(line.endswith("refs/heads") for line in alerted) == 1, alerted
+    print("ok a commit that moves between a tag and a branch meanwhile never passes")
+
+    # A second list that cannot be read proves nothing.
+    (shim / "git").write_text(
+        f"#!/bin/sh\ncase \"$*\" in *'%(objecttype) %(objectname) refs/heads') {{ $FAULT; }} ;; esac\n"
+        f"exec '{real_git}' \"$@\"\n")
+    repo = root / "private-fetched"
+    for fault in ("exit 128", "echo private-reply >&2", "echo blob", "echo commit private-id"):
+        found = details(repo, 2, FAULT=fault, PATH=str(shim) + os.pathsep + env["PATH"])
+        assert found["snapshot"] == ("UNKNOWN", "cannot list the branches again"), (fault, found)
+    print("ok a second branch list that cannot be read is UNKNOWN")
