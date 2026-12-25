@@ -232,31 +232,62 @@ static bool refs_complete(struct ref_names *b, const char *root, int common, boo
     return loose_listed(b, common, root, 0, 0);
 }
 
+/* Ask which repository dir belongs to, from root. Git sets GIT_DIR for hooks and
+ * aliases, and would then answer for the inspected repository whatever the folder.
+ * Clear only what selects a repository, and only here. False if that failed. */
+static bool folder_repository(struct output *o, int dirfd, const char *root, char *dir,
+                              int *rc)
+{
+    static const char *const names[] = {"GIT_DIR", "GIT_COMMON_DIR"};
+    enum { COUNT = sizeof names / sizeof *names };
+    char *saved[COUNT] = {NULL};
+    bool ready = true;
+    for (size_t i = 0; i < COUNT; i++) {
+        const char *value = getenv(names[i]);
+        if (value)
+            ready = (saved[i] = strdup(value)) && !unsetenv(names[i]) && ready;
+    }
+    if (ready)
+        *rc = DEPARTURE_GIT(o, dirfd, root, "-C", dir, "rev-parse", "--path-format=absolute",
+                            "--git-common-dir");
+    for (size_t i = 0; i < COUNT; i++) {
+        if (saved[i] && setenv(names[i], saved[i], 1))
+            ready = false;
+        free(saved[i]);
+    }
+    return ready;
+}
+
 /* A remote that is this very repository, or one of its worktrees, holds nothing
  * that another machine could fetch. An unreadable or encoded address counts as
- * this one. */
-static bool same_repository(struct output *o, struct remotes *places, const char *path,
+ * this one: 1 if so, 0 if not, -1 if a query about a path did not finish. */
+static int same_repository(struct output *o, struct remotes *places, const char *path,
                             const char *root, int dirfd, char *remote, bool *local)
 {
     int place = remote_place(places, dirfd, path, root, remote);
     *local = place > 0;
     if (place != 1)
-        return place;
+        return place != 0;
     if (DEPARTURE_GIT(o, dirfd, path, "remote", "get-url", "--", remote) ||
-        !o->len || o->data[o->len - 1] != '\n')
-        return true;
+        !o->len || o->data[o->len - 1] != '\n') {
+        remotes_unfinished(places);
+        return -1;
+    }
     o->data[--o->len] = 0;
     bool file = !strncmp(o->data, "file://", 7);
     if (file && strchr(o->data, '%'))
-        return true;
+        return 1;
     /* A plain folder inside this repository is no other copy either. */
     char *dir = strdup(o->data + (file ? 7 : 0)), *found = NULL;
-    bool same = !dir;
-    if (dir && !DEPARTURE_GIT(o, dirfd, root, "-C", dir, "rev-parse",
-                              "--path-format=absolute", "--git-common-dir"))
+    int rc = 0, same = !dir || !folder_repository(o, dirfd, root, dir, &rc) ? -1 : 0;
+    if (!same && !rc)
         same = !(found = strdup(o->data)) ||
                DEPARTURE_GIT(o, dirfd, path, "rev-parse", "--path-format=absolute",
-                             "--git-common-dir") || !strcmp(o->data, found);
+                             "--git-common-dir") ? -1 : !strcmp(o->data, found);
+    else if (!same && git_last_failure() != GIT_COMPLETED)
+        same = -1; /* An unfinished query proves no other copy. */
+    if (same < 0)
+        remotes_unfinished(places);
     free(found);
     free(dir);
     return same;
@@ -276,7 +307,8 @@ struct evidence {
     int writers[EXCLUDES]; /* Who writes these refs. See remote_place. */
     size_t excluded, bytes;
     bool read, known, nearby; /* One of the counted remotes is a path. */
-    bool unjudged; /* Some excluded refs may come from another repository. */
+    bool unjudged; /* Refs that do not count may come from another repository. */
+    bool malformed; /* Git gave a commit list that is not made of whole lines. */
 };
 
 /* Too many excluded refs leave the evidence unknown. */
@@ -333,8 +365,11 @@ static void read_evidence(struct evidence *e, const char *path, const char *root
                 continue;
         }
         bool local = false;
-        if (e->count == GLOBS || strncmp(ref, "refs/remotes/", 13) || !ref[13] ||
-            same_repository(o, &e->places, path, root, dirfd, name, &local))
+        if (e->count == GLOBS || strncmp(ref, "refs/remotes/", 13) || !ref[13])
+            continue;
+        int same = same_repository(o, &e->places, path, root, dirfd, name, &local);
+        e->unjudged |= same < 0;
+        if (same)
             continue;
         size_t size = strlen(ref) + sizeof "--glob=[]";
         char *glob = malloc(size);
@@ -364,13 +399,42 @@ static void evidence_free(struct evidence *e)
     remotes_free(&e->places);
 }
 
+/* Whether a rev-list reply holds only complete lines, each with an object ID. A tip
+ * lost from a cut list would look published. */
+static bool whole_ids(const struct output *o)
+{
+    const char *p = o->data, *end = o->data + o->len;
+    while (p < end) {
+        size_t n = strspn(p, "0123456789abcdef");
+        if ((n != 40 && n != 64) || p[n] != '\n')
+            return false;
+        p += n + 1;
+    }
+    return true;
+}
+
+/* Add the options that select the counted refs. */
+static size_t cached_options(const struct evidence *e, bool hosted, char **args, size_t n)
+{
+    for (size_t i = 0; i < e->count; i++) {
+        if (hosted && e->folder[i])
+            continue;
+        /* A glob can also match the refs of a remote named below this one. */
+        for (size_t k = 0; k < e->excluded; k++)
+            if (hosted || e->writers[k] != 1)
+                args[n++] = e->excludes[k];
+        args[n++] = e->globs[i];
+    }
+    return n;
+}
+
 /* Commits of local branches, or at most one of head if it is not NULL, that no
  * cached remote branch contains. NULL when that cannot be established. A tip
  * absent from the list is published, so stay in path: from the root, Git could
  * discover and list another repository. hosted leaves out the remotes that are a
  * path. warned tells that Git skipped something, such as a branch it cannot read,
- * which would then look published. */
-static struct output *unpublished_commits(const struct evidence *e, const char *path,
+ * which would then look published, or that its reply is malformed. */
+static struct output *unpublished_commits(struct evidence *e, const char *path,
                                           int dirfd, bool hosted, const char *head,
                                           bool *warned)
 {
@@ -388,19 +452,13 @@ static struct output *unpublished_commits(const struct evidence *e, const char *
         args[n++] = "-1";
     args[n++] = head ? (char *)head : "--branches";
     args[n++] = "--not";
-    for (size_t i = 0; i < e->count; i++) {
-        if (hosted && e->folder[i])
-            continue;
-        /* A glob can also match the refs of a remote named below this one. */
-        for (size_t k = 0; k < e->excluded; k++)
-            if (hosted || e->writers[k] != 1)
-                args[n++] = e->excludes[k];
-        args[n++] = e->globs[i];
-    }
+    n = cached_options(e, hosted, args, n);
     args[n++] = "--";
     args[n] = NULL;
     bool answered = !(dirfd < 0 ? git_run(list, args) : git_run_at(list, dirfd, args));
-    *warned = answered && list->warned;
+    bool malformed = answered && !whole_ids(list);
+    e->malformed |= malformed;
+    *warned = answered && (list->warned || malformed);
     if (answered && !*warned)
         return list;
     free(list);
@@ -411,14 +469,43 @@ static struct output *unpublished_commits(const struct evidence *e, const char *
 
 #define UPSTREAM_GONE "cached upstream is gone, the branch may have been merged and deleted"
 
+/* Whether the cached ref of a configured upstream is gone. The clone of an empty
+ * server also has an upstream without a cached ref, but no other cached branch of
+ * that remote. Only exit 2 of show-ref proves absence. seen names a remote already
+ * found to have one, or NULL, so that many branches need one Git call each. */
+enum upstream_ref { REF_FAILED, REF_CACHED, REF_GONE, REF_NEVER_CACHED };
+
+static enum upstream_ref upstream_ref(struct output *o, const char *path, int dirfd,
+                                      char *upstream, const char *remote,
+                                      const char **seen)
+{
+    int rc = DEPARTURE_GIT(o, dirfd, path, "show-ref", "--exists", upstream);
+    if (rc != 2)
+        return rc ? REF_FAILED : REF_CACHED;
+    if (*seen && !strcmp(*seen, remote))
+        return REF_GONE;
+    size_t size = strlen(remote) + sizeof "refs/remotes//";
+    char *pattern = malloc(size);
+    if (!pattern)
+        return REF_FAILED;
+    snprintf(pattern, size, "refs/remotes/%s/", remote);
+    rc = DEPARTURE_GIT(o, dirfd, path, "for-each-ref", "--count=1", "--format=cached", pattern);
+    free(pattern);
+    if (rc || !o->len)
+        return rc ? REF_FAILED : REF_NEVER_CACHED;
+    *seen = remote;
+    return REF_GONE;
+}
+
 /* Say why the current branch has no usable cached upstream, from configuration
  * and cached refs only. They cannot show what a server holds. */
 static const char *unpushed(const char *path, int dirfd, const char *branch, char *upstream,
                             const char *remote)
 {
     static const char unusable[] = "no usable cached remote upstream";
-    const char *result = "cannot read remotes or cached remote branches";
-    size_t size = strlen(branch) + strlen(remote) + sizeof "refs/remotes/**/";
+    static const char unread[] = "cannot read remotes or cached remote branches";
+    const char *result = unread;
+    size_t size = strlen(branch) + sizeof "refs/remotes/**/";
     char *pattern = malloc(size);
     struct output *o = malloc(sizeof *o);
     if (!pattern || !o)
@@ -430,21 +517,12 @@ static const char *unpushed(const char *path, int dirfd, const char *branch, cha
         result = "no remote configured";
     if (rc)
         goto done;
-    /* A configured upstream can have another name. Only exit 2 proves absence. */
+    /* A configured upstream can have another name. */
     if (*upstream && strncmp(upstream, "refs/heads/", 11)) {
-        rc = DEPARTURE_GIT(o, dirfd, path, "show-ref", "--exists", upstream);
-        if (rc != 2) {
-            result = rc ? result : unusable;
-            goto done;
-        }
-        /* The clone of an empty server also has an upstream without a cached ref,
-         * but no other cached branch of that remote. */
-        snprintf(pattern, size, "refs/remotes/%s/", remote);
-        if (DEPARTURE_GIT(o, dirfd, path, "for-each-ref", "--count=1", "--format=cached",
-                          pattern))
-            goto done;
-        if (o->len) {
-            result = UPSTREAM_GONE;
+        const char *seen = NULL;
+        enum upstream_ref ref = upstream_ref(o, path, dirfd, upstream, remote, &seen);
+        if (ref != REF_NEVER_CACHED) {
+            result = ref == REF_GONE ? UPSTREAM_GONE : ref == REF_CACHED ? unusable : result;
             goto done;
         }
     }
@@ -456,7 +534,7 @@ static const char *unpushed(const char *path, int dirfd, const char *branch, cha
 done:
     free(pattern);
     free(o);
-    return result;
+    return result == unread ? git_problem(unread) : result;
 }
 
 /* Say what else holds the commit of a detached HEAD. Without complete evidence, or
@@ -470,7 +548,7 @@ static const char *detached(struct output *o, const struct session *s, const cha
     static const char neutral[] = "detached HEAD";
     struct operation op;
     if (pending_operation(&op, o, dirfd) || !op.kind || operation_pending(&op))
-        return neutral;
+        return git_problem(neutral);
     if (!evidence->read)
         read_evidence(evidence, path, s->root, dirfd);
     bool warned;
@@ -496,7 +574,8 @@ static const char *detached(struct output *o, const struct session *s, const cha
         certain = certain && !o->warned;
     }
     *unsaved = certain;
-    return certain ? "detached HEAD, commits on no branch" : neutral;
+    return certain ? "detached HEAD, commits on no branch" :
+           evidence->places.cause ? evidence->places.cause : git_problem(neutral);
 }
 
 /* What to add about the remote behind the current branch: nothing, that its
@@ -513,20 +592,24 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                       "--format=%(HEAD)%09%(upstream)%09%(upstream:trackshort)%09"
                       "%(objectname)%09%(refname:lstrip=2)%09%(upstream:remotename)",
                       "refs/heads")) {
-        check(r, "branches", UNKNOWN, "cannot inspect cached tracking refs");
+        check(r, "branches", UNKNOWN, git_problem("cannot inspect cached tracking refs"));
         return NO_NOTE;
     }
     size_t lines = 0;
     for (const char *p = o->data; (p = strchr(p, '\n')); p++)
         lines++;
     struct ref_names names = {.items = malloc((lines + 1) * sizeof *names.items)};
-    const char *current = NULL;
+    const char *current = NULL, *seen = NULL;
     enum state status = UNKNOWN;
     int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0, circular = 0;
-    int folders = 0, unreadable = 0;
-    struct output *unpublished = NULL, *unhosted = NULL;
+    int folders = 0, unreadable = 0, gone = 0;
+    struct output *unpublished = NULL, *unhosted = NULL, *reply = NULL;
     bool failed = false, warned = false, compared = false, unjudged = false, cut = !complete;
     enum remote_note note = NO_NOTE;
+    /* Why the commits could not be compared, for all, other and local-path branches. */
+    const char *cause = NULL, *doubt = NULL, *unhosted_cause = NULL;
+    const char *lost = NULL; /* Why a look for a gone upstream did not finish. */
+    char named[128];
     char *save = NULL;
     for (char *p = strtok_r(o->data, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) {
         char *sep = strchr(p, '\t');
@@ -563,9 +646,13 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         if (!evidence->read && complete && ((!equal && !older) || review))
             read_evidence(evidence, path, s->root, dirfd);
         if (!equal && !older) {
-            if (!unpublished && complete && evidence->read && !failed)
+            if (!unpublished && complete && evidence->read && !failed) {
                 failed = !(unpublished = unpublished_commits(evidence, path, dirfd, false,
                                                              NULL, &warned));
+                /* Before another Git call replaces it. */
+                if (failed && evidence->known)
+                    cause = git_problem(evidence->malformed ? "unexpected Git reply" : NULL);
+            }
             published = unpublished && !strstr(unpublished->data, tip);
         }
         /* A diverged branch still lacks commits from its upstream. */
@@ -574,13 +661,20 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             local = published = false;
             older = true;
         }
+        bool uncompared = !equal && !older && !published && !own;
+        if (!cause)
+            cause = evidence->places.cause;
         if (*p != '*') {
             other++;
+            if (uncompared || (equal && place < -1))
+                doubt = cause;
             review |= published && evidence->nearby;
             if (review && complete && !compared) {
                 unhosted = unpublished_commits(evidence, path, dirfd, true, NULL, &warned);
                 unjudged |= warned;
                 compared = true;
+                if (!unhosted)
+                    unhosted_cause = evidence->known ? git_problem(NULL) : cause;
             }
             if (review && (!unhosted || strstr(unhosted->data, tip))) {
                 folders += !equal || place > 0;
@@ -593,7 +687,20 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             ahead += local;
             behind += older;
             circular += own;
-            missing += !equal && !local && !older && !own;
+            if (equal || local || older || own)
+                continue;
+            /* A gone upstream proves neither a merge nor that later commits arrived,
+             * so it only changes the text. Git gives no relation to an absent ref.
+             * There can be many such branches, so do not ask a stalled Git again. */
+            enum upstream_ref ref = REF_FAILED;
+            if (!lost && sep[1] && !*track && strncmp(sep + 1, "refs/heads/", 11) &&
+                (reply || (reply = malloc(sizeof *reply)))) {
+                ref = upstream_ref(reply, path, dirfd, sep + 1, source, &seen);
+                if (ref == REF_FAILED)
+                    lost = git_problem(NULL);
+            }
+            gone += ref == REF_GONE;
+            missing += ref != REF_GONE;
             continue;
         }
         if (published || diverged)
@@ -610,16 +717,22 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             current = "matches only this same repository, commits may exist nowhere else";
             status = WARNING;
             cut = false; /* The tips are equal. */
+        } else if (uncompared && failed && evidence->malformed) {
+            current = cause; /* The commits may be anywhere. */
         } else if (local) {
             current = !strcmp(track, ">") ? "ahead of cached upstream" :
                                             "diverged from cached upstream";
             status = WARNING;
+            if (cause) {
+                snprintf(named, sizeof named, "%s, %s", current, cause);
+                current = named;
+            }
         } else if (older) {
             current = diverged ? "behind upstream, local commits on a cached remote branch" :
                                  "behind cached upstream";
             status = WARNING;
         } else {
-            current = unpushed(path, dirfd, name, sep + 1, source);
+            current = cause ? cause : unpushed(path, dirfd, name, sep + 1, source);
         }
     }
     /* A cut history can hide a merge base, so only unequal tips are certain. */
@@ -646,7 +759,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     if (unsaved)
         hint(r, status, "Keep them with git switch -c NAME before you switch to another branch");
     free(names.items);
-    char summary[256];
+    char summary[320];
     int n = !complete && (ahead || behind) ?
         snprintf(summary, sizeof summary,
                  "%d total, %d differ with relation unknown, %d without cached upstream",
@@ -654,6 +767,9 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         snprintf(summary, sizeof summary,
                  "%d total, %d ahead or divergent, %d behind, %d without cached upstream",
                  other, ahead, behind, missing);
+    if (gone && n > 0 && (size_t)n < sizeof summary)
+        n += snprintf(summary + n, sizeof summary - (size_t)n,
+                      ", %d whose cached upstream is gone", gone);
     if (elsewhere && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n,
                       ", %d on a cached remote branch", elsewhere);
@@ -662,12 +778,17 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                       ", %d matching only this same repository", circular);
     if (unjudged && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n, ", remotes not compared");
+    if (!doubt)
+        doubt = lost;
+    if (doubt && n > 0 && (size_t)n < sizeof summary)
+        n += snprintf(summary + n, sizeof summary - (size_t)n, ", %s", doubt);
     if (!all_listed && n > 0 && (size_t)n < sizeof summary)
         snprintf(summary + n, sizeof summary - (size_t)n, ", list incomplete");
-    status = missing || !all_listed || unjudged ? UNKNOWN :
+    status = missing || gone || !all_listed || unjudged || (doubt && evidence->malformed) ?
+             UNKNOWN :
              ahead || behind || circular ? WARNING : clear;
     check(r, "other_branches", status, summary);
-    if (missing || ahead || behind || circular || !all_listed || unjudged)
+    if (missing || gone || ahead || behind || circular || !all_listed || unjudged)
         hint(r, status, "Review individual branches with git branch -vv");
     /* A path can be a network share, so this never changes the verdict. */
     if (folders || unreadable) {
@@ -676,12 +797,131 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         if (unreadable && n >= 0)
             snprintf(summary + n, sizeof summary - (size_t)n,
                      "%s%d with an unreadable upstream address", n ? ", " : "", unreadable);
-        check(r, "other_remotes", SKIPPED, summary);
+        if (!unhosted_cause && unreadable)
+            unhosted_cause = evidence->places.cause;
+        check(r, "other_remotes", SKIPPED, unhosted_cause ? unhosted_cause : summary);
     }
 done:
     free(unpublished);
     free(unhosted);
+    free(reply);
     return note;
+}
+
+/* Git lists in the shallow file the commits where a remote cut the history it sent.
+ * A commit made here is never added, so a listed one came from a remote. */
+static bool cut_by_remote(struct output *o, int dirfd, const char *id)
+{
+    enum { LIST_LIMIT = 1 << 20 };
+    bool reftable, complete, found = false;
+    int common = open_common(o, ".", dirfd, &reftable, &complete);
+    int fd = common < 0 ? -1 :
+             openat(common, "shallow", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (common >= 0)
+        close(common);
+    struct stat st;
+    FILE *list = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size <= LIST_LIMIT ?
+                 fdopen(fd, "r") : NULL;
+    if (!list) {
+        if (fd >= 0)
+            close(fd);
+        return false;
+    }
+    char line[80];
+    size_t len = strlen(id);
+    for (int left = LIST_LIMIT / 41; !found && left && fgets(line, sizeof line, list); left--)
+        found = !strncmp(line, id, len) && !strcmp(line + len, "\n");
+    fclose(list);
+    return found;
+}
+
+/* Compare one recorded commit as detached does with HEAD. Without a complete answer,
+ * tell what is missing. */
+static enum submodule_refs recorded_commit(struct output *o, int dirfd, char *id,
+                                           struct evidence *e)
+{
+    bool warned = false;
+    struct output *list = unpublished_commits(e, ".", dirfd, false, id, &warned);
+    bool answered = list, found = list && !list->len;
+    free(list);
+    if (found)
+        return SUBMODULE_REFS_FOUND;
+    if (!answered) {
+        char commit[65 + sizeof "^{commit}"];
+        snprintf(commit, sizeof commit, "%s^{commit}", id);
+        return e->known && !warned && git_last_failure() == GIT_COMPLETED &&
+               GIT_AT(o, dirfd, "rev-parse", "--verify", "--quiet", commit) == 1 ?
+               SUBMODULE_REFS_ELSEWHERE : SUBMODULE_REFS_UNKNOWN;
+    }
+    if (GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository") ||
+        (strcmp(o->data, "true\n") && strcmp(o->data, "false\n")))
+        return SUBMODULE_REFS_UNKNOWN;
+    if (*o->data == 't') /* git submodule update --depth fetches a commit by its ID. */
+        return e->count && !e->unjudged && cut_by_remote(o, dirfd, id) ?
+               SUBMODULE_REFS_FOUND : SUBMODULE_REFS_SHALLOW;
+    /* A remote that was not compared or not counted could hold the commit. */
+    if (e->unjudged || e->count == GLOBS)
+        return SUBMODULE_REFS_UNKNOWN;
+    char *args[GLOBS * (EXCLUDES + 1) + 4] = {"rev-list", "-1"};
+    size_t n = cached_options(e, false, args, 2);
+    args[n++] = "--";
+    if (e->count && (git_run_at(o, dirfd, args) || o->warned))
+        return SUBMODULE_REFS_UNKNOWN;
+    return e->count && o->len ? SUBMODULE_REFS_UNCACHED : SUBMODULE_REFS_ABSENT;
+}
+
+static bool compare_recorded(void *context, struct output *o, int dirfd, const char *root,
+                             char *id)
+{
+    enum submodule_refs *all = context;
+    struct evidence evidence = {0};
+    read_evidence(&evidence, ".", root, dirfd);
+    enum submodule_refs refs = recorded_commit(o, dirfd, id, &evidence);
+    evidence_free(&evidence);
+    if (refs == SUBMODULE_REFS_UNCACHED || *all == SUBMODULE_REFS_FOUND ||
+        (*all == SUBMODULE_REFS_ELSEWHERE && refs < 0))
+        *all = refs;
+    return refs != SUBMODULE_REFS_UNCACHED &&
+           (refs != SUBMODULE_REFS_UNKNOWN || git_last_failure() != GIT_TIMEOUT);
+}
+
+enum submodule_refs submodule_refs(const struct inspection *in, struct output *o, int dirfd,
+                                   const char *root, const char *commit)
+{
+    enum submodule_refs refs = SUBMODULE_REFS_FOUND;
+    if (visit_submodules(in, o, dirfd, root, commit, compare_recorded, &refs) &&
+        refs != SUBMODULE_REFS_UNCACHED)
+        refs = SUBMODULE_REFS_UNKNOWN;
+    return refs;
+}
+
+enum state submodule_refs_row(enum submodule_refs refs, const char **detail)
+{
+    *detail = refs == SUBMODULE_REFS_UNCACHED ?
+                  "recorded submodule commit not found on a cached remote branch" :
+              refs == SUBMODULE_REFS_ELSEWHERE ?
+                  "recorded submodule commit not in its checkout, not compared" :
+              refs == SUBMODULE_REFS_SHALLOW ?
+                  "submodule history may be incomplete, recorded commit not compared" :
+              refs == SUBMODULE_REFS_ABSENT ?
+                  "submodule without a cached remote branch, recorded commit not compared" :
+                  "recorded submodule commits not compared with cached remote branches";
+    if (refs == SUBMODULE_REFS_UNKNOWN && git_last_failure() != GIT_FAILED)
+        *detail = git_problem(*detail); /* A limit is no failure of Git. */
+    return refs == SUBMODULE_REFS_UNCACHED ? WARNING :
+           refs == SUBMODULE_REFS_ELSEWHERE ? SKIPPED : UNKNOWN;
+}
+
+bool submodule_changes(struct output *o, int dirfd, const char *path, int modified,
+                       char detail[80])
+{
+    int count = modified > 0 ? modified_submodules(o, dirfd, path) : 0;
+    if (count < 0 || count > modified)
+        strcpy(detail, "cannot tell how many modified entries are submodules");
+    else
+        snprintf(detail, 80, "%d of the modified entries %s", count,
+                 count == 1 ? "is a submodule" : "are submodules");
+    return count;
 }
 
 static void operation(struct report *r, struct output *o, int dirfd)
@@ -689,7 +929,7 @@ static void operation(struct report *r, struct output *o, int dirfd)
     struct operation op;
     char detail[80];
     if (pending_operation(&op, o, dirfd)) {
-        check(r, "operation", UNKNOWN, "operation state unavailable");
+        check(r, "operation", UNKNOWN, git_problem("operation state unavailable"));
         return;
     }
     operation_text(&op, sizeof detail, detail);
@@ -779,7 +1019,7 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
                       "--format=%(if)%(*objectname)%(then)%(*objecttype) %(*objectname)"
                       "%(else)%(objecttype) %(objectname)%(end) %(refname:lstrip=2)",
                       "refs/tags")) {
-        check(r, "tags", UNKNOWN, "cannot list tags");
+        check(r, "tags", UNKNOWN, git_problem("cannot list tags"));
         return;
     }
     size_t lines = 1;
@@ -814,19 +1054,23 @@ static void tags(struct report *r, struct output *o, const char *path, int dirfd
             unjudged = !find_outside(&scan, reply, evidence, path, dirfd, false) ||
                        count_outside(&scan) != outside;
     }
+    const char *cause = valid && !unjudged ? NULL :
+                        evidence->places.cause ? evidence->places.cause : git_problem(NULL);
     int total = (int)names.count, other = total - (int)scan.count;
     bool complete = !o->warned && refs_complete(&names, "refs/tags", common, reftable);
     free(reply);
     free(scan.items);
     free(names.items);
     if (!valid) {
-        check(r, "tags", UNKNOWN, "cannot compare tags with cached remote branches");
+        check(r, "tags", UNKNOWN,
+              cause ? cause : "cannot compare tags with cached remote branches");
         return;
     }
     char summary[192];
     snprintf(summary, sizeof summary,
-             "%d total, %d outside cached remote branches, %d without a commit%s%s",
+             "%d total, %d outside cached remote branches, %d without a commit%s%s%s%s",
              total, outside, other, unjudged ? ", remotes not compared" : "",
+             cause ? ", " : "", cause ? cause : "",
              complete ? "" : ", list incomplete");
     /* A file or tree has no history to compare, so ask for a review. */
     enum state status = !complete || unjudged ? UNKNOWN : other || outside ? WARNING :
@@ -840,7 +1084,8 @@ static void directory(struct report *r, struct output *o, const char *root)
 {
     int ignored = directory_ignored(o, root);
     if (ignored < 0)
-        check(r, "directory", UNKNOWN, "cannot tell whether Git ignores this directory");
+        check(r, "directory", UNKNOWN,
+              git_problem("cannot tell whether Git ignores this directory"));
     else if (ignored) {
         check(r, "directory", WARNING,
               "files here are not in Git. Run git check-ignore -v . to see why");
@@ -863,15 +1108,24 @@ static bool has_index(const char *root)
     return found;
 }
 
-static bool same_snapshot(const struct session *before, const struct session *after)
+#define WORKTREE_CHANGED "worktree changed during inspection"
+
+/* Why the closing snapshot does not confirm the first one, or NULL. Counts that
+ * only one of them has show no change. unfinished is what kept Git from listing
+ * the conflicts of the closing one, or NULL. */
+static const char *drift(const struct session *before, const struct session *after,
+                         const char *unfinished)
 {
-    return !strcmp(before->root, after->root) &&
-           !strcmp(before->branch, after->branch) &&
-           !strcmp(before->head, after->head) &&
-           before->staged == after->staged &&
-           before->modified == after->modified &&
-           before->untracked == after->untracked &&
-           before->conflicts == after->conflicts;
+    if (strcmp(before->root, after->root) || strcmp(before->branch, after->branch) ||
+        strcmp(before->head, after->head))
+        return WORKTREE_CHANGED;
+    if (before->staged >= 0 && after->staged < 0)
+        return scan_cause(after)->why.text;
+    if ((before->conflicts < 0) != (after->conflicts < 0))
+        return unfinished ? unfinished : "index unavailable";
+    return before->staged == after->staged && before->modified == after->modified &&
+           before->untracked == after->untracked && before->conflicts == after->conflicts ?
+           NULL : WORKTREE_CHANGED;
 }
 
 /* Git for Windows records paths such as C:/dir, which Linux Git marks prunable
@@ -898,12 +1152,15 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
                                 snapshot_at(&s, o, path);
     /* Before another Git call replaces it. A stalled Git is not asked again. */
     const char *cause = snapshot ? git_unfinished(o) : NULL;
+    const char *index = !snapshot && s.conflicts < 0 ? git_problem(NULL) : NULL;
     if (cause && git_last_failure() == GIT_TIMEOUT) {
         check(r, "repository", UNKNOWN, cause);
         return;
     }
     enum submodule_folders folders = *s.root ? unusable_submodules(o, dirfd, s.root, false) :
                                                SUBMODULES_USABLE;
+    const char *unlisted = folders == SUBMODULES_UNKNOWN ?
+                           git_problem("submodule folders unavailable") : NULL;
     if (folders == SUBMODULE_HERE) {
         check(r, "repository", UNKNOWN, OUTER_PROJECT_ONLY);
         hint(r, UNKNOWN, "Copy this folder before any repair or git submodule update");
@@ -925,6 +1182,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         }
         s.staged = s.modified = s.untracked = -1;
         index_conflicts(&s, o, dirfd, path);
+        index = s.conflicts < 0 ? git_problem(NULL) : NULL;
     }
     /* A saved project is always a worktree root, which Git cannot ignore. */
     if (dirfd < 0)
@@ -935,22 +1193,27 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     changes(r, "staged", s.staged, reason);
     changes(r, "modified", s.modified, reason);
     changes(r, "untracked", s.untracked, reason);
+    char pointers[80];
+    if (submodule_changes(o, dirfd, path, s.modified, pointers)) {
+        check(r, "submodule_changes", SKIPPED, pointers);
+        hint(r, SKIPPED, SUBMODULE_CHANGES_HINT);
+    }
     if (s.conflicts < 0)
-        check(r, "conflicts", UNKNOWN, "index unavailable");
+        check(r, "conflicts", UNKNOWN, index ? index : "index unavailable");
     else
         check(r, "conflicts", s.conflicts ? FAIL : PASS,
               s.conflicts ? "unmerged entries" : "none");
 
     int local, embedded = embedded_repositories(o, dirfd, path, &local);
     if (embedded < 0)
-        check(r, "embedded_repos", UNKNOWN, "index or .gitmodules unavailable");
+        check(r, "embedded_repos", UNKNOWN, git_problem("index or .gitmodules unavailable"));
     else if (embedded) {
         check(r, "embedded_repos", WARNING, "embedded Git repository recorded without its files");
         hint(r, WARNING, "Find mode 160000 with git ls-files --stage :/");
     }
     if (embedded >= 0 && local) {
         check(r, "local_submodules", local < 0 ? UNKNOWN : WARNING,
-              local < 0 ? "remotes leave the submodule url unclear" :
+              local < 0 ? git_problem("remotes leave the submodule url unclear") :
                           "submodule url leads to a local path or inside this repository");
         hint(r, local < 0 ? UNKNOWN : WARNING, "Review the urls in .gitmodules");
     }
@@ -958,12 +1221,22 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "submodule_files", UNKNOWN, LOOSE_SUBMODULE_FILES);
         hint(r, UNKNOWN, "Find it with git submodule status, copy it before any repair");
     } else if (folders)
-        check(r, "submodule_files", UNKNOWN, "submodule folders unavailable");
+        check(r, "submodule_files", UNKNOWN, unlisted);
+    /* A folder without a usable .git has no repository to ask. */
+    enum submodule_refs refs = folders || damaged || !s.head[0] ? SUBMODULE_REFS_FOUND :
+                               submodule_refs(NULL, o, dirfd, s.root, s.head);
+    if (refs) {
+        const char *detail;
+        enum state state = submodule_refs_row(refs, &detail);
+        check(r, "submodule_uncached", state, detail);
+        hint(r, state, SUBMODULE_REFS_HINT);
+    }
 
     /* Without a readable commit, another check already says so. */
     unsigned links = damaged || !s.head[0] ? 0 : outside_links(o, dirfd, s.head);
     if (links & LINKS_UNREAD)
-        check(r, "outside_links", UNKNOWN, "symbolic links of the current commit unreadable");
+        check(r, "outside_links", UNKNOWN,
+              git_problem("symbolic links of the current commit unreadable"));
     if (links & LINKS_OUTSIDE) {
         check(r, "outside_links", WARNING, "committed symbolic link leads outside the repository");
         hint(r, WARNING, "Find mode 120000 with git ls-tree -r --full-tree HEAD");
@@ -971,12 +1244,14 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
 
     bool reftable = false, complete = false;
     int common = open_common(o, path, dirfd, &reftable, &complete);
+    const char *cut = complete ? NULL : git_problem("history may be incomplete");
     struct evidence evidence = {0};
     enum remote_note note = branches(r, o, &s, path, dirfd, damaged, complete, common,
                                      reftable, &evidence);
     /* A path can be a network share, so it never changes the verdict by itself. */
     if (note == UPSTREAM_UNREADABLE)
-        check(r, "upstream_remote", UNKNOWN, "cannot read the upstream remote address");
+        check(r, "upstream_remote", UNKNOWN, evidence.places.cause ? evidence.places.cause :
+              "cannot read the upstream remote address");
     else if (note == UPSTREAM_PATH)
         check(r, "upstream_remote", SKIPPED,
               "local path, commits may exist only on this machine");
@@ -984,15 +1259,15 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "upstream_remote", SKIPPED,
               "one remote is a local path, commits may exist only on this machine");
     if (!complete)
-        check(r, "history", UNKNOWN, "history may be incomplete");
+        check(r, "history", UNKNOWN, cut);
     if (!alternates_available(o, dirfd))
-        check(r, "objects", UNKNOWN, ALTERNATES_UNAVAILABLE);
+        check(r, "objects", UNKNOWN, git_problem(ALTERNATES_UNAVAILABLE));
 
     /* Only exit 2 means absent. --verify then rejects a missing stash object. */
     int rc = DEPARTURE_GIT(o, dirfd, path, "show-ref", "--exists", "refs/stash");
     if (rc != 2 && (rc || DEPARTURE_GIT(o, dirfd, path, "show-ref", "--verify", "--quiet",
                                         "refs/stash")))
-        check(r, "stash", UNKNOWN, "stash unavailable");
+        check(r, "stash", UNKNOWN, git_problem("stash unavailable"));
     else if (rc && damaged)
         check(r, "stash", UNKNOWN, "no readable stash");
     else
@@ -1003,7 +1278,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
 
     if (DEPARTURE_GIT(o, dirfd, path, "worktree", "list", "--porcelain", "-z") ||
         !o->len) {
-        check(r, "worktrees", UNKNOWN, "worktree list unavailable");
+        check(r, "worktrees", UNKNOWN, git_problem("worktree list unavailable"));
         if (common >= 0)
             close(common);
         return;
@@ -1048,6 +1323,7 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     int final = damaged ? 0 : dirfd >= 0 ? snapshot_at_fd(&after, o, dirfd, path) :
                                            snapshot_at(&after, o, path);
     snapshot_set_scan(true);
+    const char *unfinished = final || after.conflicts < 0 ? git_problem(NULL) : NULL;
     /* Git also stops comparing a submodule damaged meanwhile. Look for commits
      * only now, so that one pass covers every scan above. */
     enum submodule_folders last = folders ? SUBMODULES_USABLE :
@@ -1056,12 +1332,15 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         check(r, "submodule_commit", UNKNOWN, NO_SUBMODULE_COMMIT);
         hint(r, UNKNOWN, "Run git log -1 in each submodule, copy the folder before any repair");
     } else if (last == SUBMODULES_UNKNOWN)
-        check(r, "submodule_files", UNKNOWN, "submodule folders unavailable");
+        check(r, "submodule_files", UNKNOWN, git_problem("submodule folders unavailable"));
     if (damaged)
         return;
-    if (final || !same_snapshot(&s, &after) ||
-        last == SUBMODULE_UNUSABLE || last == SUBMODULE_HERE) {
-        check(r, "snapshot", UNKNOWN, "worktree changed during inspection");
+    const char *problem =
+        last == SUBMODULE_UNUSABLE || last == SUBMODULE_HERE ? WORKTREE_CHANGED :
+        !final ? drift(&s, &after, unfinished) :
+        unfinished ? unfinished : "cannot recheck worktree";
+    if (problem) {
+        check(r, "snapshot", UNKNOWN, problem);
         return;
     }
     /* Last, to cover the closing scan. If .git was damaged meanwhile, Git answered
@@ -1069,7 +1348,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
     char root_now[sizeof s.root];
     if (dirfd >= 0 ? !saved_root_selected(o, dirfd, path) :
                      worktree_root(o, path, root_now, sizeof root_now) || strcmp(s.root, root_now))
-        check(r, "snapshot", UNKNOWN, "repository changed or unavailable during inspection");
+        check(r, "snapshot", UNKNOWN,
+              git_problem("repository changed or unavailable during inspection"));
 }
 
 static void inspect_saved(struct report *r, struct output *o, const char *project)

@@ -22,6 +22,7 @@
 #define CODE_CHANGES_UNKNOWN "changes_unknown"
 #define CODE_SUBMODULE "submodule_unusable"
 #define CODE_SUBMODULE_COMMIT "submodule_no_commit"
+#define CODE_SUBMODULE_REFS "submodule_not_compared"
 #define CODE_NO_COMMIT "no_commit"
 #define CODE_SAVED_COMMIT_MISSING "saved_commit_missing"
 #define CODE_COMMIT_UNREADABLE "commit_unreadable"

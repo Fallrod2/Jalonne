@@ -32,6 +32,11 @@ bool git_answered(void);
 /* Time allowed to each later Git call, as whole seconds from 1 to 600. NULL or
  * empty keeps the current limit, ten seconds by default. -1 if invalid. */
 int git_set_limit(const char *seconds);
+/* Allow at most this many further Git calls, and none after one that timed out. The
+ * others fail at once with the cause of that timeout, or GIT_FAILED. Bounds a pass
+ * whose number of calls follows the content of a repository. Negative lifts the
+ * limit. Return what was left of the previous one. */
+int git_set_allowance(int calls);
 int git_run(struct output *out, char *const args[]);
 /* Why the latest run gave no usable Git exit status. No raw diagnostics.
  * GIT_REFUSED means that a stream consumer stopped a malformed reply. */

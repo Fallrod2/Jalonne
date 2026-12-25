@@ -1,5 +1,47 @@
 # Changelog
 
+## Unreleased
+
+### What you will notice
+
+- **Submodule commits that nobody else can fetch.** Departure, receipt and sweep warn when the project records a submodule commit that is on none of the cached remote branches of that submodule (#503). Departure and receipt also say how many modified entries are submodules, as after a pull that did not update them (#505).
+- **The cause instead of a guess.** Receipt, departure, doctor and the dashboard name a Git call that timed out, was killed or could not start, instead of reporting a change, a missing store, a missing upstream or insufficient history (#509, #510, #511, #512). They do not ask a stalled Git again for each branch or remote.
+
+### Compatibility changes
+
+Saved pauses, checklists and existing JSON members keep their format. The checks `submodule_uncached` and `submodule_changes` and the sweep member `submodule_uncached` are new, and some fixed detail and hint texts changed.
+
+| Case | 0.6.0 | Now |
+| --- | --- | --- |
+| Receipt, departure or sweep with a recorded submodule commit on no cached remote branch | 0 | 1 |
+| The same with a submodule without a cached remote branch, or a shallow one where the commit is not found | 0 | 2 |
+| Receipt with submodules in a commit of more than about 149,000 files | 2 | 0 or 1 |
+| Departure from a Git hook or alias in a linked worktree with a local remote | 2 | 0 or 1 |
+| Departure when Git does not finish checking a remote that is a folder | 0 | 2 |
+
+### Handing in
+
+- Receipt checks submodules in commits of any size (#463).
+- A live receipt says that it does not query `http://` or `git://` remotes and suggests an `https://` or SSH address, instead of `remote unavailable` (#491).
+- Receipt no longer suggests a push when another configured remote already has the commits, as last seen. It asks for the submission remote with `--remote NAME` (#506).
+- A missing required file below a submodule or a symbolic link says so (#493), and one found only in a subfolder of the commit gets a hint (#494).
+
+### Before you leave
+
+- Departure no longer counts a folder remote as another copy when Git does not finish checking it (#515), or a branch as published when the commit list from Git is cut short (#513).
+- Departure recognizes published branches from Git hooks and aliases in a linked worktree with a local remote (#497), and counts branches whose cached upstream is gone apart from those that never had one (#504).
+
+### Coming back
+
+- Resume says when the saved branch no longer exists (#487). After a detached pause it asks for a new branch only when no branch or tag contains the saved commit (#488). A missing saved commit also points to unfetched branches (#489).
+- Resume and sweep look for a lost saved commit faster in repositories with many refs (#467), and do not call it unreferenced when a folder of refs cannot be read (#468).
+
+### Installation, help and JSON
+
+- The installation guide gives complete commands to check, install and remove a published archive or Debian package (#483), and native archives ship a README that matches their content (#485).
+- `j spec check`, doctor and the dashboard name `GIT_DIR` when they start inside a bare repository layout (#498).
+- Every member of the saved and current project objects in JSON is documented (#499).
+
 ## [0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) — 2026-12-25
 
 ### What you will notice

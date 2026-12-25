@@ -89,7 +89,7 @@ Use a name when the position changes. If you have paused both `team/api` and `la
 
 Matching is exact and case-sensitive, on complete path components. If no saved path has the same bytes, the other [Unicode spelling of an accented letter](projects.md) is accepted too; two sessions that differ only by that spelling stay ambiguous. An absolute path must match the entire saved path. Use `--project=NAME` when the name begins with a dash; the value after `=` is always treated as the name, even if it resembles another option. The command consults only saved sessions, including missing directories, and refuses ties before inspecting any worktree. It never uses the scan index. A missing or ambiguous match returns 1 without printing candidate paths or notes. Inspect `j recent` privately to choose a longer suffix.
 
-Resume without a selector opens the most recent session. Resume compares the saved and current revisions and shows the note, even if the directory has moved. Jalonne opens an available saved worktree once for the current snapshot, path lookup and interactive detail, then checks that the saved path and its `.git` marker still identify it. A move, replacement or disappearance during the command that persists until this check makes the current snapshot unavailable; `--path` then prints nothing. A [replacement before the command](#checkout-replaced-after-a-pause) is not detected. If `.git` is a symbolic link, for example to repository data on another disk, Jalonne follows it as Git does and checks both the link and the directory or file it leads to. A dangling link counts as a missing worktree. The comparison cannot identify different edits with the same counts. When the branch or commit differs, plain resume names `j resume N --changes` to [compare committed paths](#compare-committed-paths) and `j pause --keep-note` to record the new revision from that checkout. The first suggestion is omitted when there was no commit at pause, there is none now or the [saved commit is missing](#when-the-saved-commit-is-gone). The second keeps the note but replaces the saved branch and commit, which said where that note applied. If the checkout is on another branch, resume tells you to return to the saved branch first if the note belongs there. After a pause on a detached HEAD, it tells you to give the saved commit a branch first, because a new pause can remove the last mention of that commit. It never switches branches, replays commands or changes your shell's directory. To navigate in a POSIX shell, check the result first.
+Resume without a selector opens the most recent session. Resume compares the saved and current revisions and shows the note, even if the directory has moved. Jalonne opens an available saved worktree once for the current snapshot, path lookup and interactive detail, then checks that the saved path and its `.git` marker still identify it. A move, replacement or disappearance during the command that persists until this check makes the current snapshot unavailable; `--path` then prints nothing. A [replacement before the command](#checkout-replaced-after-a-pause) is not detected. If `.git` is a symbolic link, for example to repository data on another disk, Jalonne follows it as Git does and checks both the link and the directory or file it leads to. A dangling link counts as a missing worktree. The comparison cannot identify different edits with the same counts. When the branch or commit differs, plain resume names `j resume N --changes` to [compare committed paths](#compare-committed-paths) and `j pause --keep-note` to record the new revision from that checkout. The first suggestion is omitted when there was no commit at pause, there is none now, both commits are the same or the [saved commit is missing](#when-the-saved-commit-is-gone). The second keeps the note but replaces the saved branch and commit, which said where that note applied. If the checkout is on another branch, resume tells you to return to the saved branch first if the note belongs there. When no local branch and no cached remote branch has the saved name, as after a merge and `git branch -d` or after `git branch -m`, resume says instead that the saved branch no longer exists in this checkout. It does not say so if Git cannot list the branches. After a pause on a detached HEAD, it tells you to give the saved commit a branch first, because a new pause can remove the last mention of that commit. That line is left out when a local branch, cached remote branch or tag contains the commit. A current detached HEAD that contains it is not enough, although `saved_commit` is then `contained` too. It never switches branches, replays commands or changes your shell's directory. To navigate in a POSIX shell, check the result first.
 
     project=$(j resume 2 --path) && cd -- "$project"
 
@@ -102,8 +102,15 @@ If the current commit is not the saved one, resume asks Git whether the current 
 | Warning | What it means | What to do |
 | --- | --- | --- |
 | No branch or tag in this checkout contains the saved commit | An amend or a rebase of your own does this. So does `git pull --rebase` after a teammate force-pushed the branch without your commit, and your work is then no longer in it. | Review `j resume N --changes` and the saved commit before you record a new pause. To keep the commit, give it a branch with `git branch NEW_NAME COMMIT`. |
-| The saved commit is not available in this checkout | The commit is not in this repository, for example in a new clone after unpushed work, after a rebase and garbage collection, or in a shallow clone that starts later. Resume does not claim a cause. | Look for the earlier checkout or a backup before you record a new pause. |
-| Cannot tell whether a branch or tag still contains the saved commit | A Git query failed, an [alternate store](departure.md#borrowed-history) is unavailable or the commit is here but the history is shallow. | Check the commit before you record a new pause. |
+| The saved commit is not available in this checkout | The commit is not in this repository, for example in a new clone after unpushed work, after a rebase and garbage collection, in a shallow clone that starts later, or in a clone that did not fetch its branch. Resume does not claim a cause. | Check unfetched branches, old checkouts and backups before you record a new pause. |
+| Cannot tell whether a branch or tag still contains the saved commit | A Git query failed, an [alternate store](departure.md#borrowed-history) is unavailable, a folder of refs in the Git directory cannot be read, or the commit is here but the history is shallow. | Check the commit before you record a new pause. |
+
+`git clone --depth 1` and `git clone --single-branch` fetch one branch only, so a commit of another branch can be safe on the server and still missing here. In a clone limited to one branch, these commands fetch the others from `origin`:
+
+    git remote set-branches origin '*'
+    git fetch --depth 5
+
+`--depth 5` suits a shallow clone and takes five commits of each branch. Use a larger number if the saved commit is older. In a clone with full history, run `git fetch` without it. Jalonne contacts no server itself.
 
 These warnings matter because departure and receipt only look at commits that are still in the checkout, and a new pause replaces the saved commit ID. Stashes and the reflog are not searched. Git removes a commit that no name contains after some time. The interactive detail shows the same warning, and [sweep](sweep.md) a short form. Exit codes do not change.
 
@@ -188,7 +195,7 @@ Do not repeat `j forget 1` before that check, because position 1 now holds anoth
 
 ## Automation
 
-Pause, ordinary resume and recent accept `--json`. Their version 1 objects contain respectively `session`, `session` with `current` and `changed`, or `sessions`. The current snapshot and recent list omit notes. An empty branch means detached HEAD. An empty head means no commit. Counts are -1 when unavailable, including when an [index flag](privacy.md) could hide an edit. The `current` object also has `conflicts`, the number of unmerged paths. Each of those paths is included in `staged` and in `modified` too. Saved sessions do not store this number, so `session` and `sessions` have no `conflicts` field and `recent` does not show one. Pause and resume text name the conflicts seen at the time of the command. External filters, index flags or a failed status scan leave the other counts at -1, but the conflicts can still be counted from the index. Changed concerns the branch and commit only. When the saved root is unavailable, current and changed are null. When there is no result, they print an [error object](#json-errors).
+Pause, ordinary resume and recent accept `--json`. Their version 1 objects contain respectively `session`, `session` with `current` and `changed`, or `sessions`. The current snapshot and recent list omit notes. An empty branch means detached HEAD. An empty head means no commit. Counts are -1 when unavailable, including when an [index flag](privacy.md) could hide an edit. The `current` object also has `conflicts`, the number of unmerged paths. Each of those paths is included in `staged` and in `modified` too. Saved sessions do not store this number, so `session` and `sessions` have no `conflicts` field and `recent` does not show one. Pause and resume text name the conflicts seen at the time of the command. External filters, index flags or a failed status scan leave the other counts at -1, but the conflicts can still be counted from the index. Changed concerns the branch and commit only. When the saved root is unavailable, current and changed are null. When there is no result, they print an [error object](#json-errors). Every member of these objects is listed under [saved and current project objects](#saved-and-current-project-objects).
 
 `recent --json` also has the boolean `state_exists`. It is false when there is no state directory, as before the first pause or scan. If you expect saved projects, check `HOME` and `XDG_STATE_HOME`: a script with another home or a disk that is not mounted gives the same empty list and exit 0. It is true once the directory exists, even if the list is empty, as after `j forget --all`. Reading never creates the directory. [Sweep](sweep.md) and [dashboard](commands.md#dashboard) JSON have the same member. An object with an `error_code` does not.
 
@@ -210,6 +217,60 @@ JSON strings keep printable UTF-8 characters as-is. Non-printable Unicode scalar
 Paths, branch names and notes are bytes and need not be valid UTF-8. In `root`, `branch` and `note`, each invalid byte appears as `\u00NN`, which decodes like the character U+00NN. When a value is not valid UTF-8, its object also has `root_hex`, `branch_hex` or `note_hex`: the exact bytes as lowercase hexadecimal, two digits per byte. Use that member when present to open or compare a value. It is absent otherwise, and `note_hex` appears only where `note` does. Two different worktrees can share a `root` string, so identify a saved path by `root_hex` if present and `root` if not. The `changes` list of `resume --changes --json` follows [its own byte mapping](specifications/changes.md).
 
 Success returns 0 even when the branch changed. Missing history on resume or an unavailable worktree returns 1. Storage or inspection errors return 2. This includes a resume whose current counts are -1, for example with a Git filter or a damaged index: the report, note and revision are still printed. `resume --path` checks the root, branch and commit but never counts edits, so it does not wait for a scan of the files and still returns 0. Invalid usage returns 64. Use only on your own trusted clones, including previously saved directories. See [privacy](privacy.md).
+
+### Saved and current project objects
+
+Two kinds of object describe a project. A saved session is what `j pause` recorded. It is `session` in pause and resume, each entry of `sessions` in recent and [dashboard](commands.md#dashboard), and `saved` in each [sweep](sweep.md) row. A current snapshot is what the command observed while it ran. It is `current` in resume, dashboard and each sweep row. The whole `current` object can be null. In dashboard it describes the repository around the current directory, which need not be a saved project.
+
+| Member | Type | Saved session | Current snapshot | Value |
+| --- | --- | --- | --- | --- |
+| `root` | string | Always | Always | Absolute path of the top of the worktree. |
+| `branch` | string | Always | Always | Branch name, empty for a detached HEAD. |
+| `head` | string | Always | Always | Full commit ID of 40 or 64 hexadecimal digits, empty when there is no commit. |
+| `note` | string | Only in `session` of pause and resume | Never | The saved note, empty when there is none. |
+| `root_hex` | string | Only if `root` is not valid UTF-8 | Same | Exact bytes of `root`, in hexadecimal. |
+| `branch_hex` | string | Only if `branch` is not valid UTF-8 | Same | Exact bytes of `branch`, in hexadecimal. |
+| `note_hex` | string | Only beside `note`, if it is not valid UTF-8 | Never | Exact bytes of `note`, in hexadecimal. |
+| `saved` | integer | Always | Always | Whole seconds since 1970-01-01 UTC. See below. |
+| `staged` | integer | Always | Always | Number of staged paths, -1 when unavailable. |
+| `modified` | integer | Always | Always | Number of paths with unstaged changes, -1 when unavailable. |
+| `untracked` | integer | Always | Always | Number of untracked paths, -1 when unavailable. |
+| `conflicts` | integer | Never | Always | Number of unmerged paths, -1 when unavailable. |
+
+In a saved session, `saved` is the time of the pause. In `current`, it is the time of this inspection, so it does not tell when the project was last paused. Read `session.saved`, or `saved.saved` in a sweep row, for that.
+
+This synthetic example is a successful `j resume --json` result, shown here on several lines. The pause was made in a clean worktree. Two seconds later, one file was modified and one was added.
+
+```json
+{
+  "schema": 1,
+  "session": {
+    "root": "/home/student/projects/api",
+    "branch": "main",
+    "head": "fd81dd5d97c3ab36b5aec574b273c7b4557e8ad0",
+    "note": "Add a test for empty input",
+    "saved": 1798171594,
+    "staged": 0,
+    "modified": 0,
+    "untracked": 0
+  },
+  "current": {
+    "root": "/home/student/projects/api",
+    "branch": "main",
+    "head": "fd81dd5d97c3ab36b5aec574b273c7b4557e8ad0",
+    "saved": 1798171596,
+    "staged": 0,
+    "modified": 1,
+    "untracked": 1,
+    "conflicts": 0
+  },
+  "changed": false,
+  "saved_commit": "contained",
+  "operation": {"kind": "none", "autostash": false},
+  "submodule_files": false,
+  "submodule_no_commit": false
+}
+```
 
 ### JSON errors
 

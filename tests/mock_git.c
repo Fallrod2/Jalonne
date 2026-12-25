@@ -30,6 +30,12 @@ int git_set_limit(const char *seconds)
     return 0;
 }
 
+int git_set_allowance(int calls)
+{
+    (void)calls;
+    return calls;
+}
+
 enum git_failure git_last_failure(void)
 {
     return GIT_COMPLETED;
@@ -117,7 +123,8 @@ int git_run(struct output *o, char *const args[])
             o->len=3;
             return 0;
         }
-    } else if (!strcmp(cmd,"symbolic-ref")) {
+    } else if (!strcmp(cmd,"diff-files")) v=""; /* No submodule changed. */
+    else if (!strcmp(cmd,"symbolic-ref")) {
         static int calls;
         if (SAME("detach")) return 1;
         v = SAME("switched") && calls++ ? "refs/heads/other\n" : "refs/heads/main\n";

@@ -690,6 +690,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     repo = root / "parent"
     git("init", "module")
     git("-C", "module", "commit", "--allow-empty", "-m", "base")
+    git("-C", "module", "remote", "add", "origin", "https://example.invalid/module")
+    git("-C", "module", "update-ref", "refs/remotes/origin/main", "HEAD")
     (repo / ".gitmodules").write_text('[submodule "module"]\n\tpath = module\n\turl = https://example.invalid/module\n')
     git("add", ".gitmodules", "module")
     check(1, staged="WARNING", modified="PASS")
@@ -709,6 +711,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     inner = 'private-marker "inner"'
     git("init", "-b", "main", repo / inner)
     git("-C", inner, "commit", "--allow-empty", "-m", "inner work")
+    git("-C", inner, "remote", "add", "origin", "https://example.invalid/inner")
+    git("-C", inner, "update-ref", "refs/remotes/origin/main", "HEAD")
     git("init", "-b", "main")
     (repo / "nested").mkdir()
     (repo / "nested" / "file").touch()
@@ -1065,6 +1069,61 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     config("remote.backup.url", str(fork))
     details(0, other_branches=summary(1, elsewhere=1))
 
+    # Git sets GIT_DIR for hooks and aliases in a linked worktree. A folder remote is
+    # still another repository there, and this one still is not.
+    linked = root / "hooked"
+    git("worktree", "add", "-b", "hooked", linked)
+    git("branch", "--set-upstream-to=origin/main", "hooked")
+    config("alias.leave", f"!'{binary}' departure --json")
+    hook = repo / ".git" / "hooks" / "pre-push"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\necho $GIT_DIR >'{root}/hook-dir'\n"
+                    f"'{binary}' departure --json >'{root}/hook-report'\nexit 1\n")
+    hook.chmod(0o700)
+
+    def inherited(code, elsewhere):
+        """Rows from a shell, a Git alias and a hook must agree."""
+        def rows(data):
+            report = json.loads(data)
+            assert report["exit_code"] == code, report
+            return {c["id"]: (c["status"], c["detail"]) for c in report["checks"]
+                    if c["id"] in ("current_branch", "other_branches")}
+
+        def run(*args, want=code, **extra):
+            proc = sp.run(args, env={**env, **extra}, cwd=linked, capture_output=True,
+                          timeout=30)
+            assert proc.returncode == want, (args, proc)
+            return proc.stdout
+
+        shell = rows(run(binary, "departure", "--json"))
+        assert (", 1 on a cached remote branch" in shell["other_branches"][1]) == elsewhere, shell
+        assert rows(run("git", "leave")) == shell
+        run("git", "push", fork, "hooked", want=1)
+        assert (root / "hook-dir").read_text().strip() == str(git_dir), "GIT_DIR not inherited"
+        assert rows((root / "hook-report").read_text()) == shell
+        common = str(repo / ".git")
+        assert rows(run(binary, "departure", "--json", GIT_DIR=str(git_dir),
+                        GIT_COMMON_DIR=common)) == shell
+        return shell
+
+    git_dir = repo / ".git" / "worktrees" / "hooked"
+    inherited(1, True)
+    # The current branch can depend on the same lookup.
+    git("-C", linked, "reset", "--hard", "feature")
+    git("-C", linked, "branch", "--unset-upstream")
+    assert inherited(1, True)["current_branch"] == ("PASS", "commits on a cached remote branch")
+    inside = repo / "plain"
+    inside.mkdir()
+    for url in (".", str(repo), f"file://{repo}/.git", str(linked), str(inside)):
+        config("remote.backup.url", url)
+        assert inherited(2, False)["current_branch"][0] == "UNKNOWN"
+    inside.rmdir()
+    config("remote.backup.url", str(fork))
+    hook.unlink()
+    config("--unset", "alias.leave")
+    git("worktree", "remove", linked)
+    git("branch", "-D", "hooked")
+
     # Both addresses below lead back to our own Git directory.
     published = repo
     repo = root
@@ -1155,6 +1214,68 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     git("branch", "--set-upstream-to=backup/feature", "feature")
     config("core.bare", "true")
     check(1, cwd=root / "beside", other_branches="PASS", worktrees="WARNING")
+
+    # Squash-merged branches deleted on the server, then one that was never pushed.
+    repo = root
+    team = root / "team.git"
+    git("init", "--bare", "-b", "main", team)
+    git("clone", team, root / "squashed")
+    repo = root / "squashed"
+    git("switch", "-C", "main")
+    commit("start")
+    git("push", "-u", "origin", "main")
+    for name in ("done-1", "done-2"):
+        git("switch", "-c", name)
+        commit(name + "-a")
+        commit(name + "-b")
+        git("push", "-u", "origin", name)
+        git("switch", "main")
+        git("merge", "--squash", name)
+        git("commit", "-m", "squash")
+        git("push", "origin", "main")
+        git("push", "origin", "--delete", name)
+    git("fetch", "--prune")
+
+    def finished(gone, missing=0, elsewhere=0):
+        text = summary(gone + missing + elsewhere, missing=missing)
+        text += f", {gone} whose cached upstream is gone" if gone else ""
+        return text + (f", {elsewhere} on a cached remote branch" if elsewhere else "")
+
+    def others(text):
+        assert check(2, other_branches="UNKNOWN")["other_branches"] == text
+        plain = sp.run([binary, "departure"], env=env, cwd=repo, capture_output=True, timeout=15)
+        assert plain.returncode == 2 and b"git branch -vv" in plain.stdout, plain
+
+    others(finished(2))
+    # A commit added after the merge looks the same.
+    git("switch", "done-2")
+    commit("late")
+    details(2, current_branch="cached upstream is gone, the branch may have been merged and deleted",
+            other_branches=summary(2) + ", 1 whose cached upstream is gone")
+    git("switch", "main")
+    others(finished(2))
+    git("branch", "contained")
+    git("switch", "-c", "scratch")
+    commit("scratch")
+    git("switch", "main")
+    others(finished(2, missing=1, elsewhere=1))
+    # A local upstream that was deleted was never on a server.
+    git("branch", "base")
+    git("branch", "--set-upstream-to=base", "scratch")
+    git("branch", "-D", "base")
+    others(finished(2, missing=1, elsewhere=1))
+    # A failed query proves no absence.
+    env["PATH"] = f"{shim}{os.pathsep}{path}"
+    for query in (" show-ref --exists refs/remotes/origin/done-", " refs/remotes/origin/ "):
+        env["FAIL_ON"] = query
+        others(finished(0, missing=3, elsewhere=1))
+    del env["FAIL_ON"]
+    env["PATH"] = path
+    # No branch of this remote was ever cached, so nothing shows a deletion.
+    git("remote", "add", "empty", "https://example.invalid/empty.git")
+    git("config", "branch.scratch.remote", "empty")
+    git("config", "branch.scratch.merge", "refs/heads/scratch")
+    others(finished(2, missing=1, elsewhere=1))
 
     # Shallow history never relaxes a verdict.
     repo = root

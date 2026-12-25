@@ -735,9 +735,19 @@ with tempfile.TemporaryDirectory(prefix="jarvis-paste-") as tmp:
     def selected(n, key):
         assert any(line.startswith(f"  >  {n}") for line in frame(size, key)), (n, key)
 
+    def begin(start):
+        """Send an unfinished sequence. Over a second later it has ended, so repeat it."""
+        while True:
+            sent = time.monotonic()
+            os.write(master, start)
+            drawn = select.select([master], [], [], 0.1)[0]
+            if time.monotonic() - sent < 0.7:
+                assert not drawn, os.read(master, 8192)
+                return
+            until(FRAME)
+
     def pastes(proc):
         for pieces in ([PASTE + text + END], [PASTE, text, END], [PASTE + text * 3000 + END],
-                       [b"\x1b[", b"200~" + text + b"\x1b[20", b"1~"],
                        # Neither control bytes nor a nested marker end a paste.
                        [PASTE + b"\x03\x04\x1a\x1c\x1b\x1b[201" + text + PASTE + END],
                        [b"\x1b[" + PASTE + text + END]):
@@ -748,10 +758,14 @@ with tempfile.TemporaryDirectory(prefix="jarvis-paste-") as tmp:
             # The first real key acts at once.
             selected(2, b"\x1b[B")
             selected(1, b"k")
+        begin(b"\x1b[")
+        os.write(master, b"200~" + text + b"\x1b[20")
+        quiet(proc, 0.1)
+        os.write(master, b"1~")
+        quiet(proc, 0.1)
         # Arrows still work in pieces, and other sequences leave no stray key.
-        for piece in (b"\x1b[", b"B"):
-            os.write(master, piece)
-            time.sleep(0.1)
+        begin(b"\x1b[")
+        os.write(master, b"B")
         selected(2, b"")
         frame(size, b"\x1b[1;5A")
         selected(1, b"\x1bOA")

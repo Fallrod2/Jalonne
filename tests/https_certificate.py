@@ -206,9 +206,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-https-") as directory:
     stand_in(OFF, environment=unchecked)
     stand_in(None, "--offline", environment=unchecked, commit="UNKNOWN")
     for other in (tmp / "origin.git", f"file://{tmp}/origin.git", "ssh://school.invalid/x",
-                  "git@school.invalid:x", "git://school.invalid/x", "http://school.invalid/x"):
+                  "git@school.invalid:x"):
         git("config", "remote.origin.url", other)
         stand_in(None, environment=unchecked)
+    for other in ("git://school.invalid/x", "http://school.invalid/x"):  # Never queried.
+        git("config", "remote.origin.url", other)
+        stand_in(None, environment=unchecked, commit="UNKNOWN")
     git("config", "--remove-section", f"http.{host}")
     print("ok certificate settings reported as Git applies them, without the address")
 
