@@ -119,7 +119,7 @@ static bool worktree(struct report *r, struct output *o, struct session *s, cons
     check(r, "untracked", s->untracked ? WARNING : PASS,
           s->untracked ? "files present" : "none");
     char detail[80];
-    if (!inspection_no_links(in) && submodule_changes(o, -1, ".", s->modified, detail)) {
+    if (!inspection_no_links(in) && submodule_changes(o, -1, ".", s, detail)) {
         r->hint = SUBMODULE_CHANGES_HINT;
         check(r, "submodule_changes", SKIPPED, detail);
     }

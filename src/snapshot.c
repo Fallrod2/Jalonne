@@ -652,7 +652,7 @@ static char *case_setting(int dirfd, const char *root)
     return ignored ? UNCACHED : "core.ignoreCase=false";
 }
 
-enum { FILTER_LIMIT = 8, FILTER_NAME = 64, ATTR_BATCH = 2048, ATTR_BYTES = 64 * 1024 };
+enum { ATTR_BATCH = 2048, ATTR_BYTES = 64 * 1024 };
 
 /* Configured drivers that no path selects, with the settings that disable them. */
 struct idle_filters {
@@ -812,6 +812,16 @@ static bool filters_idle(struct idle_filters *idle, struct output *o, const char
     return unselected;
 }
 
+/* Add the options that disable these drivers after the first n arguments. */
+static size_t disable_filters(const struct idle_filters *idle, char *args[], size_t n)
+{
+    for (size_t i = 0; i < idle->count * 3; i++) {
+        args[n++] = "-c";
+        args[n++] = (char *)idle->disable[i / 3][i % 3];
+    }
+    return n;
+}
+
 /* The queries before status take time. Do not start it with a new, unchecked filter. */
 static bool filters_unchanged(const struct idle_filters *idle, struct output *o,
                               const char *path, int dirfd)
@@ -880,11 +890,7 @@ static int read_status(struct session *s, struct output *o, const char *path, in
     char *args[10 + FILTER_LIMIT * 6 + sizeof status / sizeof *status] = {
         "-C", dir, CHECK_PRESENT_FILES, "-c", UNCACHED, "-c", idle->fold
     };
-    size_t n = 10;
-    for (size_t i = 0; i < idle->count * 3; i++) {
-        args[n++] = "-c";
-        args[n++] = idle->disable[i / 3][i % 3];
-    }
+    size_t n = disable_filters(idle, args, 10);
     memcpy(args + n, status, sizeof status);
     struct status_scan scan = {0};
     if (git_stream(o, dirfd, args, scan_status, &scan) || o->warned || scan.position)
@@ -906,6 +912,7 @@ static int scan_worktree(struct session *s, struct output *o, const char *path, 
     struct idle_filters idle = {0};
     s->staged = s->modified = s->untracked = s->conflicts = -1;
     s->hidden = s->no_exclusion = false;
+    s->settings = (struct scan_settings){0};
     if (!scan_enabled)
         return s->scan = -1;
     int filters = configured_filters(o, dirfd, path, &s->no_exclusion);
@@ -913,6 +920,11 @@ static int scan_worktree(struct session *s, struct output *o, const char *path, 
     if (filters == 0 && filters_idle(&idle, o, path, dirfd))
         filters = 1;
     s->scan = filters == 1 ? read_status(s, o, path, dirfd, &idle, in) : filters == 0 ? 1 : -1;
+    if (!s->scan) {
+        s->settings.fold = idle.fold;
+        s->settings.count = idle.count;
+        memcpy(s->settings.name, idle.name, sizeof idle.name);
+    }
     /* Name the cause here, before another Git call replaces it. */
     enum git_failure failure = s->scan ? git_last_failure() : GIT_COMPLETED;
     if (failure == GIT_TIMEOUT)
@@ -2595,19 +2607,39 @@ static int read_links(struct link_scan *scan, struct output *o, int dirfd, const
     return 0;
 }
 
-/* The scan flags are those of status, so that both compare the same entries. Raw
- * records need no file content, and an unmerged path has no mode of the index. */
-int modified_submodules(struct output *o, int dirfd, const char *path)
+/* Whether the filters configured now are those of the scan. idle receives them. */
+static bool scanned_filters(struct idle_filters *idle, const struct scan_settings *scanned,
+                            struct output *o, int dirfd, const char *path)
 {
+    bool ignored;
+    int rc = configured_filters(o, dirfd, path, &ignored);
+    return (rc == 1 || (!rc && read_filters(idle, o))) && idle->count == scanned->count &&
+           !memcmp(idle->name, scanned->name, sizeof idle->name);
+}
+
+/* The options are those of status, so that both compare the same entries. Git can read
+ * a file even for raw records, when its times do not show whether it changed. An
+ * unmerged path has no mode of the index. */
+int modified_submodules(struct output *o, int dirfd, const char *path,
+                        const struct session *s)
+{
+    struct idle_filters idle = {0};
+    if (!s->settings.fold || !scanned_filters(&idle, &s->settings, o, dirfd, path))
+        return -1;
+    static char *const diff[] = {
+        "diff-files", "--raw", "-z", "--no-renames", "--no-relative", "-O/dev/null",
+        "--ignore-submodules=dirty", "--", NULL
+    };
+    char *args[8 + FILTER_LIMIT * 6 + sizeof diff / sizeof *diff] = {
+        "-C", dirfd >= 0 ? "." : (char *)path, CHECK_PRESENT_FILES, "-c", s->settings.fold
+    };
+    memcpy(args + disable_filters(&idle, args, 8), diff, sizeof diff);
     struct link_scan *scan = malloc(sizeof *scan);
     if (!scan)
         return -1;
     reset_links(scan);
     scan->raw = scan->counting = true;
-    int failed = git_stream(o, dirfd, (char *const[]){
-        "-C", dirfd >= 0 ? "." : (char *)path, CHECK_PRESENT_FILES, "diff-files", "--raw",
-        "-z", "--no-renames", "--no-relative", "-O/dev/null", "--ignore-submodules=dirty",
-        "--", NULL}, scan_links, scan);
+    int failed = git_stream(o, dirfd, args, scan_links, scan);
     int count = failed || o->warned || scan->length || scan->header ? -1 : scan->changed;
     free(scan);
     return count;

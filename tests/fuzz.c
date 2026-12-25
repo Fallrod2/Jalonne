@@ -839,7 +839,8 @@ static bool fuzz_links(struct input *in, bool mutated)
     enum submodule_folders result = unusable_submodules(out, pick(2) ? fd : -1, work,
                                                         pick(2));
     /* The same records as unstaged changes. Only a link in the index counts. */
-    int changed = modified_submodules(out, fd, work);
+    struct session scanned = {.settings.fold = "core.ignoreCase=false"};
+    int changed = modified_submodules(out, fd, work, &scanned);
     REQUIRE_THAT(changed >= -1 && (!in->len || !in->data[in->len - 1] || changed < 0));
     REQUIRE_THAT(mutated || changed == (which == 2 ? 1 : -1));
     close(fd);

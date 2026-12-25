@@ -16,6 +16,14 @@
 /* Where the state files are, in the words of the guide. Never the resolved path. */
 #define STATE_PLACE "$XDG_STATE_HOME/jarvis, or ~/.local/state/jarvis by default"
 
+/* Which filter drivers no path selected in a completed scan, and how it matched case. */
+enum { FILTER_LIMIT = 8, FILTER_NAME = 64 };
+struct scan_settings {
+    char *fold; /* One git -c setting, never freed. NULL without a completed scan. */
+    size_t count;
+    char name[FILTER_LIMIT][FILTER_NAME];
+};
+
 struct session {
     char root[4096], branch[4096], head[65], note[NOTE_LIMIT + 1];
     long long saved;
@@ -25,6 +33,7 @@ struct session {
     int submodules; /* Not stored. Set by snapshot_folders only, see its values. */
     bool hidden; /* Not stored: git status can omit a counted edit behind an index flag. */
     bool no_exclusion; /* Not stored: the scan read that no fetch refspec is negative. */
+    struct scan_settings settings; /* Not stored. For a later count of the same entries. */
 };
 
 struct history {
