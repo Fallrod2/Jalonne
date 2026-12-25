@@ -939,6 +939,16 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     check(1, cwd=loose, worktrees="WARNING")
     del env["GIT_DIR"], env["GIT_WORK_TREE"]
 
+    # The folder of a bare .git, chosen as the worktree, is not also the bare entry.
+    chosen = root / "chosen"
+    git("clone", "--bare", root / "disconnected.git", chosen / ".git")
+    git("--git-dir", chosen / ".git", "worktree", "add", "--detach", root / "beside-chosen")
+    env.update(GIT_DIR=str(chosen / ".git"), GIT_WORK_TREE=str(chosen),
+               GIT_INDEX_FILE=str(root / "chosen-index"))
+    git("-C", chosen, "reset", "--hard")
+    check(2, cwd=chosen, staged="PASS", modified="PASS", untracked="PASS", worktrees="WARNING")
+    del env["GIT_DIR"], env["GIT_WORK_TREE"], env["GIT_INDEX_FILE"]
+
     # Only commits contained in a cached remote branch count as published.
     server, fork = root / "server.git", root / "fork.git"
     for bare in (server, fork):

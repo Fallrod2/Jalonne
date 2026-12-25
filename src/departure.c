@@ -1707,7 +1707,8 @@ static void inspect(struct report *r, struct output *o, const char *path, int di
         const char *field = o->data + i;
         if (root && !strcmp(field, "bare")) {
             marked = true;
-            bare += !has_index(common);
+            /* Chosen by GIT_WORK_TREE, it is the current checkout, already in here. */
+            bare += strcmp(root, s.root) && !has_index(common);
         }
         if (!strncmp(field, "worktree ", 9)) {
             total++;
