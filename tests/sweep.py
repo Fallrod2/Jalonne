@@ -108,6 +108,8 @@ def unfinished(repo):
     env.update(PATH=f"{shim_dir}{os.pathsep}{env['PATH']}", REAL_GIT=shutil.which("git"),
                CALLS=str(calls))
 
+    folder = "--show-toplevel --absolute-git-dir --show-cdup"
+
     def check(query, nth, mode, damage=""):
         causes = {"stall": "Git timed out, see JALONNE_GIT_TIMEOUT",
                   "kill": "Git was killed before it finished",
@@ -127,6 +129,8 @@ def unfinished(repo):
         gone.unlink(missing_ok=True)
         calls.write_text("")
         # The panel of j -i has short words and a next step for the same cause.
+        # The dashboard asks the combined query once before the sweep starts.
+        env.update(NTH=str(nth + (query == folder)))
         brief, following = {"stall": ("Git timed out", "Press r to sweep again"),
                             "kill": ("Git killed", "Press r to sweep again"),
                             "unstarted": ("Git not run", "j doctor")}[mode]
@@ -136,15 +140,19 @@ def unfinished(repo):
         assert brief in panel and following in panel, (query, nth, mode, panel)
         gone.unlink(missing_ok=True)
 
-    folder = "rev-parse --show-toplevel --absolute-git-dir --show-cdup"
     # The query before the second scan, then the last one.
     for nth in (2, 3):
-        for mode in ("stall", "kill", "unstarted"):
+        for mode in ("stall", "unstarted"):
             check(folder, nth, mode)
+        # A Git that dies only on this query leaves the decision to the separate ones.
+        env.update(QUERY=folder, NTH=str(nth), MODE="kill", DAMAGE="", JALONNE_GIT_TIMEOUT="20")
+        calls.write_text("")
+        assert sweep(0)[0]["status"] == "CLEAN", nth
+        assert calls.read_text().count("call") == 3, nth
     # Without a usable combined reply, the last checks ask one question at a time.
     for query, nth in (("symbolic-ref --quiet HEAD", 3), ("rev-parse --verify HEAD^{commit}", 1),
-                       ("rev-parse --show-toplevel --absolute-git-dir ", 4),
-                       ("rev-parse --show-toplevel --absolute-git-dir ", 5)):
+                       ("rev-parse --show-toplevel --absolute-git-dir ", 2),
+                       ("rev-parse --show-toplevel --absolute-git-dir ", 3)):
         check(query, nth, "kill", damage="1")
     env.clear()
     env.update(base)
