@@ -268,7 +268,7 @@ int git_run(struct output *o, char *const args[])
             "branch.topic.remote\norigin\0branch.topic.merge\nrefs/heads/main";
         static struct input settings = {sizeof upstreams, {0}};
         bool tracking = branch_reply && !strcmp(args[1], "-z") &&
-                        !strcmp(args[2], "--get-regexp");
+                        !strcmp(args[2], "--get-regexp") && !strstr(args[3], "clean|process");
         memcpy(settings.data, upstreams, sizeof upstreams);
         raw = tracking ? &settings : NULL;
         rc = !tracking;
@@ -769,9 +769,10 @@ static bool fuzz_status(struct input *in, bool mutated)
     return true;
 }
 
-/* Configured filter keys, and the attribute of the only path. */
+/* Configured filters and fetch refspecs, and the attribute of the only path. */
 static const struct seed filter_seeds[] = {
-    SEED("filter.lfs.clean\nfilter.lfs.process\nfilter.my.tool.clean\n"),
+    SEED("filter.lfs.clean\ncat\0remote.origin.fetch\n+refs/heads/*:refs/remotes/origin/*\0"
+         "remote.origin.fetch\n^refs/heads/wip\0filter.lfs.process\0filter.my.tool.clean\n\0"),
     SEED("a\0filter\0unspecified\0"),
 };
 
@@ -798,7 +799,7 @@ static bool fuzz_filters(struct input *in, bool mutated)
     static const char start[] = "a\0filter\0";
     size_t n = sizeof start - 1;
     if (!attribute)
-        REQUIRE_THAT(in->len && in->data[in->len - 1] == '\n' && !memchr(in->data, 0, in->len));
+        REQUIRE_THAT(in->len && !in->data[in->len - 1]);
     else {
         REQUIRE_THAT(in->len > n && !memcmp(in->data, start, n));
         const char *value = (const char *)in->data + n;

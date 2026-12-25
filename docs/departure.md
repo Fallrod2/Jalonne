@@ -66,7 +66,7 @@ The branch is then compared like any other. In a shallow clone the history check
 
 A fetch setting that starts with `^` leaves branches out, for example `^refs/heads/wip` or `^refs/heads/draft/*`. `git push` still writes the cached copy of such a branch, but no fetch updates or prunes it any more. The copy stays the same after a teammate pushes to the branch, and even after the branch is deleted on the server, so a match with it proves nothing.
 
-Departure then says `this branch is left out by the fetch settings, its cached copy can be out of date`, and other_branches counts the branch as left out. Both checks are UNKNOWN and exit 2, even if another cached branch also has the commits. `git remote set-branches --add` does not help, because the exclusion stays. Find it, remove it and fetch with pruning, using your own remote and the value that the first command shows:
+The [dashboard](commands.md#dashboard) then shows no counts and `j doctor` does not pass its upstream check. Departure says `this branch is left out by the fetch settings, its cached copy can be out of date`, and other_branches counts the branch as left out. Both checks are UNKNOWN and exit 2, even if another cached branch also has the commits. `git remote set-branches --add` does not help, because the exclusion stays. Find it, remove it and fetch with pruning, using your own remote and the value that the first command shows:
 
     git config --get-all remote.origin.fetch
     git config --unset-all --fixed-value remote.origin.fetch '^refs/heads/wip'
