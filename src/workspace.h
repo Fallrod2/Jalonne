@@ -48,11 +48,12 @@ enum saved_commit {
     SAVED_COMMIT_NONE,
     SAVED_COMMIT_CONTAINED,    /* In the current commit, a branch or a tag. */
     SAVED_COMMIT_UNREFERENCED, /* Readable, but in none of them. */
-    SAVED_COMMIT_MISSING,      /* Not in this object store. */
+    SAVED_COMMIT_MISSING,      /* Not in this object store, nor promised by a server. */
     SAVED_COMMIT_UNKNOWN       /* A query failed, or cut history hides the answer. */
 };
-/* head is the current commit, empty when unborn. Equal commits need no Git call,
- * others at most four. Uses local objects and refs only. */
+/* head is the current commit, empty when unborn. Equal commits need no Git call, a
+ * contained one normally a single call, others at most nine. Uses local objects and
+ * refs only. */
 enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *saved,
                                      const char *head);
 /* Whether a local branch, cached remote branch or tag contains a commit:
