@@ -272,8 +272,10 @@ int git_run(struct output *o, char *const args[])
         memcpy(settings.data, upstreams, sizeof upstreams);
         raw = tracking ? &settings : NULL;
         rc = !tracking;
-    } else if (!strcmp(command, "check-ignore"))
+    } else if (!strcmp(command, "check-ignore")) {
+        text = "::\t.\n::\tany-name\n::\tnew.file\n";
         rc = 1; /* Nothing is ignored. */
+    }
     else if (!strcmp(command, "for-each-ref") && !strcmp(args[1], "--format"))
         raw = branch_reply;
     else if (!strcmp(command, "ls-files") && filter_reply)

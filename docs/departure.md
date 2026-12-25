@@ -306,13 +306,15 @@ The report says `not fetched` only when Git confirms that a server promised ever
 
 Git uses the nearest repository above the current directory. If your project has no `.git` of its own and that repository ignores it, for example in a dotfiles or coursework repository, none of its files are recorded there. The report adds directory WARNING and exits at least 1, even when the surrounding repository is clean.
 
-Run `git check-ignore -v .` to see the rule, then choose one:
+The same warning covers a repository that ignores everything and reopens directories, with `*` then `!*/`, so that chosen files deeper down can be tracked. Git then ignores every file of your project but not its directory. It appears when the current directory holds files, Git lists none of them and an arbitrary new name there would be ignored too. A directory below such a repository that holds only compiled files (`.o`, `.obj`, `.a`, `.so`, `.d`) adds no line. One with other build output, such as a program, does.
+
+Run the `git check-ignore` command from the report to see the rule. For a reopened directory it asks about `any-name`, a stand-in for any new file, because `.` would show the rule that reopens the directory. Then choose one:
 
 - To keep the files in the surrounding repository, edit that rule, then add and commit them.
 - If the project needs its own repository, run `git init` in the project directory, commit, add its remote and push.
 - If the directory holds only build output, run the check again from the project root.
 
-A directory with a tracked file, or with a file Git would list as untracked, adds no line, even if rules ignore other files in it: `git status --ignored .` lists those. Neither does the repository root. If Git cannot answer, directory is UNKNOWN. A check with `--project` starts from the saved root and omits this line. `j receipt` adds the same WARNING or UNKNOWN and exit code. `j pause` prints a warning without changing its exit code.
+A directory with a tracked file, or with a file Git would list as untracked, adds no line, even if rules ignore other files in it: `git status --ignored .` lists those. Neither does the repository root, an empty directory that is not ignored itself, or one whose files match only rules for some names, such as `*.o`. If Git cannot answer, directory is UNKNOWN. A check with `--project` starts from the saved root and omits this line. `j receipt` adds the same WARNING or UNKNOWN and exit code. `j pause` prints a warning without changing its exit code.
 
 ## Borrowed history
 
@@ -341,7 +343,7 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `runtime` | UNKNOWN | Not enough memory. Nothing was inspected. |
 | `project` | FAIL, UNKNOWN | Why `--project` could not select a project. Absent when the selection works. |
 | `repository` | UNKNOWN | Git is missing or older than 2.45, [did not finish](workspace.md#when-git-does-not-finish), the worktree is unavailable, its commit cannot be read, or it was replaced during the check. Absent otherwise. When a `.git` entry is there and Git refuses to open it, for example because another user owns the checkout, plain output also points to [`j doctor`](doctor.md). `j receipt`, `j spec check` and the `j pause` error do the same. |
-| `directory` | WARNING, UNKNOWN | The surrounding repository [ignores the current directory](#ignored-directory), or this could not be checked. Absent otherwise. |
+| `directory` | WARNING, UNKNOWN | The surrounding repository [ignores the current directory](#ignored-directory) or every file in it, or this could not be checked. Absent otherwise. |
 | `staged` | PASS, WARNING, UNKNOWN | Number of staged paths, or why they could not be counted. |
 | `modified` | PASS, WARNING, UNKNOWN | Number of paths with unstaged changes, or why they could not be counted. |
 | `untracked` | PASS, WARNING, UNKNOWN | Number of untracked paths, or why they could not be counted. |

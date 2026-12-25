@@ -1521,17 +1521,88 @@ static int first_path(void *context, const char *data, size_t len)
     return len > 0;
 }
 
+/* Files that a compiler or archiver wrote, by the end of their name. */
+static bool compiled(const char *end)
+{
+    return !strcmp(end + 2, ".o") || !strcmp(end + 2, ".a") || !strcmp(end + 2, ".d") ||
+           !strcmp(end + 1, ".so") || !strcmp(end, ".obj");
+}
+
+/* The last four bytes of the current path in an ls-files -z stream. */
+struct hidden_scan {
+    char end[5];
+    bool found;
+};
+
+/* Stop Git at the first path that is no compiled file. */
+static int scan_hidden(void *context, const char *data, size_t len)
+{
+    struct hidden_scan *scan = context;
+    for (size_t i = 0; i < len; i++) {
+        if (data[i]) {
+            memmove(scan->end, scan->end + 1, 3);
+            scan->end[3] = data[i];
+            continue;
+        }
+        if (!compiled(scan->end)) {
+            scan->found = true;
+            return 1;
+        }
+        memset(scan->end, ' ', 4);
+    }
+    return 0;
+}
+
+enum ignore_match { NOT_MATCHED, IGNORED, REINCLUDED, UNREADABLE_MATCH };
+
+/* Read one check-ignore -v -n line, "SOURCE:LINE:PATTERN", a tab and the queried
+ * name. Without a match the first three are empty. Git quotes a tab or newline in
+ * SOURCE, and PATTERN is a single line. */
+static enum ignore_match ignore_match(char **cursor, const char *name)
+{
+    char *line = *cursor, *end = strchr(line, '\n');
+    if (!end)
+        return UNREADABLE_MATCH;
+    *end = 0;
+    *cursor = end + 1;
+    char *tab = strrchr(line, '\t');
+    if (!tab || strcmp(tab + 1, name))
+        return UNREADABLE_MATCH;
+    *tab = 0;
+    if (!strcmp(line, "::"))
+        return NOT_MATCHED;
+    for (const char *p = line; (p = strchr(p, ':')); p++) {
+        size_t digits = strspn(p + 1, "0123456789");
+        if (digits && p[digits + 1] == ':')
+            return p[digits + 2] == '!' ? REINCLUDED : IGNORED;
+    }
+    return UNREADABLE_MATCH;
+}
+
 int directory_ignored(struct output *o, const char *root)
 {
+    /* Only a rule for everything ignores two unrelated new names. The second one leaves
+     * out rules that spare names with a dot, as some projects have for their programs. */
+    static char plain[] = "any-name", dotted[] = "new.file";
     /* Match case as the worktree scan does, or both could overlook a file. */
     char *fold = case_setting(-1, root);
-    /* check-ignore rejects literal pathspecs. A lone dot has no magic. Reading
+    /* check-ignore rejects literal pathspecs. These names have no magic. Reading
      * the index would expand a sparse one and can write tree objects. */
-    int rc = GIT(o, "--no-literal-pathspecs", "-c", fold,
-                 "check-ignore", "--no-index", "--quiet", ".");
-    if ((rc && rc != 1) || o->warned)
+    int rc = GIT(o, "--no-literal-pathspecs", "-c", fold, "check-ignore", "--no-index",
+                 "--verbose", "--non-matching", ".", plain, dotted);
+    if ((rc && rc != 1) || o->warned || memchr(o->data, 0, o->len))
         return -1;
-    if (rc)
+    char *cursor = o->data;
+    enum ignore_match here = ignore_match(&cursor, ".");
+    enum ignore_match first = here == UNREADABLE_MATCH ? here : ignore_match(&cursor, plain);
+    enum ignore_match second = first == UNREADABLE_MATCH ? first :
+                               ignore_match(&cursor, dotted);
+    if (second == UNREADABLE_MATCH || *cursor)
+        return -1;
+    /* The dot then matches the negated pattern that reopens the directory. Git takes
+     * the dot at the root for a file, which no pattern for directories matches. */
+    bool reopened = here == REINCLUDED && first == IGNORED && second == IGNORED;
+    if (here != IGNORED && !reopened)
         return 0;
     /* A wildcard for everything inside a directory also matches the directory
      * itself, even when it holds tracked files or a later negated pattern keeps
@@ -1541,7 +1612,19 @@ int directory_ignored(struct output *o, const char *root)
                    "--sparse", "--cached", "--others", "--exclude-standard", "-z", NULL},
                    first_path, &visible) && !visible)
         return -1;
-    return visible ? 0 : o->warned ? -1 : 1;
+    if (visible)
+        return 0;
+    if (o->warned)
+        return -1;
+    if (!reopened)
+        return DIRECTORY_IGNORED;
+    /* Git reopens empty directories too, and those that only a build filled. */
+    struct hidden_scan hidden = {.end = "    "};
+    if (git_stream(o, -1, (char *const[]){"-c", fold, KEEP_SPARSE_INDEX, "ls-files",
+                   "--sparse", "--others", "--ignored", "--exclude-standard", "-z", NULL},
+                   scan_hidden, &hidden) && !hidden.found)
+        return -1;
+    return hidden.found ? DIRECTORY_REOPENED : o->warned ? -1 : 0;
 }
 
 static bool count_field(const char **cursor, const char *end, unsigned *value)

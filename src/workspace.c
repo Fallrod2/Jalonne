@@ -666,7 +666,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
     struct operation op = {0};
     if (!rc)
         pending_operation(&op, o, -1);
-    bool ignored = !rc && !json && directory_ignored(o, s.root) == 1;
+    bool ignored = !rc && !json && directory_ignored(o, s.root) > 0;
     bool outer = !rc && inside_unusable_submodule(o, s.root) > 0;
     bool unsupported = rc && !cause && !*s.root && git_unsupported(o);
     bool gone = rc && !cause && !*s.root && folder_gone();

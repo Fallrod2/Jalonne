@@ -394,8 +394,10 @@ bool only_unfetched(struct output *o, int dirfd, const char *dir, const char *co
  * out damage, and an id that is not the one in commit. */
 bool modules_not_fetched(struct output *o, int dirfd, const char *dir, const char *commit,
                          const char *id);
-/* 1 if Git ignores the current directory below root and nothing in it is tracked
- * or could be added without force, 0 otherwise, -1 if unavailable. */
+/* Nothing in the current directory below root is tracked or could be added without
+ * force, because Git ignores the directory, or because a rule ignores everything and
+ * another reopens directories only. 0 otherwise, -1 if unavailable. */
+enum { DIRECTORY_IGNORED = 1, DIRECTORY_REOPENED };
 int directory_ignored(struct output *o, const char *root);
 
 #endif

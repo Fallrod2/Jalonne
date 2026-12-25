@@ -199,7 +199,7 @@ Use [`j forget --project NAME`](workspace.md#forget-one-saved-session) to delete
 
     j departure [--project NAME | --project=NAME] [--json]
 
-Check local work, other branches, stashes, unfinished operations, linked worktrees, conflicts and tags outside cached remote branches in the current repository. An [ignored current directory](departure.md#ignored-directory) gives a warning. Cached evidence can be stale. Git may also push to a different destination. Use receipt when you need the live remote.
+Check local work, other branches, stashes, unfinished operations, linked worktrees, conflicts and tags outside cached remote branches in the current repository. An [ignored current directory](departure.md#ignored-directory), or one where a rule for everything hides every file, gives a warning. Cached evidence can be stale. Git may also push to a different destination. Use receipt when you need the live remote.
 
 Use `--project NAME` for one [trusted paused checkout](departure.md) instead of the current directory, or `--project=NAME` when the name begins with a dash. The name must select a unique saved project, as with resume. No match or ambiguous selection returns 1. Inaccessible history, a missing worktree or Git path overrides return 2. Invalid usage returns 64.
 

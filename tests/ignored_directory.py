@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -42,9 +43,10 @@ def folder(name):
     return path
 
 
-def ignored(path):
+def ignored(path, name="."):
     row = checks(path, 1, "departure")["directory"]
-    assert row["status"] == "WARNING" and "git check-ignore -v ." in row["detail"], row
+    assert row["status"] == "WARNING" and row["detail"] == \
+        f"files here are not in Git. Run git check-ignore -v {name} to see why", row
     plain = j(path, 1, "departure")
     # The caller may stand below the project, so never suggest git init "here".
     assert "git init in its\n         top directory" in plain and "init here" not in plain
@@ -147,3 +149,116 @@ with tempfile.TemporaryDirectory(prefix="jalonne-ignored-") as home:
     (repo / ".git/info/exclude").write_text("")
     rows = checks(local, 1, "departure")
     assert "directory" not in rows and rows["untracked"]["detail"] == "1", rows
+
+    # A home or coursework repository can ignore everything and reopen directories.
+    def reopened(name, text, exclude=False):
+        global repo
+        repo = root / name
+        git("init", "-b", "main", repo, cwd=root)
+        (repo / ".bashrc").write_text("x\n")
+        if exclude:
+            (repo / ".git/info").mkdir(exist_ok=True)
+            (repo / ".git/info/exclude").write_text(text)
+        else:
+            (repo / ".gitignore").write_text(text)
+        git("add", "--force", ".")
+        git("commit", "-m", "base")
+        git("init", "--bare", "-b", "main", root / f"{name}.git", cwd=root)
+        git("remote", "add", "origin", root / f"{name}.git")
+        git("push", "-u", "origin", "main")
+
+    ANY = "any-name"
+    for number, (everything, again) in enumerate((("*", "!*/"), ("**", "!**/"))):
+        for exclude in (False, True):
+            reopened(f"home-{number}-{exclude}", f"{everything}\n{again}\n!.bashrc\n", exclude)
+            work = folder("private-tp/one/src")
+            for path in (work, work.parent, work.parent.parent):
+                ignored(path, ANY)
+            included(repo)
+    # The suggested command names the rule that hides the files.
+    found = sp.run(["git", "check-ignore", "-v", ANY], env=env, cwd=work, check=True,
+                   capture_output=True, text=True, timeout=15).stdout
+    assert found.startswith(".git/info/exclude:1:**\t"), found
+
+    # The rules can be in the project itself, or reopen one directory by its name.
+    reopened("own", "!*.keep\n")
+    path = folder("private-own")
+    (path / ".gitignore").write_text("*\n!*/\n")
+    ignored(path, ANY)
+    reopened("named", "*\n!/private-tp/\n!.bashrc\n")
+    ignored(folder("private-tp"))
+
+    reopened("allowed", "*\n!*/\n!.bashrc\n!*.keep\n")
+    (repo / "empty/below").mkdir(parents=True)
+    included(repo / "empty")
+    objects = repo / "build"
+    objects.mkdir()
+    for name in ("main.o", "main.d", "libx.a", "libx.so", "main.obj"):
+        (objects / name).write_text("")
+    included(objects)
+    (objects / "program").write_text("")
+    ignored(objects, ANY)
+    # One visible or tracked file is enough, at any depth.
+    mixed = folder("mixed/src")
+    (mixed / "a.keep").write_text("")
+    included(mixed, 1)
+    included(mixed.parent, 1)
+    git("add", ".")
+    git("commit", "-m", "kept")
+    git("push")
+    included(mixed)
+    included(mixed.parent)
+    # A project with its own repository answers for itself.
+    own = folder("nested")
+    git("init", "-b", "main", cwd=own)
+    assert "directory" not in checks(own, 2, "departure")
+
+    # Rules for some names are no such rule.
+    for number, text in enumerate(("*.o\n", "*.o\n!*/\n", "*\n!*.*\n!*/\n*.o\n",
+                                   "*.o\na*\n!*/\n")):
+        reopened(f"objects-{number}", text)
+        path = repo / "build"
+        path.mkdir()
+        (path / "main.o").write_text("")
+        (path / ("other.o", "other.o", "program", "a.out")[number]).write_text("")
+        included(path)
+
+    # A query that fails leaves the answer open. So does a folder Git cannot read.
+    reopened("faults", "*\n!*/\n!.bashrc\n")
+    path = folder("private-tp/closed").parent
+    if os.geteuid():
+        (path / "closed").chmod(0)
+        for command in ("departure", "receipt"):
+            assert checks(path, 2, command)["directory"]["status"] == "UNKNOWN"
+        (path / "closed").chmod(0o700)
+    ignored(path, ANY)
+
+    # An ordinary directory costs one Git process, a hidden one two more.
+    tools, real = root / "tools", shutil.which("git", path=env["PATH"])
+    tools.mkdir()
+    calls = root / "calls"
+    (tools / "git").write_text(f'''#!/bin/sh
+printf '%s\\n' "$*" >> "{calls}"
+case "$*" in *"${{FAIL:-nothing}}"*) exit 128 ;; esac
+exec "{real}" "$@"
+''')
+    (tools / "git").chmod(0o755)
+    plain_env = env
+    LISTED, HIDDEN = "--sparse --cached --others", "--others --ignored"
+
+    def asked(cwd, code):
+        calls.write_text("")
+        rows = checks(cwd, code, "departure")
+        lines = calls.read_text().splitlines()
+        return rows, [sum(q in line for line in lines)
+                      for q in ("check-ignore", LISTED, HIDDEN)]
+
+    env = {**plain_env, "PATH": f"{tools}:{plain_env['PATH']}"}
+    assert asked(path, 1)[1] == [1, 1, 1]
+    for query in ("check-ignore", LISTED, HIDDEN):
+        env["FAIL"] = query
+        assert asked(path, 2)[0]["directory"]["status"] == "UNKNOWN", query
+    del env["FAIL"]
+    repo = root / "objects-0"
+    for path in (repo, repo / "build"):
+        assert asked(path, 0)[1] == [1, 0, 0], path

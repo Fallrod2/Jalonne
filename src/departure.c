@@ -1460,7 +1460,9 @@ static void directory(struct report *r, struct output *o, const char *root)
         check(r, "directory", UNKNOWN,
               git_problem("cannot tell whether Git ignores this directory"));
     else if (ignored) {
-        check(r, "directory", WARNING,
+        /* For a reopened directory, the dot would name the rule that reopens it. */
+        check(r, "directory", WARNING, ignored == DIRECTORY_REOPENED ?
+              "files here are not in Git. Run git check-ignore -v any-name to see why" :
               "files here are not in Git. Run git check-ignore -v . to see why");
         hint(r, WARNING,
              "To include them, edit that rule. For a separate project, run git init in its");
