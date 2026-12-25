@@ -127,6 +127,8 @@ def unreferenced():
     resumed = run(repo, binary, "resume", **wrapped)
     calls = log.read_text().splitlines()
     assert sum(saved in call or call.endswith("rev-parse --is-shallow-repository") for call in calls) == 3, calls
+    # One walk answers for all refs. --contains would start one for each of them.
+    assert not any("--contains" in call for call in calls), calls
     resumed, swept = reports(repo, "unreferenced")
     assert f"Warning  {LOST}\n" in resumed and "An amend or a rebase also causes this." in resumed
     assert "Inspect  j resume 1 --changes\n" in resumed and f"git show {saved}" in resumed, resumed
@@ -142,13 +144,13 @@ def unreferenced():
     assert "No branch or tag" in detail, detail
 
     # Every failed question leaves the answer open. Nothing reads as safe.
-    for word in ("rev-list", "for-each-ref", "--is-shallow-repository"):
+    for word in ("rev-list", f"{saved}^@", "--is-shallow-repository"):
         extra = {**wrapped, "FAIL_ON": word}
         report = json.loads(run(repo, binary, "resume", "--json", **extra))
         assert report["saved_commit"] == "unknown" and report["changed"] is True, (word, report)
         resumed = run(repo, binary, "resume", **extra)
         assert UNSURE in resumed and LOST not in resumed, (word, resumed)
-    swept = reports(repo, "unknown", **{**wrapped, "FAIL_ON": "--contains"})[1]
+    swept = reports(repo, "unknown", **{**wrapped, "FAIL_ON": f"{saved}^@"})[1]
     assert ROW_UNSURE in swept and "Saved commit unknown: " in swept, swept
 
     # Any one of these names keeps the commit.
