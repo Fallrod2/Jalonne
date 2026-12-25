@@ -38,6 +38,10 @@ static const struct sweep_cause
                 "upstream excluded", "j departure"},
     no_refspec = {{CODE_NO_UPSTREAM, "remote without fetch settings"},
                   "no fetch settings", "j departure"},
+    outside = {{CODE_NO_UPSTREAM, "fetch settings write nothing below refs/remotes"},
+               "no cached copies", "j departure"},
+    mirror = {{CODE_NO_UPSTREAM, "fetch settings write nothing below refs/remotes"},
+              "no cached copies", "j departure"},
     query_failed = {{CODE_QUERY_FAILED, "Git query failed"}, "Git query failed", NULL},
     not_established = {{CODE_OTHER, NULL}, NULL, NULL};
 
@@ -50,6 +54,8 @@ static const struct {
     [GAP_BRANCH] = {&left_out, "Upstream left out by the fetch settings"},
     [GAP_REMOTE] = {&no_refspec, "Remote without fetch settings"},
     [GAP_EXCLUDED] = {&excluded, "Upstream left out by a negative fetch refspec"},
+    [GAP_OUTSIDE] = {&outside, "Fetch settings write nothing below refs/remotes"},
+    [GAP_MIRROR] = {&mirror, "Fetch settings of a mirror clone write nothing below refs/remotes"},
 };
 
 static const struct sweep_cause *gap_cause(enum fetch_gap gap)
@@ -97,7 +103,6 @@ static const struct sweep_cause *upstream_cause(const struct session *s, struct 
     bool named = !strncmp(o->data, "refs/remotes/", 13);
     struct remotes remotes = {0};
     enum fetch_gap gap = named ? upstream_exclusion(&remotes, dirfd, NULL, s->branch) :
-                         *o->data != '\n' ? GAP_NONE :
                          upstream_gap(&remotes, dirfd, NULL, s->branch);
     remotes_free(&remotes);
     if (!named || gap)

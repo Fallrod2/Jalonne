@@ -586,10 +586,13 @@ static const char *unpushed(const char *path, int dirfd, const char *branch, cha
         result = "no remote configured";
     if (rc)
         goto done;
-    if (*gap || (!*upstream && (*gap = upstream_gap(places, dirfd, path, branch)))) {
+    if (*gap || (strncmp(upstream, "refs/remotes/", 13) &&
+                 (*gap = upstream_gap(places, dirfd, path, branch)))) {
         result = *gap == GAP_UNREAD ? unread :
                  *gap == GAP_EXCLUDED ? "this branch is left out by the fetch settings, "
                                         "its cached copy can be out of date" :
+                 *gap >= GAP_OUTSIDE ? "this clone keeps no cached copy of this branch, its "
+                                       "fetch settings write nothing below refs/remotes" :
                  "this clone keeps no cached copy of this branch, its fetch settings leave it out";
         goto done;
     }
@@ -790,17 +793,19 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                         lost = git_problem(NULL);
                 }
             }
-            /* Git reports no upstream that the fetch settings leave out. */
-            enum fetch_gap left_out = stale ? stale : lost || sep[1] ? GAP_NONE :
+            /* Git reports none below refs/remotes that the fetch settings leave out. */
+            enum fetch_gap left_out = stale ? stale :
+                                      lost || !strncmp(sep + 1, "refs/remotes/", 13) ? GAP_NONE :
                                       upstream_gap(&evidence->places, dirfd, path, name);
             if (left_out == GAP_UNREAD)
                 lost = evidence->places.cause;
-            gone += ref == REF_GONE;
             if (left_out > GAP_NONE) {
                 unfetched++;
                 other_gaps[left_out] = true;
-            } else
-                missing += ref != REF_GONE;
+            } else if (ref == REF_GONE)
+                gone++;
+            else
+                missing++;
             continue;
         }
         if (published || diverged)

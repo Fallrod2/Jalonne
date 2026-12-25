@@ -69,6 +69,18 @@ Departure then says `this branch is left out by the fetch settings, its cached c
 
 To keep the exclusion, use `j receipt` to compare the branch with the server. The value must cover the full name of the branch on the server: Git ignores a short form such as `^wip`. An exclusion of another branch changes nothing.
 
+### Clones that write outside refs/remotes
+
+A clone made with `git clone --mirror`, or a bare clone whose fetch setting is `+refs/heads/*:refs/heads/*`, fetches every branch but writes it over your own branches instead of below `refs/remotes`. A setting without a target, such as `refs/heads/main`, writes nothing. Jalonne then has no cached copy to compare with. Departure says `this clone keeps no cached copy of this branch, its fetch settings write nothing below refs/remotes`, and other_branches counts such branches as left out. This also covers a branch without a configured upstream, which is compared with the branch of the same name on the only remote, or on `origin`.
+
+Pushing does not help: in a mirror clone Git refuses `git push -u origin BRANCH`, and a plain `git push` there can [delete branches on the server](commands.md#a-remote-that-mirrors-every-ref). Replace the settings instead, with your own remote name. Only a mirror clone needs the first command:
+
+    git config remote.origin.mirror false
+    git config --replace-all remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+    git fetch origin
+
+This replaces every fetch setting of that remote for all linked worktrees, and your local branches stay as they are. A branch that was never pushed then needs `git push -u origin BRANCH`, as usual. Keep the settings if the clone is only a backup, and work in an ordinary clone.
+
 ### Several push addresses
 
 A remote can push to several addresses at once, for example a school server and a mirror added with `git remote set-url --add --push`. Git keeps one cached branch for all of them and moves it as soon as one address accepts. If the school server refuses, `git push` fails, but the branch still matches its cached upstream and `git status` shows no difference until the next fetch. When the current branch matches such an upstream, the report adds push_addresses:

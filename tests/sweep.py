@@ -467,6 +467,17 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     run(narrow, "git", "config", "--unset-all", "--fixed-value", "remote.origin.fetch",
         "^refs/heads/hidden-*")
     run(narrow, "git", "push", "-q", "origin", "hidden-name")
+    # Fetched, but not to refs/remotes, so nothing is cached.
+    run(narrow, "git", "config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*")
+    limited(b"upstream unknown (fetch settings write nothing below refs/remotes)",
+            b"git config --replace-all remote.REMOTE.fetch")
+    run(narrow, "git", "config", "remote.origin.mirror", "true")
+    limited(b"upstream unknown (fetch settings write nothing below refs/remotes)",
+            b"Run git config remote.REMOTE.mirror false, then")
+    run(narrow, "git", "config", "remote.origin.mirror", "false")
+    run(narrow, "git", "config", "--replace-all", "remote.origin.fetch",
+        "+refs/heads/*:refs/remotes/origin/*")
+    run(narrow, "git", "fetch", "-q", "origin")
     run(narrow, "git", "config", "--add", "remote.origin.fetch", "^refs/heads/other")
     raw = run(tmp, binary, "sweep", "--json", code=2)  # The other project stays unknown.
     row = json.loads(raw)["projects"][0]

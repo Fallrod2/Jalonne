@@ -1101,8 +1101,9 @@ static const char fetch_first[] = "fetch missing history and review the server's
 static const char *fetch_step(const struct destination *dst)
 {
     struct remotes remotes = {0};
-    bool left_out = remote_refspecs(&remotes, -1, ".") &&
-                    fetch_gap(&remotes, dst->remote, dst->ref) > GAP_NONE;
+    enum fetch_gap gap = remote_refspecs(&remotes, -1, ".") ?
+                         fetch_gap(&remotes, dst->remote, dst->ref) : GAP_UNREAD;
+    bool left_out = gap > GAP_NONE && gap < GAP_OUTSIDE;
     remotes_free(&remotes);
     return left_out ? "a plain git fetch leaves this branch out; run git fetch with the remote "
                       "and branch names, then run receipt again" : fetch_first;

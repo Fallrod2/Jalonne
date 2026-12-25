@@ -1340,7 +1340,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     git("pack-refs", "--all")
     tip = git("rev-parse", "HEAD").decode().strip()
     packed.write_text(packed.read_text().replace(f"{tip} refs/mirror/", "1" * 40 + " refs/mirror/"))
-    assert asked(finished(22, missing=1, elsewhere=1))[1] == 1
+    kept = finished(22, missing=1, elsewhere=1).replace("1 without", "0 without").replace(
+        ", 1 on a", ", 1 left out by the fetch settings of this clone, 1 on a")
+    assert asked(kept)[1] == 1
 
     # Shallow history never relaxes a verdict.
     repo = root
@@ -1527,6 +1529,41 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
     git("config", "--add", "remote.origin.fetch", "^refs/heads/main")
     git("config", "--add", "branch.main.merge", "refs/heads/dev")
     details(2, current_branch=excluded)
+
+    # These clones fetch every branch, but never to refs/remotes.
+    outside = ("this clone keeps no cached copy of this branch, its fetch settings write "
+               "nothing below refs/remotes")
+    heads = "+refs/heads/*:refs/heads/*"
+    repo, single_server = root, root / "single-server.git"
+    git("clone", "--bare", "--single-branch", shared, single_server)
+    for kind, *values in (("--mirror",), ("--bare", heads), ("--bare", heads, "^refs/heads/main"),
+                          ("--bare", "+refs/heads/*:refs/other/*"),
+                          ("--bare", "refs/heads/main", "refs/heads/topic"),
+                          ("--bare", "^refs/heads/main", "^refs/heads/other"),
+                          ("--bare", heads, "+refs/heads/*:refs/remotes/origin/*")):
+        mirror = kind == "--mirror"
+        repo = root
+        folder = f"outside{len(list(root.glob('outside*.git')))}"
+        git("clone", kind, "-o", "school", "file://" + str(single_server),
+            root / f"{folder}.git")
+        repo = root / f"{folder}.git"
+        for value in values:
+            git("config", "--add", "remote.school.fetch", value.replace("origin", "school"))
+        git("worktree", "add", root / folder, "main")
+        repo = root / folder
+        details(2, current_branch=outside)  # Without a configured upstream.
+        git("switch", "--no-track", "-c", "topic")
+        commit(folder)
+        if not mirror:  # Git refuses this push while the mirror setting is on.
+            git("push", "-u", "school", "topic")
+        details(2, current_branch=outside, other_branches=limited(1, 1))
+        follow("school", "topic")
+        if mirror:  # Now Git accepts the usual advice.
+            details(2, current_branch=never_cached, other_branches=summary(1, elsewhere=1))
+            git("push", "-u", "school", "topic")
+        details(0, current_branch="matches cached upstream",
+                other_branches=summary(1, elsewhere=1))
+        git("push", "school", "--delete", "topic")
 
     # A normal clone keeps its text and needs no look at the branch settings.
     repo = root

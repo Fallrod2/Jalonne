@@ -80,7 +80,7 @@ struct remotes {
     } *specs;
     struct remote_rule { /* A setting that is no such refspec. */
         char *name, *value;
-        enum { RULE_MIRROR, RULE_EXCLUDE /* ^source */ } kind;
+        enum { RULE_MIRROR, RULE_EXCLUDE /* ^source */, RULE_UNSTORED /* source */ } kind;
     } *rules;
     struct branch_setting *tracked; /* Sorted. See upstream_gap. */
     size_t count, spec_count, rule_count, tracked_count;
@@ -117,10 +117,14 @@ enum fetch_gap {
     GAP_BRANCH,      /* The remote fetches other branches only. */
     GAP_REMOTE,      /* The remote has no fetch refspec, as in a bare clone. */
     GAP_EXCLUDED,    /* A negative refspec. A push can still write a cached ref. */
+    GAP_OUTSIDE,     /* It is fetched, but not to a ref below refs/remotes. */
+    GAP_MIRROR,      /* The same, and a push to this remote mirrors every ref. */
     GAP_COUNT
 };
 enum fetch_gap fetch_gap(const struct remotes *b, const char *remote, const char *ref);
-/* The same for the configured upstream of a local branch for which Git reports none.
+/* The same for the configured upstream of a local branch for which Git reports none
+ * below refs/remotes. Without a configured one, only GAP_OUTSIDE and GAP_MIRROR are
+ * reported, for the branch of the same name on the default remote.
  * It needs one more Git call for all branches, and none when the addresses were
  * listed and every remote fetches all branches. */
 enum fetch_gap upstream_gap(struct remotes *b, int dirfd, const char *path,
