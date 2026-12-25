@@ -426,6 +426,47 @@ def old_branch():
     print("ok an old branch with a submodule commit")
 
 
+def copied_refs():
+    """A second copy of a ref file, as a synchronized folder leaves it."""
+    author, clone = project("synced")
+    commit(author, "one")
+    git(author, "tag", "v1")
+    git(author, "push", "-q", "origin", "main", "v1")
+    cwd = clone("synced-copy")
+    title = "Second copies of a branch or tag file"
+    assert "`ignoring ref with broken name`" in GUIDE
+    compare, move = re.findall(r"```sh\n(.*?)```",
+                               GUIDE.split(f"### {title}\n", 1)[1].split("\n#", 1)[0], re.S)
+
+    def shell(script):
+        return sp.run(["sh", "-euc", script], cwd=cwd, env=env, check=True, stdin=sp.DEVNULL,
+                      capture_output=True, timeout=30).stdout.decode().split()
+
+    for row, command, ref in (("tags", "tag", "tags/v1"), ("other_branches", "branch", "heads/side")):
+        if command == "branch":
+            git(cwd, "branch", "side")
+        original = cwd / ".git/refs" / ref
+        if not original.exists():  # A clone packs the tags that it receives.
+            original.write_text(git(cwd, "rev-parse", f"refs/{ref}") + "\n")
+        copy = original.with_name(original.name + " 2")
+        shutil.copyfile(original, copy)
+        status, detail, hint = departure(cwd, 2)[row]
+        assert status == "UNKNOWN" and detail.endswith(", list incomplete"), (status, detail)
+        assert f"git {command}:" in hint and "Cannot tell if a tag" not in hint, hint
+        assert "keep a copy before you move anything out of .git" in hint, hint
+        assert not re.search("delete|remove", hint, re.I), hint
+        warning = sp.run(["git", command], cwd=cwd, env=env, check=True, capture_output=True,
+                         timeout=30).stderr.decode()
+        assert f"ignoring ref with broken name refs/{ref} 2" in warning, warning
+        same = shell(compare.replace("refs/tags/v1", f"refs/{ref}"))
+        assert len(same) == 2 and same[0] == same[1], same
+        shell(move.replace("refs/tags/v1", f"refs/{ref}"))
+        assert not copy.exists() and (cwd.parent / f"{original.name} 2").exists()
+        departure(cwd, 0)
+        (cwd.parent / f"{original.name} 2").unlink()
+    print("ok second copies of a branch or tag file")
+
+
 with tempfile.TemporaryDirectory(prefix="jalonne-advice-") as home:
     root = Path(home).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(root), GIT_CONFIG_GLOBAL=str(root / "config"),
@@ -437,3 +478,4 @@ with tempfile.TemporaryDirectory(prefix="jalonne-advice-") as home:
     tags()
     requests()
     old_branch()
+    copied_refs()
