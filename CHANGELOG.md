@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The dashboard and interactive sweep now suggest `git status --short -uall` so Git lists new files even when configured to hide them (#592).
+
 ## [0.8.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.0) — 2026-12-25
 
 ### What you will notice

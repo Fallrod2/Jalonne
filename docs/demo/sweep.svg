@@ -81,6 +81,7 @@
 <text x="186" y="432" fill="#e0e7f2" font-weight="normal">git</text>
 <text x="234" y="432" fill="#e0e7f2" font-weight="normal">status</text>
 <text x="318" y="432" fill="#e0e7f2" font-weight="normal">--short</text>
+<text x="414" y="432" fill="#e0e7f2" font-weight="normal">-uall</text>
 <path d="M42 454h912" stroke="#34475f"/>
 <text x="66" y="488" fill="#e0e7f2" font-weight="normal">j/k</text>
 <text x="114" y="488" fill="#e0e7f2" font-weight="normal">move</text>

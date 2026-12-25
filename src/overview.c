@@ -379,7 +379,7 @@ static const char *step(const struct observation *o, bool narrow)
            sweep_alerts(o, alerts) ? "j departure" :
            s->hidden ? "git ls-files -v :/" :
            !o->tracked && o->upstream ? o->upstream->next :
-           s->staged || s->modified || s->untracked ? "git status --short" :
+           s->staged || s->modified || s->untracked ? "git status --short -uall" :
            o->ahead || o->behind ? "j receipt (live)" :
            o->changed ? "Review branch and HEAD" : "j departure";
 }
