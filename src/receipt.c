@@ -635,9 +635,12 @@ static bool destination_url(struct report *r, struct output *o, const char *root
     }
     enum identity identity = identify(o, -1, root, url);
     if (identity != DISTINCT) {
-        if (r)
+        if (r) {
+            if (identity == INSPECTED)
+                r->hint = "check the address with git remote -v, or pass another with --remote";
             check(r, "remote", UNKNOWN, identity == INSPECTED ?
                   "remote is the inspected repository" : why("local remote unverified"));
+        }
         return false;
     }
     return true;
