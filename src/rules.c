@@ -36,7 +36,8 @@ static const char *operand_error(const struct rule *rule)
         return s[1] == '.' && s[2] && !strpbrk(s + 2, "/*?[]") ? NULL : wildcard;
     const char *special = strpbrk(s, "*?[]");
     if (special && rule->kind != ALLOW)
-        return wildcard;
+        return rule->kind == FORBID ? wildcard :
+               "unsupported wildcard, require and executable name one file each";
     if (special && !suffix_pattern(s, special))
         return "unsupported wildcard, only allow *.SUFFIX and allow DIR/*.SUFFIX are accepted";
     if (*s == '/')

@@ -99,7 +99,8 @@ A refused path or pattern has one of these reasons. The message never repeats yo
 | `leading slash in path` | `Makefile`, not `/Makefile`. Paths start at the repository root. |
 | `trailing slash in path` | `forbid build`, not `forbid build/`. |
 | `backslash in path` | `src/build`, not `src\build`. |
-| `unsupported wildcard, only forbid *.SUFFIX is accepted` | One line per file. Only `forbid *.o` and similar suffixes are patterns. |
+| `unsupported wildcard, require and executable name one file each` | One line per file, such as `require src/main.c`. Only `forbid` and [`allow`](#hand-in-only-these-files) take patterns. |
+| `unsupported wildcard, only forbid *.SUFFIX is accepted` | `forbid *.o`, which applies at any depth, not `forbid src/*.o` or `forbid *~`. |
 | `unsupported wildcard, only allow *.SUFFIX and allow DIR/*.SUFFIX are accepted` | `allow src` for everything in a folder, not `allow src/*`. |
 | `brace list in forbid rule, write one rule per name or suffix` | `forbid *.o` and `forbid *.a` on two lines, not `forbid *.{o,a}`. The same applies to `allow`. |
 | `empty, . or .. component in path` | `Makefile`, not `./Makefile`, and one slash between names. |
