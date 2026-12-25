@@ -1596,8 +1596,41 @@ static bool unrelated(struct output *o, const char *local, const char *live)
            !o->warned && !why(NULL);
 }
 
+/* Whether git filter-branch moved this cached branch to commit. Then no server is known
+ * to have had it. A failed query counts, as the caller needs proof of the opposite. */
+static bool rewritten_to(struct output *o, char *cached, const char *commit)
+{
+    return GIT(o, "log", "-g", "--no-show-signature", "--no-patch",
+               "--grep-reflog=^filter-branch: rewrite", "--format=%H", cached, "--") ||
+           o->warned || !whole_lines(o) || strstr(o->data, commit);
+}
+
+/* Whether HEAD has commits that git filter-branch --all wrote here, while the target has
+ * those from before. A merge would bring back what the rewrite removed. foreign: HEAD and
+ * the target share no history. One Git call for most clones, two more after a rewrite,
+ * and one more if foreign. */
+static bool rewritten_here(struct output *o, const struct destination *dst, bool foreign,
+                           const char *local, const char *live)
+{
+    char cached[2 * WIDTH + 32], contains[80], latest[65];
+    if (!strncmp(dst->ref, "refs/heads/", 11)) {
+        snprintf(cached, sizeof cached, "refs/remotes/%s/%s", dst->remote, dst->ref + 11);
+        if (!GIT(o, "log", "-g", "-1", "--no-show-signature", "--no-patch",
+                 "--grep-reflog=^filter-branch: rewrite", "--format=%H", cached, "--") &&
+            !o->warned && line(o, latest, sizeof latest) && valid_oid(latest) &&
+            !GIT(o, "merge-base", "--is-ancestor", latest, (char *)local) &&
+            GIT(o, "merge-base", "--is-ancestor", latest, (char *)live) == 1)
+            return true;
+    }
+    /* Without that reflog entry, or for a tag, the commit from before is the evidence. */
+    snprintf(contains, sizeof contains, "--contains=%s", live);
+    snprintf(cached, sizeof cached, "refs/original/refs/remotes/%s/", dst->remote);
+    return foreign && !GIT(o, "for-each-ref", contains, "--format=%(refname)", cached) &&
+           !o->warned && o->len;
+}
+
 /* Whether the target had commit before, although it lacks it now: its cached copy still
- * contains it, or the reflog of that copy lists it. At most two Git calls. A copy that no
+ * contains it, or the reflog of that copy lists it. At most three Git calls. A copy that no
  * fetch updates, a missing reflog and a failed query prove nothing. */
 static bool seen_on_target(struct output *o, const struct remotes *b,
                            const struct destination *dst, enum relation relation,
@@ -1609,21 +1642,27 @@ static bool seen_on_target(struct output *o, const struct remotes *b,
         return false;
     if (relation == AHEAD) { /* Else the copy was updated, or a fetch hint came first. */
         snprintf(contains, sizeof contains, "--contains=%s", commit);
-        if (GIT(o, "for-each-ref", contains, "--format=%(refname)", cached) || o->warned ||
+        if (GIT(o, "for-each-ref", contains, "--format=%(objectname)", cached) || o->warned ||
             !whole_lines(o))
             return false;
-        if (o->len)
-            return true;
+        if (line(o, base, sizeof base))
+            return !rewritten_to(o, cached, base);
     }
     /* The result is the commit itself only if that ref once led to it. */
     return !GIT(o, "merge-base", "--fork-point", cached, (char *)commit) && !o->warned &&
-           line(o, base, sizeof base) && !strcmp(base, commit);
+           line(o, base, sizeof base) && !strcmp(base, commit) &&
+           !rewritten_to(o, cached, commit);
 }
 
 /* A push, or a merge before it, would bring back what someone may have removed. */
 #define TAKEN_BACK "this remote had the commits of HEAD before; someone may have removed them " \
                    "on purpose, or its address changed, so agree with your team before you " \
                    "merge or push"
+
+#define REWRITTEN_HERE "git filter-branch rewrote these commits here, and the server has the " \
+                       "old ones; merging them, or copying files into a new clone, can bring " \
+                       "back what you removed; agree with your team, then see Rewritten " \
+                       "history in the departure guide before you push"
 
 #define NEW_CLONE "clone the server's repository in a new folder, copy your files to " \
                   "the right branch there without the old .git, then commit them"
@@ -1681,6 +1720,13 @@ static const char *next_step(struct output *o, struct destination *dst,
                    "on the server, then run receipt again before you push";
     }
     bool foreign = relation == DIVERGENT && unrelated(o, local, live);
+    if (relation == DIVERGENT && rewritten_here(o, dst, foreign, local, live)) {
+        struct remotes settings = {0};
+        bool mirrored = remote_refspecs(&settings, -1, ".") &&
+                        push_mirrors(&settings, dst->remote);
+        remotes_free(&settings);
+        return mirrored ? MIRRORS REWRITTEN_HERE : REWRITTEN_HERE;
+    }
     if (foreign && other && !detached) /* It can be separate on purpose. */
         return "another branch is checked out and shares no history with the target; check it "
                "with --branch, or " NEW_CLONE;

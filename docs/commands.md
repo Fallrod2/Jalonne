@@ -176,6 +176,10 @@ Do not push `before-reset` while it holds what was removed. `git log origin/main
 
 The hint covers only a HEAD that the remote had. With a new commit of your own on top, receipt keeps the usual hint although older commits below it may have been removed: read `git log origin/main..HEAD` before you push commits that you do not recognize as new. If another branch is checked out, the hint is the same, because a merge into the target would bring the commits back too. On a detached HEAD, the hint says to put the commits on a branch first. The usual hint also stays when the reflog is missing or expired, when a query fails, and when your fetches no longer update the cached branch.
 
+### Commits that you rewrote yourself
+
+After `git filter-branch ... -- --all`, the hint of a `divergent` branch or tag starts with `git filter-branch rewrote these commits here, and the server has the old ones`. The rewrite also changed `origin/main` in your clone, so receipt does not take that cached branch, or its reflog entry `filter-branch: rewrite`, as proof that the server had your commits. Do not merge the server's commits and do not copy files into a new clone: both can bring back what you removed. Change any password that was pushed, agree with your team, then follow [Rewritten history](departure.md#rewritten-history). This check takes one more Git process for a divergent target, and up to four after a rewrite.
+
 ### Commits that a rebase dropped
 
 If a teammate's forced push removed a commit that you had already pushed, `git pull --rebase` and a bare `git rebase` treat it as published and leave it out without a message. Your work is then on no branch, while receipt and departure can exit 0. `git merge origin/main` and `git rebase origin/main` keep the commit. If it was [removed on purpose](#commits-that-someone-removed-from-the-server), agree with your team first.
@@ -215,7 +219,7 @@ Then run receipt again. `git fetch --tags` refuses this replacement with `would 
 
 ### A project that shares no history with the server
 
-Your school may create the repository with a first commit. If you started with `git init` in another folder and added the remote later, the two histories have no common commit. The server rejects your push, and `git merge origin/main` stops with `refusing to merge unrelated histories`. A `divergent` hint then says that HEAD shares no history with the target. Do not force the push: it would remove the server's commits. Start from the server's repository instead, with your own address and folder names:
+Your school may create the repository with a first commit. If you started with `git init` in another folder and added the remote later, the two histories have no common commit. The server rejects your push, and `git merge origin/main` stops with `refusing to merge unrelated histories`. A `divergent` hint then says that HEAD shares no history with the target. Do not force the push: it would remove the server's commits. If you rewrote the history yourself, see [that case](#commits-that-you-rewrote-yourself) instead. Start from the server's repository instead, with your own address and folder names:
 
     git clone URL project-new
 

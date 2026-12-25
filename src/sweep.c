@@ -43,6 +43,8 @@ static const struct sweep_cause
                "no cached copies", "j departure"},
     mirror = {{CODE_NO_UPSTREAM, "fetch settings write nothing below refs/remotes"},
               "no cached copies", "j departure"},
+    rewritten = {{CODE_NO_UPSTREAM, "upstream may be only a local rewrite"},
+                 "upstream rewritten", "j departure"},
     query_failed = {{CODE_QUERY_FAILED, "Git query failed"}, "Git query failed", NULL},
     not_established = {{CODE_OTHER, NULL}, NULL, NULL};
 
@@ -57,6 +59,7 @@ static const struct {
     [GAP_EXCLUDED] = {&excluded, "Upstream left out by a negative fetch refspec"},
     [GAP_OUTSIDE] = {&outside, "Fetch settings write nothing below refs/remotes"},
     [GAP_MIRROR] = {&mirror, "Fetch settings of a mirror clone write nothing below refs/remotes"},
+    [GAP_REWRITTEN] = {&rewritten, "Upstream may be only a local rewrite by git filter-branch"},
 };
 
 /* NULL when the last Git call finished. Ask before another call hides why it did not.
@@ -199,7 +202,7 @@ int sweep_inspect(const struct session *saved, struct observation *obs, struct o
         !inspected_counts(&first, o, worktree.fd, &obs->ahead, &obs->behind);
     if (obs->tracked) {
         enum fetch_gap gap;
-        obs->local = upstream_is_local(o, worktree.fd, NULL, saved->root, s->branch,
+        obs->local = upstream_is_local(o, worktree.fd, NULL, saved->root, s->branch, &first,
                                        &obs->several, &gap);
         /* No fetch updates this cached ref, so the counts say nothing. */
         obs->tracked = gap == GAP_NONE;
