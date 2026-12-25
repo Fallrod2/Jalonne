@@ -1,6 +1,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "rules.h"
+#include "lfs.h"
 #include "missing.h"
+#include "names.h"
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -162,6 +164,22 @@ static bool matches_any_case(const struct rule *rule, const char *name, size_t l
         text++;
     }
     return !n;
+}
+
+/* The same comparison when both spellings of an accented letter are equal. They hold
+ * the same dots, so a suffix can only start at one dot of the name: the one with as
+ * many dots after it. Trying each dot would take minutes for a name full of them. */
+static bool matches_any_accent(const struct rule *rule, const char *name, size_t len)
+{
+    if (*rule->path != '*')
+        return same_name(name, rule->path, true);
+    size_t dots = 0;
+    for (const char *p = rule->path; *p; p++)
+        dots += *p == '.';
+    for (const char *p = name + len; dots && p > name;)
+        if (*--p == '.' && !--dots)
+            return same_name(p, rule->path + 1, true);
+    return false;
 }
 
 /* Selectors can end a visible emoji name, so they do not count as blank. */
@@ -382,8 +400,7 @@ static bool below(const struct rule *rule, const char *name, size_t len)
     return false;
 }
 
-/* Reject partial records before inferring that a forbidden path is absent. */
-static bool tree_header(const char *entry, const char *tab, size_t width)
+bool tree_header(const char *entry, const char *tab, size_t width)
 {
     static const char *const prefixes[] = {
         "100644 blob ", "100755 blob ", "120000 blob ", "040000 tree ", "160000 commit "
@@ -408,51 +425,90 @@ size_t tree_record(const struct output *o, size_t pos, size_t width, const char 
     return n;
 }
 
-/* Include trees so forbidden directory names cannot pass as missing. */
-static bool inspect_tree(const struct rules *rules, struct output *o, char *commit,
-                         enum state *results, bool *gitlink)
+/* The start of a record whose end is in a later read. */
+struct tree_reader {
+    char *text;
+    size_t used, capacity, width;
+    tree_visitor visit;
+    void *context;
+};
+
+static int keep_text(struct tree_reader *t, const char *data, size_t len)
 {
-    if (!commit || GIT(o, "ls-tree", "-r", "-t", "-z", "--full-tree", commit))
-        return false;
-    for (size_t i = 0; i < rules->count; i++)
-        results[i] = rules->entries[i].kind == FORBID ? PASS : FAIL;
-    size_t width = strlen(commit);
-    for (size_t pos = 0; pos < o->len;) {
-        const char *record = o->data + pos;
-        const char *name;
-        size_t n = tree_record(o, pos, width, &name);
-        if (!n)
-            return false;
-        size_t len = n - (size_t)(name - record);
-        bool executable = !strncmp(record, "100755 blob ", 12);
-        bool regular = executable || !strncmp(record, "100644 blob ", 12);
-        bool link = !strncmp(record, "160000 commit ", 14);
-        *gitlink |= link;
-        for (size_t i = 0; i < rules->count; i++) {
-            const struct rule *rule = &rules->entries[i];
-            if (link && rule->kind == FORBID && results[i] == PASS && below(rule, name, len))
-                results[i] = UNKNOWN;
-            if (!matches(rule, name, len))
-                continue;
-            if (rule->kind == FORBID)
-                results[i] = FAIL;
-            else if (rule->kind == REQUIRE ? regular : executable)
-                results[i] = PASS;
-        }
-        pos += n + 1;
+    if (len > CAP - t->used)
+        return -1; /* Longer than any name that a system can check out. */
+    if (t->used + len > t->capacity) {
+        size_t capacity = 2 * (t->used + len);
+        char *text = realloc(t->text, capacity);
+        if (!text)
+            return -1;
+        t->text = text;
+        t->capacity = capacity;
     }
-    return true;
+    memcpy(t->text + t->used, data, len);
+    t->used += len;
+    return 0;
+}
+
+/* Reject a malformed record before inferring that a forbidden path is absent. */
+static int read_records(void *context, const char *data, size_t len)
+{
+    struct tree_reader *t = context;
+    while (len) {
+        const char *end = memchr(data, 0, len), *record = data;
+        size_t n = end ? (size_t)(end - data) + 1 : len;
+        if ((!end || t->used) && keep_text(t, data, n))
+            return -1;
+        if (!end)
+            return 0;
+        size_t size = n;
+        if (t->used) {
+            record = t->text;
+            size = t->used;
+            t->used = 0;
+        }
+        const char *tab = memchr(record, '\t', size);
+        if (!tab || !tab[1] || !tree_header(record, tab, t->width) ||
+            t->visit(t->context, record, tab + 1, size - (size_t)(tab - record) - 2))
+            return -1;
+        data += n;
+        len -= n;
+    }
+    return 0;
+}
+
+bool tree_walk(struct output *o, const char *commit, tree_visitor visit, void *context)
+{
+    struct tree_reader t = {.width = strlen(commit), .visit = visit, .context = context};
+    /* Include trees so forbidden directory names cannot pass as missing. */
+    int rc = git_stream(o, -1, (char *const[]){"ls-tree", "-r", "-t", "-z", "--full-tree",
+                        (char *)commit, NULL}, read_records, &t);
+    free(t.text);
+    return !rc && !t.used;
 }
 
 /* --show-paths bounds: entries per rule and bytes per listed name. */
 enum { SHOWN_PATHS = 10, SHOWN_BYTES = 4095 };
 
-struct evidence {
+/* What the entries read so far show about one rule. */
+struct finding {
     const struct rule *rule;
-    const struct output *listing;
+    enum state result;
+    struct near_name near; /* For a requirement. */
+    bool other_case;       /* An exclusion has an entry in different letter case, */
+    bool other_accents;    /* or with accented letters stored in another form. */
+    const char *observed;  /* The entry at the exact path of a requirement. */
+    size_t shown, total;   /* Matches of an exclusion. */
+    char *names[SHOWN_PATHS]; /* Owned. Only for --show-paths. */
 };
 
-/* Only entries that cannot satisfy a requirement reach this function. */
+struct inspection_state {
+    struct finding found[RULE_LIMIT];
+    size_t count;
+    bool show_paths, gitlink;
+};
+
+/* Only entries that cannot satisfy a requirement need a name. */
 static const char *entry_kind(const char *record)
 {
     if (!strncmp(record, "100644 ", 7))
@@ -462,95 +518,139 @@ static const char *entry_kind(const char *record)
     return strncmp(record, "040000 ", 7) ? "submodule" : "directory";
 }
 
-/* Explain one failure from the listing that inspect_tree already validated.
- * Scanning again keeps default checks from collecting any committed name. */
+static int inspect_entry(void *context, const char *record, const char *name, size_t len)
+{
+    struct inspection_state *state = context;
+    bool executable = !strncmp(record, "100755 ", 7);
+    bool regular = executable || !strncmp(record, "100644 ", 7);
+    bool link = !strncmp(record, "160000 ", 7);
+    state->gitlink |= link;
+    for (size_t i = 0; i < state->count; i++) {
+        struct finding *f = &state->found[i];
+        const struct rule *rule = f->rule;
+        bool forbid = rule->kind == FORBID, match = matches(rule, name, len);
+        if (!forbid) {
+            compare_name(&f->near, record, name, rule->path);
+            if (match && (rule->kind == REQUIRE ? regular : executable))
+                f->result = PASS;
+            else if (match)
+                f->observed = entry_kind(record);
+            continue;
+        }
+        if (link && f->result == PASS && below(rule, name, len))
+            f->result = UNKNOWN;
+        if (!match) {
+            f->other_case = f->other_case || matches_any_case(rule, name, len);
+            f->other_accents = f->other_accents || matches_any_accent(rule, name, len);
+            continue;
+        }
+        f->result = FAIL;
+        f->total++;
+        if (!state->show_paths || f->shown == SHOWN_PATHS || len > SHOWN_BYTES)
+            continue;
+        if (!(f->names[f->shown] = strdup(name)))
+            return -1;
+        f->shown++;
+    }
+    return 0;
+}
+
+/* Default checks keep no committed name. */
 static void show_evidence(const void *data, bool json)
 {
-    const struct evidence *e = data;
-    bool forbid = e->rule->kind == FORBID;
-    const char *kind = "absent";
-    size_t shown = 0, total = 0;
-    if (json && forbid)
+    const struct finding *f = data;
+    if (f->rule->kind != FORBID) {
+        printf(json ? ",\"observed\":\"%s\"" : "  found %s\n", f->observed);
+        return;
+    }
+    if (json)
         fputs(",\"matches\":[", stdout);
-    for (size_t pos = 0; pos < e->listing->len;) {
-        const char *record = e->listing->data + pos;
-        const char *name = strchr(record, '\t') + 1;
-        size_t len = strlen(name);
-        pos += (size_t)(name - record) + len + 1;
-        if (!matches(e->rule, name, len))
-            continue;
-        if (!forbid) {
-            kind = entry_kind(record);
-            break;
-        }
-        total++;
-        if (shown == SHOWN_PATHS || len > SHOWN_BYTES)
-            continue;
-        if (json && shown)
+    for (size_t i = 0; i < f->shown; i++) {
+        if (json && i)
             putchar(',');
         else if (!json)
             fputs("  match ", stdout);
-        report_bytes(name, json);
+        report_bytes(f->names[i], json);
         if (!json)
             putchar('\n');
-        shown++;
     }
-    if (!forbid)
-        printf(json ? ",\"observed\":\"%s\"" : "  found %s\n", kind);
-    else if (json)
-        printf("],\"match_count\":%zu", total);
-    else if (total > shown)
-        printf("  %zu more not shown\n", total - shown);
+    if (json)
+        printf("],\"match_count\":%zu", f->total);
+    else if (f->total > f->shown)
+        printf("  %zu more not shown\n", f->total - f->shown);
 }
 
-/* True when an exclusion that passed has an entry in different letter case only.
- * inspect_tree already validated the listing. */
-static bool other_case(const struct rule *rule, const struct output *listing)
+/* A passing executable rule can still name a script that does not start. */
+static void script_hints(const struct inspection_state *state, struct output *o, char *commit,
+                         const char *hints[])
 {
-    for (size_t pos = 0; pos < listing->len; pos += strlen(listing->data + pos) + 1) {
-        const char *name = strchr(listing->data + pos, '\t') + 1;
-        if (matches_any_case(rule, name, strlen(name)))
-            return true;
-    }
-    return false;
+    char *paths[RULE_LIMIT];
+    const char *notes[RULE_LIMIT];
+    size_t rules[RULE_LIMIT], count = 0;
+    for (size_t i = 0; i < state->count; i++)
+        if (state->found[i].rule->kind == EXECUTABLE && state->found[i].result == PASS) {
+            rules[count] = i;
+            paths[count++] = (char *)state->found[i].rule->path;
+        }
+    script_line_ends(o, commit, paths, notes, count);
+    for (size_t i = 0; i < count; i++)
+        hints[rules[i]] = notes[i];
 }
 
-bool rules_check(const struct rules *rules, struct report *r, struct output *o,
-                 char *commit, bool show_lines)
+int rules_check(const struct rules *rules, struct report *r, struct output *o,
+                char *commit, bool show_lines)
 {
-    enum state results[RULE_LIMIT];
     _Static_assert((int)RULE_LIMIT <= (int)MISSING_LIMIT, "hints cover every rule");
-    const char *missing[RULE_LIMIT], *hints[RULE_LIMIT] = {NULL};
-    for (size_t i = 0; i < RULE_LIMIT; i++)
-        results[i] = UNKNOWN;
-    bool gitlink = false;
-    bool complete = inspect_tree(rules, o, commit, results, &gitlink);
-    for (size_t i = 0; i < rules->count; i++)
-        missing[i] = complete && results[i] == FAIL && rules->entries[i].kind != FORBID ?
-                     rules->entries[i].path : NULL;
-    if (complete)
-        missing_hints(o, strlen(commit), missing, hints, rules->count);
+    struct inspection_state state = {.count = rules->count, .show_paths = r->show_paths};
+    const char *missing[RULE_LIMIT], *hints[RULE_LIMIT];
     for (size_t i = 0; i < rules->count; i++) {
-        const struct rule *item = &rules->entries[i];
-        struct evidence evidence = {item, o};
-        if (r->show_paths && complete && results[i] == FAIL) {
+        struct finding *f = &state.found[i];
+        f->rule = &rules->entries[i];
+        f->result = f->rule->kind == FORBID ? PASS : FAIL;
+        f->observed = "absent";
+    }
+    bool complete = commit && tree_walk(o, commit, inspect_entry, &state);
+    for (size_t i = 0; i < rules->count; i++) {
+        const struct finding *f = &state.found[i];
+        bool failed = complete && f->result == FAIL && f->rule->kind != FORBID;
+        hints[i] = failed ? f->near.hint : NULL;
+        missing[i] = failed ? f->rule->path : NULL;
+    }
+    if (complete)
+        missing_hints(missing, hints, rules->count);
+    for (size_t i = 0; i < rules->count; i++)
+        if (missing[i] && !hints[i])
+            hints[i] = state.found[i].near.parent ? state.found[i].near.parent :
+                       state.found[i].near.deeper;
+    if (complete)
+        script_hints(&state, o, commit, hints);
+    for (size_t i = 0; i < rules->count; i++) {
+        struct finding *f = &state.found[i];
+        if (r->show_paths && complete && f->result == FAIL) {
             r->extra = show_evidence;
-            r->extra_data = &evidence;
+            r->extra_data = f;
         }
         r->hint = hints[i];
-        if (complete && item->kind == FORBID && results[i] == PASS && other_case(item, o))
-            r->hint = "this revision has a match in different letter case";
-        check_at(r, ids[item->kind], complete ? results[i] : UNKNOWN, item->path,
-                 show_lines ? item->line : 0);
+        if (complete && f->rule->kind == FORBID && f->result == PASS)
+            r->hint = f->other_case ? "this revision has a match in different letter case" :
+                      f->other_accents ? "this revision has a match with its accented letters "
+                                         "stored in another form" : NULL;
+        check_at(r, ids[f->rule->kind], complete ? f->result : UNKNOWN, f->rule->path,
+                 show_lines ? f->rule->line : 0);
         r->extra = NULL;
+        while (f->shown)
+            free(f->names[--f->shown]);
     }
     /* An unresolved commit is already explained by the caller's rows. */
-    if (commit && !complete)
-        check(r, "tree_listing", UNKNOWN,
-              git_last_failure() == GIT_OUTPUT_LIMIT ?
-                            "Git tree listing incomplete: over the 1 MiB limit" :
-                            "Git tree listing incomplete");
-    return complete && gitlink;
+    if (commit && !complete) {
+        enum git_failure failure = git_last_failure();
+        check(r, "tree_listing", UNKNOWN, failure == GIT_TIMEOUT ?
+              "Git tree listing incomplete: timed out, see JALONNE_GIT_TIMEOUT" :
+              failure == GIT_KILLED ? "Git tree listing incomplete: Git was killed" :
+              failure == GIT_NOT_STARTED ? "Git tree listing incomplete: Git could not start" :
+              "Git tree listing incomplete");
+    }
+    return complete ? state.gitlink : -1;
 }
 
 void rules_skip(const struct rules *rules, struct report *r)
@@ -570,14 +670,12 @@ int rules_command(int argc, char **argv)
              "For command help, use j spec check --help or j help spec check.\n"
              "Use one rule per line. Paths start at the repository root.\n"
              "Use forbid *.ext for a suffix at any depth.");
-    } else if (argc >= 2 && !strcmp(argv[1], "--help") &&
-               !strcmp(argv[0], "template")) {
+    } else if ((argc == 2 || argc == 3) && !strcmp(argv[1], "template") &&
+               (argc == 2 || !strcmp(argv[2], "--help"))) {
         puts("j spec template\nPrint an example checklist to stdout.");
-        return 0;
-    } else if (argc >= 2 && !strcmp(argv[1], "--help") &&
-               !strcmp(argv[0], "validate")) {
-        puts("j spec validate FILE\nCheck syntax without Git or network access.");
-        return 0;ss.\n"
+    } else if (argc == 3 && !strcmp(argv[2], "--help") &&
+               !strcmp(argv[1], "validate")) {
+        puts("j spec validate FILE\nCheck syntax without Git or network access.");ss.\n"
              "Use ./-h or ./--help to validate a file named -h or --help.");
     } else if (argc == 2 && !strcmp(argv[1], "template")) {
         puts("jarvis-spec 1\nrequire Makefile\nexecutable tests/run.sh\nforbid *.o");

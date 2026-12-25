@@ -2,6 +2,7 @@
 #include "dashboard.h"
 #include "departure.h"
 #include "doctor.h"
+#include "git.h"
 #include "projects.h"
 #include "receipt.h"
 #include "rules.h"
@@ -10,7 +11,9 @@
 #include "workspace.h"
 #include <locale.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifndef JARVIS_VERSION
@@ -42,12 +45,31 @@ static const struct command commands[] = {
     {"completion", shell_command, "completion SHELL", "Print Bash, Zsh or Fish completions"}
 };
 
+/* Help, version and shell startup output never run Git. Leave them usable. */
+static int configure(int argc, char **argv)
+{
+    static const char *const offline[] = {"--version", "--help", "help", "init", "completion"};
+    for (size_t i = 0; argc && i < sizeof offline / sizeof *offline; i++)
+        if (!strcmp(argv[0], offline[i]))
+            return 0;
+    /* After --, as in j pause -- --help, the last argument is data. */
+    bool help = argc && !strcmp(argv[argc - 1], "--help") &&
+                (argc == 1 || strcmp(argv[argc - 2], "--"));
+    if (help || !git_set_limit(getenv("JALONNE_GIT_TIMEOUT")))
+        return 0;
+    fputs("JALONNE_GIT_TIMEOUT must be a whole number of seconds from 1 to 600.\n", stderr);
+    return 64;
+}
+
 static int dispatch(int argc, char **argv)
 {
     /* Only expand a lone help option. Leave data such as "pause -- -h" intact. */
     if ((argc == 1 || argc == 2 || (argc == 3 && !strcmp(argv[0], "spec"))) &&
         !strcmp(argv[argc - 1], "-h"))
         argv[argc - 1] = "--help";
+    int invalid = configure(argc, argv);
+    if (invalid)
+        return invalid;
 
     size_t count = sizeof commands / sizeof *commands;
     if (!argc || !strcmp(argv[0], "-i") || !strcmp(argv[0], "--interactive") ||
@@ -58,6 +80,7 @@ static int dispatch(int argc, char **argv)
         return 0;
     }
     if (argc == 1 && (!strcmp(argv[0], "--help") || !strcmp(argv[0], "help"))) {
+        /* scripts/local-install.sh looks for the start of this line in the program. */
         puts("Jalonne " JARVIS_VERSION "   /   local developer workspace\n"
              "\n  j                   Show the dashboard"
              "\n  j -i                Browse saved sessions interactively");
@@ -72,14 +95,15 @@ static int dispatch(int argc, char **argv)
             int skip = c->run == dashboard;
             return c->run(argc - skip, argv + skip);
         }
-        if (argc == 3 && !strcmp(argv[0], "help") && !strcmp(argv[1], "spec") &&
+        if ((argc == 2 || argc == 3) && !strcmp(argv[0], "help") && !strcmp(argv[1], "spec") &&
             c->run == rules_command) {
-            char *help[] = {argv[1], argv[2], "--help", NULL};
-            return c->run(3, help);
-        }
-        if (argc == 2 && !strcmp(argv[0], "help") && !strcmp(argv[1], "spec")) {
-            char *help[] = {"spec", "--help", NULL};
-            return c->run(2, help);
+            if (argc == 2) {
+                char *help[] = {"spec", "--help", NULL};
+                return c->run(2, help);
+            } else {
+                char *help[] = {argv[1], argv[2], "--help", NULL};
+                return c->run(3, help);
+            }
         }
         if (argc == 2 && !strcmp(argv[0], "help") && !strcmp(c->name, argv[1])) {
             char *help[] = {argv[1], "--help", NULL};
