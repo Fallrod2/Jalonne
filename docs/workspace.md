@@ -126,7 +126,10 @@ In JSON, ordinary `resume` and each `sweep` row have `saved_commit`: `contained`
 
 Plain resume then says what it found at the saved path. Your note and the saved entry stay unchanged.
 
-- Nothing exists there. If the project is on a disk that is not connected, connect it and try again. If the project moved, [move the note](#move-a-note-after-renaming-a-project) with a new pause first, and forget the old entry only afterwards.
+- Nothing exists there. Jalonne cannot tell why, so check these three cases in order:
+  1. If the project is on a disk that is not connected, connect it and try again.
+  2. If the project moved, [move the note](#move-a-note-after-renaming-a-project) with a new pause first, and forget the old entry only afterwards.
+  3. If you deleted the project and no longer need the note, run the `j forget N` that resume prints. This [removes the entry and its note](#forget-one-saved-session), so the project no longer appears in `j sweep`.
 - The path exists but cannot be opened as the saved repository, for example because its `.git` is gone or a folder above it became a symbolic link. Check its `.git` before you change anything there.
 - The folder exists but you cannot open it. Check your access to it.
 - The path cannot be checked, for example because a folder above it is not accessible. The project may still be there.

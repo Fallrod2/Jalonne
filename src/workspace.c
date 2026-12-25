@@ -397,7 +397,7 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
 }
 
 /* Say what is at the saved path now. Only a completed lookup proves absence. */
-static void path_advice(const struct session *s, enum saved_worktree_state state,
+static void path_advice(const struct session *s, size_t number, enum saved_worktree_state state,
                         bool suggest_doctor)
 {
     struct stat st;
@@ -418,6 +418,9 @@ static void path_advice(const struct session *s, enum saved_worktree_state state
         printf("Next     Reconnect the disk if the project is on one. If the project moved, run\n"
                "         j pause there%s, then forget the old entry.\n",
                *s->note ? " with the note" : "");
+        /* Last, because a missing folder can be on a disconnected disk. */
+        printf("         If you deleted the project%s run j forget %zu.\n",
+               *s->note ? " and no longer need the note,\n        " : ",", number);
     } else
         puts("         The saved path cannot be checked, so it may still exist.\n"
              "Next     Check access to the folders above it. This saved entry is kept.");
@@ -528,7 +531,7 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
             printf("\nWarning  %s\n", *now.root && !unfinished && state == SAVED_WORKTREE_ERROR ?
                    "Current branch or commit unreadable. Try git fsck there." : cause);
             if (!*now.root && !unfinished)
-                path_advice(s, state, !problem);
+                path_advice(s, number, state, !problem);
         }
         if (*s->note) {
             fputs("Note     ", stdout);
