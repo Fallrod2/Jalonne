@@ -31,7 +31,7 @@ Each row of `sweep --json` has a `reason`. It is null unless the status is UNKNO
 | `git_filters` | Configured Git filters prevent a passive scan, so the changes were not counted. | If you trust the filter, run `git status` there. |
 | `index_flags` | An index flag may hide an edit, so the changes were not counted. | Review `git ls-files -v :/` there. |
 | `sparse_files` | Staged changes and files outside the sparse checkout prevent a passive scan. | Run `git status` there. |
-| `changes_unknown` | The scan for local changes failed or timed out. | Run `git status` there. After a timeout, raise the [Git time limit](../commands.md#git-time-limit). |
+| `changes_unknown` | The scan for local changes failed or timed out, or a filter is configured and the list of paths to check for it exceeds 8 MiB. | Run `git status` there, in the second case only if you trust your filters. After a timeout, raise the [Git time limit](../commands.md#git-time-limit). |
 | `submodule_unusable` | A [submodule folder](../departure.md#submodule-folders-without-a-usable-git) holds files but no usable `.git`, so Git never compares them. For `pause`, the command started inside it. | Copy the folder before any repair. |
 | `submodule_no_commit` | A submodule repository has [no commit that Git can read](../departure.md#submodule-repositories-without-a-commit), so Git reports no change for it. | Run `git log -1` in each submodule. Copy the folder before any repair. |
 | `submodule_address` | A `../` submodule url leads to this machine or elsewhere depending on the remote, or the remotes cannot be read. | Review the url with `git remote -v` and `.gitmodules`. |

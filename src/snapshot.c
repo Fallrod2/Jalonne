@@ -652,7 +652,7 @@ static char *case_setting(int dirfd, const char *root)
     return ignored ? UNCACHED : "core.ignoreCase=false";
 }
 
-enum { ATTR_BATCH = 2048, ATTR_BYTES = 64 * 1024 };
+enum { ATTR_BATCH = 2048, ATTR_BYTES = 64 * 1024, PATHS_LIMIT = 8 * 1024 * 1024 };
 
 /* Configured drivers that no path selects, with the settings that disable them. */
 struct idle_filters {
@@ -758,17 +758,51 @@ static bool paths_unselected(const struct idle_filters *idle, struct output *o, 
     return i == o->len;
 }
 
+/* A list of paths, read whole before the first query about them. */
+struct path_list {
+    char *data;
+    size_t len, size;
+    bool full; /* Git listed more than PATHS_LIMIT. */
+};
+
+static int add_paths(void *context, const char *data, size_t len)
+{
+    struct path_list *list = context;
+    if (len > PATHS_LIMIT - list->len) {
+        list->full = true;
+        return -1;
+    }
+    if (len > list->size - list->len) {
+        size_t size = 2 * (list->len + len);
+        size = size < PATHS_LIMIT ? size : PATHS_LIMIT;
+        char *grown = realloc(list->data, size);
+        if (!grown)
+            return -1;
+        list->data = grown;
+        list->size = size;
+    }
+    memcpy(list->data + list->len, data, len);
+    list->len += len;
+    return 0;
+}
+
 /* Ask Git for the filter attribute of every path in one list. */
 static bool list_unselected(const struct idle_filters *idle, struct output *o, int dirfd,
-                            struct output *list, bool tracked)
+                            struct path_list *list, bool tracked)
 {
+    list->len = 0;
     /* Cover the whole worktree from a nested directory. An attr: pathspec would
      * skip untracked files below a directory without the attribute. */
-    if ((tracked ? GIT_AT(list, dirfd, "--no-literal-pathspecs", KEEP_SPARSE_INDEX, "ls-files",
-                          "-z", "--cached", "--sparse", "--", ":/") :
-                   GIT_AT(list, dirfd, "--no-literal-pathspecs", "-c", UNCACHED, "-c", idle->fold,
-                          "ls-files", "-z", "--others", "--exclude-standard", "--", ":/")) ||
-        list->warned)
+    char *const cached[] = {"--no-literal-pathspecs", KEEP_SPARSE_INDEX, "ls-files", "-z",
+                            "--cached", "--sparse", "--", ":/", NULL};
+    char *const others[] = {"--no-literal-pathspecs", "-c", UNCACHED, "-c", idle->fold,
+                            "ls-files", "-z", "--others", "--exclude-standard", "--", ":/", NULL};
+    if (git_stream(o, dirfd, tracked ? cached : others, add_paths, list) || o->warned)
+        return false;
+    if (!list->len)
+        return true;
+    /* A list cut inside a path proves nothing about the paths after it. */
+    if (list->data[list->len - 1])
         return false;
     /* A collapsed sparse directory hides the paths it contains. Stop before a query,
      * which could expand the index. Untracked repositories end with a slash too. */
@@ -780,7 +814,7 @@ static bool list_unselected(const struct idle_filters *idle, struct output *o, i
     for (size_t i = 0; i < list->len;) {
         char *path = list->data + i;
         size_t n = strlen(path);
-        if (!n || i + n >= list->len)
+        if (!n)
             return false;
         args[ATTR_PATHS + count++] = path;
         bytes += n + 1;
@@ -795,27 +829,27 @@ static bool list_unselected(const struct idle_filters *idle, struct output *o, i
     return true;
 }
 
-/* True only if Git reports that no tracked or untracked path selects any filter of
- * read_filters. Ignored files are outside the scan. */
-static bool filters_idle(const struct idle_filters *idle, struct output *o, const char *path,
-                         int dirfd)
+/* FILTERS_UNUSED only if Git reports that no tracked or untracked path selects any
+ * filter of read_filters. Ignored files are outside the scan. */
+static enum filter_proof filters_idle(const struct idle_filters *idle, struct output *o,
+                                      const char *path, int dirfd)
 {
     int fd = dirfd >= 0 ? dirfd : open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    struct output *list = fd >= 0 ? malloc(sizeof *list) : NULL;
-    bool unselected = list && list_unselected(idle, o, fd, list, true) &&
-                      list_unselected(idle, o, fd, list, false);
-    free(list);
+    struct path_list list = {0};
+    bool unselected = fd >= 0 && list_unselected(idle, o, fd, &list, true) &&
+                      list_unselected(idle, o, fd, &list, false);
+    free(list.data);
     if (fd >= 0 && fd != dirfd)
         close(fd);
-    return unselected;
+    return unselected ? FILTERS_UNUSED : list.full ? PATHS_OVER_LIMIT : FILTERS_UNPROVEN;
 }
 
-bool filters_unused(struct output *o)
+enum filter_proof filters_unused(struct output *o)
 {
     struct idle_filters idle = {0};
     if (!read_filters(&idle, o) || GIT(o, "rev-parse", "--show-toplevel") || o->warned ||
         o->data[0] != '/' || o->data[o->len - 1] != '\n' || strlen(o->data) != o->len)
-        return false;
+        return FILTERS_UNPROVEN;
     o->data[o->len - 1] = 0;
     idle.fold = case_setting(-1, o->data);
     return filters_idle(&idle, o, ".", -1);
@@ -926,9 +960,11 @@ static int scan_worktree(struct session *s, struct output *o, const char *path, 
         return s->scan = -1;
     int filters = configured_filters(o, dirfd, path, &s->no_exclusion);
     idle.fold = case_setting(dirfd, root);
-    if (filters == 0 && read_filters(&idle, o) && filters_idle(&idle, o, path, dirfd))
-        filters = 1;
-    s->scan = filters == 1 ? read_status(s, o, path, dirfd, &idle, in) : filters == 0 ? 1 : -1;
+    enum filter_proof proof = filters == 0 && read_filters(&idle, o) ?
+                              filters_idle(&idle, o, path, dirfd) : FILTERS_UNPROVEN;
+    s->scan = filters == 1 || proof == FILTERS_UNUSED ?
+                  read_status(s, o, path, dirfd, &idle, in) :
+              proof == PATHS_OVER_LIMIT ? 4 : filters == 0 ? 1 : -1;
     if (!s->scan) {
         s->settings.fold = idle.fold;
         s->settings.count = idle.count;
@@ -959,6 +995,10 @@ const struct scan_cause *scan_cause(const struct session *s)
                    "index flags", "git ls-files -v :/", "git ls-files -v :/"},
         sparse = {{CODE_SPARSE_FILES, "files outside the sparse checkout, run git status"},
                   "sparse files", "git status", "git status"},
+        crowded = {{CODE_CHANGES_UNKNOWN, PATHS_OVER_TEXT
+                    ", run git status if you trust your Git filters"},
+                   "path limit", "git status   /   if you trust filters",
+                   "git status  (if trusted)"},
         stalled = {{CODE_CHANGES_UNKNOWN, "Git scan timed out, see JALONNE_GIT_TIMEOUT"},
                    "Git timed out", "git status   /   see JALONNE_GIT_TIMEOUT", "git status"},
         killed = {{CODE_CHANGES_UNKNOWN, "Git process was killed"},
@@ -976,6 +1016,7 @@ const struct scan_cause *scan_cause(const struct session *s)
     case 1: return &filtered;
     case 2: return &flagged;
     case 3: return &sparse;
+    case 4: return &crowded;
     case -2: return &stalled;
     case -3: return &killed;
     case -4: return &unstarted;

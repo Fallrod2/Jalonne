@@ -294,6 +294,7 @@ Departure, receipt, sweep, pause, resume and the dashboard use the same words wh
 | Cause | Next step |
 | --- | --- |
 | Git filters block the scan | A path selects a [clean or process filter](commands.md#git-lfs-and-other-filters), such as Git LFS. Jalonne never starts it. If you trust the filter, run `git status` yourself. |
+| Path list over 8 MiB | A filter is configured, and there are too many paths to [check that none selects it](commands.md#git-lfs-and-other-filters). No filter is known to be in use. If you trust your filters, run `git status` yourself. An untracked dependency or build folder can be the reason: add it to `.gitignore`. |
 | Index flags may hide edits | Look for lowercase letters and S in `git ls-files -v :/`. |
 | Files outside the sparse checkout | Run `git status`. |
 | Git scan timed out | Raise the [Git time limit](commands.md#git-time-limit) with `JALONNE_GIT_TIMEOUT`. `git status` shows whether Git itself is slow. |

@@ -373,13 +373,17 @@ void snapshot_set_scan(bool enabled);
  * unless it is negative, else path. */
 int configured_filters(struct output *o, int dirfd, const char *path, bool *no_exclusion);
 /* The proof that lets a scan run although filters are configured. Call it in the current
- * directory, while o still holds their list. True only if no tracked or untracked path of
- * the worktree selects one. False also for missing evidence. No filter runs. */
-bool filters_unused(struct output *o);
+ * directory, while o still holds their list. FILTERS_UNUSED only if no tracked or untracked
+ * path of the worktree selects one. FILTERS_UNPROVEN also for missing evidence. No filter
+ * runs. The tracked and the untracked paths have the same limit, each on its own. */
+enum filter_proof { FILTERS_UNPROVEN, FILTERS_UNUSED, PATHS_OVER_LIMIT };
+#define PATHS_OVER_TEXT "path list over 8 MiB"
+enum filter_proof filters_unused(struct output *o);
 /* 0 on success, 1 for configured filters unless no path selects them, 2 for
  * index flags that can hide edits, 3 for staged changes with files outside a
- * sparse checkout, -2 after a timeout, -3 if Git was killed, -4 if it could not
- * start, -1 if unavailable for another reason. path can be nested in the worktree at root. */
+ * sparse checkout, 4 for too many paths to look for such a filter, -2 after a
+ * timeout, -3 if Git was killed, -4 if it could not start, -1 if unavailable for
+ * another reason. path can be nested in the worktree at root. */
 int scan_changes(struct session *s, struct output *o, const char *path, const char *root);
 /* Why evidence is missing: a value from codes.h for JSON and the same cause in
  * words for the plain report, NULL when there is nothing to add. */

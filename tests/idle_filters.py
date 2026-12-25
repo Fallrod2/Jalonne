@@ -41,16 +41,18 @@ if "check-attr" in sys.argv:
 sys.stdout.buffer.write(reply)
 sys.exit(proc.returncode)
 """
-# As in a worktree with more names than one reply can hold.
-long_shim = """#!/bin/sh
-for arg in "$@"; do
-    if [ "$arg" = --others ]; then
-        head -c 1100000 /dev/zero | tr '\\000' x
-        exit 0
-    fi
-done
+# Replace the answer to one of the two lists of paths of the proof.
+list_shim = """#!/bin/sh
+case " $* " in
+    *" -v "*|*" --format="*) ;;
+    *" ls-files "*" $LIST "*)
+        eval "$ANSWER"
+        exit 0 ;;
+esac
 exec "$REAL_GIT" "$@"
 """
+LIMIT = 8 * 1024 * 1024
+OVER = "path list over 8 MiB"
 
 
 def run(cwd, *args, code=0, **extra):
@@ -292,8 +294,25 @@ with tempfile.TemporaryDirectory(prefix="jalonne-filters-") as directory:
     with attributes(info, select):
         blocked("diagnostic inside a value", **late)
 
-    helper.write_text(long_shim)
-    blocked("list of names over the output limit", **late)
+    # More names than the limit. The text names it and blames no filter.
+    helper.write_text(list_shim)
+    names = "yes " + "n" * 1023 + " | tr '\\n' '\\0' | head -c "
+    for which in ("--cached", "--others"):
+        full = dict(LIST=which, ANSWER=f"{names}{LIMIT}", **late)
+        doctor("PASS", "no file here uses them", **full)
+        full["ANSWER"] = f"{names}{LIMIT + 1024}"
+        doctor("WARNING", OVER, **full)
+        detail = f"{OVER}, run git status if you trust your Git filters"
+        report = json.loads(run(repo, binary, "departure", "--json", code=2, **full))["checks"]
+        rows = {c["id"]: (c["status"], c["detail"]) for c in report}
+        for key in ("staged", "modified", "untracked"):
+            assert rows[key] == ("UNKNOWN", detail), rows
+        assert receipt(2, **full)["worktree"] == "UNKNOWN"
+        report = json.loads(run(root, binary, "sweep", "--json", code=2, **full))["projects"]
+        assert report[0]["reason"] == "changes_unknown", report
+        run(root, binary, "sweep", code=2, **full)
+        assert not ran.exists()
+        print("ok", which, "at and over the limit")
 
     # One idle filter does not excuse another. Names Git -c cannot express stay unknown.
     git("config", "filter.my.tool.clean", program)
@@ -323,6 +342,48 @@ with tempfile.TemporaryDirectory(prefix="jalonne-filters-") as directory:
     assert checks["staged"] == checks["unstaged"] == checks["untracked"] == "PASS"
     with attributes(wide / ".git/info/attributes", select):
         blocked("last batch", cwd=wide)
+
+    # A list over 1 MiB, in an index whose other files are outside a sparse checkout.
+    crowd = root / "crowd"
+    git("init", "-b", "main", crowd, cwd=root)
+    blob = git("hash-object", "-w", "--stdin", cwd=crowd).decode().strip()
+    entries = "".join(f"100644 {blob}\td{i // 500:03}/{i:035}\n" for i in range(30000))
+    sp.run([real_git, "update-index", "--index-info"], cwd=crowd, env=env, check=True,
+           input=f"{entries}100644 {blob}\tzz.bin\n".encode(), timeout=30)
+    git("commit", "-m", "crowd", cwd=crowd)
+    git("config", "core.sparseCheckout", "true", cwd=crowd)
+    (crowd / ".git/info/sparse-checkout").write_text("/zz.bin\n")
+    git("read-tree", "-mu", "HEAD", cwd=crowd)
+    git("checkout", "--", "zz.bin", cwd=crowd)
+    listing = git("ls-files", "-z", cwd=crowd)
+    assert len(listing) > 1.1 * 1024 * 1024 and listing.endswith(b"\0zz.bin\0")
+    git("remote", "add", "origin", remote, cwd=crowd)
+    git("fetch", "origin", cwd=crowd)
+    last = crowd / "zz.bin"
+    os.utime(last, (1, 1))
+    checks = receipt(1, crowd)
+    assert checks.get("staged") == checks.get("unstaged") == checks["untracked"] == "PASS", checks
+    doctor("PASS", "no file here uses them", crowd)
+    print("ok idle list over 1 MiB")
+    crowd_info = crowd / ".git/info/attributes"
+    with attributes(crowd_info, select):
+        blocked("last path of a list over 1 MiB", cwd=crowd)
+    # The missing end could hold the only path that selects the filter.
+    whole = '"$REAL_GIT" "$@"'
+    for name, answer in (
+            ("without its last byte", f"{whole} | head -c {len(listing) - 1}"),
+            ("cut inside a path", f"{whole} | head -c 1100000"),
+            ("complete, but with a failure", f"{whole}; exit 1"),
+            ("complete, but with a warning", f"{whole}; echo 'warning: unreadable' >&2")):
+        blocked(f"list {name}", cwd=crowd, LIST="--cached", ANSWER=answer, **late)
+    killed = dict(LIST="--cached", ANSWER=f"{whole} | head -c 1100019; kill -9 $$", **late)
+    assert receipt(2, crowd, **killed)["worktree"] == "UNKNOWN"
+    doctor("WARNING", "Git process was killed", crowd, **killed)
+    # An untracked path after a long list of tracked ones still counts.
+    (crowd / "zz.pdf").write_text("draft\n")
+    with attributes(crowd_info, "*.pdf filter=lfs\n"):
+        blocked("untracked file after a list over 1 MiB", cwd=crowd)
+    (crowd / "zz.pdf").unlink()
 
     # A collapsed directory in a sparse index can hide a path that selects it.
     git("sparse-checkout", "set", "--cone", "--sparse-index", "sub")

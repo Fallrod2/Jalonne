@@ -183,7 +183,7 @@ Where Git LFS is not installed, or did not run, a commit can hold a small pointe
 
 `git lfs pull` fails if the server lacks a file. Then open the files that matter. `git lfs ls-files` marks a downloaded file with `*` and a pointer with `-`. To send missing content from your original clone, run `git lfs push origin main`.
 
-Proof is unavailable when Git reports a problem while reading attributes, for sparse indexes with collapsed directories, for path lists over 1 MiB, with more than eight configured filters, and for filter names that contain an equals sign or exceed 63 bytes. Ignored files are not considered because the scan never reads them. Departure, sweep, pause, resume and the dashboard use the same rule for their counts.
+Proof is unavailable when Git reports a problem while reading attributes, for sparse indexes with collapsed directories, for path lists over 8 MiB, with more than eight configured filters, and for filter names that contain an equals sign or exceed 63 bytes. Ignored files are not considered because the scan never reads them. The limit of 8 MiB holds for the tracked and for the untracked paths on their own, about 200,000 paths of 40 characters each. Beyond it, the changes stay UNKNOWN and the text says `path list over 8 MiB` instead of blaming a filter. Git answers for about 2,000 paths at a time, so the proof takes longer in a large project: departure needed 0.5 seconds of processor time instead of 0.2 with 30,000 paths and an unused filter. Departure, sweep, pause, resume and the dashboard use the same rule for their counts.
 
 ## [Workspace](workspace.md)
 
