@@ -165,17 +165,19 @@ static bool matches_any_case(const struct rule *rule, const char *name, size_t l
     return !n;
 }
 
-/* The same comparison when both spellings of an accented letter are equal. A suffix
- * starts with a dot, so only the dots of the name can start it. */
-static bool matches_any_accent(const struct rule *rule, const char *name)
+/* The same comparison when both spellings of an accented letter are equal. They hold
+ * the same dots, so a suffix can only start at one dot of the name: the one with as
+ * many dots after it. Trying each dot would take minutes for a name full of them. */
+static bool matches_any_accent(const struct rule *rule, const char *name, size_t len)
 {
     if (*rule->path != '*')
         return same_name(name, rule->path, true);
-    while ((name = strchr(name, '.'))) {
-        if (same_name(name, rule->path + 1, true))
-            return true;
-        name++;
-    }
+    size_t dots = 0;
+    for (const char *p = rule->path; *p; p++)
+        dots += *p == '.';
+    for (const char *p = name + len; dots && p > name;)
+        if (*--p == '.' && !--dots)
+            return same_name(p, rule->path + 1, true);
     return false;
 }
 
@@ -538,7 +540,7 @@ static int inspect_entry(void *context, const char *record, const char *name, si
             f->result = UNKNOWN;
         if (!match) {
             f->other_case = f->other_case || matches_any_case(rule, name, len);
-            f->other_accents = f->other_accents || matches_any_accent(rule, name);
+            f->other_accents = f->other_accents || matches_any_accent(rule, name, len);
             continue;
         }
         f->result = FAIL;

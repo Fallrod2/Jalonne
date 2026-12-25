@@ -155,6 +155,18 @@ with tempfile.TemporaryDirectory(prefix="jalonne-git-unfinished-") as directory:
             assert " ls-tree -r " in last_call()
         else:
             assert len(rows) == 3, rows
+    # HEAD is read again after the listing. Not reading it does not mean that it changed.
+    for cause, body in ((STALLED, last), (KILLED, "kill -9 $$"), (IDLE, "exit 125")):
+        extra = fake(body)
+        (tools / "git").write_text(
+            f"#!/bin/sh\necho \"$*\" >> {shlex.quote(str(log))}\n"
+            f"[ \"$(grep -c 'HEAD^{{commit}}' {shlex.quote(str(log))})\" -lt 2 ] || "
+            f"case \"$*\" in *' version') ;; *) {body} ;; esac\n"
+            f"exec {shlex.quote(real)} \"$@\"\n")
+        extra["JALONNE_GIT_TIMEOUT"] = "2"
+        rows = json.loads(run("spec", "check", rules, "--json", **extra))["checks"]
+        assert [c["status"] for c in rows] == ["PASS", "PASS", "UNKNOWN"], rows
+        assert rows[2] == {"id": "snapshot", "status": "UNKNOWN", "detail": cause}, rows
     # The saved commit and the comparison itself are separate calls.
     head = git("rev-parse", "HEAD")
     for match in (f'*" {head}^{{commit}} "*', '*" diff-tree "*'):

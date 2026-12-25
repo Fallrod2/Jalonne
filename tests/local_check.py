@@ -428,6 +428,15 @@ else:
             ("forbidden_path", "FAIL", "pad", None)]
     print("ok the former limit of 1 MiB changes nothing")
 
+    # A name full of dots offers a suffix many places to start. Only one can match.
+    large(["." * 4000 + f"z{i:03}" for i in range(100)] + ["....e\u0301x"], "dots")
+    spec.write_text("jarvis-spec 1\n" + "".join(f"forbid *{'.' * (1000 - i)}x\n" for i in range(60)) +
+                    "forbid *...\u00e9x\n", encoding="utf-8")
+    hints = [c.get("hint") for c in local(code=0)["checks"][1:]]
+    assert hints == [None] * 60 + [
+        "this revision has a match with its accented letters stored in another form"], hints
+    print("ok suffix hints stay quick for names full of dots")
+
     # Only --show-paths names entries behind a failure. Default output never does.
     repo = tmp / "paths"
     repo.mkdir()
