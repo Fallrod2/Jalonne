@@ -130,7 +130,12 @@ int git_run(struct output *o, char *const args[])
     } else if (!strcmp(cmd,"ls-files")) {
         if (SAME("no-flags")) return -1; /* For example, a timeout. */
         if (!strcmp(args[1],"-z") && !strcmp(args[2],"--sparse")) v=""; /* No submodule. */
-        else if (!strncmp(scenario,"filter",6)) v="a";
+        else if (!strncmp(scenario,"filter",6)) {
+            /* Its only path selects the filter, so none is left without it. */
+            v="a";
+            for (size_t i = 1; args[i]; i++)
+                if (strstr(args[i], "attr:filter=")) v="";
+        }
         else if (SAME("assumed")) v="h a";
         else if (SAME("absent-flag")) v="S a";
         else if (SAME("bad-flags")) v="H";
