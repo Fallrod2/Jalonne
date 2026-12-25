@@ -5,6 +5,8 @@
 ### Compatibility changes
 
 - When a negative fetch refspec excludes the upstream, `cached_upstream` is null in the dashboard JSON, and `j doctor` exits 1 instead of 0 (#582).
+- `j departure` in a linked worktree exits 1 instead of 0 when `core.bare=true`, an index exists and the Git directory is not a `.git` folder. This includes a clone converted to the `.bare` layout that kept its old index (#594).
+- `j departure` in the only linked worktree of a bare repository exits 0 instead of 1 after `git sparse-checkout set`, when nothing else needs review (#595).
 
 ### Fixed
 
@@ -12,6 +14,8 @@
 - The rules and departure guides give `git add` steps that work on a case-sensitive filesystem when `core.ignoreCase` is true, as in a checkout copied from macOS or Windows (#584).
 - The submodule hint of departure and receipt names a `git diff` command that also shows the difference when Git is told to ignore submodules (#586).
 - The saved context view of `j -i` says when Git timed out, was killed, could not start or is older than 2.45, instead of `Saved worktree unavailable` (#590).
+- Departure warns about a main checkout hidden by `core.bare=true` when its Git directory is separate, as in a submodule or after `git clone --separate-git-dir` (#594).
+- Departure no longer counts a bare repository as another checkout after `git sparse-checkout set` in a linked worktree, with Git versions such as 2.47 that list it as one (#595).
 
 ## [0.8.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.0) — 2026-12-25
 
