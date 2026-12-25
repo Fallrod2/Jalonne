@@ -18,6 +18,10 @@ Run `j doctor` from any directory to check the Git executable and Jalonne sessio
 
 The storage check reads existing session metadata and validates its format. It cannot confirm future writes will succeed. It does not inspect the project search index. When Git cannot open a repository, the worktree probe looks for a `.git` entry in the current directory and its parents, within the ceiling and filesystem limits Git uses. If one exists, or a parent cannot be inspected, the check is UNKNOWN and the command exits 2. Otherwise it is skipped. An empty `.git` directory does not count, as in Git. A bare repository has no `.git` entry, so it is skipped even when damaged. A cached upstream can be stale even with a passing check.
 
+## Git does not finish
+
+When Git times out, is killed or cannot start during a check, the detail names that cause instead of advice about the clone. After `Git check timed out, see JALONNE_GIT_TIMEOUT`, raise the [Git time limit](commands.md#git-time-limit) and run doctor again. The metadata check reads the whole index and HEAD tree, so it can be the slowest one.
+
 ## Deleted current folder
 
 A terminal can stay in a folder that was removed, for example after you delete a project and clone it again at the same path from another window. Entering the path again with `cd` reaches the new folder. When the system confirms that the current folder no longer exists, doctor says so in the worktree row, and departure, receipt, `spec check`, pause and the dashboard replace their usual advice about Git with the same message. Statuses, exit codes and JSON fields do not change, and no path is printed. In departure, receipt and `spec check` the advice appears in plain output only.

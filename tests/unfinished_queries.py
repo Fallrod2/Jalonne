@@ -173,3 +173,24 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     git("branch", "-q", "-D", "side")
     git("tag", "-d", "v1")
     print("ok departure names a query that did not finish and keeps real changes")
+
+    # Doctor: the same, with the statuses it had.
+    doctor = ["doctor"]
+    details(doctor, code=0)
+    for row, query in (("metadata", "diff --cached --no-patch"), ("objects", OBJECTS),
+                       ("worktree", "--is-inside-work-tree")):
+        expect(doctor, row, query, 1, ALL)
+    for row, query, nth in (
+            ("git", " version", 1), ("worktree", "--absolute-git-dir", 1),
+            ("worktree", "--is-inside-work-tree --show-cdup", 1), ("filters", "clean|process", 1),
+            ("clone", "--is-shallow", 1), ("remotes", "remote -v", 1),
+            ("upstream", "@{upstream}", 1), ("state", "--show-toplevel", 1)):
+        expect(doctor, row, query, nth)
+    git("remote", "add", "second", str(server))
+    expect(doctor, "remotes", "@{upstream}", 1, status="WARNING", code=1)
+    git("remote", "remove", "second")
+    alternates.write_text(str(root / "missing") + "\n")
+    assert details(doctor)["objects"] == (
+        "UNKNOWN", "alternate store unavailable, check objects/info/alternates")
+    alternates.unlink()
+    print("ok doctor names a query that did not finish")
