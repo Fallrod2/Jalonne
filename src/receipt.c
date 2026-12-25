@@ -464,14 +464,42 @@ static bool refs_identity(struct output *o, struct stat *st)
     return !stat(path, st);
 }
 
+/* What a directory is. REFUSED and HOLLOW come from its files alone, because Git
+ * refused it or cut its reply: HOLLOW has no refs, so Git tries its next path. */
+enum { SILENT = -2, UNOPENED, NO_REPOSITORY, REPOSITORY, REFUSED, HOLLOW };
+
+/* The identity that refs_identity finds, without Git. A linked worktree names its
+ * common directory in a file. SILENT when the files do not decide. */
+static int stored_identity(int dir, struct stat *st)
+{
+    char common[WIDTH + sizeof "/refs"] = ".";
+    int fd = openat(dir, "commondir", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0 && errno != ENOENT)
+        return SILENT;
+    if (fd >= 0) {
+        ssize_t n = read(fd, common, WIDTH);
+        close(fd);
+        if (n <= 0 || n == WIDTH || memchr(common, 0, (size_t)n))
+            return SILENT;
+        while (n && (common[n - 1] == '\n' || common[n - 1] == '\r'))
+            n--;
+        if (!n)
+            return SILENT;
+        common[n] = 0;
+    }
+    strcat(common, "/refs");
+    if (!fstatat(dir, common, st, 0))
+        return REFUSED;
+    return errno == ENOENT ? HOLLOW : SILENT;
+}
+
 /* Git resolves linked worktrees. A pinned directory keeps the path out of argv.
- * Return 0 when the directory is not a repository, -1 when unknown and -2 when
- * Git gave no answer. */
+ * The files decide only after a complete run of Git without a usable answer. */
 static int common_directory(struct output *o, const char *path, struct stat *st)
 {
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0)
-        return -1;
+        return UNOPENED;
     /* Like upload-pack, ignore an inherited common directory and any work tree
      * setting. A missing work tree must not hide a repository. */
     const char *inherited = getenv("GIT_COMMON_DIR");
@@ -486,10 +514,13 @@ static int common_directory(struct output *o, const char *path, struct stat *st)
     /* Git can also refuse a real repository, for example over an extension. */
     bool missing = rc == 128 && fstatat(fd, "HEAD", st, AT_SYMLINK_NOFOLLOW) &&
                    errno == ENOENT;
+    int found = missing ? NO_REPOSITORY : SILENT;
+    if (!rc && refs_identity(o, st))
+        found = REPOSITORY;
+    else if (!missing && rc >= 0 && git_last_failure() == GIT_COMPLETED)
+        found = stored_identity(fd, st);
     close(fd);
-    if (rc)
-        return missing ? 0 : rc < 0 || git_last_failure() != GIT_COMPLETED ? -2 : -1;
-    return refs_identity(o, st) ? 1 : -1;
+    return found;
 }
 
 /* A remote that shares the inspected refs advertises local refs, so
@@ -499,6 +530,7 @@ static enum identity identify(struct output *o, int dirfd, const char *root, con
     static const char *const suffixes[] = {"/.git", "", ".git/.git", ".git"};
     char path[LOCAL_PATH], candidate[LOCAL_PATH + 16];
     struct stat st, own;
+    enum identity other = DISTINCT;
     int local = local_path(root, url, path);
     if (local <= 0)
         return local ? UNVERIFIED : DISTINCT;
@@ -518,19 +550,23 @@ static enum identity identify(struct output *o, int dirfd, const char *root, con
         if (found > 0)
             found = common_directory(o, candidate, &st);
         if (found < 0)
-            return found < -1 ? FAILED : UNVERIFIED;
-        if (found) {
+            return found == SILENT ? FAILED : UNVERIFIED;
+        if (found == HOLLOW)
+            other = UNVERIFIED;
+        else if (found) {
             char *const own_directory[] = {"rev-parse", "--path-format=absolute",
                                            "--git-common-dir", NULL};
             if ((dirfd < 0 ? git_run(o, own_directory) : git_run_at(o, dirfd, own_directory)) ||
                 !refs_identity(o, &own))
                 return FAILED;
-            return st.st_dev == own.st_dev && st.st_ino == own.st_ino ? INSPECTED : DISTINCT;
+            if (st.st_dev == own.st_dev && st.st_ino == own.st_ino)
+                return INSPECTED;
+            return found == REFUSED ? UNVERIFIED : DISTINCT;
         }
         if (file)
             break; /* Git reads a bundle here or fails. */
     }
-    return DISTINCT;
+    return other;
 }
 
 /* Every worktree shares the cached refs, but Git resolves a relative address from

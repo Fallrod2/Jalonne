@@ -313,6 +313,105 @@ with tempfile.TemporaryDirectory(prefix="jalonne-same-remote-") as directory:
     git("worktree", "remove", side)
     print("ok a failed comparison is unknown")
 
+    # Git ends that query with an error or cuts its reply. The files of the folder
+    # still tell whether it is this repository.
+    def spoiled(pattern, action):
+        wrapper.write_text(plain.replace("exec ", f'case " $*" in {pattern}) {action};; esac\nexec '))
+
+    query, path = "*' --git-dir=. --work-tree=. '*", env["PATH"]
+    cut = f"printf %s \"$('{shutil.which('git')}' \"$@\")\"; exit 0"
+    faults = ("exit 1", "exit 128", "exit 0", cut)
+    git("branch", "--set-upstream-to=origin/main", "main")
+    git("branch", "--no-track", "alone", "main")
+    git("config", "branch.alone.remote", "origin")
+    git("config", "branch.alone.merge", "refs/heads/main")
+    school = git("rev-parse", "refs/remotes/school/main").decode().strip()
+    git("update-ref", "-d", "refs/remotes/school/main")
+    git("worktree", "add", "--detach", side)
+    # Git tries plain before plain.git, and plain is no repository.
+    (root / "plain").mkdir()
+    (root / "plain.git").symlink_to(repo / ".git")
+    (root / "hollow").mkdir()
+    (root / "hollow" / "HEAD").write_text("ref: refs/heads/main\n")
+    (root / "hollow.git").symlink_to(repo / ".git")
+    env["PATH"] = f"{wrapper.parent}{os.pathsep}{path}"
+    for action in faults:
+        spoiled(query, action)
+        addresses = [repo, side, root / "plain", root / "hollow"]
+        if action == "exit 128":
+            addresses += [f"{repo}/.git", ".", "../alias", repo.as_uri(), f"{side}/.git",
+                          "../deep/er/side", "../../../private-marker"]
+        for address in addresses:
+            git("config", "remote.origin.url", str(address))
+            current("own", 1)
+            assert departure(1)["other_branches"][1].endswith(
+                ", 2 matching only this same repository"), action
+            sweep(1, True, True)
+        git("config", "remote.origin.url", hosted)
+        git("config", "remote.origin.pushurl", str(repo))
+        current("own", 1)
+        sweep(1, True, True)
+        git("config", "--unset", "remote.origin.pushurl")
+    # In the linked worktree as well.
+    git("config", "remote.origin.url", str(repo))
+    git("switch", "--ignore-other-worktrees", "alone", cwd=side)
+    current("own", 1, cwd=side)
+    git("switch", "--detach", cwd=side)
+    # A cut reply about a folder inside it is no evidence of another repository.
+    git("switch", "alone")
+    git("branch", "--unset-upstream")
+    git("config", "remote.school.url", str(repo / "sub"))
+    git("update-ref", "refs/remotes/school/main", "main")
+    for pattern in ("*'/sub rev-parse --path-format=absolute --git-common-dir'",
+                    "*' -C . rev-parse --path-format=absolute --git-common-dir'"):
+        spoiled(pattern, cut)
+        assert departure(2)["current_branch"][0] == "UNKNOWN", pattern
+    git("update-ref", "-d", "refs/remotes/school/main")
+    git("config", "remote.school.url", "https://example.invalid/school.git")
+    git("switch", "main")
+    git("branch", "--set-upstream-to=origin/main", "alone")
+    # When Git does not name this repository either, nothing decides.
+    for action in faults:
+        spoiled("*' rev-parse --path-format=absolute --git-common-dir'", action)
+        rows = departure(2)
+        assert rows["upstream_remote"][0] == rows["other_branches"][0] == "UNKNOWN", rows
+        row, = json.loads(run(root, binary, "sweep", "--json", code=2))["projects"]
+        assert row["status"] == "UNKNOWN" and row["upstream_same_repository"] is None, row
+    env["PATH"] = path
+    git("worktree", "remove", side)
+    print("ok this repository is recognized although Git refuses the comparison")
+
+    # Another repository that Git refuses to open stays another folder on purpose.
+    refused = root / "refused"
+    run(root, "git", "init", "--bare", refused)
+    run(refused, "git", "config", "core.repositoryFormatVersion", "99")
+    linked = root / "peer"
+    run(root / "old", "git", "worktree", "add", "--detach", linked)
+    marker = root / "old" / ".git" / "worktrees" / "peer" / "commondir"
+    git("config", "remote.origin.url", str(refused))
+    current("folder", 0)
+    sweep(0, True, False)
+    env["PATH"] = f"{wrapper.parent}{os.pathsep}{path}"
+    for action in faults:
+        spoiled(query, action)
+        for address in (refused, root / "old", linked):
+            git("config", "remote.origin.url", str(address))
+            current("folder", 0)
+            sweep(0, True, False)
+    # The file that names its common directory is damaged, so nothing decides.
+    kept = marker.read_bytes()
+    for damage in (b"", b"\n", b"../..\0", b"x" * 5000):
+        marker.write_bytes(damage)
+        assert departure(2)["upstream_remote"][0] == "UNKNOWN", damage
+    marker.write_bytes(kept)
+    env["PATH"] = path
+    wrapper.write_text(plain)
+    git("config", "remote.origin.url", str(root / "absent"))
+    git("branch", "-D", "alone")
+    git("update-ref", "refs/remotes/school/main", school)
+    git("branch", "--set-upstream-to=school/main", "main")
+    print("ok another repository that Git refuses is another folder")
+
     own, folder = (repo, 1), (root / "old", 0)
     before = [calls(*case)[0] for case in (own, folder)]
     dev = git("rev-parse", "dev").decode().strip()
