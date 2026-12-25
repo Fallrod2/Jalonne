@@ -59,14 +59,18 @@ enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *sa
 void saved_commit_json(enum saved_commit commit);
 /* What was found and what to do, one sentence each. False if nothing to add. */
 bool saved_commit_text(enum saved_commit commit, const char **fact, const char **advice);
+/* What the branches and tags of the saved worktree show. False proves nothing. */
+struct saved_names {
+    bool branch_gone; /* No local or cached remote branch has the saved name. */
+};
 /* Inspect the saved root now. The caller first checks saved_git_allowed().
  * now->root is empty unless Git reports the saved root and it stayed in place.
  * A null op stops at the branch and commit. Otherwise op->kind is NULL unless
  * the worktree is available and its operation state is readable. A null commit
- * skips that question. */
+ * skips that question. names, if not null, needs a commit pointer. */
 enum saved_worktree_state session_now(const struct session *s, struct session *now,
                                      struct output *o, struct operation *op,
-                                     enum saved_commit *commit);
+                                     enum saved_commit *commit, struct saved_names *names);
 /* number is the one-based session position named in suggested commands. */
 int show_session(const struct session *s, size_t number, bool json, bool path_only);
 

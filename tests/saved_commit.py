@@ -268,6 +268,48 @@ def missing():
     print("ok a missing saved commit is separate from one that cannot be read")
 
 
+def gone():
+    said = "Warning  The saved branch no longer exists in this checkout.\n"
+    back = "First    Return to the saved branch"
+    repo = fresh("gina")
+    git(repo, "switch", "-q", "-c", "feat")
+    commit(repo, "feat.c")
+    git(repo, "push", "-q", "-u", "origin", "feat")
+    pause(repo)
+    git(repo, "switch", "-q", "main")
+    git(repo, "merge", "-q", "feat")
+
+    def resumed(exists, **extra):
+        report = run(repo, binary, "resume", **extra)
+        assert (back in report) == exists and (said in report) != exists, report
+        assert "--changes" not in report and "git switch" not in report, report
+        if not extra: # A failing Git can leave the sweep row unknown.
+            swept = run(home, binary, "sweep", code=1)
+            assert "revision changed" in swept and "--changes" not in swept, swept
+
+    resumed(True)
+    git(repo, "branch", "-q", "-d", "feat")
+    resumed(True) # Only the cached remote branch is left.
+    git(repo, "push", "-q", "origin", "--delete", "feat")
+    resumed(False)
+    # A branch below the name, or ending with it, is another branch.
+    for ref in ("refs/heads/feat/next", "refs/remotes/origin/topic/feat"):
+        git(repo, "update-ref", ref, "HEAD")
+        resumed(False)
+        git(repo, "update-ref", "-d", ref)
+    git(repo, "remote", "add", "team/fork", server.as_uri())
+    git(repo, "update-ref", "refs/remotes/team/fork/feat", "HEAD")
+    resumed(True)
+    git(repo, "update-ref", "-d", "refs/remotes/team/fork/feat")
+    resumed(False)
+    for word in ("for-each-ref", "remote", "show-ref"):
+        resumed(True, **{**wrapped, "FAIL_ON": word})
+    git(repo, "branch", "-q", "feat")
+    git(repo, "branch", "-q", "-m", "feat", "renamed")
+    resumed(False)
+    print("ok a deleted or renamed saved branch is not a place to return to")
+
+
 def replacing():
     replaces = "Record   j pause --keep-note from that checkout (keeps the note)\n" \
                "         This replaces the saved branch and commit.\n"
@@ -324,3 +366,4 @@ with tempfile.TemporaryDirectory(prefix="jalonne-saved-commit-") as directory:
     ordinary()
     missing()
     replacing()
+    gone()
