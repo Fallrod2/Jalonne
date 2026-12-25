@@ -2,6 +2,12 @@
 
 Help someone return to work and decide what needs attention before leaving a machine. A misleading success near a deadline blocks the affected feature. The [research and prioritization matrix](docs/research/ecosystem.md) explains the choices and what could change them.
 
+## Shipped in [0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1)
+
+- Take the remote of a named branch or tag from your settings, or ask when several could apply.
+- Warn when a surrounding repository hides a whole project.
+- Cover submodule commits recorded by other local branches.
+
 ## Shipped in [0.8.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.0)
 
 - Stop trusting cached branches that the fetch settings no longer update.

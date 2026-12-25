@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 #include "workspace.h"
 #include "codes.h"
+#include "names.h"
 #include "snapshot.h"
 #include <errno.h>
 #include <stdio.h>
@@ -68,15 +69,9 @@ bool printable_path(const char *path)
     return true;
 }
 
-static const char *folder_name(const char *root)
-{
-    const char *p = strrchr(root, '/');
-    return p && p[1] ? p + 1 : root;
-}
-
 const char *project_name(const struct session *s)
 {
-    return folder_name(s->root);
+    return last_component(s->root);
 }
 
 void local_date(long long saved, char date[32])
@@ -666,7 +661,7 @@ static int pause_project(const char *note, bool json, bool keep_note)
     struct operation op = {0};
     if (!rc)
         pending_operation(&op, o, -1);
-    bool ignored = !rc && !json && directory_ignored(o, s.root) == 1;
+    bool ignored = !rc && !json && directory_ignored(o, s.root) > 0;
     bool outer = !rc && inside_unusable_submodule(o, s.root) > 0;
     bool unsupported = rc && !cause && !*s.root && git_unsupported(o);
     bool gone = rc && !cause && !*s.root && folder_gone();
@@ -828,7 +823,7 @@ int workspace(int argc, char **argv)
             return storage_error(false, "Cannot remove entry.");
         if (number || project) {
             fputs("Saved context removed for ", stdout);
-            write_string(folder_name(removed.root), false);
+            write_string(removed.name, false);
             puts(". Worktrees are unchanged.");
         } else if (removed.unreadable)
             puts("Removed unreadable saved history. Worktrees are unchanged.");

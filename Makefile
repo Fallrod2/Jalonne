@@ -43,6 +43,7 @@ unit: j-mock
 TEST_SCRIPTS = \
 	tests/check_reference.py \
 	tests/receipt.py \
+	tests/receipt_branch_remote.py \
 	tests/receipt_next_step.py \
 	tests/receipt_operation.py \
 	tests/lfs_pointer.py \
@@ -69,6 +70,8 @@ TEST_SCRIPTS = \
 	tests/linked_git.py \
 	tests/submodule_folder.py \
 	tests/submodule_push.py \
+	tests/submodule_settings.py \
+	tests/submodule_branches.py \
 	tests/dashboard.py \
 	tests/dashboard_changes.py \
 	tests/dashboard_stale.py \
@@ -153,7 +156,7 @@ export PREFIX DESTDIR
 
 .PHONY: install uninstall dist check-format
 install: j
-	sh scripts/local-install.sh install
+	sh scripts/local-install.sh install '$(VERSION)'
 
 uninstall:
 	sh scripts/local-install.sh uninstall

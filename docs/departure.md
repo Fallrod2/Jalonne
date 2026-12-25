@@ -37,10 +37,10 @@ If the nearest `.git` is damaged, Git can silently pass over it and use a reposi
 - The cached refs of a remote that is this same repository are copies of your own branches, so they never count for a tag, nor for another remote whose refs share the same directory, such as `school` when this repository is also `school/me`. This follows every `remote.<name>.fetch` target of that remote, plus its `HEAD`. A ref below such a target is not counted even if another remote can write it too, because its origin is unclear. A mirror of this repository copies each ref onto itself, so it excludes nothing. Refs of a remote without a readable address, or one that Git failed to compare, do not count: if a tag is covered only by them, tags is UNKNOWN with `remotes not compared`. The limit is 100 targets, or 16 KiB of them, across these remotes and those that are a path. Beyond it, tags is UNKNOWN and no commit counts as published through a remote other than its branch's upstream.
 - Published means present in the local cache of a remote. A branch deleted or rewritten on the server stays in that cache until a fetch with pruning updates it. A match also says nothing about which remote or branch holds the commits. Only refs that a configured `remote.<name>.fetch` writes below `refs/remotes/` count, up to 16 fetch refspecs. Refs created by hand or left by a removed remote do not, and neither does a remote whose path or `file://` address is this same repository. Another folder on this computer still counts as a remote. This also holds in a hook or a Git alias, where Git can set `GIT_DIR` to the current repository.
 - A computer or virtual machine with a slow or reset clock can give later commits an earlier date. Git walks history by date, so its first answer can then list commits that a cached remote branch does contain. Before departure reports a listed branch, tag or detached commit, it looks for it again from the cached remote branches that count, in a way that does not depend on dates. Only a commit found there counts as published. If this second look fails or takes too long, the alert stays. Nothing listed means no further Git call. Otherwise each comparison takes one more, whatever the number of branches and tags. With several different commits listed, that call reads the whole history of the cached branches: about 0.4 seconds for 100000 commits on a Linux laptop.
-- A cached match proves nothing when the upstream's remote is this same repository or one of its linked worktrees, for example after you clone a project and give the copy the original's name. Every fetch then copies your own commits back. Unless a cached branch of another configured remote contains the commits, current_branch is WARNING, or other_branches counts the branch as `matching only this same repository`. A push address that leads here has the same effect, even if the fetch address does not, because Git updates its cache after a push. To correct it, run `git remote remove NAME`, add the intended address with `git remote add NAME`, then `git push -u NAME BRANCH` for each branch. `git remote set-url` alone keeps the old cached refs, so departure would report a match before anything reached the new address. Paths, `file://` addresses, the remote named `.` and `url.*.insteadOf` rewriting are covered. A relative address is tried from every linked worktree, because Git resolves it from the one where it fetches. An SSH or HTTPS address that leads back to this computer is not recognized, nor is a path that no longer exists, for example after this folder was renamed again. If Git fails while an address is compared, the branch check is UNKNOWN. If this repository or another folder also writes the cached ref a branch tracks, for example as the remote `school/me` beside `school`, that ref is treated as coming from there. An address without a slash, such as `.` or `FOLDER`, is a path too, as in Git. If another remote without a readable address writes that ref, its origin is unknown: upstream_remote is UNKNOWN for the current branch, and a sweep row is UNKNOWN. A remote that is this same repository and writes the ref outweighs such a remote, whatever their order.
+- A cached match proves nothing when the upstream's remote is this same repository or one of its linked worktrees, for example after you clone a project and give the copy the original's name. Every fetch then copies your own commits back. Unless a cached branch of another configured remote contains the commits, current_branch is WARNING, or other_branches counts the branch as `matching only this same repository`. A push address that leads here has the same effect, even if the fetch address does not, because Git updates its cache after a push. To correct it, run `git remote remove NAME`, add the intended address with `git remote add NAME`, then `git push -u NAME BRANCH` for each branch. `git remote set-url` alone keeps the old cached refs, so departure would report a match before anything reached the new address. Paths, `file://` addresses, the remote named `.` and `url.*.insteadOf` rewriting are covered. A relative address is tried from every linked worktree, because Git resolves it from the one where it fetches. An SSH or HTTPS address that leads back to this computer is not recognized, nor is a Windows path such as `C:/Users/me/project`, which counts as another folder, nor a path that no longer exists, for example after this folder was renamed again. If Git fails while an address is compared, the branch check is UNKNOWN. If this repository or another folder also writes the cached ref a branch tracks, for example as the remote `school/me` beside `school`, that ref is treated as coming from there. An address without a slash, such as `.` or `FOLDER`, is a path too, as in Git. If another remote without a readable address writes that ref, its origin is unknown: upstream_remote is UNKNOWN for the current branch, and a sweep row is UNKNOWN. A remote that is this same repository and writes the ref outweighs such a remote, whatever their order.
 - If the intended submission target matters, confirm its address and use `j receipt` for a live comparison. A cached match can be stale even with a clean worktree. It can also refer to a different destination. For example, a branch can track origin while `branch.<name>.pushRemote` selects a fork. Review `remote.pushDefault` and any separate push URLs as well.
 
-If the current branch tracks a remote whose address is a path or a `file://` URL, the report adds upstream_remote. The commits may then exist only on this machine, even when they match the cached upstream. The check is SKIPPED and does not change the exit code, because Jalonne cannot tell a folder on this disk from a network share or a removable drive. Confirm where that folder is before you leave. Git's `url.*.insteadOf` rewriting is applied first and the address is never printed. SSH and HTTPS remotes add no row, although they can also name this machine. If the address cannot be read, the check is UNKNOWN and the exit code is 2. When the current branch passes only because another cached remote branch holds its commits, the same row appears if any counted remote is such a path.
+If the current branch tracks a remote whose address is a path or a `file://` URL, the report adds upstream_remote. The commits may then exist only on this machine, even when they match the cached upstream. The check is SKIPPED and does not change the exit code, because Jalonne cannot tell a folder on this disk from a network share or a removable drive. Confirm where that folder is before you leave. Git's `url.*.insteadOf` rewriting is applied first and the address is never printed. The same row appears when a push address of that remote is a path, as after `git remote set-url --push origin FOLDER`, even if the fetch address is a server: `git push` then moves the cached branch although only the folder got the commits. The row stays when the server has them as well, because the cache cannot tell. `git fetch` updates the cached branch from the fetch address. A drive letter, a colon and a slash or backslash, such as `C:/Users/me/backup.git`, also make an address a path: Git for Windows writes it for a folder, and a clone on a Windows drive can be opened from WSL. Git in WSL cannot fetch from it, so run `git fetch` in Windows. `host:path` stays a server, even with a host of one letter, unless a slash follows the colon. Other SSH and HTTPS remotes add no row, although they can also name this machine. If the address cannot be read, the check is UNKNOWN and the exit code is 2. When the current branch passes only because another cached remote branch holds its commits, the same row appears if any counted remote is such a path.
 
 ### Remotes without an address
 
@@ -115,7 +115,7 @@ If one lacks the commits, run `git push` again and read its errors. An address t
 
 ### Other branches and incomplete lists
 
-Other branches get one other_remotes row, also SKIPPED. It counts those that raise no alert but whose commits no cached branch of an SSH or HTTPS remote contains, only one of a path or `file://` remote. The count does not depend on which branch is checked out, except that the current branch has its own row. In a shallow clone the caches cannot be compared, so every branch that matches such an upstream counts. A branch that matches an upstream without a readable address is counted separately. The row names no branch, remote or address.
+Other branches get one other_remotes row, also SKIPPED. It counts those that raise no alert but whose commits no cached branch of an SSH or HTTPS remote contains, only one of a remote with a path or `file://` URL as its fetch address or a push address. The count does not depend on which branch is checked out, except that the current branch has its own row. In a shallow clone the caches cannot be compared, so every branch that matches such an upstream counts. A branch that matches an upstream without a readable address is counted separately. The row names no branch, remote or address.
 
 Git can leave a branch or checkout out of its lists without reporting an error. Jalonne compares the branch list with the file names below `refs/heads` and the checkout count with the entries below `worktrees` in the Git directory. An empty, invalid or unreadable branch file, an unreadable branch directory or a symbolic branch whose target is gone gives other_branches UNKNOWN. So does a symbolic link to a directory below `refs/heads`: Jalonne does not follow it, even when Git does. The tag list is compared with `refs/tags` in the same way. A linked worktree entry that Git cannot read gives worktrees UNKNOWN. If Git warns while it compares branches with the cached remote branches, no branch counts as published on the strength of that comparison, and the check stays UNKNOWN. Look for `ignoring broken ref` warnings from `git branch`, and preview damaged worktree entries with `git worktree prune --dry-run --verbose`. Check the checkout itself before pruning anything. An entry skipped because of permissions may appear in neither output.
 
@@ -178,7 +178,7 @@ Departure therefore looks up each submodule commit that HEAD records in the cach
 | Status | Detail | Meaning |
 | --- | --- | --- |
 | WARNING | `recorded submodule commit not found on a cached remote branch` | The submodule here has the commit, but none of its cached remote branches contains it. |
-| UNKNOWN | `submodule history may be incomplete, recorded commit not compared` | The submodule is a shallow clone, and the commit is neither on a cached remote branch nor listed by Git as one that a remote sent. `git fetch --unshallow` inside it retrieves the history. |
+| UNKNOWN | `submodule history may be incomplete, recorded commit not compared` | The submodule is a shallow clone, the commit is on no cached remote branch, and the missing history could hide it. Nothing shows that [the current address sent it](#shallow-submodules) either. `git fetch --unshallow` inside it retrieves the history. |
 | UNKNOWN | `submodule without a cached remote branch, recorded commit not compared` | The submodule has no remote, was never fetched, or its only remote is that same repository. |
 | UNKNOWN | `recorded submodule commits not compared with cached remote branches` | A Git query failed or timed out, a remote [could not be compared](#remotes-without-an-address), or a limit was reached. |
 | SKIPPED | `recorded submodule commit not in its checkout, not compared` | The submodule here does not have the commit, for example after a pull that did not fetch it. Its folder is then a staged or modified entry as well. |
@@ -210,11 +210,61 @@ git -C PATH fetch origin refs/tags/v1:refs/remotes/origin/v1
 
 For a merge or pull request, use the ref name of your server in the same way, such as `refs/merge-requests/12/head` or `refs/pull/12/head`. The name exists in this clone only, and a later `git fetch --prune` can remove it.
 
-In a shallow submodule, `git submodule update` can fetch the recorded commit by its ID when no branch leads to it any more. If it fetched with a depth, as after `git clone --shallow-submodules`, Git lists the commit in the `shallow` file of that repository, where a commit made on your machine never appears. Such a commit counts as found if the submodule has a usable remote. With `shallow = true` in `.gitmodules`, Git fetches a commit behind the branch tip without a depth and leaves no such trace. The result is then UNKNOWN in a fresh clone although you did nothing wrong, until you run `git fetch --unshallow` in that submodule.
+### Shallow submodules
+
+In a shallow submodule, `git submodule update` can fetch the recorded commit by its ID when no branch leads to it any more. If it fetched with a depth, as after `git clone --shallow-submodules`, Git lists the commit in the `shallow` file of that repository, where a commit made on your machine never appears. The list proves that some server sent the commit, but not which one, and it survives a change of address. A listed commit therefore counts as found only if it came with the clone of the submodule, from the address that one of its remotes still has. Jalonne reads both from Git's log of HEAD: the clone, and the first checkout after it. An address changed through `url.*.insteadOf` alone goes unnoticed. Git can drop log entries after 90 days, and a commit fetched by its ID later has no such proof. The result is then UNKNOWN until you run `git fetch --unshallow` in that submodule.
+
+If the address of a shallow submodule changed, get the branches and history of the new server with your own PATH:
+
+```sh
+git submodule sync
+git -C PATH fetch --unshallow --prune
+```
+
+If the new server lacks the commit, the submodule stays shallow after that, but its cached remote branches have their complete history. The result is then the WARNING, and no longer UNKNOWN. A server can refuse the push from a shallow submodule with `shallow update not allowed`. Fetch the missing history from the address that sent the commit, then push:
+
+```sh
+git -C PATH fetch --unshallow OLD-ADDRESS
+git -C PATH push origin ID:refs/heads/NAME
+```
+
+With `shallow = true` in `.gitmodules`, Git fetches a commit behind the branch tip without a depth and leaves no such trace. The result is then UNKNOWN in a fresh clone although you did nothing wrong, until you run `git fetch --unshallow` in that submodule.
+
+### Submodule commits that other branches record
+
+Another branch can record such a commit too. After `git switch main` and `git submodule update`, nothing in the checkout shows it any more, and a commit made on a detached HEAD is then only in the log of the submodule. Departure therefore compares the last commit of each other local branch with HEAD and looks up every submodule commit that only they record. The other_submodules line appears when there is something to report, once for all branches and without a name:
+
+| Status | Detail | Meaning |
+| --- | --- | --- |
+| WARNING | `another local branch records a submodule commit on no cached remote branch` | The submodule here has the commit, but none of its cached remote branches contains it. |
+| UNKNOWN | `submodule commits of other local branches not compared` | A Git query failed, a remote could not be compared, or a limit was reached. Switch to each branch that matters, then run `git submodule update` and departure. |
+| UNKNOWN | The details for a [shallow submodule](#shallow-submodules) or one without a cached remote branch | As in the table above, with the same next step. |
+
+To find the commit, list what each branch records, with the ID and the path of each submodule:
+
+```sh
+git for-each-ref --format='%(refname:short)' refs/heads |
+while read -r branch; do
+    echo "$branch"
+    git ls-tree -r --full-tree "$branch" | grep '^160000'
+done
+git -C PATH branch -r --contains ID
+git -C PATH push origin ID:refs/heads/NAME
+```
+
+The second command prints nothing for the commit concerned, and the third publishes it. Do this soon if no branch of the submodule holds the commit, because Git can delete it once its log entry expires.
+
+The warning can also come from an old branch, for example when the server squashed the submodule work and deleted its branch. If you no longer need your local branch, delete it instead: `git branch -d BRANCH`, or `-D` after you checked that nothing on it is missing elsewhere.
+
+A commit that the submodule here does not have adds no line: it may be a teammate's, and nothing here could publish it. Only submodules that the current index declares and that are checked out are compared, and only the last commit of each branch. [Embedded repositories](#embedded-git-repositories) and [links that leave the repository](#links-that-leave-the-repository) are still checked for the current branch only, so run departure on each branch for those. Receipt and sweep do not look at other branches.
+
+The number of Git processes does not follow the branches. A project without submodules needs none, and one without another branch tip needs one more. Otherwise it takes four, plus four for each submodule for which another branch records a different commit, and a few more for a commit that is not found. Each different commit is looked up once. Departure compares up to 4096 branch tips and 6144 different commits. Beyond that the result is UNKNOWN, unless a compared commit already gives the WARNING.
+
+### What the submodule check covers
 
 A submodule that is not checked out adds no line, and neither does a link without a usable declaration, which is an [embedded repository](#embedded-git-repositories). A branch of any remote of the submodule counts, such as your own fork, even if the url in `.gitmodules` names another repository: check that others can fetch the commit from that url. A remote on a local path counts too, as it does for your own branches. The submodules inside a submodule belong to that one: run departure there. The check needs every `.git` to be usable, see [above](#submodule-folders-without-a-usable-git).
 
-Git runs in a submodule for this check only, after its `.git` was found to lead to a repository. Jalonne names that `.git`, so Git never searches the outer project, and clears the inherited variables that select another repository, as Git does itself. Every protection of the other Git calls applies: no hook, filter, file system monitor or fetch can start, whatever the submodule configures. A submodule with one hosted remote takes three short Git processes. A commit that is not found at first takes one more, so that [wrong commit dates](#before-switching-machines) cause no alert. Each can take 32 at most and all of them together 4096, enough for about 1300 such submodules. The search ends at the first commit that is not found, and after a query that times out.
+Git runs in a submodule for this check only, after its `.git` was found to lead to a repository. Jalonne names that `.git`, so Git never searches the outer project, and clears the inherited variables that select another repository, as Git does itself. Every protection of the other Git calls applies: no hook, filter, file system monitor or fetch can start, whatever the submodule configures. A submodule with one hosted remote takes three short Git processes. A commit that is not found at first takes one more, so that [wrong commit dates](#before-switching-machines) cause no alert, and a few more in a shallow submodule. Each can take 32 at most and all of them together 4096, enough for about 1300 such submodules. The search ends at the first commit that is not found, and after a query that times out.
 
 ## Submodules left behind by a pull
 
@@ -274,7 +324,7 @@ This check reads the index and never runs Git in the inner repository. Of the ot
 
 A declared submodule can still have a url that only works here. When the index links to a submodule whose recorded url is a path, such as `/home/me/lib`, `C:/Users/me/lib`, `lib` or `file:///home/me/lib`, the report adds local_submodules WARNING without showing the url. Publish that repository and run `git submodule set-url PATH URL` with its address. Then run `git -C PATH fetch --prune` and check again: the cached branches still describe the old address until that fetch, and could hide a commit that the published copy lacks.
 
-A url that starts with `./`, as after `git submodule add ./DIR`, is a WARNING too. It names a place inside your repository's own address, where a push puts nothing. Git resolves a url that starts with `../` from the address of the remote. It adds no line with an SSH or HTTPS remote, and is a WARNING with a remote that is a local path or without any remote. If several remotes give different answers for it, the check is UNKNOWN. The check reads the configured remotes and contacts none.
+A url that starts with `./`, as after `git submodule add ./DIR`, is a WARNING too. It names a place inside your repository's own address, where a push puts nothing. Git resolves a url that starts with `../` from the address of the remote. It adds no line with an SSH or HTTPS remote, and is a WARNING with a remote that is a local path or without any remote. A remote address such as `C:/Users/me/app` adds no line here. If several remotes give different answers for it, the check is UNKNOWN. The check reads the configured remotes and contacts none.
 
 ## Links that leave the repository
 
@@ -306,13 +356,15 @@ The report says `not fetched` only when Git confirms that a server promised ever
 
 Git uses the nearest repository above the current directory. If your project has no `.git` of its own and that repository ignores it, for example in a dotfiles or coursework repository, none of its files are recorded there. The report adds directory WARNING and exits at least 1, even when the surrounding repository is clean.
 
-Run `git check-ignore -v .` to see the rule, then choose one:
+The same warning covers a repository that ignores everything and reopens directories, with `*` then `!*/`, so that chosen files deeper down can be tracked. Git then ignores every file of your project but not its directory. It appears when the current directory holds files, Git lists none of them and an arbitrary new name there would be ignored too. A directory below such a repository that holds only compiled files (`.o`, `.obj`, `.a`, `.so`, `.d`) adds no line. One with other build output, such as a program, does.
+
+Run the `git check-ignore` command from the report to see the rule. For a reopened directory it asks about `any-name`, a stand-in for any new file, because `.` would show the rule that reopens the directory. Then choose one:
 
 - To keep the files in the surrounding repository, edit that rule, then add and commit them.
 - If the project needs its own repository, run `git init` in the project directory, commit, add its remote and push.
 - If the directory holds only build output, run the check again from the project root.
 
-A directory with a tracked file, or with a file Git would list as untracked, adds no line, even if rules ignore other files in it: `git status --ignored .` lists those. Neither does the repository root. If Git cannot answer, directory is UNKNOWN. A check with `--project` starts from the saved root and omits this line. `j receipt` adds the same WARNING or UNKNOWN and exit code. `j pause` prints a warning without changing its exit code.
+A directory with a tracked file, or with a file Git would list as untracked, adds no line, even if rules ignore other files in it: `git status --ignored .` lists those. Neither does the repository root, an empty directory that is not ignored itself, or one whose files match only rules for some names, such as `*.o`. If Git cannot answer, directory is UNKNOWN. A check with `--project` starts from the saved root and omits this line. `j receipt` adds the same WARNING or UNKNOWN and exit code. `j pause` prints a warning without changing its exit code.
 
 ## Borrowed history
 
@@ -341,7 +393,7 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `runtime` | UNKNOWN | Not enough memory. Nothing was inspected. |
 | `project` | FAIL, UNKNOWN | Why `--project` could not select a project. Absent when the selection works. |
 | `repository` | UNKNOWN | Git is missing or older than 2.45, [did not finish](workspace.md#when-git-does-not-finish), the worktree is unavailable, its commit cannot be read, or it was replaced during the check. Absent otherwise. When a `.git` entry is there and Git refuses to open it, for example because another user owns the checkout, plain output also points to [`j doctor`](doctor.md). `j receipt`, `j spec check` and the `j pause` error do the same. |
-| `directory` | WARNING, UNKNOWN | The surrounding repository [ignores the current directory](#ignored-directory), or this could not be checked. Absent otherwise. |
+| `directory` | WARNING, UNKNOWN | The surrounding repository [ignores the current directory](#ignored-directory) or every file in it, or this could not be checked. Absent otherwise. |
 | `staged` | PASS, WARNING, UNKNOWN | Number of staged paths, or why they could not be counted. |
 | `modified` | PASS, WARNING, UNKNOWN | Number of paths with unstaged changes, or why they could not be counted. |
 | `untracked` | PASS, WARNING, UNKNOWN | Number of untracked paths, or why they could not be counted. |
@@ -351,13 +403,14 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `local_submodules` | WARNING, UNKNOWN | A declared submodule has a url that [only works on this machine](#submodules-on-this-machine), or the remotes leave that open. Absent otherwise. |
 | `submodule_files` | UNKNOWN | A [submodule folder](#submodule-folders-without-a-usable-git) holds files but no usable `.git`, or the folders could not be read. Absent otherwise. |
 | `submodule_uncached` | WARNING, SKIPPED, UNKNOWN | A submodule commit that HEAD records is [on no cached remote branch](#submodule-commits-that-others-cannot-fetch) of that submodule, or could not be compared. Absent otherwise. |
+| `other_submodules` | WARNING, UNKNOWN | Another local branch records a submodule commit that is [on no cached remote branch](#submodule-commits-that-other-branches-record) of that submodule, or this could not be compared. Absent otherwise. |
 | `outside_links` | WARNING, UNKNOWN | The current commit has a symbolic link that [leads outside the repository](#links-that-leave-the-repository), or this could not be checked. Both rows can appear. Absent otherwise. |
 | `branches` | UNKNOWN | Branches could not be listed. Replaces the next two checks. |
 | `current_branch` | PASS, WARNING, UNKNOWN | Current branch compared with its cached upstream, or with the cached branches of every configured remote. |
 | `other_branches` | PASS, WARNING, UNKNOWN | Counts of the other local branches: total, ahead or divergent, behind, without cached upstream, whose cached upstream is gone, [left out by the fetch settings](#branches-that-a-clone-does-not-cache), on a cached remote branch, matching only this same repository. The last four appear only when they are not zero. |
-| `upstream_remote` | SKIPPED, UNKNOWN | The current branch relies on a remote that is a local path, or the address cannot be read. Absent otherwise. |
+| `upstream_remote` | SKIPPED, UNKNOWN | The current branch relies on a remote whose fetch address or a push address is a local path, or the address cannot be read. Absent otherwise. |
 | `push_addresses` | SKIPPED | The current branch matches the cached upstream of a remote with [several push addresses](#several-push-addresses). Absent otherwise. |
-| `other_remotes` | SKIPPED | How many other branches without an alert rely only on a remote that is a local path, or on an unreadable address. Absent otherwise. |
+| `other_remotes` | SKIPPED | How many other branches without an alert rely only on a remote with such a local path, or on an unreadable address. Absent otherwise. |
 | `history` | UNKNOWN | History is shallow or could not be checked. Absent otherwise. |
 | `objects` | UNKNOWN | An object store this clone [borrows from](#borrowed-history) is unavailable. Absent otherwise. |
 | `stash` | PASS, WARNING, UNKNOWN | Whether there is a stash. |

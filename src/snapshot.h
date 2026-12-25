@@ -74,6 +74,7 @@ struct remotes {
     struct remote_item {
         char *name;
         int place;
+        bool served; /* See served_remote. */
     } *items;
     struct refspec { /* +source:ref */
         char *name, *source, *ref;
@@ -93,12 +94,19 @@ struct remotes {
 void remotes_unfinished(struct remotes *b);
 /* Whether a remote is a path or file:// URL: 1 if so, 2 if it is the inspected
  * repository or one of its worktrees, 0 for another address, -1 if none can be
- * read, -2 if a Git query failed. A push address also gives 2, because a push
- * updates the cached refs. A path can still be a network share. root is the top
- * level. Uses dirfd unless it is negative, else path. */
+ * read, -2 if a Git query failed. A push address also gives 1 or 2, because a push
+ * updates the cached refs. A path on a Windows drive gives 1, never 2. A path can
+ * still be a network share. root is the top level. Uses dirfd unless it is negative, else path. */
 int remote_place(struct remotes *b, int dirfd, const char *path, const char *root,
                  const char *remote);
-/* The same for the refs/remotes/ ref that a branch of this remote tracks, combined
+/* Whether remote_place gave 1 although Git here takes the fetch address for a server,
+ * so that only a push address is a path, or the path is on a Windows drive. Call it
+ * after remote_place. */
+bool served_remote(const struct remotes *b, const char *remote);
+/* The same for a cached_ref_place of 1: no remote that writes the ref is fetched from
+ * a path that Git here can open. */
+bool served_ref(const struct remotes *b, const char *remote, const char *ref);
+/* The same as remote_place for the refs/remotes/ ref that a branch of this remote tracks, combined
  * with every other remote that writes that ref. The only place that decides this. */
 int cached_ref_place(struct remotes *b, int dirfd, const char *path, const char *root,
                      const char *remote, const char *ref);
@@ -261,9 +269,19 @@ typedef bool (*submodule_visitor)(void *context, struct output *o, int dirfd,
 int visit_submodules(const struct inspection *in, struct output *o, int dirfd,
                      const char *root, const char *commit, submodule_visitor visit,
                      void *context);
+/* The same for the commits that others record and commit does not. others holds lines of
+ * another commit, a space and commit, each at most 512 bytes. visit receives in id every
+ * distinct ID for its submodule, each ended by a line feed. Git reads all of others at
+ * once, so the number of processes follows the submodules. Too many IDs give -1. */
+int visit_other_records(const struct inspection *in, struct output *o, int dirfd,
+                        const char *root, const char *others, submodule_visitor visit,
+                        void *context);
 /* How many unstaged changes are index links: another commit is checked out, or the
- * folder is gone. -1 if unknown. Starts nothing in a submodule. */
-int modified_submodules(struct output *o, int dirfd, const char *path);
+ * folder is gone. Uses the settings of the scan that filled s. -1 if unknown, also
+ * without a completed scan or if the configured filters changed since. Starts nothing
+ * in a submodule. */
+int modified_submodules(struct output *o, int dirfd, const char *path,
+                        const struct session *s);
 /* The SUBMODULE_HERE case alone. 1 if so, 0 if not, -1 if the links could not be
  * listed. No Git call when started at the top. */
 int inside_unusable_submodule(struct output *o, const char *root);
@@ -394,8 +412,10 @@ bool only_unfetched(struct output *o, int dirfd, const char *dir, const char *co
  * out damage, and an id that is not the one in commit. */
 bool modules_not_fetched(struct output *o, int dirfd, const char *dir, const char *commit,
                          const char *id);
-/* 1 if Git ignores the current directory below root and nothing in it is tracked
- * or could be added without force, 0 otherwise, -1 if unavailable. */
+/* Nothing in the current directory below root is tracked or could be added without
+ * force, because Git ignores the directory, or because a rule ignores everything and
+ * another reopens directories only. 0 otherwise, -1 if unavailable. */
+enum { DIRECTORY_IGNORED = 1, DIRECTORY_REOPENED };
 int directory_ignored(struct output *o, const char *root);
 
 #endif

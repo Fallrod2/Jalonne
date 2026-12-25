@@ -160,9 +160,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     git(repo, "branch", "feat", "--track", "main")
     git(repo, "symbolic-ref", "HEAD", "refs/heads/feat")
     receipt(2, "--offline", target=local)
-    receipt(2, "--branch", "main", target=local)
+    receipt(0, "--branch", "main", remote="origin")  # main has its own remote.
     receipt(2, "--offline", "--remote", "origin", target="refs/heads/feat")
     git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
+    receipt(2, "--branch", "feat", target=local)
     git(repo, "branch", "-D", "feat")
     git(repo, "config", "branch.main.merge", "refs/tags/" + MARKER)
     receipt(2, target="upstream is not a branch; use --branch or --tag")

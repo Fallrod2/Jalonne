@@ -143,6 +143,24 @@ exec "$REAL_GIT" upload-pack "$HOME/origin.git"
     run("-C", project, "config", "--unset", "ssh.variant")
     run("-C", project, "remote", "set-url", "origin", "ssh://fixture.invalid/origin.git")
 
+    # The built-in command is ssh as well, so the port stays an ssh option even when
+    # Git is configured for PuTTY. OpenSSH reads -P as a tag and uses the default port.
+    port = ["-o", "SendEnv=GIT_PROTOCOL", "-p", "2222"]
+    run("-C", project, "remote", "set-url", "origin", "ssh://fixture.invalid:2222/origin.git")
+    for command, note in ((None, None), ("plink", UNSUPPORTED), ("ssh -4", None)):
+        unset() if command is None else configure(command)
+        options = ["-4", *port] if command == "ssh -4" else port
+        for variant in ("plink", "putty", "tortoiseplink", "simple", "auto", "ssh"):
+            run("config", "--global", "ssh.variant", variant)
+            receipt(note, args=options)
+            run("config", "--global", "--unset", "ssh.variant")
+            run("-C", project, "config", "ssh.variant", variant)
+            receipt(note, args=options)
+            run("-C", project, "config", "--unset", "ssh.variant")
+            receipt(note, args=options, environment={"GIT_SSH_VARIANT": variant})
+    configure("ssh " + shlex.join(accepted))
+    run("-C", project, "remote", "set-url", "origin", "ssh://fixture.invalid/origin.git")
+
     # A relative global file or home directory can be the repository itself.
     (project / "planted").write_text("[core]\n\tsshCommand = ssh -i /planted\n")
     with (project / ".git/info/exclude").open("a") as exclude:

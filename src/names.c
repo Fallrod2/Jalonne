@@ -77,3 +77,28 @@ const char *name_suffix(const char *path, const char *query)
             return p + 1;
     return NULL;
 }
+
+const char *last_component(const char *path)
+{
+    const char *p = strrchr(path, '/');
+    return p && p[1] ? p + 1 : path;
+}
+
+const char *distinct_suffix(const char *const paths[], size_t count, size_t self)
+{
+    const char *path = paths[self], *start = last_component(path);
+    for (;;) {
+        size_t length = strlen(start), i;
+        for (i = 0; i < count; i++) {
+            size_t other = strlen(paths[i]);
+            if (i != self && other >= length && !strcmp(paths[i] + other - length, start) &&
+                (other == length || paths[i][other - length - 1] == '/'))
+                break;
+        }
+        if (i == count || start == path)
+            return start;
+        start--;
+        while (start > path && start[-1] != '/')
+            start--;
+    }
+}

@@ -65,6 +65,14 @@ def run(args, query=None, mode="stall", nth=1, code=2):
     return proc.stdout.decode()
 
 
+def proc_calls(command, query, count):
+    calls.write_text("")
+    extra = dict(PATH=f"{tools}{os.pathsep}{env['PATH']}", QUERY=query, MODE=":", NTH="0")
+    sp.run([binary, *command], cwd=repo, env={**env, **extra}, stdin=sp.DEVNULL,
+           capture_output=True, timeout=60)
+    assert calls.read_text().count("call") == count, (command, query)
+
+
 def details(command, *fault, code=2, **options):
     rows = json.loads(run([*command, "--json"], *fault, code=code, **options))["checks"]
     return {row["id"]: (row["status"], row["detail"]) for row in rows}
@@ -299,6 +307,23 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
             ("clone", "--is-shallow", 1), ("remotes", "remote -v", 1),
             ("upstream", "@{upstream}", 1), ("state", "--show-toplevel", 1)):
         expect(doctor, row, query, nth)
+    # An ordinary clone pays one process to learn that receipt can choose its remote.
+    SETTINGS = "pushremote|merge"
+    assert details(doctor, " config ", ":", 1, code=0)["remotes"][0] == "PASS"
+    assert calls.read_text().count("call") == 2, "filters and the settings of receipt"
+    for query in ("symbolic-ref", "check-ref-format", "branch.main."):
+        proc_calls(doctor, query, 0)
+    # Without that shortcut, receipt's own questions still answer.
+    for mode in ALL:
+        assert details(doctor, SETTINGS, mode, 1, code=0)["remotes"][0] == "PASS"
+    git("config", "remote.pushDefault", "fork")
+    for query in ("symbolic-ref --quiet", "branch.main.remote", "branch.main.merge",
+                  "branch.main.pushRemote", "remote.pushDefault", "@{upstream}"):
+        expect(doctor, "remotes", query, 1, ALL)
+    git("config", "remote.pushDefault", "origin")
+    for query in ("remote.origin.push", "check-ref-format"):
+        expect(doctor, "remotes", query)
+    git("config", "--unset", "remote.pushDefault")
     git("remote", "add", "second", str(server))
     expect(doctor, "remotes", "@{upstream}", 1, status="WARNING", code=1)
     git("remote", "remove", "second")

@@ -4,7 +4,7 @@
 
 Jalonne is a small C17 terminal tool for developers and students who move between Git projects and machines. Find the right checkout, recover your next step and spot local changes before you leave. When a deadline matters, check the exact revision a Git server advertises.
 
-[Homebrew](docs/distribution.md#homebrew) · [Download v0.8.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.0) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
+[Homebrew](docs/distribution.md#homebrew) · [Download v0.8.1](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.1) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
 
 ![Review three paused projects with local edits, a matching cached upstream and missing tracking](docs/demo/sweep.svg)
 
@@ -38,9 +38,9 @@ In your own trusted worktrees, use the arrow keys to browse, **Enter** for a not
 
 These commands work offline. No daemon, account, AI service or telemetry. Cached upstreams can be stale. Notes and paths stay in [unencrypted private files](docs/privacy.md). Only use Git checks in trusted clones.
 
-### What’s new in 0.8.0
+### What’s new in 0.8.1
 
-`j departure` and `j sweep` no longer trust a cached branch that your [fetch settings](docs/departure.md#branches-that-a-clone-does-not-cache) stopped updating, and tell you when only one of [several push addresses](docs/departure.md#several-push-addresses) may have your commits. `j receipt` no longer suggests a plain push from a mirror clone, where it can delete your teammates' branches. In `j -i`, press **s** to see [why a project needs attention](docs/sweep.md#causes-and-next-steps) and what to do next.
+With several remotes, `j receipt --branch` and `--tag` check the remote set for that branch, or [ask you to choose one](docs/configuration.md) instead of trying `origin`. `j departure` and `j receipt` warn when a rule in a [surrounding repository](docs/departure.md#ignored-directory), such as your dotfiles, hides the whole project. `j departure` also looks at the submodule commits that your other branches record.
 
 Read the [changes and upgrade notes](CHANGELOG.md) before you update a script. The Homebrew formula moves to a new release in a separate step after publication, so check `j --version`.
 

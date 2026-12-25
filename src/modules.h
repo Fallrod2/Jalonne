@@ -28,6 +28,8 @@ struct declaration *submodule_declarations(struct output *o, size_t *count);
 int undeclared_links(struct output *o, char *commit, size_t links, unsigned *sources);
 /* Git reads an address as a path unless a scheme or host precedes the first slash. */
 bool local_url(const char *url);
+/* Whether an address starts with a Windows drive, such as C:/ or C:\. */
+bool drive_path(const char *url);
 /* 0 for any address on another machine. */
 unsigned submodule_source(const char *url);
 /* Whether one of the sources can only be fetched from this machine. remote is the

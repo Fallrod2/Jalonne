@@ -35,6 +35,8 @@ static const char help[] =
     "          [--expect OID] [--offline]\n"
     "Defaults to the configured upstream or origin and the current branch.\n"
     "An explicit remote uses the current branch unless a target is given.\n"
+    "Without --remote, --branch NAME uses the remote set for local branch NAME.\n"
+    "If it has none, and for --tag, the current branch or your only remote decides.\n"
     "If a remote is not configured, list yours with git remote -v and pass\n"
     "--remote NAME.\n"
     "Detached HEAD needs a branch or tag. Use only in trusted Git clones.\n"
@@ -119,7 +121,7 @@ static bool worktree(struct report *r, struct output *o, struct session *s, cons
     check(r, "untracked", s->untracked ? WARNING : PASS,
           s->untracked ? "files present" : "none");
     char detail[80];
-    if (!inspection_no_links(in) && submodule_changes(o, -1, ".", s->modified, detail)) {
+    if (!inspection_no_links(in) && submodule_changes(o, -1, ".", s, detail)) {
         r->hint = SUBMODULE_CHANGES_HINT;
         check(r, "submodule_changes", SKIPPED, detail);
     }
@@ -190,13 +192,18 @@ static bool redirects(const char *spec, const char *branch, const char *ref)
     return strcmp(dst, ref) && strcmp(dst, ref + 5) && strcmp(dst, ref + 11);
 }
 
+/* Whether this push.default value goes by the local branch name. */
+static bool pushes_by_name(const char *mode)
+{
+    return !strcmp(mode, "current") || !strcmp(mode, "matching");
+}
+
 /* Explain why a plain `git push` may not update the inferred ref, or return
  * NULL. Push refspecs take precedence over push.default. */
 static const char *redirected(struct output *o, char *branch, const char *remote,
-                              const char *ref)
+                              const char *ref, bool *unread)
 {
     static const char elsewhere[] = "git push updates another ref; use --branch or --tag";
-    static const char unread[] = "push settings unreadable; use --branch or --tag";
     char key[WIDTH + 32], mode[WIDTH] = "";
     snprintf(key, sizeof key, "remote.%s.push", remote);
     int rc = GIT(o, "config", "--null", "--get-all", key);
@@ -206,30 +213,98 @@ static const char *redirected(struct output *o, char *branch, const char *remote
                 return elsewhere;
         return NULL;
     }
-    if (rc != 1 || (strcmp(branch, ref) && !setting(o, NULL, "push.default", mode)))
-        return unread;
-    return !strcmp(mode, "current") || !strcmp(mode, "matching") ? elsewhere : NULL;
+    if (rc != 1 || (strcmp(branch, ref) && !setting(o, NULL, "push.default", mode))) {
+        *unread = true;
+        return "push settings unreadable; use --branch or --tag";
+    }
+    return pushes_by_name(mode) ? elsewhere : NULL;
 }
 
 struct destination {
     char branch[WIDTH], remote[WIDTH], ref[WIDTH];
     const char *problem; /* Fixed text. Set only when target() fails. */
+    bool unread;         /* target() failed without a complete answer from Git. */
 };
+
+/* The remote of a tag or a named branch when no branch setting gives one: the only one
+ * with an address, else origin. Tell whether several have one. False when Git cannot
+ * list them. */
+static bool default_remote(struct output *o, char *remote, bool *several)
+{
+    strcpy(remote, "origin");
+    int rc = GIT(o, "config", "--null", "--name-only", "--get-regexp", "^remote\\..*\\.url$");
+    if (rc)
+        return rc == 1; /* Git exits 1 when there is none. */
+    size_t length = strlen(o->data);
+    if (length < sizeof "remote..url" || length >= WIDTH)
+        return false;
+    for (size_t at = length + 1; at < o->len; at += strlen(o->data + at) + 1)
+        if (strcmp(o->data, o->data + at)) { /* A remote can have several addresses. */
+            *several = true;
+            return true;
+        }
+    length -= sizeof "remote..url" - 1;
+    memcpy(remote, o->data + sizeof "remote." - 1, length);
+    remote[length] = 0;
+    return true;
+}
+
+/* Whether the branch in HEAD, if any, names no other remote than the default one. Tell
+ * whether it names that one. */
+static bool undisputed(struct output *o, struct destination *dst, bool *named)
+{
+    static const char *const keys[] = {"remote", "pushRemote"};
+    for (size_t i = 0; *dst->branch && i < 2; i++) {
+        char other[WIDTH] = "";
+        dst->problem = "ambiguous or unreadable Git configuration";
+        if (!setting(o, dst->branch + 11, keys[i], other))
+            return false;
+        dst->problem = "the named branch has no remote setting; choose with --remote";
+        if (*other && strcmp(other, dst->remote))
+            return false;
+        *named |= *other != 0;
+    }
+    return true;
+}
+
+/* Whether the latest reply is complete and holds more than one line. */
+static bool several_lines(const struct output *o)
+{
+    const char *end = memchr(o->data, '\n', o->len);
+    return end && end != o->data + o->len - 1 && o->data[o->len - 1] == '\n' &&
+           !memchr(o->data, 0, o->len);
+}
 
 static bool target(struct output *o, struct options *opt, struct destination *dst)
 {
     char *branch = dst->branch, *remote = dst->remote, *ref = dst->ref;
     char merge[WIDTH] = "";
+    bool unset = false; /* No setting gives the remote of the named branch or tag. */
+    bool several = false, named = false;
     int rc = GIT(o, "symbolic-ref", "--quiet", "HEAD");
     dst->problem = "HEAD unavailable or not a local branch";
     if ((rc == 0 && (!line(o, branch, WIDTH) || strncmp(branch, "refs/heads/", 11))) ||
-        (rc != 0 && rc != 1))
+        (rc != 0 && rc != 1)) {
+        dst->unread = true;
         return false;
-    if (*branch && !opt->remote) {
+    }
+    /* The branch whose settings choose the remote. HEAD must not decide for another. */
+    char *owner = opt->branch ? opt->branch : *branch ? branch + 11 : NULL;
+    if (!opt->remote) {
         dst->problem = "ambiguous or unreadable Git configuration";
-        if (!setting(o, branch + 11, "remote", remote) ||
-            (!opt->tag && !opt->branch && !setting(o, branch + 11, "merge", merge)))
+        if (owner && !setting(o, owner, "remote", remote)) {
+            dst->unread = true;
             return false;
+        }
+        if (owner && !opt->tag && !opt->branch && !setting(o, owner, "merge", merge)) {
+            dst->unread = git_last_failure() != GIT_COMPLETED || !several_lines(o);
+            return false;
+        }
+        unset = (opt->branch || opt->tag) && !*remote;
+        if (unset && !default_remote(o, remote, &several)) {
+            dst->unread = true;
+            return false;
+        }
     }
     if (opt->remote)
         strcpy(remote, opt->remote);
@@ -243,12 +318,23 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
     if (!opt->remote) {
         char push_remote[WIDTH] = "";
         dst->problem = "ambiguous or unreadable Git configuration";
-        if ((*branch && !setting(o, branch + 11, "pushRemote", push_remote)) ||
-            (!*push_remote && !setting(o, NULL, "remote.pushDefault", push_remote)))
+        if ((owner && !setting(o, owner, "pushRemote", push_remote)) ||
+            (!*push_remote && !setting(o, NULL, "remote.pushDefault", push_remote))) {
+            dst->unread = true;
             return false;
+        }
         dst->problem = "push remote differs; choose with --remote";
         if (*push_remote && strcmp(push_remote, remote))
             return false;
+        if (unset && !*push_remote) {
+            if (opt->branch && !undisputed(o, dst, &named))
+                return false;
+            /* Nothing says which remote takes the ref, so origin would be a guess. */
+            dst->problem = opt->tag ? "several remotes for this tag; choose with --remote" :
+                                      "several remotes for this branch; choose with --remote";
+            if (several && !named)
+                return false;
+        }
     }
     dst->problem = "invalid branch or tag name";
     if (opt->tag || opt->branch) {
@@ -265,7 +351,8 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
             return false;
         dst->problem = "invalid branch or tag name";
         strcpy(ref, *merge ? merge : branch);
-        const char *why = opt->remote ? NULL : redirected(o, branch, remote, ref);
+        const char *why = opt->remote ? NULL :
+                          redirected(o, branch, remote, ref, &dst->unread);
         if (why) { /* Keep any earlier text when nothing redirects. */
             dst->problem = why;
             return false;
@@ -273,8 +360,10 @@ static bool target(struct output *o, struct options *opt, struct destination *ds
     }
     rc = GIT(o, "check-ref-format", ref);
     if (rc) {
-        if (rc != 1)
+        if (rc != 1) {
             dst->problem = "ref name check unavailable";
+            dst->unread = true;
+        }
         return false;
     }
     return true;
@@ -1413,13 +1502,13 @@ static void symbolic_links(struct report *r, struct output *o, const char *live)
 static void submodule_commits(struct report *r, struct output *o, const char *root,
                               const char *live)
 {
-    bool left_out;
-    enum submodule_refs refs = submodule_refs(NULL, o, -1, root, live, &left_out);
+    enum push_advice advice;
+    enum submodule_refs refs = submodule_refs(NULL, o, -1, root, live, &advice);
     if (!refs)
         return;
     const char *detail;
     enum state state = submodule_refs_row(refs, &detail);
-    r->hint = submodule_refs_hint(refs, left_out);
+    r->hint = submodule_refs_hint(refs, advice);
     check(r, "submodule_uncached", state, detail);
 }
 
@@ -1742,4 +1831,55 @@ bool receipt_remote(struct output *o, char remote[RECEIPT_REMOTE])
         return false;
     strcpy(remote, dst.remote);
     return true;
+}
+
+/* Whether a setting is present that can make target() refuse a branch with an
+ * upstream. True also when that is unclear: this only saves the questions of
+ * target(), which decides. */
+static bool unusual_settings(struct output *o)
+{
+    int rc = GIT(o, "config", "--null", "--get-regexp",
+                 "\\.(push|pushdefault|pushremote|merge)$|^branch\\..*\\.remote$|^push\\.default$");
+    if (rc)
+        return rc != 1;
+    if (!o->len || o->data[o->len - 1])
+        return true;
+    const char *end = o->data + o->len;
+    for (char *key = o->data, *next; key < end; key = next) {
+        next = key + strlen(key) + 1;
+        char *value = strchr(key, '\n');
+        if (!value)
+            return true;
+        *value++ = 0; /* Only keys stay comparable below. */
+        size_t length = strlen(key);
+        bool merge = length > 6 && !strcmp(key + length - 6, ".merge");
+        bool remote = length > 7 && !strcmp(key + length - 7, ".remote");
+        if (!strcmp(key, "push.default")) {
+            if (pushes_by_name(value))
+                return true;
+        } else if (!strncmp(key, "branch.", 7) && remote) {
+            if (strcmp(value, ".") && !name_ok(value))
+                return true;
+        } else if (!strncmp(key, "branch.", 7) && merge) {
+            if (strncmp(value, "refs/heads/", 11))
+                return true;
+            for (const char *seen = o->data; seen < key;) {
+                if (!strcmp(seen, key))
+                    return true;
+                seen += strlen(seen) + 1; /* Skip the key, then its value. */
+                seen += strlen(seen) + 1;
+            }
+        } else if (!strncmp(key, "remote.", 7) || !strncmp(key, "branch.", 7))
+            return true;
+    }
+    return false;
+}
+
+int receipt_chooses(struct output *o)
+{
+    if (!unusual_settings(o))
+        return 1;
+    struct options opt = {0};
+    struct destination dst = {0};
+    return target(o, &opt, &dst) ? 1 : dst.unread ? -1 : 0;
 }

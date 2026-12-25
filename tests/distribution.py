@@ -503,10 +503,42 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     assert installed.is_symlink()
     print("ok source rebuild, staged install, removal and command collisions")
 
+    # Extracting a release over an older built tree keeps times older than its j.
+    mixed = tmp / "mixed versions"
+    shutil.copytree(checkout, mixed)
+    run("make", "clean", cwd=mixed)
+    run("make", "VERSION=0.0.1", cwd=mixed)
+    outdated = (mixed / "j").read_bytes()
+    run("tar", "xzf", first / source.name, "--strip-components=1", "-C", mixed)
+    for name in ("Makefile", "scripts/local-install.sh", "src/main.c"):
+        assert (mixed / name).stat().st_mtime < (mixed / "j").stat().st_mtime
+        # The packaged HEAD can lack local edits. Install the scripts under test.
+        times = (mixed / name).stat()
+        shutil.copyfile(ROOT / name, mixed / name)
+        os.utime(mixed / name, ns=(times.st_atime_ns, times.st_mtime_ns))
+    assert (mixed / "VERSION").read_text().strip() == version
+    stale_root = tmp / "stale root"
+    stale_make = ["make", "PREFIX=/usr/local", f"DESTDIR={stale_root}"]
+    for command in (["install"], ["VERSION=0.0.10", "install"], ["VERSION=0.0", "install"]):
+        proc = sp.run([*stale_make, *command], cwd=mixed, env=env, timeout=180, capture_output=True)
+        assert proc.returncode and b"./j does not match VERSION" in proc.stderr, proc
+        assert b"make clean" in proc.stderr and b"Installed" not in proc.stdout, proc
+        assert (mixed / "j").read_bytes() == outdated and not stale_root.exists()
+    # The advice in the message works.
+    run("make", "clean", cwd=mixed)
+    run("make", cwd=mixed)
+    # A program for another machine cannot run here, but can be staged.
+    foreign = bytearray((mixed / "j").read_bytes())
+    foreign[:4] = b"\0\0\0\0"
+    (mixed / "j").write_bytes(foreign)
+    run(*stale_make, "install", cwd=mixed)
+    assert (stale_root / "usr/local/bin/j").read_bytes() == foreign
+    print("ok install refuses an older program left in the tree and stages a foreign one")
+
     # Advice about PATH, with only the tools the script needs so no real j interferes.
     tools_only = tmp / "path tools"
     tools_only.mkdir()
-    for tool in ("chmod", "cp", "ln", "mkdir", "mktemp", "unlink"):
+    for tool in ("chmod", "cp", "grep", "ln", "mkdir", "mktemp", "tr", "unlink"):
         (tools_only / tool).symlink_to(shutil.which(tool))
     other = tmp / "other commands"
     other.mkdir()
@@ -568,7 +600,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     inspect, replace, rollback = (part.split("```")[0] for part in section.split("```sh\n")[1:])
     home = tmp / "upgrade home"
     installed = home / ".local/bin/j"
-    backup = installed.with_name("j-0.7.0")
+    backup = installed.with_name("j-0.8.0")
     make = ["make", f"PREFIX={home / '.local'}"]
 
     def documented(*blocks, fail=False):
@@ -576,7 +608,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
                    extra_env={"HOME": str(home)})
 
     run("make", "clean", cwd=checkout)
-    run(*make, "VERSION=0.7.0", "install", cwd=checkout)
+    run(*make, "VERSION=0.8.0", "install", cwd=checkout)
     old_binary = installed.read_bytes()
     run("make", "clean", cwd=checkout)
     run("make", cwd=checkout)
@@ -589,7 +621,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     documented(inspect, replace, fail=True)
     assert backup.read_text() == "unrelated backup" and installed.read_bytes() == old_binary
     backup.unlink()
-    assert b"Jalonne 0.7.0" in documented(inspect)
+    assert b"Jalonne 0.8.0" in documented(inspect)
     documented(inspect, replace)
     assert backup.read_bytes() == old_binary
     assert run(installed, "--version").decode().strip() == f"Jalonne {version}"

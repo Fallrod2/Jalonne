@@ -86,7 +86,7 @@ def reorder_while_waiting(db, original, target):
                 fcntl.lockf(lock, fcntl.LOCK_UN)
                 out, err = child.communicate(timeout=10)
                 assert child.returncode == 0 and b"private-note" not in out + err
-                assert out == removed_line("api")
+                assert out == removed_line("lab one/api")
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -189,7 +189,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-forget-") as directory:
     # A numeric name is not a position. Matching requires complete path components.
     assert run("forget", "--project", "1") == removed_line("1")
     assert recent() == [initial[0], initial[2], initial[3]]
-    assert run("forget", "--project", "lab one/api") == removed_line("api")
+    assert run("forget", "--project", "lab one/api") == removed_line("lab one/api")
     assert recent() == [initial[0], initial[2]]
     assert run("resume", "--project", "api", "--path") == os.fsencode(two) + b"\n"
     run("forget", "--project", "api")

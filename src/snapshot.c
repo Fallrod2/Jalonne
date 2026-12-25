@@ -652,7 +652,7 @@ static char *case_setting(int dirfd, const char *root)
     return ignored ? UNCACHED : "core.ignoreCase=false";
 }
 
-enum { FILTER_LIMIT = 8, FILTER_NAME = 64, ATTR_BATCH = 2048, ATTR_BYTES = 64 * 1024 };
+enum { ATTR_BATCH = 2048, ATTR_BYTES = 64 * 1024 };
 
 /* Configured drivers that no path selects, with the settings that disable them. */
 struct idle_filters {
@@ -812,6 +812,16 @@ static bool filters_idle(struct idle_filters *idle, struct output *o, const char
     return unselected;
 }
 
+/* Add the options that disable these drivers after the first n arguments. */
+static size_t disable_filters(const struct idle_filters *idle, char *args[], size_t n)
+{
+    for (size_t i = 0; i < idle->count * 3; i++) {
+        args[n++] = "-c";
+        args[n++] = (char *)idle->disable[i / 3][i % 3];
+    }
+    return n;
+}
+
 /* The queries before status take time. Do not start it with a new, unchecked filter. */
 static bool filters_unchanged(const struct idle_filters *idle, struct output *o,
                               const char *path, int dirfd)
@@ -880,11 +890,7 @@ static int read_status(struct session *s, struct output *o, const char *path, in
     char *args[10 + FILTER_LIMIT * 6 + sizeof status / sizeof *status] = {
         "-C", dir, CHECK_PRESENT_FILES, "-c", UNCACHED, "-c", idle->fold
     };
-    size_t n = 10;
-    for (size_t i = 0; i < idle->count * 3; i++) {
-        args[n++] = "-c";
-        args[n++] = idle->disable[i / 3][i % 3];
-    }
+    size_t n = disable_filters(idle, args, 10);
     memcpy(args + n, status, sizeof status);
     struct status_scan scan = {0};
     if (git_stream(o, dirfd, args, scan_status, &scan) || o->warned || scan.position)
@@ -906,6 +912,7 @@ static int scan_worktree(struct session *s, struct output *o, const char *path, 
     struct idle_filters idle = {0};
     s->staged = s->modified = s->untracked = s->conflicts = -1;
     s->hidden = s->no_exclusion = false;
+    s->settings = (struct scan_settings){0};
     if (!scan_enabled)
         return s->scan = -1;
     int filters = configured_filters(o, dirfd, path, &s->no_exclusion);
@@ -913,6 +920,11 @@ static int scan_worktree(struct session *s, struct output *o, const char *path, 
     if (filters == 0 && filters_idle(&idle, o, path, dirfd))
         filters = 1;
     s->scan = filters == 1 ? read_status(s, o, path, dirfd, &idle, in) : filters == 0 ? 1 : -1;
+    if (!s->scan) {
+        s->settings.fold = idle.fold;
+        s->settings.count = idle.count;
+        memcpy(s->settings.name, idle.name, sizeof idle.name);
+    }
     /* Name the cause here, before another Git call replaces it. */
     enum git_failure failure = s->scan ? git_last_failure() : GIT_COMPLETED;
     if (failure == GIT_TIMEOUT)
@@ -1521,17 +1533,88 @@ static int first_path(void *context, const char *data, size_t len)
     return len > 0;
 }
 
+/* Files that a compiler or archiver wrote, by the end of their name. */
+static bool compiled(const char *end)
+{
+    return !strcmp(end + 2, ".o") || !strcmp(end + 2, ".a") || !strcmp(end + 2, ".d") ||
+           !strcmp(end + 1, ".so") || !strcmp(end, ".obj");
+}
+
+/* The last four bytes of the current path in an ls-files -z stream. */
+struct hidden_scan {
+    char end[5];
+    bool found;
+};
+
+/* Stop Git at the first path that is no compiled file. */
+static int scan_hidden(void *context, const char *data, size_t len)
+{
+    struct hidden_scan *scan = context;
+    for (size_t i = 0; i < len; i++) {
+        if (data[i]) {
+            memmove(scan->end, scan->end + 1, 3);
+            scan->end[3] = data[i];
+            continue;
+        }
+        if (!compiled(scan->end)) {
+            scan->found = true;
+            return 1;
+        }
+        memset(scan->end, ' ', 4);
+    }
+    return 0;
+}
+
+enum ignore_match { NOT_MATCHED, IGNORED, REINCLUDED, UNREADABLE_MATCH };
+
+/* Read one check-ignore -v -n line, "SOURCE:LINE:PATTERN", a tab and the queried
+ * name. Without a match the first three are empty. Git quotes a tab or newline in
+ * SOURCE, and PATTERN is a single line. */
+static enum ignore_match ignore_match(char **cursor, const char *name)
+{
+    char *line = *cursor, *end = strchr(line, '\n');
+    if (!end)
+        return UNREADABLE_MATCH;
+    *end = 0;
+    *cursor = end + 1;
+    char *tab = strrchr(line, '\t');
+    if (!tab || strcmp(tab + 1, name))
+        return UNREADABLE_MATCH;
+    *tab = 0;
+    if (!strcmp(line, "::"))
+        return NOT_MATCHED;
+    for (const char *p = line; (p = strchr(p, ':')); p++) {
+        size_t digits = strspn(p + 1, "0123456789");
+        if (digits && p[digits + 1] == ':')
+            return p[digits + 2] == '!' ? REINCLUDED : IGNORED;
+    }
+    return UNREADABLE_MATCH;
+}
+
 int directory_ignored(struct output *o, const char *root)
 {
+    /* Only a rule for everything ignores two unrelated new names. The second one leaves
+     * out rules that spare names with a dot, as some projects have for their programs. */
+    static char plain[] = "any-name", dotted[] = "new.file";
     /* Match case as the worktree scan does, or both could overlook a file. */
     char *fold = case_setting(-1, root);
-    /* check-ignore rejects literal pathspecs. A lone dot has no magic. Reading
+    /* check-ignore rejects literal pathspecs. These names have no magic. Reading
      * the index would expand a sparse one and can write tree objects. */
-    int rc = GIT(o, "--no-literal-pathspecs", "-c", fold,
-                 "check-ignore", "--no-index", "--quiet", ".");
-    if ((rc && rc != 1) || o->warned)
+    int rc = GIT(o, "--no-literal-pathspecs", "-c", fold, "check-ignore", "--no-index",
+                 "--verbose", "--non-matching", ".", plain, dotted);
+    if ((rc && rc != 1) || o->warned || memchr(o->data, 0, o->len))
         return -1;
-    if (rc)
+    char *cursor = o->data;
+    enum ignore_match here = ignore_match(&cursor, ".");
+    enum ignore_match first = here == UNREADABLE_MATCH ? here : ignore_match(&cursor, plain);
+    enum ignore_match second = first == UNREADABLE_MATCH ? first :
+                               ignore_match(&cursor, dotted);
+    if (second == UNREADABLE_MATCH || *cursor)
+        return -1;
+    /* The dot then matches the negated pattern that reopens the directory. Git takes
+     * the dot at the root for a file, which no pattern for directories matches. */
+    bool reopened = here == REINCLUDED && first == IGNORED && second == IGNORED;
+    if (here != IGNORED && !reopened)
         return 0;
     /* A wildcard for everything inside a directory also matches the directory
      * itself, even when it holds tracked files or a later negated pattern keeps
@@ -1541,7 +1624,19 @@ int directory_ignored(struct output *o, const char *root)
                    "--sparse", "--cached", "--others", "--exclude-standard", "-z", NULL},
                    first_path, &visible) && !visible)
         return -1;
-    return visible ? 0 : o->warned ? -1 : 1;
+    if (visible)
+        return 0;
+    if (o->warned)
+        return -1;
+    if (!reopened)
+        return DIRECTORY_IGNORED;
+    /* Git reopens empty directories too, and those that only a build filled. */
+    struct hidden_scan hidden = {.end = "    "};
+    if (git_stream(o, -1, (char *const[]){"-c", fold, KEEP_SPARSE_INDEX, "ls-files",
+                   "--sparse", "--others", "--ignored", "--exclude-standard", "-z", NULL},
+                   scan_hidden, &hidden) && !hidden.found)
+        return -1;
+    return hidden.found ? DIRECTORY_REOPENED : o->warned ? -1 : 0;
 }
 
 static bool count_field(const char **cursor, const char *end, unsigned *value)
@@ -1662,10 +1757,18 @@ void remotes_unfinished(struct remotes *b)
         b->cause = git_problem(NULL);
 }
 
-/* The answer of remote_place. */
-static int remote_is_local(struct remotes *b, int dirfd, const char *root,
-                           const char *remote)
+/* A path for any Git that can have written the cached refs. Git for Windows may have
+ * done so in a clone that is opened from WSL. */
+static bool folder_url(const char *url)
 {
+    return local_url(url) || drive_path(url);
+}
+
+/* The answer of remote_place. served is that of served_remote. */
+static int remote_is_local(struct remotes *b, int dirfd, const char *root,
+                           const char *remote, bool *served)
+{
+    *served = false;
     char url[4096], tried[4096] = "";
     int result = -1;
     size_t length = strlen(remote);
@@ -1682,9 +1785,12 @@ static int remote_is_local(struct remotes *b, int dirfd, const char *root,
             continue;
         bool whole = n < sizeof url;
         snprintf(url, sizeof url, "%.*s", (int)(whole ? n : sizeof url - 1), p);
-        bool local = local_url(url);
-        if (!push && result == -1)
-            result = local;
+        bool local = local_url(url), folder = folder_url(url);
+        if (!push && result == -1) {
+            result = folder;
+            *served = !local;
+        } else if (push && !result && folder)
+            result = 1; /* A push there moves the cached refs too. */
         /* Most push addresses repeat the fetch address. */
         if (!local || !whole || !strcmp(url, tried))
             continue;
@@ -1749,7 +1855,7 @@ static bool other_path_remote(const struct output *list, const char *remote)
         /* Only this address counts, never the lines after it. */
         snprintf(url, sizeof url, "%.*s", (int)(size < sizeof url ? size : sizeof url - 1),
                  tab + 1);
-        if (!size || local_url(url))
+        if (!size || folder_url(url))
             return true;
     }
     return false;
@@ -1790,9 +1896,18 @@ int remote_place(struct remotes *b, int dirfd, const char *path, const char *roo
     char *name = items ? strdup(remote) : NULL;
     if (!name)
         return -2;
-    int place = remote_is_local(b, dirfd, root, remote);
-    items[b->count++] = (struct remote_item){name, place};
+    bool served;
+    int place = remote_is_local(b, dirfd, root, remote, &served);
+    items[b->count++] = (struct remote_item){name, place, served};
     return place;
+}
+
+bool served_remote(const struct remotes *b, const char *remote)
+{
+    for (size_t i = 0; i < b->count; i++)
+        if (!strcmp(b->items[i].name, remote))
+            return b->items[i].place == 1 && b->items[i].served;
+    return false;
 }
 
 bool remote_refspecs(struct remotes *b, int dirfd, const char *path)
@@ -2362,6 +2477,20 @@ int cached_ref_place(struct remotes *b, int dirfd, const char *path, const char 
     return place;
 }
 
+bool served_ref(const struct remotes *b, const char *remote, const char *ref)
+{
+    bool served = true;
+    for (size_t i = 0; served && i < b->count; i++) {
+        const struct remote_item *item = &b->items[i];
+        if (item->place != 1 || item->served)
+            continue;
+        served = strcmp(item->name, remote);
+        for (size_t k = 0; served && k < b->spec_count; k++)
+            served = strcmp(b->specs[k].name, item->name) || !writes_ref(&b->specs[k], ref);
+    }
+    return served;
+}
+
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
                       const char *branch, int *several, enum fetch_gap *gap)
 {
@@ -2389,6 +2518,19 @@ int upstream_is_local(struct output *o, int dirfd, const char *path, const char 
     return local;
 }
 
+/* IDs recorded for some paths. Repeated ones are dropped when there is no room left and
+ * at the end. More than DISTINCT_LIMIT different ones are too many. */
+enum { RECORDED_LIMIT = 8192, DISTINCT_LIMIT = 6144 };
+struct recorded_ids {
+    char *const *paths;
+    size_t count, used;
+    bool full; /* There were more. */
+    struct recorded_id {
+        size_t path;
+        char id[65];
+    } items[RECORDED_LIMIT];
+};
+
 /* Paths of index links, plus the record being read. Other entries need no
  * memory, so only the number of links limits the size of the index. */
 struct link_scan {
@@ -2396,6 +2538,9 @@ struct link_scan {
     bool raw, header, wanted; /* Raw diff records instead of an index listing. */
     bool counting;            /* Only count the changed links of a raw diff. */
     int changed;
+    struct recorded_ids *ids; /* Collect the new links of raw commit diffs here. */
+    size_t commits;           /* How many of those diffs Git announced. */
+    char id[65];
     char modules[65];         /* Object ID of the recorded .gitmodules. */
     size_t width, length, used;
     char record[sizeof ((struct session *)0)->root + 80];
@@ -2446,9 +2591,70 @@ static int scan_index_entry(struct link_scan *scan)
     return 0;
 }
 
+static int recorded_order(const void *left, const void *right)
+{
+    const struct recorded_id *a = left, *b = right;
+    int order = (a->path > b->path) - (a->path < b->path);
+    return order ? order : strcmp(a->id, b->id);
+}
+
+static void distinct_ids(struct recorded_ids *ids)
+{
+    size_t kept = 0;
+    qsort(ids->items, ids->used, sizeof *ids->items, recorded_order);
+    for (size_t i = 0; i < ids->used; i++)
+        if (!kept || recorded_order(&ids->items[kept - 1], &ids->items[i]))
+            ids->items[kept++] = ids->items[i];
+    ids->used = kept;
+    ids->full |= kept > DISTINCT_LIMIT;
+}
+
+static int add_recorded(struct recorded_ids *ids, const char *path, const char *id)
+{
+    size_t k = 0;
+    bool below = false; /* A pathspec also selects a link in a folder of that name. */
+    for (; k < ids->count && strcmp(ids->paths[k], path); k++) {
+        size_t n = strlen(ids->paths[k]);
+        below |= !strncmp(ids->paths[k], path, n) && path[n] == '/';
+    }
+    if (k == ids->count)
+        return below ? 0 : -1;
+    if (ids->used == RECORDED_LIMIT && !ids->full)
+        distinct_ids(ids);
+    if (ids->full)
+        return 0;
+    ids->items[ids->used].path = k;
+    strcpy(ids->items[ids->used++].id, id);
+    return 0;
+}
+
+/* The ID of each compared commit, then its raw entries. */
+static int scan_commit_entry(struct link_scan *scan)
+{
+    if (scan->header) {
+        scan->header = false;
+        return scan->wanted ? add_recorded(scan->ids, scan->record, scan->id) : 0;
+    }
+    if (*scan->record != ':') {
+        scan->commits++;
+        return valid_oid(scan->record) ? 0 : -1;
+    }
+    size_t width = scan->length < 15 ? 0 : strspn(scan->record + 15, "0123456789abcdef");
+    if ((width != 40 && width != 64) || scan->length < 15 + 2 * width + 3 ||
+        scan->record[7] != ' ' || scan->record[15 + width] != ' ')
+        return -1;
+    scan->header = true;
+    scan->wanted = !strncmp(scan->record + 8, "160000 ", 7);
+    memcpy(scan->id, scan->record + 15 + width + 1, width);
+    scan->id[width] = 0;
+    return valid_oid(scan->id) ? 0 : -1;
+}
+
 /* ":OLDMODE NEWMODE OLDID NEWID STATUS", then the path as its own record. */
 static int scan_raw_entry(struct link_scan *scan)
 {
+    if (scan->ids)
+        return scan_commit_entry(scan);
     scan->header = !scan->header;
     if (!scan->header && scan->counting) {
         scan->changed += scan->wanted;
@@ -2512,19 +2718,39 @@ static int read_links(struct link_scan *scan, struct output *o, int dirfd, const
     return 0;
 }
 
-/* The scan flags are those of status, so that both compare the same entries. Raw
- * records need no file content, and an unmerged path has no mode of the index. */
-int modified_submodules(struct output *o, int dirfd, const char *path)
+/* Whether the filters configured now are those of the scan. idle receives them. */
+static bool scanned_filters(struct idle_filters *idle, const struct scan_settings *scanned,
+                            struct output *o, int dirfd, const char *path)
 {
+    bool ignored;
+    int rc = configured_filters(o, dirfd, path, &ignored);
+    return (rc == 1 || (!rc && read_filters(idle, o))) && idle->count == scanned->count &&
+           !memcmp(idle->name, scanned->name, sizeof idle->name);
+}
+
+/* The options are those of status, so that both compare the same entries. Git can read
+ * a file even for raw records, when its times do not show whether it changed. An
+ * unmerged path has no mode of the index. */
+int modified_submodules(struct output *o, int dirfd, const char *path,
+                        const struct session *s)
+{
+    struct idle_filters idle = {0};
+    if (!s->settings.fold || !scanned_filters(&idle, &s->settings, o, dirfd, path))
+        return -1;
+    static char *const diff[] = {
+        "diff-files", "--raw", "-z", "--no-renames", "--no-relative", "-O/dev/null",
+        "--ignore-submodules=dirty", "--", NULL
+    };
+    char *args[8 + FILTER_LIMIT * 6 + sizeof diff / sizeof *diff] = {
+        "-C", dirfd >= 0 ? "." : (char *)path, CHECK_PRESENT_FILES, "-c", s->settings.fold
+    };
+    memcpy(args + disable_filters(&idle, args, 8), diff, sizeof diff);
     struct link_scan *scan = malloc(sizeof *scan);
     if (!scan)
         return -1;
     reset_links(scan);
     scan->raw = scan->counting = true;
-    int failed = git_stream(o, dirfd, (char *const[]){
-        "-C", dirfd >= 0 ? "." : (char *)path, CHECK_PRESENT_FILES, "diff-files", "--raw",
-        "-z", "--no-renames", "--no-relative", "-O/dev/null", "--ignore-submodules=dirty",
-        "--", NULL}, scan_links, scan);
+    int failed = git_stream(o, dirfd, args, scan_links, scan);
     int count = failed || o->warned || scan->length || scan->header ? -1 : scan->changed;
     free(scan);
     return count;
@@ -2639,7 +2865,7 @@ enum { FOLDER_UNKNOWN = -1, FOLDER_CLEAR, FOLDER_LOOSE, FOLDER_MARKED, FOLDER_UN
 /* What visit_submodules was asked. */
 struct link_visit {
     int dirfd; /* Where Git finds the outer repository, negative as everywhere. */
-    const char *root, *commit;
+    const char *root, *commit, *others; /* See visit_other_records. */
     submodule_visitor visit;
     void *context;
 };
@@ -2884,6 +3110,82 @@ static int visit_folders(struct folder_scan *f, struct output *o, size_t length)
     return result == FOLDER_ENOUGH ? FOLDER_CLEAR : result;
 }
 
+/* Compare every other commit in one process, or a few if they do not fit in its input.
+ * Without --always, Git would pass over a commit that it cannot read. */
+static bool read_others(struct folder_scan *f, struct output *o, struct recorded_ids *ids)
+{
+    static const char top[] = ":(top,literal)";
+    enum { SPEC = sizeof top + sizeof ((struct link_scan *)0)->record };
+    struct link_scan *scan = malloc(sizeof *scan);
+    char (*specs)[SPEC] = malloc(MARKER_BATCH * sizeof *specs);
+    char *args[MARKER_BATCH + 16] = {
+        "--no-literal-pathspecs", "diff-tree", "--stdin", "--always", "-r", "-z", "--raw",
+        "--no-abbrev", "--no-renames", "--no-relative", "-O/dev/null",
+        "--ignore-submodules=none", "--"
+    };
+    size_t n = 13, lines = 0;
+    const char *left = f->visit->others;
+    bool ok = scan && specs;
+    for (size_t k = 0; ok && k < ids->count; k++) {
+        snprintf(specs[k], SPEC, "%s%s", top, ids->paths[k]);
+        args[n++] = specs[k];
+    }
+    if (ok) {
+        reset_links(scan);
+        scan->raw = true;
+        scan->ids = ids;
+    }
+    for (const char *p = left; (p = strchr(p, '\n')); p++)
+        lines++;
+    for (size_t sent; ok && *left; left += sent)
+        ok = !git_feed(o, f->visit->dirfd, args, left, strlen(left), &sent, scan_links, scan) &&
+             !o->warned && !scan->length && !scan->header;
+    ok = ok && scan->commits == lines;
+    free(specs);
+    free(scan);
+    return ok;
+}
+
+/* As visit_folders, for the commits that only other commits record. */
+static int visit_others(struct folder_scan *f, struct output *o, size_t length)
+{
+    int calls = ALL_VISIT_CALLS, result = keep_declared(f, o, &length);
+    struct recorded_ids *ids = malloc(sizeof *ids);
+    char *list = malloc(RECORDED_LIMIT * sizeof ids->items->id + 1);
+    bool full = false;
+    if (!ids || !list)
+        result = FOLDER_UNKNOWN;
+    for (size_t i = 0; !result && i < length;) {
+        char *paths[MARKER_BATCH], *saved[OWN_NAMES];
+        ids->paths = paths;
+        ids->count = ids->used = 0;
+        ids->full = false;
+        for (; ids->count < MARKER_BATCH && i < length; i += strlen(f->marked + i) + 1)
+            paths[ids->count++] = f->marked + i;
+        if (!read_others(f, o, ids)) {
+            result = FOLDER_UNKNOWN;
+            break;
+        }
+        distinct_ids(ids);
+        full |= ids->full;
+        if (!clear_environment(saved))
+            result = FOLDER_UNKNOWN;
+        for (size_t k = 0; !result && k < ids->count; k++) {
+            size_t used = 0;
+            for (size_t m = 0; m < ids->used; m++)
+                if (ids->items[m].path == k)
+                    used += (size_t)sprintf(list + used, "%s\n", ids->items[m].id);
+            if (used)
+                result = visit_folder(f, o, paths[k], list, &calls);
+        }
+        if (!restore_environment(saved))
+            result = FOLDER_UNKNOWN;
+    }
+    free(list);
+    free(ids);
+    return result == FOLDER_ENOUGH ? FOLDER_CLEAR : full ? FOLDER_UNKNOWN : result;
+}
+
 /* Whether the current directory is folder or lies below it. Stop at the top of
  * the worktree. True if this cannot be determined. */
 static bool started_inside(const struct stat *top, const struct stat *folder)
@@ -2940,7 +3242,8 @@ static enum submodule_folders examine_folders(struct folder_scan *f, struct outp
     if (!result && f->pending)
         result = check_markers(f, o, 0, f->pending);
     if (!result && kept && f->marked)
-        result = f->visit ? visit_folders(f, o, kept) : check_own_commits(f, o, kept);
+        result = !f->visit ? check_own_commits(f, o, kept) :
+                 f->visit->others ? visit_others(f, o, kept) : visit_folders(f, o, kept);
     return result == FOLDER_LOOSE ? SUBMODULE_UNUSABLE :
            result == FOLDER_UNBORN ? SUBMODULE_NO_COMMIT :
            result ? SUBMODULES_UNKNOWN : SUBMODULES_USABLE;
@@ -2997,24 +3300,23 @@ enum submodule_folders unusable_submodules(struct output *o, int dirfd, const ch
     return find_unusable(o, dirfd, root, commits ? FOLDERS_AND_COMMITS : FOLDERS);
 }
 
-int visit_submodules(const struct inspection *in, struct output *o, int dirfd,
-                     const char *root, const char *commit, submodule_visitor visit,
-                     void *context)
+static int visit_links(const struct inspection *in, struct output *o,
+                       const struct link_visit *wanted)
 {
+    int dirfd = wanted->dirfd;
     struct link_scan *own = in && in->listed ? NULL : malloc(sizeof *own);
     struct link_scan *links = in && in->listed ? in->links : own;
     struct folder_scan *f = NULL;
-    struct link_visit wanted = {dirfd, root, commit, visit, context};
     int result = !links || (own && read_links(own, o, dirfd, ".")) ? -1 : 0;
     if (!result && links->used) {
         result = -1;
         f = malloc(sizeof *f);
         char *marked = f ? malloc(links->used) : NULL;
         int fd = !marked ? -1 : dirfd >= 0 ? dirfd :
-                 open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+                 open(wanted->root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (fd >= 0) {
             f->links = links;
-            f->visit = &wanted;
+            f->visit = wanted;
             f->marked = marked;
             f->pending = f->asked = 0;
             f->visited = 0;
@@ -3028,6 +3330,20 @@ int visit_submodules(const struct inspection *in, struct output *o, int dirfd,
     free(f);
     free(own);
     return result;
+}
+
+int visit_submodules(const struct inspection *in, struct output *o, int dirfd,
+                     const char *root, const char *commit, submodule_visitor visit,
+                     void *context)
+{
+    return visit_links(in, o, &(struct link_visit){dirfd, root, commit, NULL, visit, context});
+}
+
+int visit_other_records(const struct inspection *in, struct output *o, int dirfd,
+                        const char *root, const char *others, submodule_visitor visit,
+                        void *context)
+{
+    return visit_links(in, o, &(struct link_visit){dirfd, root, NULL, others, visit, context});
 }
 
 int inside_unusable_submodule(struct output *o, const char *root)
