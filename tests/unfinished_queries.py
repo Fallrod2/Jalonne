@@ -116,6 +116,16 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     (repo / "new").unlink()
     found = details(receipt, "ls-remote", "\"$REAL_GIT\" commit -q --allow-empty -m two")
     assert found["snapshot"] == ("UNKNOWN", "HEAD changed during inspection"), found
+    # A comparison that did not finish says nothing about the history.
+    git("reset", "-q", "--hard", "HEAD")
+    for nth in (1, 2):
+        expect(receipt, "unpushed", "merge-base", nth, ("stall", "kill"),
+               **({} if nth == 1 else dict(status="FAIL", code=1,
+                                           text="HEAD absent from target history")))
+    git("switch", "-q", "-c", "other", "HEAD~1")
+    expect(["receipt", "--branch", "main"], "local_branch", "merge-base")
+    git("switch", "-q", "main")
+    git("branch", "-q", "-D", "other")
     git("reset", "-q", "--soft", "HEAD~1")
     found = details(receipt, "ls-remote", "\"$REAL_GIT\" switch -q -c other")
     assert found["snapshot"] == ("UNKNOWN", "branch or target changed during inspection"), found

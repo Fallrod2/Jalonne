@@ -786,15 +786,21 @@ static void local_tag(struct report *r, struct output *o, const char *ref, const
 
 enum relation { BEHIND, AHEAD, DIVERGENT, UNCLEAR };
 
-/* Relate two different revisions. Shallow history cannot prove divergence. */
-static enum relation relate(struct output *o, char *local, char *live)
+/* Relate two different revisions. Shallow history cannot prove divergence. If the
+ * relation is unclear because a query did not finish, cause says so, else it is NULL. */
+static enum relation relate(struct output *o, char *local, char *live, const char **cause)
 {
     int ahead = GIT(o, "merge-base", "--is-ancestor", live, local);
+    *cause = why(NULL);
     int behind = GIT(o, "merge-base", "--is-ancestor", local, live);
     if (!behind || !ahead)
         return behind ? AHEAD : BEHIND;
-    return ahead == 1 && behind == 1 && !GIT(o, "rev-parse", "--is-shallow-repository") &&
-           !strcmp(o->data, "false\n") ? DIVERGENT : UNCLEAR;
+    *cause = *cause ? *cause : why(NULL);
+    if (ahead != 1 || behind != 1)
+        return UNCLEAR;
+    int rc = GIT(o, "rev-parse", "--is-shallow-repository");
+    *cause = why(NULL);
+    return !rc && !strcmp(o->data, "false\n") ? DIVERGENT : UNCLEAR;
 }
 
 struct upstream {
@@ -937,7 +943,7 @@ static const char *other_branches(struct output *o, const struct destination *ds
         if (!GIT(o, "rev-parse", "--is-shallow-repository") && !strcmp(o->data, "false\n"))
             *state = WARNING;
         else if (!problem)
-            problem = unclear;
+            problem = why(unclear);
     }
     if (*state == WARNING)
         problem = "another local branch that tracks the target has commits absent from it";
@@ -958,10 +964,10 @@ static void local_branch(struct report *r, struct output *o, const struct destin
     enum state state = UNKNOWN, other;
     int rc = strcmp(dst->branch, dst->ref) ? local_ref(o, dst->ref, local) : 2;
     if (rc != 2 && (rc || strcmp(local, live))) {
-        enum relation relation = rc ? UNCLEAR : relate(o, local, live);
+        const char *cause = rc ? why("local branch unreadable") : NULL;
+        enum relation relation = rc ? UNCLEAR : relate(o, local, live, &cause);
         if (relation == UNCLEAR)
-            problem = rc ? why("local branch unreadable") :
-                           "insufficient history for the local branch";
+            problem = cause ? cause : "insufficient history for the local branch";
         else if (relation != BEHIND) {
             check(r, "local_branch", WARNING, "local branch has commits absent from the target");
             return;
@@ -1094,7 +1100,8 @@ static void compare(struct report *r, struct output *o, char *local, char *live,
         check(r, "unpushed", PASS, "none");
         return;
     }
-    enum relation relation = relate(o, local, live);
+    const char *cause;
+    enum relation relation = relate(o, local, live, &cause);
     r->hint = next_step(o, dst, relation, local, root);
     if (relation == BEHIND) {
         check(r, "revision", FAIL, "behind");
@@ -1104,7 +1111,7 @@ static void compare(struct report *r, struct output *o, char *local, char *live,
         check(r, "unpushed", FAIL, "HEAD absent from target history");
     } else {
         check(r, "revision", FAIL, "different");
-        check(r, "unpushed", UNKNOWN, "insufficient history");
+        check(r, "unpushed", UNKNOWN, cause ? cause : "insufficient history");
     }
 }
 
