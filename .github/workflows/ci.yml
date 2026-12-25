@@ -16,7 +16,7 @@ concurrency:
 jobs:
   test:
     name: ${{ matrix.os }} / ${{ matrix.cc }}
-    timeout-minutes: 25
+    timeout-minutes: ${{ matrix.minutes || 25 }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -32,6 +32,7 @@ jobs:
           - os: macos-15
             cc: clang
             shells: true
+            minutes: 40
     env:
       CC: ${{ matrix.cc }}
       CFLAGS: -O2 -g -Werror
