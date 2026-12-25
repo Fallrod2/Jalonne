@@ -799,6 +799,33 @@ done:
     return note;
 }
 
+/* Git lists in the shallow file the commits where a remote cut the history it sent.
+ * A commit made here is never added, so a listed one came from a remote. */
+static bool cut_by_remote(struct output *o, int dirfd, const char *id)
+{
+    enum { LIST_LIMIT = 1 << 20 };
+    bool reftable, complete, found = false;
+    int common = open_common(o, ".", dirfd, &reftable, &complete);
+    int fd = common < 0 ? -1 :
+             openat(common, "shallow", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (common >= 0)
+        close(common);
+    struct stat st;
+    FILE *list = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size <= LIST_LIMIT ?
+                 fdopen(fd, "r") : NULL;
+    if (!list) {
+        if (fd >= 0)
+            close(fd);
+        return false;
+    }
+    char line[80];
+    size_t len = strlen(id);
+    for (int left = LIST_LIMIT / 41; !found && left && fgets(line, sizeof line, list); left--)
+        found = !strncmp(line, id, len) && !strcmp(line + len, "\n");
+    fclose(list);
+    return found;
+}
+
 /* Compare one recorded commit as detached does with HEAD. Without a complete answer,
  * tell what is missing. */
 static enum submodule_refs recorded_commit(struct output *o, int dirfd, char *id,
@@ -820,8 +847,9 @@ static enum submodule_refs recorded_commit(struct output *o, int dirfd, char *id
     if (GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository") ||
         (strcmp(o->data, "true\n") && strcmp(o->data, "false\n")))
         return SUBMODULE_REFS_UNKNOWN;
-    if (*o->data == 't')
-        return SUBMODULE_REFS_SHALLOW;
+    if (*o->data == 't') /* git submodule update --depth fetches a commit by its ID. */
+        return e->count && !e->unjudged && cut_by_remote(o, dirfd, id) ?
+               SUBMODULE_REFS_FOUND : SUBMODULE_REFS_SHALLOW;
     /* A remote that was not compared or not counted could hold the commit. */
     if (e->unjudged || e->count == GLOBS)
         return SUBMODULE_REFS_UNKNOWN;

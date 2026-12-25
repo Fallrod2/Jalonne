@@ -276,9 +276,34 @@ with tempfile.TemporaryDirectory(prefix="jalonne-push-") as home:
     git(clone, "config", "submodule.libs/mod-marker.url", (root / "seed.git").as_uri())
     git(clone, "submodule", "update", "--init", "--depth", "1")
     assert git(clone / "libs/mod-marker", "rev-parse", "HEAD") == before
+    # A remote sent that commit, as the shallow file shows, although no branch leads to it.
+    inner = clone / "libs/mod-marker"
     for command in ("departure", "receipt"):
-        found = checks(clone, command, code=2)
-        assert row(found) == SHALLOW and found["submodule_uncached"]["status"] == "UNKNOWN"
+        assert row(checks(clone, command, code=0)) is None
+    # Without a usable remote or a regular list, the file proves nothing.
+    settings = Path(git(inner, "rev-parse", "--absolute-git-dir")) / "config"
+    kept = settings.read_bytes()
+    git(inner, "remote", "set-url", "origin", ".")
+    assert row(checks(clone, "departure", code=2)) == SHALLOW
+    settings.write_bytes(kept)
+    listed = settings.with_name("shallow")
+    listed.rename(listed.with_name("moved"))
+    listed.symlink_to("moved")
+    assert row(checks(clone, "departure", code=2)) == SHALLOW
+    listed.unlink()
+    listed.with_name("moved").rename(listed)
+    assert row(checks(clone, "departure", code=0)) is None
+    # A commit made on top is not listed, and nothing shows that anyone else has it.
+    git(clone, "switch", "-c", "shallow")
+    git(inner, "commit", "--allow-empty", "-m", "local")
+    git(clone, "add", "libs/mod-marker")
+    git(clone, "commit", "-m", "pointer")
+    git(clone, "push", "-u", "origin", "shallow")
+    for command in ("departure", "receipt"):
+        assert row(checks(clone, command, code=2)) == SHALLOW
+    git(inner, "checkout", before)
+    git(clone, "switch", "main")
+    git(clone, "branch", "-D", "shallow")
     print("ok shallow submodules")
 
     # An old checkout after a pull: the recorded commit was not even fetched.
