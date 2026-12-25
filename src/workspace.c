@@ -289,9 +289,47 @@ static int error_result(bool json, int result, const char *code, const char *mes
     return result;
 }
 
+/* True only if both listings are complete and neither has the name. */
+static bool branch_gone(struct output *o, int dirfd, const char *name)
+{
+    char local[sizeof ((struct session *)0)->branch + 12], cached[sizeof local + 8];
+    snprintf(local, sizeof local, "refs/heads/%s", name);
+    snprintf(cached, sizeof cached, "refs/remotes/*/%s", name);
+    if (GIT_AT(o, dirfd, "for-each-ref", "--format=%(refname)", local, cached) || o->warned)
+        return false;
+    /* A literal pattern also lists the branches below the name. */
+    size_t length = strlen(local);
+    for (size_t i = 0; i < o->len;) {
+        const char *line = o->data + i, *end = memchr(line, '\n', o->len - i);
+        if (!end || !strncmp(line, "refs/remotes/", 13) ||
+            ((size_t)(end - line) == length && !memcmp(line, local, length)))
+            return false;
+        i = (size_t)(end - o->data) + 1;
+    }
+    /* The pattern does not cross the slash in a remote name such as team/origin. */
+    if (GIT_AT(o, dirfd, "remote") || o->warned)
+        return false;
+    char *remotes = strdup(o->data);
+    if (!remotes)
+        return false;
+    bool gone = true;
+    for (char *remote = remotes, *end; gone && (end = strchr(remote, '\n')); remote = end + 1) {
+        *end = 0;
+        if (!strchr(remote, '/'))
+            continue;
+        char ref[4096];
+        int n = snprintf(ref, sizeof ref, "refs/remotes/%s/%s", remote, name);
+        gone = n > 0 && (size_t)n < sizeof ref &&
+               GIT_AT(o, dirfd, "show-ref", "--exists", ref) == 2;
+    }
+    free(remotes);
+    /* Git passes over a folder of refs that it cannot read. */
+    return gone && refs_readable(o, dirfd);
+}
+
 enum saved_worktree_state session_now(const struct session *s, struct session *now,
                                      struct output *o, struct operation *op,
-                                     enum saved_commit *commit)
+                                     enum saved_commit *commit, struct saved_names *names)
 {
     struct saved_worktree worktree;
     enum saved_worktree_state state = saved_worktree_open(&worktree, s->root);
@@ -300,12 +338,20 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
         *op = (struct operation){0};
     if (commit)
         *commit = SAVED_COMMIT_NONE;
+    if (names)
+        *names = (struct saved_names){0};
     if (state == SAVED_WORKTREE_AVAILABLE) {
         int inspected = (op ? snapshot_folders : revision_at_fd)(now, o, worktree.fd, s->root);
         if (op && !inspected)
             pending_operation(op, o, worktree.fd);
         if (commit && !inspected)
             *commit = saved_commit_at_fd(o, worktree.fd, s->head, now->head);
+        if (names && !inspected && *s->branch && strcmp(s->branch, now->branch))
+            names->branch_gone = branch_gone(o, worktree.fd, s->branch);
+        /* Containment by the current HEAD is not enough to drop the advice. */
+        if (names && !inspected && !*s->branch && *commit == SAVED_COMMIT_CONTAINED &&
+            strcmp(s->head, now->head))
+            names->commit_named = commit_named_at_fd(o, worktree.fd, s->head) > 0;
         enum saved_worktree_state after = saved_worktree_unchanged(&worktree, s->root);
         state = after != SAVED_WORKTREE_AVAILABLE ? after :
                 inspected ? SAVED_WORKTREE_ERROR : SAVED_WORKTREE_AVAILABLE;
@@ -315,6 +361,8 @@ enum saved_worktree_state session_now(const struct session *s, struct session *n
                 *op = (struct operation){0};
             if (commit)
                 *commit = SAVED_COMMIT_NONE;
+            if (names)
+                *names = (struct saved_names){0};
         }
         saved_worktree_close(&worktree);
     }
@@ -356,11 +404,13 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
     struct session now = {0};
     struct operation op = {0};
     enum saved_commit commit = SAVED_COMMIT_NONE;
+    struct saved_names names = {0};
     struct output *o = malloc(sizeof *o);
     if (!o)
         return error_result(json, 2, CODE_OTHER, "Out of memory.");
     enum saved_worktree_state state = session_now(s, &now, o, path_only ? NULL : &op,
-                                                  path_only ? NULL : &commit);
+                                                  path_only ? NULL : &commit,
+                                                  path_only || json ? NULL : &names);
     const char *unfinished = state == SAVED_WORKTREE_ERROR ? git_unfinished(o) : NULL;
     char cause[80];
     snprintf(cause, sizeof cause, "%s%s", unfinished ? unfinished :
@@ -415,15 +465,22 @@ int show_session(const struct session *s, size_t number, bool json, bool path_on
                 const char *fact, *advice;
                 if (saved_commit_text(commit, &fact, &advice))
                     printf("Warning  %s\n         %s\n", fact, advice);
-                /* A comparison needs a commit at both ends. */
-                if (*s->head && *now.head && commit != SAVED_COMMIT_MISSING)
+                /* A new clone may never have had the branch. */
+                if (names.branch_gone)
+                    puts(commit == SAVED_COMMIT_MISSING ?
+                         "Warning  No branch here has the saved name." :
+                         "Warning  The saved branch no longer exists in this checkout.");
+                /* A comparison needs two different commits. */
+                if (*s->head && *now.head && strcmp(s->head, now.head) &&
+                    commit != SAVED_COMMIT_MISSING)
                     printf("Inspect  j resume %zu --changes\n", number);
                 if (commit == SAVED_COMMIT_UNREFERENCED)
                     printf("         git show %s   in that checkout\n", s->head);
-                if (!*s->branch && commit != SAVED_COMMIT_MISSING && strcmp(s->head, now.head))
+                if (!*s->branch && commit != SAVED_COMMIT_MISSING && strcmp(s->head, now.head) &&
+                    !names.commit_named)
                     printf("First    Give the saved commit a branch: git branch NEW_NAME %s\n"
                            "         The pause was on a detached HEAD.\n", s->head);
-                else if (*s->branch && strcmp(s->branch, now.branch))
+                else if (*s->branch && strcmp(s->branch, now.branch) && !names.branch_gone)
                     puts("First    Return to the saved branch if the note belongs there.");
                 puts("Record   j pause --keep-note from that checkout (keeps the note)\n"
                      "         This replaces the saved branch and commit.");
@@ -793,7 +850,12 @@ int workspace(int argc, char **argv)
                               "No such saved project. Try j recent or j pause.");
     else if (changes) {
         const char *code, *error = show_changes(&h->items[number - 1], json, &code);
-        if (error)
+        const char *fact, *advice;
+        if (error && !json && !strcmp(code, CODE_SAVED_COMMIT_MISSING) &&
+            saved_commit_text(SAVED_COMMIT_MISSING, &fact, &advice)) {
+            fprintf(stderr, "j: %s\n   %s\n", fact, advice); /* Fits 80 columns. */
+            result = 2;
+        } else if (error)
             result = error_result(json, 2, code, error);
     } else
         result = show_session(&h->items[number - 1], number, json, path);

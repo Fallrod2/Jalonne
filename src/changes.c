@@ -41,6 +41,26 @@ static int search_commit(void *context, const char *data, size_t len)
     return 0;
 }
 
+int commit_named_at_fd(struct output *o, int dirfd, const char *id)
+{
+    /* A walk by commit date can miss a path when clocks were wrong. This one cannot:
+     * no commit between a ref and this one is an ancestor of its parents, so Git
+     * excludes none of them. One walk serves all refs, unlike for-each-ref --contains. */
+    char parents[65 + 2];
+    int n = snprintf(parents, sizeof parents, "%s^@", id);
+    if (n < 0 || (size_t)n >= sizeof parents)
+        return -1;
+    struct commit_search search = {.id = id, .size = strlen(id)};
+    if (git_stream(o, dirfd, (char *const[]){"rev-list", "--branches", "--remotes", "--tags",
+                                             "--not", parents, "--", NULL},
+                   search_commit, &search) || o->warned || search.at)
+        return -1;
+    if (search.found)
+        return 1;
+    /* Git lists the other refs when it cannot read a folder of them. */
+    return refs_readable(o, dirfd) ? 0 : -1;
+}
+
 enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *saved,
                                      const char *head)
 {
@@ -69,20 +89,9 @@ enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *sa
     if (o->len != n + 1 || memcmp(o->data, id, n) || o->data[n] != '\n' ||
         GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository") || strcmp(o->data, "false\n"))
         return SAVED_COMMIT_UNKNOWN;
-    /* That walk goes by commit date, so wrong clocks can hide a path. This one cannot:
-     * no commit between a ref and the saved one is an ancestor of its parents, so Git
-     * excludes none of them. One walk serves all refs, unlike for-each-ref --contains. */
-    char parents[sizeof id + 2];
-    snprintf(parents, sizeof parents, "%s^@", id);
-    struct commit_search search = {.id = id, .size = n};
-    if (git_stream(o, dirfd, (char *const[]){"rev-list", "--branches", "--remotes", "--tags",
-                                             "--not", parents, "--", NULL},
-                   search_commit, &search) || o->warned || search.at)
-        return SAVED_COMMIT_UNKNOWN;
-    if (search.found)
-        return SAVED_COMMIT_CONTAINED;
-    /* Git lists the other refs when it cannot read a folder of them. */
-    return refs_readable(o, dirfd) ? SAVED_COMMIT_UNREFERENCED : SAVED_COMMIT_UNKNOWN;
+    int named = commit_named_at_fd(o, dirfd, id);
+    return named < 0 ? SAVED_COMMIT_UNKNOWN :
+           named ? SAVED_COMMIT_CONTAINED : SAVED_COMMIT_UNREFERENCED;
 }
 
 void saved_commit_json(enum saved_commit commit)
@@ -95,7 +104,7 @@ void saved_commit_json(enum saved_commit commit)
 
 #define COMMIT_MISSING "The saved commit is not available in this checkout."
 #define COMMIT_MISSING_ADVICE \
-    "Look for the earlier checkout or a backup before you record a new pause."
+    "Check unfetched branches, old checkouts and backups before a new pause."
 
 bool saved_commit_text(enum saved_commit commit, const char **fact, const char **advice)
 {

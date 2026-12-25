@@ -465,7 +465,7 @@ static int load_detail(struct page *p, const struct session *s)
     struct output *o = malloc(sizeof *o);
     if (!o)
         return -1;
-    p->state = session_now(s, &p->now, o, &p->operation, &p->commit);
+    p->state = session_now(s, &p->now, o, &p->operation, &p->commit, NULL);
     free(o);
     size_t length;
     FILE *out = open_memstream(&p->text, &length);
