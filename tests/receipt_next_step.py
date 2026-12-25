@@ -3,9 +3,11 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess as sp
 import sys
 import tempfile
+import threading
 
 BIN = Path(sys.argv[1]).resolve()
 if not __debug__:
@@ -484,4 +486,47 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     text = hint("revision", "FAIL", "different", "--tag", "tree", code=2)
     assert "does not lead to a commit" in text, text
     assert hint("revision", "SKIPPED", "no comparison", "--offline", code=2) is None
+
+    # A server that accepts connections without answering times out with a network hint.
+    hung = root / "hung"
+    hung.mkdir()
+    git(hung, "init", "-q", "-b", "main")
+    git(hung, "config", "user.name", "Fixture")
+    git(hung, "config", "user.email", "fixture@example.invalid")
+    git(hung, "commit", "--allow-empty", "-qm", "init")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(4)
+        port = srv.getsockname()[1]
+        held = []
+
+        def accept_all():
+            try:
+                while True:
+                    conn, _ = srv.accept()
+                    held.append(conn)
+            except OSError:
+                pass
+
+        threading.Thread(target=accept_all, daemon=True).start()
+        git(hung, "remote", "add", "origin", f"https://127.0.0.1:{port}/x.git")
+        saved_env = dict(env)
+        for key in ("GIT_ALLOW_PROTOCOL", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+                    "http_proxy", "https_proxy", "all_proxy"):
+            env.pop(key, None)
+        env["NO_PROXY"] = "*"
+        env["no_proxy"] = "*"
+        env["JALONNE_GIT_TIMEOUT"] = "2"
+        try:
+            text = hint("remote_commit", "UNKNOWN",
+                        "Git check timed out, see JALONNE_GIT_TIMEOUT",
+                        code=2, cwd=hung)
+        finally:
+            env.clear()
+            env.update(saved_env)
+            for conn in held:
+                conn.close()
+    assert "server or a login helper did not answer in time" in text, text
+    assert "check the network" in text and "git ls-remote" in text, text
+    assert "127.0.0.1" not in text and str(port) not in text, text
     print("ok receipt names the next step for branches, tags and another checkout")
