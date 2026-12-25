@@ -1836,10 +1836,10 @@ static void other_submodules(struct report *r, struct output *o, const struct in
         check(r, "other_submodules", WARNING,
               "another local branch records a submodule commit on no cached remote branch");
         hint(r, WARNING, found.advice == PUSH_AFTER_FETCH ?
-             "Run git ls-tree -r --full-tree BRANCH and find mode 160000. In that submodule, run "
+             "Run git ls-tree -r --full-tree refs/heads/BRANCH and find mode 160000. In that submodule, run "
              "git remote set-branches REMOTE '*', then git fetch REMOTE. If this line stays, "
              "push the commit from there" DELETE_INSTEAD :
-             "Run git ls-tree -r --full-tree BRANCH and find mode 160000. In that submodule, "
+             "Run git ls-tree -r --full-tree refs/heads/BRANCH and find mode 160000. In that submodule, "
              "push the commit unless git branch -r --contains finds it" DELETE_INSTEAD);
     } else if (found.refs < 0) {
         const char *detail = "submodule commits of other local branches not compared";

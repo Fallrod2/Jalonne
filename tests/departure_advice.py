@@ -402,6 +402,7 @@ def old_branch():
         git(cwd, "add", "lib")
         git(cwd, "commit", "-qm", "library again")
         git(cwd, "push", "-q")
+        git(cwd, "tag", f"topic-{way}", "origin/main")  # Git shows it for the short name.
         hint = state(cwd, 1)
         assert ("set-branches" in hint) == (way == "limited"), hint
         words = dict(PATH="lib", ID=tip, BRANCH=f"topic-{way}", NAME="kept")
