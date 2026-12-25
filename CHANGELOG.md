@@ -15,6 +15,8 @@
 - The submodule hint of departure and receipt names a `git diff` command that also shows the difference when Git is told to ignore submodules (#586).
 - The saved context view of `j -i` says when Git timed out, was killed, could not start or is older than 2.45, instead of `Saved worktree unavailable` (#590).
 - Departure warns about a main checkout hidden by `core.bare=true` when its Git directory is separate, as in a submodule or after `git clone --separate-git-dir` (#594).
+- Departure points to the index of a `(bare)` entry, and the guide tells how to review it and end the warning (#594).
+- Departure no longer says `current only` beside a linked worktree when `GIT_WORK_TREE` names the folder of a bare `.git` that has no index (#594).
 - Departure no longer counts a bare repository as another checkout after `git sparse-checkout set` in a linked worktree, with Git versions such as 2.47 that list it as one (#595).
 
 ## [0.8.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.8.0) — 2026-12-25
