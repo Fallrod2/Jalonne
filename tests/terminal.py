@@ -140,7 +140,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-pty-") as tmp:
                     os.write(master, b"\r")
                     until(b"j/k move")
                     os.write(master, b"r")
-                    until(b">  1")
+                    until(b">  2")
                     os.write(master, b"q")
                 elif leave == "interrupt":
                     os.write(master, b"\x03")

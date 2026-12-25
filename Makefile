@@ -71,6 +71,7 @@ TEST_SCRIPTS = \
 	tests/submodule_push.py \
 	tests/dashboard.py \
 	tests/dashboard_changes.py \
+	tests/dashboard_stale.py \
 	tests/compact_view.py \
 	tests/terminal.py \
 	tests/terminal_scroll.py \

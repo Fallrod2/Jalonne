@@ -442,6 +442,9 @@ struct page {
     enum saved_commit commit;
     char *text;
     size_t first, room, total;  /* Rows, as last drawn. */
+    struct history *latest;     /* Saved context only: history as it opened. */
+    size_t entry;               /* Its entry there, unless stale says why not. */
+    const char *stale;
 };
 
 static void add_check(struct report *r, enum state state, const char *id, const char *detail)
@@ -558,6 +561,23 @@ static int load_detail(struct page *p, const struct session *s)
     return finish(out);
 }
 
+/* Show the entry as saved now, which may not be the one the list read. */
+static int load_context(struct page *p, const char *root)
+{
+    p->latest = malloc(sizeof *p->latest);
+    if (!p->latest)
+        return -1;
+    p->stale = history_reread(p->latest, root, &p->entry);
+    if (!p->stale)
+        return load_detail(p, &p->latest->items[p->entry]);
+    size_t length;
+    FILE *out = open_memstream(&p->text, &length);
+    if (!out)
+        return -1;
+    fprintf(out, "Warning  %s\n%s\n", p->stale, STALE_NEXT);
+    return finish(out);
+}
+
 /* Bytes that fit in one row, preferably ending at a space. */
 static size_t row_length(const char *p, int width)
 {
@@ -615,6 +635,8 @@ static int detail_header(const struct page *p, const struct history *h,
     fputs("RESUME   ", stdout);
     project_field(h, s->root, v->width - 10, false);
     putchar('\n');
+    if (p->stale)
+        return 1;
     revision("Saved", s, v);
     bool available = p->state == SAVED_WORKTREE_AVAILABLE;
     int used = 2;
@@ -662,8 +684,13 @@ static void draw_page(struct page *p, const struct board *b, bool departing,
 {
     fputs("\033[H\033[2J", stdout);
     const struct history *h = &b->history;
-    int used = departing ? departure_header(p, h, &b->here, v) :
-                           detail_header(p, h, &h->items[v->selected], v);
+    int used;
+    if (departing)
+        used = departure_header(p, h, &b->here, v);
+    else if (p->stale) /* Only its name: the list's entry is not current. */
+        used = detail_header(p, h, &h->items[v->selected], v);
+    else
+        used = detail_header(p, p->latest, &p->latest->items[p->entry], v);
     rule(v);
     /* The rule, two footer rows and the cursor row also need space. */
     size_t room = (size_t)(v->rows - used - 4);
@@ -731,8 +758,14 @@ static int browse(struct board *b, struct screen *v)
             bool failed = !next || refresh(next);
             int stop = cancel_end();
             if (!failed && !stop) {
+                /* Stay on the same project when its position changed. */
+                size_t same = 0;
+                for (size_t i = 0; v->selected < b->history.count && i < next->history.count; i++)
+                    if (!strcmp(next->history.items[i].root,
+                                b->history.items[v->selected].root))
+                        same = i;
                 *b = *next;
-                v->selected = 0;
+                v->selected = same;
             }
             free(next);
             if (failed) {
@@ -761,11 +794,13 @@ static int browse(struct board *b, struct screen *v)
             v->selected--;
         if (view != LIST) {
             free(page.text);
+            free(page.latest);
             page = (struct page){0};
             show_checking();
             cancel_begin();
-            bool failed = view == DETAIL ? load_detail(&page, &b->history.items[v->selected])
-                                         : load_departure(&page);
+            bool failed = view == DETAIL ?
+                          load_context(&page, b->history.items[v->selected].root) :
+                          load_departure(&page);
             int stop = cancel_end();
             if (stop && stop != 27)
                 break;
@@ -779,6 +814,7 @@ static int browse(struct board *b, struct screen *v)
         }
     }
     free(page.text);
+    free(page.latest);
     terminal_close();
     return result;
 }
