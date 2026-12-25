@@ -33,6 +33,13 @@ static void hint(struct report *r, enum state state, const char *text)
         printf("         %s\n", text);
 }
 
+/* Git's warning names a ref file that it left out. A copy can be the only name of a commit. */
+static void incomplete_hint(struct report *r, enum state state, const char *command)
+{
+    hint(r, state, command);
+    hint(r, state, "Compare and keep a copy before you move anything out of .git");
+}
+
 static void changes(struct report *r, const char *id, int count, const char *reason)
 {
     char detail[64];
@@ -1406,6 +1413,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     if (missing || gone || unfetched || requests || ahead || behind || circular || !all_listed ||
         unjudged)
         hint(r, status, "Review individual branches with git branch -vv");
+    if (!all_listed)
+        incomplete_hint(r, status, "Run git branch: a warning there can name a file in .git");
     if (odd)
         hint(r, status, "Find the type of each branch object with git for-each-ref refs/heads");
     /* A path can be a network share, so this never changes the verdict. */
@@ -2025,7 +2034,9 @@ static bool tags(struct report *r, struct output *o, const char *path, int dirfd
     enum state status = !complete || unjudged ? UNKNOWN : other || outside ? WARNING :
                         damaged ? UNKNOWN : PASS;
     check(r, "tags", status, summary);
-    if (total)
+    if (!complete)
+        incomplete_hint(r, status, "Run git tag: a warning there can name a file in .git");
+    else if (total)
         hint(r, status, "Uses cached remote branches only. Cannot tell if a tag was pushed.");
     if (outside)
         hint(r, status, "If the server has your tags, run git config --add remote.REMOTE.fetch "
