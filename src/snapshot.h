@@ -227,6 +227,10 @@ enum submodule_folders inspected_submodules(const struct inspection *in, struct 
 /* Inspect the worktree at dirfd, or the current directory when it is negative.
  * 0 on success, -1 if any part of the state is unreadable. */
 int pending_operation(struct operation *op, struct output *o, int dirfd);
+/* Whether Git can list every branch, remote-tracking branch and tag of the
+ * repository at dirfd. It passes over a folder it cannot read without a warning.
+ * False also covers any incomplete inspection. Damaged content goes unnoticed. */
+bool refs_readable(struct output *o, int dirfd);
 /* Known unfinished work. False for incomplete evidence, so test kind first. */
 bool operation_pending(const struct operation *op);
 /* Describe op, including "none" and missing evidence, in shorter words if the

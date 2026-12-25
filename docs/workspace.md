@@ -103,7 +103,7 @@ If the current commit is not the saved one, resume asks Git whether the current 
 | --- | --- | --- |
 | No branch or tag in this checkout contains the saved commit | An amend or a rebase of your own does this. So does `git pull --rebase` after a teammate force-pushed the branch without your commit, and your work is then no longer in it. | Review `j resume N --changes` and the saved commit before you record a new pause. To keep the commit, give it a branch with `git branch NEW_NAME COMMIT`. |
 | The saved commit is not available in this checkout | The commit is not in this repository, for example in a new clone after unpushed work, after a rebase and garbage collection, or in a shallow clone that starts later. Resume does not claim a cause. | Look for the earlier checkout or a backup before you record a new pause. |
-| Cannot tell whether a branch or tag still contains the saved commit | A Git query failed, an [alternate store](departure.md#borrowed-history) is unavailable or the commit is here but the history is shallow. | Check the commit before you record a new pause. |
+| Cannot tell whether a branch or tag still contains the saved commit | A Git query failed, an [alternate store](departure.md#borrowed-history) is unavailable, a folder of refs in the Git directory cannot be read, or the commit is here but the history is shallow. | Check the commit before you record a new pause. |
 
 These warnings matter because departure and receipt only look at commits that are still in the checkout, and a new pause replaces the saved commit ID. Stashes and the reflog are not searched. Git removes a commit that no name contains after some time. The interactive detail shows the same warning, and [sweep](sweep.md) a short form. Exit codes do not change.
 

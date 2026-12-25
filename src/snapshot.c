@@ -308,6 +308,80 @@ int pending_operation(struct operation *op, struct output *o, int dirfd)
     return operation_in(op, o, dirfd, files, dir);
 }
 
+enum { MAX_REF_DEPTH = 64, MAX_REF_ENTRIES = 1000000 };
+
+/* Follow links as Git does. The limits end a walk through links that form a loop. */
+static bool readable_below(int parent, const char *name, int depth, int *visited)
+{
+    struct stat st;
+    if (fstatat(parent, name, &st, 0)) {
+        char target[14];
+        if (errno != ENOENT)
+            return false;
+        /* Nothing there, or an old symbolic ref such as origin/HEAD, which names
+         * another ref. Any other dangling link can hide refs. */
+        ssize_t n = readlinkat(parent, name, target, sizeof target);
+        return n < 0 ? errno == ENOENT : n > 13 && !memcmp(target, "refs/remotes/", 13);
+    }
+    if (!S_ISDIR(st.st_mode)) /* Git reports a ref that it cannot read. */
+        return true;
+    int fd = depth > MAX_REF_DEPTH ? -1 :
+             openat(parent, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    DIR *dir = fd < 0 ? NULL : fdopendir(fd);
+    if (!dir) {
+        bool absent = depth <= MAX_REF_DEPTH && fd < 0 && errno == ENOENT;
+        if (fd >= 0)
+            close(fd);
+        return absent;
+    }
+    bool readable = true;
+    while (readable) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) {
+            readable = !errno;
+            break;
+        }
+        /* Git ignores hidden entries and its own lock files. */
+        size_t n = strlen(entry->d_name);
+        if (*entry->d_name == '.' || (n >= 5 && !strcmp(entry->d_name + n - 5, ".lock")))
+            continue;
+        readable = ++*visited <= MAX_REF_ENTRIES &&
+                   readable_below(fd, entry->d_name, depth + 1, visited);
+    }
+    closedir(dir);
+    return readable;
+}
+
+bool refs_readable(struct output *o, int dirfd)
+{
+    if (GIT_AT(o, dirfd, "rev-parse", "--show-ref-format", "--git-common-dir"))
+        return false;
+    char *path = memchr(o->data, '\n', o->len);
+    if (!path || o->data[o->len - 1] != '\n' || memchr(o->data, 0, o->len))
+        return false;
+    *path++ = 0;
+    o->data[o->len - 1] = 0;
+    /* Without its tables Git cannot read HEAD either, so no caller gets here. */
+    if (!strcmp(o->data, "reftable"))
+        return true;
+    if (strcmp(o->data, "files"))
+        return false;
+    int common = openat(dirfd, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int refs = common < 0 ? -1 :
+               openat(common, "refs", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int visited = 0;
+    bool readable = refs >= 0 &&
+        readable_below(refs, "heads", 0, &visited) &&
+        readable_below(refs, "remotes", 0, &visited) &&
+        readable_below(refs, "tags", 0, &visited);
+    if (refs >= 0)
+        close(refs);
+    if (common >= 0)
+        close(common);
+    return readable;
+}
+
 bool operation_pending(const struct operation *op)
 {
     return op->kind && (op->autostash || strcmp(op->kind, "none"));

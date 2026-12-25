@@ -16,6 +16,31 @@ static bool current_head(struct output *o, int dirfd, const char *root, char hea
            resolve_commit_at_fd(o, dirfd, NULL, head);
 }
 
+/* Look for one ID in a list of them. */
+struct commit_search {
+    const char *id;
+    size_t size, at;
+    bool differs, found;
+};
+
+static int search_commit(void *context, const char *data, size_t len)
+{
+    struct commit_search *s = context;
+    for (size_t i = 0; i < len; i++) {
+        if (data[i] == '\n') {
+            if (s->at != s->size)
+                return -1;
+            s->found = s->found || !s->differs;
+            s->at = 0;
+            s->differs = false;
+        } else if (s->at == s->size)
+            return -1;
+        else
+            s->differs |= data[i] != s->id[s->at++];
+    }
+    return 0;
+}
+
 enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *saved,
                                      const char *head)
 {
@@ -44,11 +69,20 @@ enum saved_commit saved_commit_at_fd(struct output *o, int dirfd, const char *sa
     if (o->len != n + 1 || memcmp(o->data, id, n) || o->data[n] != '\n' ||
         GIT_AT(o, dirfd, "rev-parse", "--is-shallow-repository") || strcmp(o->data, "false\n"))
         return SAVED_COMMIT_UNKNOWN;
-    /* That walk goes by commit date, so wrong clocks can hide a path. This one cannot. */
-    if (GIT_AT(o, dirfd, "for-each-ref", "--count=1", "--format=%(objectname)", "--contains", id,
-               "refs/heads", "refs/remotes", "refs/tags") || o->warned)
+    /* That walk goes by commit date, so wrong clocks can hide a path. This one cannot:
+     * no commit between a ref and the saved one is an ancestor of its parents, so Git
+     * excludes none of them. One walk serves all refs, unlike for-each-ref --contains. */
+    char parents[sizeof id + 2];
+    snprintf(parents, sizeof parents, "%s^@", id);
+    struct commit_search search = {.id = id, .size = n};
+    if (git_stream(o, dirfd, (char *const[]){"rev-list", "--branches", "--remotes", "--tags",
+                                             "--not", parents, "--", NULL},
+                   search_commit, &search) || o->warned || search.at)
         return SAVED_COMMIT_UNKNOWN;
-    return o->len ? SAVED_COMMIT_CONTAINED : SAVED_COMMIT_UNREFERENCED;
+    if (search.found)
+        return SAVED_COMMIT_CONTAINED;
+    /* Git lists the other refs when it cannot read a folder of them. */
+    return refs_readable(o, dirfd) ? SAVED_COMMIT_UNREFERENCED : SAVED_COMMIT_UNKNOWN;
 }
 
 void saved_commit_json(enum saved_commit commit)
