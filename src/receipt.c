@@ -1297,7 +1297,7 @@ static void submodule_commits(struct report *r, struct output *o, const char *ro
         return;
     const char *detail;
     enum state state = submodule_refs_row(refs, &detail);
-    r->hint = SUBMODULE_REFS_HINT;
+    r->hint = submodule_refs_hint(refs);
     check(r, "submodule_uncached", state, detail);
 }
 

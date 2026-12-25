@@ -4,7 +4,7 @@
 
 [Accueil du projet](../../README.md) · [Commandes](../commands.md) · [Confidentialité](../privacy.md) · [Contribuer](../../CONTRIBUTING.md)
 
-La [version 0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) permet de vérifier ou d’effacer un projet en pause depuis n’importe quel dossier, et signale mieux les erreurs de rendu. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
+La [version 0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) prévient quand le projet enregistre un commit de sous-module que personne d’autre ne peut récupérer, et dit quand Git n’a pas terminé une vérification. La commande `j`, les sessions enregistrées et les liens de téléchargement restent valides.
 
 ## Essayer Jalonne en deux minutes
 
@@ -227,7 +227,7 @@ Depuis la version 0.6.0, `j forget --project api` efface la session et la note d
 
 ### Les lignes qui demandent une action
 
-Ces lignes n’apparaissent que s’il y a quelque chose à signaler, sauf `ignored_files`, toujours présente dans un reçu. La plupart viennent de la version de développement 0.6.0. Les lignes `SKIPPED` ne changent pas le code de sortie : il peut rester **0**. `WARNING` donne le code 1 et `UNKNOWN` le code 2.
+Ces lignes n’apparaissent que s’il y a quelque chose à signaler, sauf `ignored_files`, toujours présente dans un reçu. La plupart datent de la version 0.6.0, et celles des commits de sous-modules de la 0.7.0. Les lignes `SKIPPED` ne changent pas le code de sortie : il peut rester **0**. `WARNING` donne le code 1 et `UNKNOWN` le code 2.
 
 | Ligne | Commande et résultat | Signification et prochaine étape |
 | --- | --- | --- |
@@ -241,29 +241,39 @@ Ces lignes n’apparaissent que s’il y a quelque chose à signaler, sauf `igno
 | `https_identity` | `receipt` : `WARNING` ou `UNKNOWN` | La vérification du certificat HTTPS est désactivée ou son réglage est ambigu. [Fais confiance au certificat de ton école](../configuration.md#https-certificates) au lieu de désactiver la vérification. |
 | `outside_links` | `receipt`, `departure` : `WARNING` ou `UNKNOWN` | Un lien symbolique enregistré sort du dépôt, ou les liens n’ont pas tous pu être vérifiés. [Remplace le lien par les fichiers](../departure.md#links-that-leave-the-repository), puis fais un commit et un push. |
 | `embedded_repos` | `receipt`, `departure` : `WARNING` ou `UNKNOWN` | Un dépôt Git imbriqué est enregistré sans ses fichiers, ou ce point n’a pas pu être vérifié. Suis le [guide des dépôts imbriqués](../departure.md#embedded-git-repositories). |
-| `local_submodules` | `receipt`, `departure` : `WARNING` (`UNKNOWN` possible avec `departure`) | L’adresse d’un sous-module ne fonctionne que sur ta machine ou dans ton dépôt. Publie ce dépôt, lance `git submodule set-url CHEMIN ADRESSE`, puis fais un commit et un push. Voir [les sous-modules locaux](../departure.md#submodules-on-this-machine). |
+| `local_submodules` | `receipt`, `departure` : `WARNING` (`UNKNOWN` possible avec `departure`) | L’adresse d’un sous-module ne fonctionne que sur ta machine ou dans ton dépôt. Publie ce dépôt, lance `git submodule set-url CHEMIN ADRESSE`, puis `git -C CHEMIN fetch --prune` pour oublier les branches de l’ancienne adresse. Fais ensuite un commit et un push. Voir [les sous-modules locaux](../departure.md#submodules-on-this-machine). |
 | `submodule_files` | `receipt`, `departure` : `UNKNOWN` | Un dossier de sous-module contient des fichiers sans `.git` utilisable, ou les dossiers sont illisibles. Copie d’abord ce dossier ailleurs, car `git submodule update` peut [remplacer tes modifications](../departure.md#submodule-folders-without-a-usable-git). |
 | `submodule_commit` | `receipt`, `departure` : `UNKNOWN` | Git ne peut lire aucun commit dans un dépôt de sous-module. Copie le dossier avant toute réparation, puis lance `git log -1` dans chaque sous-module pour [le trouver](../departure.md#submodule-repositories-without-a-commit). |
-| `submodule_uncached` | `receipt`, `departure` : `WARNING`, `UNKNOWN` ou `SKIPPED` | Ton projet enregistre un commit de sous-module absent des branches distantes en cache, ou la comparaison est impossible. Lance `j departure` dans chaque sous-module, puis [pousse le commit depuis le sous-module](#sous-modules). |
-| `submodule_changes` | `receipt`, `departure` : `SKIPPED` | Une partie des fichiers modifiés sont des sous-modules, souvent restés en arrière après un pull. Lance `git diff --submodule` [avant de faire un commit](#sous-modules). |
+| `submodule_uncached` | `receipt`, `departure` : `WARNING`, `UNKNOWN` ou `SKIPPED` | Ton projet enregistre un commit de sous-module absent des branches distantes en cache, ou la comparaison est impossible. `git submodule status --cached` liste les commits enregistrés : [pousse celui qui manque depuis son sous-module](#sous-modules). |
+| `submodule_changes` | `receipt`, `departure` : `SKIPPED` | Une partie des fichiers modifiés sont des sous-modules, souvent restés en arrière après un pull. Lance `git diff HEAD --submodule` [avant de faire un commit](#sous-modules). |
 | `history` | `departure` : `UNKNOWN` | L’historique est incomplet ou n’a pas pu être vérifié. C’est le cas de tout clone superficiel (shallow) : `git fetch --unshallow` récupère l’historique complet depuis le serveur. |
 
 La [référence du reçu](../specifications/receipt.md#check-reference) et la [référence du départ](../departure.md#check-reference) décrivent chaque ligne en anglais.
 
 ### Sous-modules
 
-Un commit fait dans un sous-module se pousse depuis ce sous-module. Si tu ne pousses que le projet principal, le rendu désigne un commit qui n’existe que sur ta machine et un clone récursif échoue. `submodule_uncached` le signale à partir des branches distantes en cache, sans contacter de serveur. Si un camarade a poussé ce commit, lance d’abord `git fetch` dans le sous-module. Dans un sous-module limité à une seule branche (`--single-branch` ou `--depth`), lance avant cela `git remote set-branches origin '*'`. Un sous-module superficiel (shallow) donne souvent `UNKNOWN` sans erreur de ta part : `git fetch --unshallow` récupère son historique. Une branche de ton propre fork suffit à ce contrôle : vérifie que l’adresse dans `.gitmodules` mène bien à un dépôt qui contient le commit. Si HEAD y est détaché, crée une branche avec `git switch -c NOM` avant de pousser.
+Un commit fait dans un sous-module se pousse depuis ce sous-module. Si tu ne pousses que le projet principal, le rendu désigne un commit qui n’existe que sur ta machine et un clone récursif échoue. `submodule_uncached` le signale à partir des branches distantes en cache, sans contacter de serveur. Si un camarade a poussé ce commit, lance d’abord `git fetch` dans le sous-module. Dans un sous-module limité à une seule branche (`--single-branch` ou `--depth`), lance avant cela `git remote set-branches origin '*'`. Un sous-module superficiel (shallow) donne souvent `UNKNOWN` sans erreur de ta part : `git fetch --unshallow` récupère son historique. Une branche de ton propre fork suffit à ce contrôle : vérifie que l’adresse dans `.gitmodules` mène bien à un dépôt qui contient le commit.
+
+Le commit enregistré peut être différent de celui que le sous-module a sous la main, par exemple après un `git checkout main`. Trouve-le depuis le projet principal, puis publie-le sous un nouveau nom de branche :
+
+```sh
+git submodule status --cached
+git -C CHEMIN branch -r --contains ID
+git -C CHEMIN push origin ID:refs/heads/NOM
+```
+
+La deuxième commande n’affiche rien pour le sous-module concerné. Si le commit vient d’un tag `v1` de la bibliothèque et d’aucune branche, lance plutôt `git -C CHEMIN fetch origin refs/tags/v1:refs/remotes/origin/v1` : l’avertissement disparaît si le serveur a ce tag.
 
 Après un `git pull`, un sous-module mis à jour par un camarade reste sur son ancien commit. Il apparaît alors comme modifié, même si tu n’as rien changé. Compare les deux côtés avant tout commit :
 
 ```sh
-git diff --submodule
+git diff HEAD --submodule --ignore-submodules=none
 ```
 
 - Les lignes `<` et la mention `(rewind)` indiquent que ton dossier est en retard sur le commit enregistré. C’est normal après un pull.
 - Les lignes `>` sont des commits présents dans ton dossier seulement, en général les tiens. Pousse-les depuis le sous-module, puis enregistre-les avec `git add`.
 
-**Ne lance pas `git commit -a` avec un dossier en retard** : tu enregistrerais l’ancien commit et annulerais la mise à jour de ton camarade. Lance d’abord `j departure` dans le sous-module. S’il n’a ni modification ni commit non publié, `git submodule update` le replace sur le commit enregistré. Le [guide du départ](../departure.md#submodules-left-behind-by-a-pull) donne les détails en anglais.
+**Ne lance pas `git commit -a` avec un dossier en retard** : tu enregistrerais l’ancien commit et annulerais la mise à jour de ton camarade. Lance d’abord `j departure` dans le sous-module. S’il n’a ni modification ni commit non publié, `git submodule update` le replace sur le commit enregistré. Si cette commande échoue avec `did not contain`, l’adresse a peut-être changé : lance `git submodule sync`, puis réessaie. Sinon, l’auteur du commit doit le pousser depuis son sous-module. Le [guide du départ](../departure.md#submodules-left-behind-by-a-pull) donne les détails en anglais.
 
 ### Quand la révision diffère
 
@@ -345,7 +355,7 @@ Avec `ahead`, la ligne `unpushed` est aussi en `FAIL`, même si ta branche est d
 
 ## Noms, variables Git et codes de sortie
 
-Cette partie décrit la version 0.6.0.
+Cette partie décrit la version 0.7.0.
 
 ### Un nom qui commence par un tiret
 

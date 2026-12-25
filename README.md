@@ -4,7 +4,7 @@
 
 Jalonne is a small C17 terminal tool for developers and students who move between Git projects and machines. Find the right checkout, recover your next step and spot local changes before you leave. When a deadline matters, check the exact revision a Git server advertises.
 
-[Homebrew](docs/distribution.md#homebrew) · [Download v0.6.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.6.0) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
+[Homebrew](docs/distribution.md#homebrew) · [Download v0.7.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.7.0) · [Quickstart](docs/quickstart.md) · [Français](docs/fr/README.md) · [Commands](docs/commands.md) · [Replay the demo](docs/demo/README.md) · [Contribute](CONTRIBUTING.md)
 
 ![Review three paused projects with local edits, a matching cached upstream and missing tracking](docs/demo/sweep.svg)
 
@@ -38,16 +38,22 @@ In your own trusted worktrees, use the arrow keys to browse, **Enter** for a not
 
 These commands work offline. No daemon, account, AI service or telemetry. Cached upstreams can be stale. Notes and paths stay in [unencrypted private files](docs/privacy.md). Only use Git checks in trusted clones.
 
-### What’s new in 0.6.0
+### What’s new in 0.7.0
 
-Check or remove one project saved with `j pause`, from any folder. Here its folder is named `api`.
+If your project has submodules, `j departure`, `j receipt` and `j sweep` now warn when it records a [submodule commit that nobody else can fetch](docs/departure.md#submodule-commits-that-others-cannot-fetch), because it was committed there but not pushed. When Git times out or is killed, the checks say so instead of guessing.
+
+Read the [changes and upgrade notes](CHANGELOG.md) before you update a script. The Homebrew formula moves to a new release in a separate step after publication, so check `j --version`.
+
+### Work on a paused project from any folder
+
+Check or remove one project saved with `j pause`. Here its folder is named `api`.
 
 ```sh
 j departure --project api
 j forget --project api
 ```
 
-The first command [checks that project](docs/departure.md) without changing directory. The second [removes its saved session and note](docs/workspace.md#forget-one-saved-session). Your files stay in place. If the name starts with a dash, write `--project=-lab`. In `j -i`, press **c** to see the paths changed in commits since the pause. Read the [changes and upgrade notes](CHANGELOG.md) before you update a script. The Homebrew formula moves to a new release in a separate step after publication, so check `j --version`.
+The first command [checks that project](docs/departure.md) without changing directory. The second [removes its saved session and note](docs/workspace.md#forget-one-saved-session). Your files stay in place. If the name starts with a dash, write `--project=-lab`. In `j -i`, press **c** to see the paths changed in commits since the pause.
 
 ### Compare committed paths
 
