@@ -1514,6 +1514,35 @@ static bool unrelated(struct output *o, const char *local, const char *live)
            !o->warned && !why(NULL);
 }
 
+/* Whether the target had commit before, although it lacks it now: its cached copy still
+ * contains it, or the reflog of that copy lists it. At most two Git calls. A copy that no
+ * fetch updates, a missing reflog and a failed query prove nothing. */
+static bool seen_on_target(struct output *o, const struct remotes *b,
+                           const struct destination *dst, enum relation relation,
+                           const char *commit)
+{
+    char contains[80], cached[2 * WIDTH + 16], base[65];
+    snprintf(cached, sizeof cached, "refs/remotes/%s/%s", dst->remote, dst->ref + 11);
+    if (copy_of(b, dst->remote, cached, dst->ref) != 1)
+        return false;
+    if (relation == AHEAD) { /* Else the copy was updated, or a fetch hint came first. */
+        snprintf(contains, sizeof contains, "--contains=%s", commit);
+        if (GIT(o, "for-each-ref", contains, "--format=%(refname)", cached) || o->warned ||
+            !whole_lines(o))
+            return false;
+        if (o->len)
+            return true;
+    }
+    /* The result is the commit itself only if that ref once led to it. */
+    return !GIT(o, "merge-base", "--fork-point", cached, (char *)commit) && !o->warned &&
+           line(o, base, sizeof base) && !strcmp(base, commit);
+}
+
+/* A push, or a merge before it, would bring back what someone may have removed. */
+#define TAKEN_BACK "this remote had the commits of HEAD before; someone may have removed them " \
+                   "on purpose, or its address changed, so agree with your team before you " \
+                   "merge or push"
+
 #define NEW_CLONE "clone the server's repository in a new folder, copy your files to " \
                   "the right branch there without the old .git, then commit them"
 
@@ -1589,10 +1618,14 @@ static const char *next_step(struct output *o, struct destination *dst,
     /* The default can be the repository of the course, where answers do not belong. */
     int held = relation == AHEAD && root ?
                held_elsewhere(o, &remotes, dst->remote, local, root) : 0;
+    bool seen = read && !held && !foreign && (relation == AHEAD || relation == DIVERGENT) &&
+                seen_on_target(o, &remotes, dst, relation, local);
     remotes_free(&remotes);
     if (foreign)
         return mirror ? MIRRORS "HEAD shares no history with the target, so " NEW_CLONE :
                         "HEAD shares no history with the target; " NEW_CLONE;
+    if (seen)
+        return mirror ? MIRRORS TAKEN_BACK : TAKEN_BACK;
     if (mirror)
         return relation == DIVERGENT ?
                    MIRRORS "integrate the server's commits, then run receipt again" :

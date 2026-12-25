@@ -520,6 +520,99 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     assert hint("revision", "PASS", "synchronized", code=0, cwd=alice) is None
     drop(shared, alice, bob)
 
+    # A teammate took back a published commit. A plain push or a merge would restore it.
+    taken = ("this remote had the commits of HEAD before; someone may have removed them on "
+             "purpose, or its address changed, so agree with your team before you merge or push")
+    ahead_push = "push your latest commits to this branch, then run receipt again"
+    integrate = "review and integrate the server's commits before you push"
+
+    def revision(clone, relation, *args):
+        return hint("revision", "FAIL", relation, *args, cwd=clone)
+
+    def taken_back(name, amend=False):
+        shared, alice, bob = pair(name)
+        add(bob, "prog.o")
+        git(bob, "push")
+        git(alice, "pull", "--ff-only")
+        if amend:
+            git(bob, "mv", "prog.o", "code.c")
+            git(bob, "commit", "--amend", "-m", "code")
+        else:
+            git(bob, "reset", "--hard", "HEAD~1")
+        git(bob, "push", "--force")
+        return shared, alice, bob
+
+    shared, alice, bob = taken_back("rewound")
+    copy = "refs/remotes/origin/main"
+    cases = ("exit 128", "kill -9 $$", "echo warning: fixture >&2; exit 0",
+             "git rev-parse HEAD | tr -d '\\n'; exit 0")
+    for fetched in (False, True):  # The cached branch, then only its reflog, has the commit.
+        if fetched:
+            git(alice, "fetch", "origin")
+        query = "*--fork-point*" if fetched else f"*--contains=*{copy}*"
+        for args in ((), main_only, ("--remote", "origin")):
+            assert revision(alice, "ahead", *args) == taken, (fetched, args)
+        for action in cases:
+            with broken(query, action):
+                assert revision(alice, "ahead") == ahead_push, (fetched, action)
+        for value in ("^refs/heads/main", "+refs/pull/*:refs/remotes/origin/*"):
+            git(alice, "config", "--add", "remote.origin.fetch", value)
+            assert revision(alice, "ahead") == ahead_push, value
+            git(alice, "config", "--fixed-value", "--unset", "remote.origin.fetch", value)
+        git(alice, "tag", "main")  # The queries use full names.
+        git(alice, "tag", "origin/main")
+        assert revision(alice, "ahead") == taken
+        git(alice, "tag", "-d", "main", "origin/main")
+        # A setting that mirrors keeps its warning first, but advises no push either.
+        git(alice, "config", "remote.origin.mirror", "true")
+        text = revision(alice, "ahead")
+        assert text.startswith("git push mirrors all refs here") and text.endswith(taken), text
+        git(alice, "config", "--unset", "remote.origin.mirror")
+        # Real unpushed work on top keeps the usual hint.
+        add(alice, "own.c")
+        assert revision(alice, "ahead") == ahead_push
+        git(alice, "reset", "--hard", "HEAD~1")
+    # Commits that another remote also has keep the hint about the choice of the remote.
+    git(alice, "remote", "add", "fork", root / "nowhere.git")
+    git(alice, "update-ref", "refs/remotes/fork/main", "HEAD")
+    git(alice, "config", "remote.fork.url", "https://example.invalid/fork.git")
+    assert revision(alice, "ahead").startswith("another remote already has these commits")
+    git(alice, "remote", "remove", "fork")
+    git(alice, "reflog", "expire", "--expire=all", copy)
+    assert revision(alice, "ahead") == ahead_push  # Nothing shows it any more.
+    drop(shared, alice, bob)
+
+    # The address now leads to a server that never had the commit. The text allows for it.
+    shared, alice, bob = pair("address")
+    git(root, "clone", "--bare", shared, root / "address-new.git")
+    add(alice, "answer.c")
+    assert revision(alice, "ahead") == ahead_push
+    git(alice, "push")
+    git(alice, "remote", "set-url", "origin", root / "address-new.git")
+    assert revision(alice, "ahead") == taken and "or its address changed" in taken
+    drop(shared, alice, bob, root / "address-new.git")
+
+    shared, alice, bob = taken_back("amended", amend=True)
+    text = hint("revision", "FAIL", "different", code=2, cwd=alice)
+    assert text.startswith("fetch missing history"), text
+    git(alice, "fetch", "origin")
+    assert revision(alice, "divergent") == revision(alice, "divergent", *main_only) == taken
+    for action in cases[:3] + ("exit 1",):
+        with broken("*--fork-point*", action):
+            assert revision(alice, "divergent") == integrate, action
+    add(alice, "own.c")
+    assert revision(alice, "divergent") == integrate
+    git(alice, "reset", "--hard", "HEAD~1")
+    git(alice, "reflog", "expire", "--expire=all", copy)
+    assert revision(alice, "divergent") == integrate
+    # The steps of the guide keep the old state on a branch, then drop the commit.
+    git(alice, "branch", "before-reset")
+    git(alice, "reset", "--keep", "origin/main")
+    assert hint("revision", "PASS", "synchronized", code=0, cwd=alice) is None
+    assert (alice / "code.c").exists() and not (alice / "prog.o").exists()
+    assert git(alice, "cat-file", "-t", "before-reset:prog.o") == "blob"
+    drop(shared, alice, bob)
+
     # The clone of an empty server names an upstream that was never there.
     git(root, "init", "--bare", "-b", "main", root / "empty.git")
     git(root, "clone", root / "empty.git", root / "new")

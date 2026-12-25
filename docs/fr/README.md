@@ -342,7 +342,7 @@ La ligne `revision` compare ton HEAD local au commit du serveur. Une ligne `hint
 | Détail | Signification | Pour une branche | Pour un tag |
 | --- | --- | --- | --- |
 | `ref not advertised` (ligne `remote_commit`) | Le serveur n’a aucune référence de ce nom. | Vérifie le nom, puis envoie la branche avec `git push origin main`. Si elle [n’existe pas dans ton clone](#quand-le-nom-demandé-nexiste-pas-dans-ton-clone), envoie ta branche sous ce nom. Si le serveur l’avait avant, elle a pu être [renommée ou supprimée](#une-branche-renommée-ou-supprimée-sur-le-serveur) : ne la renvoie pas tout de suite. | Vérifie le nom et [le commit du tag](#avant-le-premier-envoi-dun-tag), puis envoie le tag par son nom. Envoyer la branche ne suffit pas. |
-| `ahead` | Tu as des commits que le serveur n’a pas. | S’ils font partie du rendu, envoie la branche et relance le reçu. | Le tag ne suit pas tes nouveaux commits. Envoyer la branche ne le déplace pas. |
+| `ahead` | Tu as des commits que le serveur n’a pas. | S’ils font partie du rendu, envoie la branche et relance le reçu. N’envoie pas des commits que [quelqu’un a retirés du serveur](#des-commits-retirés-du-serveur). | Le tag ne suit pas tes nouveaux commits. Envoyer la branche ne le déplace pas. |
 | `behind` | Le serveur a tous tes commits, et d’autres en plus. Tu n’as rien à envoyer. | Relis-les avec `git log HEAD..origin/main`, puis lance `git pull --ff-only`. | Le tag désigne un travail plus récent que ton HEAD. Relis-le avant de continuer. |
 | `divergent` | Chaque côté a des commits que l’autre n’a pas. | Relis les commits du serveur, intègre-les avec un merge ou un rebase de tes commits non envoyés, puis envoie la branche. Si Git répond `refusing to merge unrelated histories`, [repars d’un nouveau clone](#un-projet-sans-historique-commun-avec-le-serveur). | Compare les deux commits. Le tag ne contient pas ton HEAD. |
 | `different` | Les commits diffèrent, mais ton clone n’a pas assez d’historique pour en dire plus. | Lance `git fetch origin main`, ou `git fetch --unshallow` dans un clone superficiel (shallow), puis relance le reçu. Indique bien la branche : `git fetch` seul peut [la laisser de côté](#branche-absente-du-cache). | Récupère le tag avec `git fetch origin refs/tags/rendu-final`, puis relance le reçu. |
@@ -375,6 +375,24 @@ git branch -r --contains HEAD
 - Si elle n’affiche rien, ton travail peut quand même y être sous d’autres commits, par exemple après un « squash merge », ou sans tes derniers commits. Compare avec `git log origin/rendu..HEAD` et `git diff origin/rendu HEAD`, et demande à ton équipe quel nom compte. Ne renvoie l’ancienne branche que si le travail manque et que l’équipe utilise encore ce nom.
 
 Si la branche absente est celle du rendu, par exemple `main`, la branche par défaut du serveur a peut-être changé de nom, par exemple pour `master`. Vérifie le nom avec ton équipe, puis passe-le à `--branch`. Si tu avais envoyé la branche sans `-u`, l’indice après `--prune` est celui d’une nouvelle branche : lance `git branch -r --contains HEAD` avant de l’envoyer.
+
+### Des commits retirés du serveur
+
+Un camarade peut retirer exprès un commit déjà publié, par exemple s’il contient un fichier interdit, puis forcer le push. Ta branche contient encore ce commit : le reçu affiche `ahead`, ou `divergent` si le commit a été remplacé. Un simple `git push`, ou un merge suivi d’un push, remettrait le fichier sur le serveur sans aucun avertissement.
+
+Si ton clone montre que ce remote avait déjà le commit de HEAD, l’indice commence par `this remote had the commits of HEAD before`. Il s’appuie sur la branche en cache et sur son historique, visible avec `git reflog show origin/main`. Jalonne ne sait ni qui a retiré ces commits, ni pourquoi. Si tu as changé l’adresse du remote, le cache peut décrire l’ancien serveur. Mets-toi d’accord avec ton équipe avant tout merge ou push.
+
+Si ces commits doivent disparaître, sauvegarde d’abord ton travail : enregistre tes modifications dans un commit ou avec `git stash`, garde l’ancien état sur une branche, puis replace ta branche sur le commit du serveur.
+
+```sh
+git branch avant-reset
+git fetch origin
+git reset --keep origin/main
+```
+
+N’envoie pas `avant-reset` tant qu’elle contient ce qui a été retiré. `git log origin/main..avant-reset` liste ses commits : récupère ceux dont tu as besoin avec `git cherry-pick COMMIT`.
+
+Si tu as ajouté un commit par-dessus, ou si l’historique du cache manque, l’indice habituel reste affiché. Relis `git log origin/main..HEAD` avant d’envoyer des commits que tu ne reconnais pas comme nouveaux.
 
 ### Avant le premier envoi d’un tag
 
