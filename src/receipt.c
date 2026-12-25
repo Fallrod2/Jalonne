@@ -637,6 +637,26 @@ static bool known_before(struct output *o, const char *remote, const char *ref,
     return false;
 }
 
+/* What a push to a remote does when remote.NAME.mirror is true. Then git push refuses
+ * a branch name, so name the setting first. */
+#define MIRRORS "git push mirrors all refs here and can delete branches on the server; "
+#define MIRROR_OFF "run git config remote.REMOTE.mirror false, then git push REMOTE "
+static const char mirror_unread[] = "could not check whether git push mirrors all refs; check "
+                                    "git config remote.REMOTE.mirror before you push";
+
+/* A plain git push can go to another remote than the target, for example to the
+ * origin of a mirror clone, so name both when any remote mirrors. */
+#define NAMED_PUSH "run git push REMOTE BRANCH, then run receipt again; a plain git push " \
+                   "can mirror all refs to another remote and delete branches there"
+
+static bool any_mirror(const struct remotes *b)
+{
+    size_t i = 0;
+    while (i < b->rule_count && !push_mirrors(b, b->rules[i].name))
+        i++;
+    return i < b->rule_count;
+}
+
 /* Report that the remote has no such ref. Pushing a branch sends no tag.
  * branch is the full ref in HEAD: under a wrong name, pushing it is no help. */
 static void unadvertised(struct report *r, struct output *o, const char *remote,
@@ -646,7 +666,22 @@ static void unadvertised(struct report *r, struct output *o, const char *remote,
         check(r, "remote_commit", FAIL, "ref not advertised; " CASE_DIFFERS);
         return;
     }
-    r->hint = tag ? "check the tag name, push that tag by name, then run receipt again" :
+    struct remotes remotes = {0};
+    bool read = remote_refspecs(&remotes, -1, "."), mirror = push_mirrors(&remotes, remote);
+    bool named = any_mirror(&remotes);
+    remotes_free(&remotes);
+    r->hint = !read ? mirror_unread :
+              mirror && tag ? MIRRORS "check the tag name, then " MIRROR_OFF "TAG" :
+              mirror && known_before(o, remote, ref, branch) ?
+                    MIRRORS "the branch may have been merged and deleted, so check the main "
+                    "branch; if its work is missing there, " MIRROR_OFF "BRANCH" :
+              mirror ? MIRRORS "check the branch name, then " MIRROR_OFF "BRANCH" :
+              named && !tag ?
+                    known_before(o, remote, ref, branch) ?
+                    "the branch may have been merged and deleted; check the main branch, and "
+                    "only if its work is missing there " NAMED_PUSH :
+                    "check the branch name, then " NAMED_PUSH :
+              tag ? "check the tag name, push that tag by name, then run receipt again" :
               known_before(o, remote, ref, branch) ?
                     "the branch may have been merged and deleted; check the main branch, "
                     "and push it again only if its work is missing there" :
@@ -1023,16 +1058,15 @@ static bool pushes_to(struct output *o, struct destination *dst)
  * if not, -1 when a failed query leaves it open. The refs of a remote that is this
  * same repository are copies of local branches and prove nothing. root is the top
  * level. */
-static int held_elsewhere(struct output *o, const char *remote, const char *local,
-                          const char *root)
+static int held_elsewhere(struct output *o, struct remotes *remotes, const char *remote,
+                          const char *local, const char *root)
 {
     char contains[80], own[WIDTH + 16];
-    struct remotes remotes = {0};
-    bool held = false, known = remote_refspecs(&remotes, -1, "."), unchecked = !known;
+    bool held = false, known = remote_refspecs(remotes, -1, "."), unchecked = !known;
     snprintf(contains, sizeof contains, "--contains=%s", local);
     snprintf(own, sizeof own, "refs/remotes/%s/", remote);
-    for (size_t i = 0; known && !held && i < remotes.spec_count; i++) {
-        const struct refspec *spec = &remotes.specs[i];
+    for (size_t i = 0; known && !held && i < remotes->spec_count; i++) {
+        const struct refspec *spec = &remotes->specs[i];
         size_t length = strcspn(spec->ref, "*");
         char prefix[WIDTH];
         /* A pattern that ends with a slash lists every ref below it. */
@@ -1052,12 +1086,11 @@ static int held_elsewhere(struct output *o, const char *remote, const char *loca
         for (char *ref = strtok_r(o->data, "\n", &save); ref && !held;
              ref = strtok_r(NULL, "\n", &save)) {
             int place = strncmp(ref, own, strlen(own)) ?
-                        cached_ref_place(&remotes, -1, ".", root, spec->name, ref) : -1;
+                        cached_ref_place(remotes, -1, ".", root, spec->name, ref) : -1;
             held = place == 0 || place == 1;
             unchecked |= place == -2; /* A query about that remote failed. */
         }
     }
-    remotes_free(&remotes);
     return held ? 1 : unchecked ? -1 : 0;
 }
 
@@ -1109,15 +1142,35 @@ static const char *next_step(struct output *o, struct destination *dst,
     bool detached = !*dst->branch;
     if (!tag && strcmp(dst->branch, dst->ref) && (detached || !pushes_to(o, dst)))
         return elsewhere[relation][detached];
+    if (tag || relation == BEHIND)
+        return steps[relation][tag];
+    struct remotes remotes = {0};
+    bool read = remote_refspecs(&remotes, -1, "."), mirror = push_mirrors(&remotes, dst->remote);
+    bool named = any_mirror(&remotes);
     /* The default can be the repository of the course, where answers do not belong. */
-    if (!tag && relation == AHEAD && root) {
-        int held = held_elsewhere(o, dst->remote, local, root);
+    int held = relation == AHEAD && root ?
+               held_elsewhere(o, &remotes, dst->remote, local, root) : 0;
+    remotes_free(&remotes);
+    if (mirror)
+        return relation == DIVERGENT ?
+                   MIRRORS "integrate the server's commits, then run receipt again" :
+               relation == UNCLEAR ? /* A mirror fetch would write over local branches. */
+                   MIRRORS "run git fetch --refmap= REMOTE BRANCH with its name on the server, "
+                   "then run receipt again" :
+               held ? MIRRORS "other remotes may already have these commits; choose the "
+                      "submission remote with --remote NAME" :
+                      MIRRORS "to send only this branch, " MIRROR_OFF "BRANCH";
+    if (relation == AHEAD) {
         if (held > 0)
             return "another remote already has these commits, as last seen; choose the "
                    "submission remote with --remote NAME before you push";
         if (held < 0)
             return "could not check your other remotes; check the submission remote with "
                    "git remote -v before you push";
+        if (!read)
+            return mirror_unread;
+        if (named)
+            return NAMED_PUSH;
     }
     return steps[relation][tag];
 }

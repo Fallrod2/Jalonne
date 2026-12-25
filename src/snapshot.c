@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -1719,7 +1720,8 @@ bool remote_refspecs(struct remotes *b, int dirfd, const char *path)
     b->specs_read = true;
     b->config = malloc(sizeof *b->config);
     int rc = !b->config ? -1 : UPSTREAM_GIT(b->config, dirfd, path, "config", "-z",
-                                            "--get-regexp", "^remote\\..*\\.fetch$");
+                                            "--get-regexp", "^remote\\..*\\.mirror$|"
+                                                            "^remote\\..*\\.fetch$");
     if (rc) {
         remotes_unfinished(b);
         return b->specs_known = rc == 1; /* Git exits 1 when there is none. */
@@ -1728,20 +1730,39 @@ bool remote_refspecs(struct remotes *b, int dirfd, const char *path)
     for (size_t i = 0; i < b->config->len; i++)
         entries += !b->config->data[i];
     b->specs = malloc(entries * sizeof *b->specs);
-    if (!b->specs)
+    b->rules = malloc(entries * sizeof *b->rules);
+    if (!b->specs || !b->rules)
         return false;
     for (size_t at = 0; at < b->config->len;) {
         char *entry = b->config->data + at;
         at += strlen(entry) + 1;
-        char *value = strchr(entry, '\n');
-        char *colon = value ? strchr(value, ':') : NULL;
-        if (!colon || value[1] == '^')
-            continue;
-        value[-(int)(sizeof ".fetch" - 1)] = 0;
-        b->specs[b->spec_count++] =
-            (struct refspec){entry + sizeof "remote." - 1, value + 1, colon + 1};
+        char *value = strchr(entry, '\n'), *name = entry + sizeof "remote." - 1;
+        if (value)
+            *value++ = 0;
+        char *key = strrchr(name, '.'), *colon = value ? strchr(value, ':') : NULL;
+        *key++ = 0;
+        if (!strcmp(key, "mirror"))
+            b->rules[b->rule_count++] = (struct remote_rule){name, value, RULE_MIRROR};
+        else if (colon && *value != '^')
+            b->specs[b->spec_count++] = (struct refspec){name, value, colon + 1};
     }
     return b->specs_known = true;
+}
+
+bool push_mirrors(const struct remotes *b, const char *remote)
+{
+    static const char *const off[] = {"false", "no", "off"};
+    const struct remote_rule *last = NULL;
+    for (size_t i = 0; i < b->rule_count; i++)
+        if (b->rules[i].kind == RULE_MIRROR && !strcmp(b->rules[i].name, remote))
+            last = &b->rules[i];
+    /* As in Git, a key alone means true, and an empty value or zero means false. */
+    if (!last || (last->value && last->value[strspn(last->value, "0")] == 0))
+        return false;
+    for (size_t i = 0; last->value && i < sizeof off / sizeof *off; i++)
+        if (!strcasecmp(last->value, off[i]))
+            return false;
+    return true;
 }
 
 enum fetch_gap fetch_gap(const struct remotes *b, const char *remote, const char *ref)
@@ -1901,6 +1922,7 @@ void remotes_free(struct remotes *b)
         free(b->items[i].name);
     free(b->items);
     free(b->specs);
+    free(b->rules);
     free(b->list);
     free(b->scratch);
     free(b->config);

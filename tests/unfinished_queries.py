@@ -137,6 +137,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     for mode in (*ALL, "exit 128"):
         assert hint("for-each-ref --contains", mode) == UNCHECKED, mode
     assert hint("config|.fetch$", "kill") == UNCHECKED
+    # The same settings tell whether a push would mirror every ref.
+    rows = json.loads(run(["receipt", "--remote", "origin", "--json"], "config|.fetch$", "kill",
+                          code=1))["checks"]
+    assert [row["hint"] for row in rows if row["id"] == "revision"] == [
+        "could not check whether git push mirrors all refs; check git config "
+        "remote.REMOTE.mirror before you push"]
     # Another remote has the commit, but Git cannot say what that remote is.
     git("update-ref", "refs/remotes/one/main", "HEAD")
     assert hint().startswith("another remote already has these commits")

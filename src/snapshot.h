@@ -78,8 +78,12 @@ struct remotes {
     struct refspec { /* +source:ref */
         char *name, *source, *ref;
     } *specs;
+    struct remote_rule { /* A setting that is no such refspec. */
+        char *name, *value;
+        enum { RULE_MIRROR } kind;
+    } *rules;
     struct branch_setting *tracked; /* Sorted. See upstream_gap. */
-    size_t count, spec_count, tracked_count;
+    size_t count, spec_count, rule_count, tracked_count;
     bool listed, unlisted;   /* The addresses were read, or could not be. */
     bool specs_read, specs_known;
     bool tracked_read, tracked_known;
@@ -98,8 +102,12 @@ int remote_place(struct remotes *b, int dirfd, const char *path, const char *roo
  * with every other remote that writes that ref. The only place that decides this. */
 int cached_ref_place(struct remotes *b, int dirfd, const char *path, const char *root,
                      const char *remote, const char *ref);
-/* Fill specs with the fetch refspecs that name a target. False if unreadable. */
+/* Fill specs with the fetch refspecs that name a target, and rules with the settings
+ * that change what a push does. False if unreadable. */
 bool remote_refspecs(struct remotes *b, int dirfd, const char *path);
+/* Whether remote.NAME.mirror makes git push send every ref to this remote and delete
+ * there those that are not here. Call it after remote_refspecs succeeded. */
+bool push_mirrors(const struct remotes *b, const char *remote);
 /* Whether the fetch settings of a remote leave out a branch, given by its full name
  * there, so that no fetch or push gives it a cached ref. Call it after
  * remote_refspecs succeeded. */

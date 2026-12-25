@@ -2,6 +2,8 @@
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import subprocess as sp
 import sys
 import tempfile
@@ -129,3 +131,130 @@ with tempfile.TemporaryDirectory(prefix="jalonne-destination-") as directory:
     run(repo, "git", "config", "remote.origin.push", "HEAD")
     target("redirect")
     print("ok cached upstream and push destination")
+
+    # In a clone made with --mirror, a plain git push also deletes the branches that the
+    # clone lacks. Follow each hint and look at the branches of a teammate afterwards.
+    shared, mirror, work = tmp/"shared.git", tmp/"mirror.git", tmp/"mirrored"
+    MIRRORS = "git push mirrors all refs here and can delete branches on the server; "
+    run(tmp, "git", "clone", "--bare", seed, shared)
+    run(tmp, "git", "clone", "--mirror", shared, mirror)
+    run(mirror, "git", "worktree", "add", work, "main")
+    run(tmp, "git", "clone", shared, tmp/"mate")
+    run(tmp/"mate", "git", "push", "origin", "HEAD:refs/heads/mate")
+
+    def commit(cwd, message):
+        run(cwd, "git", "commit", "--allow-empty", "-m", message)
+        return run(cwd, "git", "rev-parse", "HEAD").decode().strip()
+
+    def on_server(ref):
+        return run(shared, "git", "rev-parse", "--verify", ref).decode().strip()
+
+    def hint(row, detail, *args, code=1):
+        found = {c["id"]: c for c in json.loads(run(work, binary, "receipt", "--json", *args,
+                                                    code=code))["checks"]}
+        assert found[row]["detail"] == detail, found
+        return found[row].get("hint")
+
+    def follow(text, **names):
+        steps = re.findall(r"git (?:config|push|fetch) (?:remote|REMOTE|--).*?(?=,|$| with| and)",
+                           text)
+        assert text.startswith(MIRRORS) and "force" not in text and steps, text
+        for step in steps:
+            for name, value in names.items():
+                step = step.replace(name, value)
+            run(work, *shlex.split(step))
+        assert on_server("refs/heads/mate")
+
+    head = commit(work, "answer")
+    usual = "push your latest commits to this branch, then run receipt again"
+    key = "remote.origin.mirror"
+    for value in ("false", "no", "OFF", "0", "", None):
+        if value is None:
+            run(work, "git", "config", "--unset", key)
+        else:
+            run(work, "git", "config", key, value)
+        assert hint("revision", "ahead") == usual, value
+    # A plain push can go to another remote than the target, which must stay the same.
+    named = ("run git push REMOTE BRANCH, then run receipt again; a plain git push can mirror "
+             "all refs to another remote and delete branches there")
+    run(work, "git", "remote", "add", "own", tmp/"own.git")
+    run(tmp, "git", "clone", "--bare", seed, tmp/"own.git")
+    assert hint("revision", "ahead", "--remote", "own") == usual
+    run(work, "git", "config", key, "true")
+    before = run(shared, "git", "for-each-ref")
+    assert hint("revision", "ahead", "--remote", "own") == named
+    run(work, "git", "push", "own", "main")
+    assert hint("revision", "synchronized", "--remote", "own", code=0) is None
+    run(work, "git", "branch", "--no-track", "extra")
+    run(work, "git", "switch", "extra")
+    assert hint("remote_commit", "ref not advertised", "--remote", "own") == \
+        "check the branch name, then " + named
+    run(work, "git", "push", "own", "extra")
+    assert hint("revision", "synchronized", "--remote", "own", code=0) is None
+    run(tmp/"own.git", "git", "branch", "-D", "extra")
+    text = hint("remote_commit", "ref not advertised", "--remote", "own")
+    assert "merged and deleted" in text and text.endswith(named), text
+    assert run(shared, "git", "for-each-ref") == before
+    run(work, "git", "switch", "main")
+    run(work, "git", "branch", "-D", "extra")
+    run(work, "git", "remote", "remove", "own")
+    run(work, "git", "config", "--unset", key)
+    run(work, "git", "config", "--add", key, "false")
+    for value in ("yes", "1", "true"):  # The last value counts.
+        run(work, "git", "config", "--replace-all", key, value)
+        for args in ((), ("--remote", "origin"), ("--branch", "main")):
+            text = hint("revision", "ahead", *args)
+            assert text.startswith(MIRRORS + "to send only this branch, "), text
+    follow(text, REMOTE="origin", BRANCH="main")
+    assert on_server("refs/heads/main") == head
+    assert hint("revision", "synchronized", code=0) is None
+
+    # A key without a value means true. The server lacks the branch, then the tag.
+    config = mirror/"config"
+    config.write_text(re.sub(r"mirror = false", "mirror", config.read_text()))
+    run(work, "git", "switch", "--no-track", "-c", "topic")
+    topic = commit(work, "topic")
+    run(work, "git", "tag", "handin")
+    text = hint("remote_commit", "ref not advertised")
+    assert "check the branch name" in text, text
+    follow(text, REMOTE="origin", BRANCH="topic")
+    assert on_server("refs/heads/topic") == topic
+    run(work, "git", "config", key, "true")
+    text = hint("remote_commit", "ref not advertised", "--tag", "handin")
+    assert "check the tag name" in text, text
+    follow(text, REMOTE="origin", TAG="handin")
+    assert on_server("refs/tags/handin") == topic
+
+    # The usual fetch writes over the branch in HEAD, so Git refuses it.
+    run(work, "git", "config", key, "true")
+    run(work, "git", "switch", "main")
+    run(tmp/"mate", "git", "pull", "--ff-only", "origin", "main")
+    commit(tmp/"mate", "reply")
+    run(tmp/"mate", "git", "push", "origin", "main")
+    commit(work, "more")
+    run(work, "git", "fetch", "origin", "main", code=128)
+    follow(hint("revision", "different", code=2), REMOTE="origin", BRANCH="main")
+    text = hint("revision", "divergent")
+    assert text == MIRRORS + "integrate the server's commits, then run receipt again", text
+    run(work, "git", "merge", "--no-edit", "FETCH_HEAD")
+    follow(hint("revision", "ahead"), REMOTE="origin", BRANCH="main")
+    assert hint("revision", "synchronized", code=0) is None
+
+    # A branch that was deleted on the server, and a second remote with the commits.
+    run(work, "git", "config", key, "true")
+    run(work, "git", "update-ref", "refs/remotes/origin/gone", "HEAD")
+    run(work, "git", "switch", "--no-track", "-c", "gone")
+    text = hint("remote_commit", "ref not advertised")
+    assert "merged and deleted" in text, text
+    follow(text, REMOTE="origin", BRANCH="gone")
+    run(work, "git", "config", key, "true")
+    run(work, "git", "switch", "main")
+    commit(work, "elsewhere")
+    run(work, "git", "remote", "add", "own", alternate)
+    run(work, "git", "push", "own", "main")
+    text = hint("revision", "ahead")
+    assert text == MIRRORS + ("other remotes may already have these commits; choose the "
+                              "submission remote with --remote NAME"), text
+    assert hint("revision", "synchronized", "--remote", "own", code=0) is None
+    follow(hint("revision", "ahead", "--remote", "origin"), REMOTE="origin", BRANCH="main")
+    print("ok receipt never suggests a plain push to a mirror")
