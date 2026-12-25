@@ -255,7 +255,12 @@ with tempfile.TemporaryDirectory(prefix="jarvis-index-") as directory:
     assert run("go", "api", code=1) == b""
     assert "Several projects match." in explain("go", "api", code=1)
     for command in ("find", "go"):
-        assert "No project matches." in explain(command, "missing", code=1)
+        assert "fewer letters" in explain(command, "missing", code=1)
+        advice = explain(command, str(root / "alias"), code=1)
+        assert "complete saved path" in advice and "without symbolic links" in advice
+        assert "folder name" in advice and str(root) not in advice
+    assert report("find", str(root / "alias"), code=1)["projects"] == []
+    assert run("go", str(primary)) == os.fsencode(primary) + b"\n"
     assert run("go", "/api", code=1) == b""
     run("scan", str(root / "alias") + "/", code=2)
     assert run("go", "team/api") == os.fsencode(primary) + b"\n"
