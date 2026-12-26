@@ -558,6 +558,7 @@ static int load_detail(struct page *p, const struct session *s)
     /* If the folder cannot be opened, no Git runs. The list's last call is not the cause. */
     git_forget_failure();
     p->state = session_now(s, &p->now, o, &p->operation, &p->commit, NULL);
+    bool path_help = false, suggest_doctor = false;
     if (p->state != SAVED_WORKTREE_AVAILABLE) {
         /* The words of plain resume. Ask before any other Git call. */
         bool error = p->state == SAVED_WORKTREE_ERROR;
@@ -568,12 +569,16 @@ static int load_detail(struct page *p, const struct session *s)
                  p->state == SAVED_WORKTREE_MOVING ? "Branch or commit changed during the check." :
                  *p->now.root ? "Current commit unreadable." :
                  problem ? problem : "Saved worktree unavailable.", unfinished ? "." : "");
+        path_help = p->state != SAVED_WORKTREE_MOVING && !*p->now.root && !unfinished;
+        suggest_doctor = !problem;
     }
     free(o);
     size_t length;
     FILE *out = open_memstream(&p->text, &length);
     if (!out)
         return -1;
+    if (path_help)
+        write_path_advice(out, s, p->state, suggest_doctor, true);
     const char *fact, *advice;
     if (saved_commit_text(p->commit, &fact, &advice))
         fprintf(out, "Warning  %s %s\n", fact, advice);

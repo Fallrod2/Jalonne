@@ -124,7 +124,7 @@ In JSON, ordinary `resume` and each `sweep` row have `saved_commit`: `contained`
 
 ### When the saved path is unavailable
 
-Plain resume then says what it found at the saved path. Your note and the saved entry stay unchanged.
+Plain resume and the interactive saved context view in `j -i` then say what was found at the saved path and what to do next. Your note and the saved entry stay unchanged.
 
 - Nothing exists there. If the project is on a disk that is not connected, connect it and try again. If the project moved, [move the note](#move-a-note-after-renaming-a-project) with a new pause first, and forget the old entry only afterwards.
 - The path exists but cannot be opened as the saved repository, for example because its `.git` is gone or a folder above it became a symbolic link. Check its `.git` before you change anything there.

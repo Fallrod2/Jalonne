@@ -77,6 +77,10 @@ struct saved_names {
 enum saved_worktree_state session_now(const struct session *s, struct session *now,
                                      struct output *o, struct operation *op,
                                      enum saved_commit *commit, struct saved_names *names);
+/* Write cause and next step when a saved path is unavailable. When wrap is true,
+ * omit manual line breaks so the caller can wrap to the terminal width. */
+void write_path_advice(FILE *out, const struct session *s, enum saved_worktree_state state,
+                       bool suggest_doctor, bool wrap);
 /* number is the one-based session position named in suggested commands. */
 int show_session(const struct session *s, size_t number, bool json, bool path_only);
 
