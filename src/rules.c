@@ -167,7 +167,7 @@ static bool matches_any_case(const struct rule *rule, const char *name, size_t l
 }
 
 /* The same comparison when both spellings of an accented letter are equal. They hold
- * the same dots, so a suffix can only start at one dot of the name: the one with as
+ * the same dots, so a suffix can only start at one dot of the name: the one with as */
  * many dots after it. Trying each dot would take minutes for a name full of them. */
 static bool matches_any_accent(const struct rule *rule, const char *name, size_t len)
 {
