@@ -954,10 +954,9 @@ with tempfile.TemporaryDirectory(prefix="jarvis-departure-") as home:
 
     # Only commits contained in a cached remote branch count as published.
     server, fork = root / "server.git", root / "fork.git"
-    for bare in (server, fork):
-        sp.run(["git", "init", "--bare", "-b", "main", bare], env=env,
-               check=True, capture_output=True, timeout=15)
     repo = root
+    for bare in (server, fork):
+        git("init", "--bare", "-b", "main", bare)
     git("clone", server, root / "published")
     repo = root / "published"
 
