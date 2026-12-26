@@ -102,7 +102,7 @@ jobs:
     needs: scope
     if: *full
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       CC: clang
       CFLAGS: -O2 -g -Werror

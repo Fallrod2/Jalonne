@@ -1,6 +1,6 @@
 # Verification and candidate builds
 
-[Verify Jalonne](../.github/workflows/ci.yml) runs on pull requests, pushes to main and manual dispatch. The test and quality jobs have a limit of 25 minutes and the others 15, except for the five-minute scope check. A newer run for the same event and ref supersedes an older one.
+[Verify Jalonne](../.github/workflows/ci.yml) runs on pull requests, pushes to main and manual dispatch. The scope check has a five-minute limit. Native Linux tests and quality have 25 minutes, native macOS tests have 40 and the remaining jobs have 15. A newer run for the same event and ref supersedes an older one.
 
 ## Guide edits
 
