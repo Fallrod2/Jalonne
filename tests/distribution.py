@@ -903,4 +903,3 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     run("make", "uninstall", cwd=crlf_clone, extra_env={"HOME": str(crlf_home)})
     assert not (crlf_home / ".local/bin/j").exists()
     print("ok source clone with core.autocrlf=true keeps LF scripts and installs/uninstalls")
-

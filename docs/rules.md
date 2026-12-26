@@ -147,7 +147,7 @@ A checklist passes whenever its own rules pass; exit 0 does not prove that every
 | --- | --- | --- |
 | Only the listed files, a folder with any source file in it, or `*.o` in one folder only | `forbid` cannot exclude every unlisted file or scope a suffix to one subfolder | `git -c core.quotePath=false ls-tree -r --name-only --full-tree HEAD` and compare the listing with the required files |
 | Maximum file size | Rules do not check byte sizes | `git ls-tree -r -l --full-tree HEAD` |
-| No compiled program or binary under any name | Suffix rules miss extensionless binaries | `git diff --numstat --no-ext-diff --no-textconv "$(git hash-object -t tree /dev/null)" HEAD` (non-text files show `-` `-`) |
+| No compiled program or binary under any name | Suffix rules miss extensionless binaries | `git diff --numstat --no-ext-diff --no-textconv "$(git hash-object -t tree /dev/null)" HEAD` (Git marks files it considers binary with `-` `-`. Attributes and heuristics can miss binaries. Inspect unfamiliar files without running them.) |
 | No folder of a given name at any depth (such as `**/build`) | Literal `forbid` paths start at the repository root | `git ls-tree -r -d --name-only --full-tree HEAD` |
 | Specific text inside a file (such as `AUTHORS`) | Rules check tracked paths and mode only, not file text | `git show HEAD:AUTHORS` |
 | Tag name pattern | Rules do not inspect tag names | Compare the tag name by eye against the instructions, then pass the exact name to `j receipt --tag NAME` |
