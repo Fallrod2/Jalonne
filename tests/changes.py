@@ -80,6 +80,15 @@ with tempfile.TemporaryDirectory(prefix="jalonne-changes-") as directory:
         run(binary, "pause", "private note", cwd=repo)
         saved = db.read_bytes()
         assert not changes()["changes"]
+        # An orphan branch in the saved worktree has no commit yet.
+        git("switch", "-q", "--orphan", "fresh")
+        orphan = changes(code=2, error_code="no_commit")
+        assert "no commit" in orphan["error"].lower(), orphan
+        proc = sp.run([binary, "resume", "--changes"], cwd=home, env=env,
+                      capture_output=True, timeout=15)
+        assert proc.returncode == 2 and b"no commit" in proc.stderr.lower(), proc
+        assert not proc.stdout
+        git("switch", "-q", "main")
         # A foreign repository can share the saved commit and still have a
         # different HEAD. Git -C alone does not isolate a hook environment.
         other = home / ("other-" + fmt)
@@ -146,6 +155,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-changes-") as directory:
         obj.unlink()
         changes(code=2, error_code="saved_commit_missing")
         run(binary, "resume", "--changes", code=2)
+        cur_obj = repo / ".git/objects" / new[:2] / new[2:]
+        cur_obj.unlink()
+        changes(code=2, error_code="worktree_unavailable")
         repo.rename(repo.parent / "moved")
         changes(code=2, error_code="worktree_unavailable")
         repo.mkdir()
