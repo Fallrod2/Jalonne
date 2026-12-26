@@ -284,8 +284,13 @@ static const char *compare(struct output *o, const struct session *s,
         const char *cause = fail_git(paths, o, CODE_WORKTREE_UNAVAILABLE, NULL);
         if (!cause)
             cause = git_start_problem(o);
-        if (!cause && selected && unborn_head(o, worktree->fd))
-            return fail(paths, CODE_NO_COMMIT, "The current branch has no commit yet.");
+        if (!cause && selected) {
+            if (unborn_head(o, worktree->fd))
+                return fail(paths, CODE_NO_COMMIT, "The current branch has no commit yet.");
+            cause = fail_git(paths, o, CODE_WORKTREE_UNAVAILABLE, NULL);
+            if (!cause)
+                cause = git_start_problem(o);
+        }
         return cause ? cause : "Saved worktree or current commit unavailable.";
     }
     if (!resolve_commit_at_fd(o, worktree->fd, s->head, from)) {

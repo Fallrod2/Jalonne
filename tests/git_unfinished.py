@@ -160,6 +160,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-git-unfinished-") as directory:
         """The latest call must be the one that did not finish."""
         return log.read_text().splitlines()[-1]
 
+    # The probes that distinguish an unborn branch from a missing commit
+    # must also report an interrupted Git query.
+    git("switch", "-q", "--orphan", "fresh")
+    for match in ('*" symbolic-ref "*', '*" show-ref "*'):
+        assert failure("resume", "--changes", **fake("kill -9 $$", match)) == (
+            KILLED + ".", "query_failed")
+    git("switch", "-q", "main")
+
     every_command(KILLED, **fake("kill -9 $$"))
     every_command(IDLE, **fake("exit 125"))
     if os.getuid():  # The limit does not apply to root.
