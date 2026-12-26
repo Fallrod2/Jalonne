@@ -818,9 +818,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
         for cwd in (own, own / "sub", linked) if url in (".", "../own", own) else (own,):
             checks = receipt(2, cwd=cwd, remote="UNKNOWN", revision="SKIPPED")
             assert checks["remote"]["detail"] == same
+            assert "git remote -v" in checks["remote"]["hint"], checks["remote"]
             assert "remote_commit" not in checks and checks["unpushed"]["status"] == "SKIPPED"
             plain = run(cwd, BIN, "receipt")
             assert plain.returncode == 2 and str(tmp).encode() not in plain.stdout + plain.stderr
+            assert b"git remote -v" in plain.stdout, plain.stdout
     receipt(2, "--offline", cwd=own, remote=same)
 
     # insteadOf can hide either kind of destination behind a hosted URL.
