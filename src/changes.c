@@ -157,7 +157,7 @@ bool saved_commit_text(enum saved_commit commit, const char **fact, const char *
     switch (commit) {
     case SAVED_COMMIT_UNREFERENCED:
         *fact = "No branch or tag in this checkout contains the saved commit.";
-        *advice = "An amend or a rebase also causes this. Review it before you record a new pause.";
+        *advice = "An amend, a rebase or a squash merge after deleting the branch also causes this. Review it before you record a new pause.";
         return true;
     case SAVED_COMMIT_MISSING:
         *fact = COMMIT_MISSING;

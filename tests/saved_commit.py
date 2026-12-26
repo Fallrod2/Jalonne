@@ -131,10 +131,10 @@ def unreferenced():
     # One walk answers for all refs. --contains would start one for each of them.
     assert not any("--contains" in call for call in calls), calls
     resumed, swept = reports(repo, "unreferenced")
-    assert f"Warning  {LOST}\n" in resumed and "An amend or a rebase also causes this." in resumed
+    assert f"Warning  {LOST}\n" in resumed and "An amend, a rebase or a squash merge after deleting the branch also causes this." in resumed
     assert "Inspect  j resume 1 --changes\n" in resumed and f"git show {saved}" in resumed, resumed
     assert "revision changed" + ROW_LOST in swept and saved not in swept, swept
-    assert "Saved commit in no branch or tag: an amend or a rebase also causes this." in swept
+    assert "Saved commit in no branch or tag: an amend, a rebase or a squash merge after deleting the branch also causes this." in swept
     assert "D  alice.c" in run(repo, binary, "resume", "--changes")
     detail = " ".join(line.strip() for line in browse(b"\n")[0])
     assert LOST in detail and "before you record a new pause" in detail, detail
