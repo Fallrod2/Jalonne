@@ -271,11 +271,16 @@ These exit codes changed:
 | Receipt, departure or sweep with a submodule url that leads to a local path | 0 | 1 |
 | `j dashboard` with a damaged `.git`, plain or `--json` | 0 | 2 |
 | `j doctor` in a shallow clone, or with a refused Git variable | 0 | 1 |
-| `j spec validate` with a quoted name, a trailing comment or an invisible character in `forbid` | 0 | 64 |
+| `j doctor` in a clone whose branch has an upstream and a second remote is configured | 1 | 0 |
+| `j doctor` when `.git/HEAD` contains an invalid value | 0 | 2 |
+| `j departure` with a branch without an upstream on a commit already on a cached remote branch | 2 | 0 |
+| `j forget --all` when `sessions.v1` is damaged | 2 | 0 |
+| `j spec validate`, `j spec check` and `j receipt --spec` with a quoted name, a trailing comment or an invisible character in `forbid` | 0 | 64 |
+| `j spec check` with `forbid` naming a path inside a committed submodule | 0 | 2 |
 | `j spec check` started inside a bare repository, without `GIT_DIR` | 0 | 2 |
 | `-h` after a command | 64 | 0 |
 
-More evidence is checked, so other commands can also move from 0 to 1 (a new warning) or 2 (UNKNOWN). In particular:
+Other exit codes also changed, in either direction, where commands check more evidence or validate settings more strictly. In particular:
 
 - `j pause` saves nothing and returns 2 when inherited Git variables point at another repository, or after 10 seconds of waiting for another writer.
 - Git and SSH are found through absolute PATH entries only.
