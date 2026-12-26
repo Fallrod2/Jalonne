@@ -1601,7 +1601,7 @@ static bool unrelated(struct output *o, const char *local, const char *live)
 static bool rewritten_to(struct output *o, char *cached, const char *commit)
 {
     return GIT(o, "log", "-g", "--no-show-signature", "--no-patch",
-               "--grep-reflog=^filter-branch: rewrite", "--format=%H", cached, "--") ||
+               "--basic-regexp", "--grep-reflog=^filter-branch: rewrite", "--format=%H", cached, "--") ||
            o->warned || !whole_lines(o) || strstr(o->data, commit);
 }
 
@@ -1629,7 +1629,7 @@ static bool rewritten_here(struct output *o, const struct destination *dst, bool
     snprintf(cached, sizeof cached, "--glob=refs/remotes/%s/%.*s[%c]", dst->remote,
              (int)length, dst->ref + 11, branch ? dst->ref[11 + length] : '/');
     if (!GIT(o, "log", "-g", "--no-show-signature", "--no-patch",
-             "--grep-reflog=^filter-branch: rewrite", "--format=%H %gD", cached, "HEAD", "--") &&
+             "--basic-regexp", "--grep-reflog=^filter-branch: rewrite", "--format=%H %gD", cached, "HEAD", "--") &&
         !o->warned && o->len && whole_lines(o)) {
         o->data[o->len - 1] = 0;
         const char *last = strrchr(o->data, '\n');

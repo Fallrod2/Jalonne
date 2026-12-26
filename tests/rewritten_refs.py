@@ -265,6 +265,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-rewritten-") as directory:
         git(repo, "fetch", "-q")
         refuse_copies(receipt(repo, 1)[1])
 
+    # The pattern type of the user does not hide the rewrite.
+    server, repo = project("fixed", early=False)
+    rewrite(repo)
+    git(repo, "config", "grep.patternType", "fixed")
+    refuse_copies(receipt(repo, 1)[1])
+
     server, repo = project("twice", early=False)
     rewrite(repo, "main")
     # Two different rewrites: the server still has the commits from before the first one.
