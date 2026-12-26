@@ -50,18 +50,19 @@ static bool at_top(const char *root)
            here.st_dev == top.st_dev && here.st_ino == top.st_ino;
 }
 
-/* Whether git filter-branch wrote the cached upstream here. An unclear answer counts. */
-static bool upstream_rewritten(struct output *o)
+/* Why the cached upstream may not reflect a server update. */
+static enum fetch_gap upstream_rewritten(struct output *o)
 {
     static const struct inspection unknown = {0};
     if (GIT(o, "rev-parse", "--symbolic-full-name", "@{upstream}") || !o->len)
-        return true;
+        return GAP_REWRITTEN;
     char *ref = strdup(o->data);
     if (ref)
         ref[strcspn(ref, "\n")] = 0;
-    bool rewritten = !ref || cached_ref_rewritten(&unknown, false, -1, ".", ref);
+    enum fetch_gap gap = ref ? cached_ref_rewritten(&unknown, false, -1, ".", ref) :
+                                GAP_REWRITTEN;
     free(ref);
-    return rewritten;
+    return gap;
 }
 
 static int refresh(struct board *b)
@@ -113,9 +114,9 @@ static int refresh(struct board *b)
                 b->uncounted = "Upstream unknown";
             }
         }
-        if (b->here.rewrites && b->tracking && upstream_rewritten(o)) {
-            b->tracking = false;
-            b->gap = GAP_REWRITTEN;
+        if (b->here.rewrites && b->tracking) {
+            b->gap = upstream_rewritten(o);
+            b->tracking = b->gap == GAP_NONE;
         }
     }
     b->ignored = b->repo && !at_top(b->here.root) ? directory_ignored(o, b->here.root) : 0;
@@ -323,6 +324,8 @@ static bool current(const struct board *b, const struct screen *v)
         putchar('\n');
     } else if (b->gap == GAP_EXCLUDED)
         puts(v->width >= 53 ? "Upstream left out by the fetch settings" : "Upstream not fetched");
+    else if (b->gap == GAP_IMPORTED)
+        puts(v->width >= 53 ? "Upstream updated by fast-import" : "Upstream imported");
     else if (b->gap == GAP_REWRITTEN)
         puts(v->width >= 53 ? "Upstream may be only a local rewrite" : "Upstream rewritten");
     else if (b->uncounted) {

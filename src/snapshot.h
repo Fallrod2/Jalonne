@@ -132,6 +132,7 @@ enum fetch_gap {
     GAP_OUTSIDE,     /* It is fetched, but not to a ref below refs/remotes. */
     GAP_MIRROR,      /* The same, and a push to this remote mirrors every ref. */
     GAP_REWRITTEN,   /* No gap: git filter-branch wrote the cached ref. See rewrites.h. */
+    GAP_IMPORTED,    /* The cached ref came from fast-import. */
     GAP_COUNT
 };
 enum fetch_gap fetch_gap(const struct remotes *b, const char *remote, const char *ref);
@@ -176,9 +177,10 @@ int combined_place(int a, int b);
  * refs/remotes. A mirror of this repository copies each ref onto itself. */
 bool refspec_caches(const char *spec, const char *ref);
 struct inspection;
+bool writes_ref(const struct refspec *spec, const char *ref);
 /* cached_ref_place for the upstream of a branch, or -1 without one. several receives
  * several_push_addresses for its remote, and gap its upstream_exclusion or
- * GAP_REWRITTEN. in holds the facts of a scan. */
+ * GAP_REWRITTEN or GAP_IMPORTED. in holds the facts of a scan. */
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
                       const char *branch, const struct inspection *in, int *several,
                       enum fetch_gap *gap);

@@ -43,6 +43,8 @@ static const struct sweep_cause
                "no cached copies", "j departure"},
     mirror = {{CODE_NO_UPSTREAM, "fetch settings write nothing below refs/remotes"},
               "no cached copies", "j departure"},
+    imported = {{CODE_NO_UPSTREAM, "upstream updated by fast-import"},
+                "upstream imported", "j departure"},
     rewritten = {{CODE_NO_UPSTREAM, "upstream may be only a local rewrite"},
                  "upstream rewritten", "j departure"},
     query_failed = {{CODE_QUERY_FAILED, "Git query failed"}, "Git query failed", NULL},
@@ -59,6 +61,7 @@ static const struct {
     [GAP_EXCLUDED] = {&excluded, "Upstream left out by a negative fetch refspec"},
     [GAP_OUTSIDE] = {&outside, "Fetch settings write nothing below refs/remotes"},
     [GAP_MIRROR] = {&mirror, "Fetch settings of a mirror clone write nothing below refs/remotes"},
+    [GAP_IMPORTED] = {&imported, "Upstream updated by fast-import"},
     [GAP_REWRITTEN] = {&rewritten, "Upstream may be only a local rewrite by git filter-branch"},
 };
 
