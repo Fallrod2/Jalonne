@@ -518,7 +518,7 @@ int sweep(int argc, char **argv)
         if (comparable)
             puts("Revision changed: j resume N --changes lists committed paths (N is the row number).");
         if (commits[SAVED_COMMIT_UNREFERENCED])
-            puts("Saved commit in no branch or tag: an amend or a rebase also causes this.\n"
+            puts("Saved commit in no branch or tag: an amend, a rebase or a squash merge after deleting the branch also causes this.\n"
                  "Review it with j resume N before you record a new pause.");
         if (commits[SAVED_COMMIT_UNKNOWN])
             puts("Saved commit unknown: Git could not tell whether a branch or tag still contains it.");
