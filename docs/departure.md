@@ -405,6 +405,27 @@ If you cloned with Git for Windows and run `j departure` in WSL, the modified co
 
 Review and save any real edits first. Do not commit line-ending changes just to clear the warning. Use one Git installation per checkout. For work in WSL, make a separate clone with Git inside your Linux home directory and keep the Windows checkout for Git for Windows.
 
+## When a file looks modified right after a clone on macOS or Windows
+
+If a teammate on Linux commits two paths that differ only by letter case, such as `Makefile` and `makefile`, a default macOS or Windows volume can hold only one of them. A fresh clone already shows one modified file, and `j departure` and `j receipt` exit 1. Running `git restore .`, `git add` or `git commit -a` does not clear the alert because both tracked names lead to the same file on disk.
+
+List tracked paths that match except for letter case:
+
+```sh
+git ls-files | awk '{k=tolower($0); a[k]=a[k]?a[k] ORS $0:$0; c[k]++} END{for(k in c) if(c[k]>1) print a[k]}'
+```
+
+Agree with your team on which spelling to keep, then remove the duplicate entry from the index or rename one of them, restore the kept file, commit and push:
+
+```sh
+git rm --cached makefile
+git restore Makefile
+git commit -m "Remove duplicate makefile entry"
+git push
+```
+
+If both files hold different content that you need to keep, rename one of them on a case-sensitive system or copy its content to a distinct filename before running `git rm --cached` on the colliding entry.
+
 ## Embedded Git repositories
 
 If you create or clone a repository inside another one, `git add` records only a link to its current commit, without its files. The outer repository then looks clean and can be pushed while that work stays on this machine. When the index holds such a link and the recorded `.gitmodules` declares no usable submodule at that path, the report adds embedded_repos WARNING. A clone needs both a path and a nonempty url, read the way Git reads them. It prints no path. Use `git ls-files --stage :/` and look for mode 160000.
