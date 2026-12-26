@@ -252,6 +252,10 @@ On invalid checklist input, validation, local checks and receipt exit 64 with a 
 | j --version | Print the build version. |
 | j help COMMAND | Display command-specific guidance. |
 
+## JSON compatibility
+
+Within schema 1, later versions may add members, check IDs, error codes and operation kinds. Existing members keep their types and meanings; removing or reinterpreting them requires a different schema. Validate the schema and the fields your integration uses, ignore unknown additional members, and find checks by ID rather than position. Accept new check IDs while still reading their status and the process exit code. Treat an unknown error code like `other`; treat an unknown operation kind as unsupported rather than guessing an existing operation. Human-readable messages are not a stable interface.
+
 ## JSON errors
 
 Commands do not all report a failure in the same way. Check the exit code before you read the JSON.

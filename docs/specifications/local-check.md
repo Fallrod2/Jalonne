@@ -1,6 +1,6 @@
 # Local checklist schema 1
 
-Run `j spec check FILE --json` for one JSON object. Require `schema` equal to 1 and `scope` equal to `local_commit`. The source is `HEAD` by default or `explicit` with `--commit OID`. The result makes no claim about a server, work in progress or academic acceptance.
+Run `j spec check FILE --json` for one JSON object. Require `schema` equal to 1 and `scope` equal to `local_commit`. The source is `HEAD` by default or `explicit` with `--commit OID`. The result makes no claim about a server, work in progress or academic acceptance. Follow the [schema 1 compatibility rules](../commands.md#json-compatibility): ignore unknown additional members and accept new check IDs while still reading their status and the process exit code.
 
 For a two-line checklist with the header followed by `require Makefile`, a missing file produces a report like this one. The example uses a synthetic commit ID.
 
