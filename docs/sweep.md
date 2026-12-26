@@ -89,6 +89,6 @@ The panel gives the causes of the plain row, in shorter words when the terminal 
 
 **CACHED** keeps the notes on the upstream address. In a narrow terminal, `+1 -0` means 1 ahead and 0 behind, `local` a local path and `same repo` this same repository. `several pushes` or `2+ pushes` means that the remote has [several push addresses](departure.md#several-push-addresses), so a CLEAN row does not show that each one has the commits.
 
-**IN REPO** suggests a command for the selected checkout. **NEXT** replaces it for a step that does not run there. Jalonne never runs the suggestion, changes directories or contacts a server from this view. Review the intended destination before requesting a live receipt. A saved session number can change if another process updates history. Verify it with `j recent`.
+**IN REPO** suggests a command for the selected checkout. **NEXT** replaces it for a step that does not run there. Jalonne never runs the suggestion, changes directories or contacts a server from this view. When the cached upstream leads back to this same repository and no earlier alert applies, **IN REPO** suggests `git remote -v` rather than `j receipt (live)`. Review the intended destination before requesting a live receipt. A saved session number can change if another process updates history. Verify it with `j recent`.
 
 Use `j sweep --json` for scripts. The interactive dashboard exits normally when you quit regardless of the alerts you saw.

@@ -48,6 +48,8 @@ enum git_failure git_last_failure(void);
 /* As after a complete call. Before a question that an earlier reply can answer, so
  * that its result is not blamed on an unrelated call in between. */
 void git_forget_failure(void);
+/* True when the latest Git call found no git executable on PATH. */
+bool git_missing(void);
 /* Run git version without the options of every other call, which an older Git
  * rejects. Only to name the Git that failed. */
 int git_version(struct output *out);

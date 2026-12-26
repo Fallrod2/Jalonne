@@ -378,9 +378,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-sweep-view-") as directory:
     expect(shown, "server", "CACHED", "+0 -0  several pushes",
            "0 ahead   0 behind   several push addresses", DEPARTURE)
     expect(shown, "own", "CACHED", "+0 -0  same repo",
-           "0 ahead   0 behind   same repository", DEPARTURE)
+           "0 ahead   0 behind   same repository", "git remote -v")
     expect(shown, "both", "CACHED", "+0 -0 same repo 2+ pushes",
-           "0 ahead   0 behind   same repository   several push addresses", DEPARTURE)
+           "0 ahead   0 behind   same repository   several push addresses", "git remote -v")
     for name in ("one", "two", "server"):
         assert "CLEAN" in shown[name, 38][0], shown[name, 38]
     for name in ("one", "both"):

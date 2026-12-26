@@ -43,6 +43,11 @@ enum git_failure git_last_failure(void)
 
 void git_forget_failure(void) {}
 
+bool git_missing(void)
+{
+    return false;
+}
+
 #define A "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #define B "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #define SAME(x) (!strcmp(scenario,x))

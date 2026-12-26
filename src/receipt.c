@@ -635,9 +635,12 @@ static bool destination_url(struct report *r, struct output *o, const char *root
     }
     enum identity identity = identify(o, -1, root, url);
     if (identity != DISTINCT) {
-        if (r)
+        if (r) {
+            if (identity == INSPECTED)
+                r->hint = "check the address with git remote -v, or pass another with --remote";
             check(r, "remote", UNKNOWN, identity == INSPECTED ?
                   "remote is the inspected repository" : why("local remote unverified"));
+        }
         return false;
     }
     return true;
@@ -881,6 +884,9 @@ static bool advertised(struct report *r, struct output *o, char *remote, bool ss
         } else {
             if (git_last_failure() == GIT_COMPLETED)
                 r->hint = "run git ls-remote with this remote to see why, then run receipt again";
+            else if (git_last_failure() == GIT_TIMEOUT)
+                r->hint = "the server or a login helper did not answer in time; check the network "
+                          "and run git ls-remote with this remote before raising the limit";
             check(r, "remote_commit", UNKNOWN, why("remote unavailable"));
         }
         return false;
@@ -1613,7 +1619,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     char *remote = initial.remote, *ref = initial.ref, fetch[WIDTH], final_fetch[WIDTH];
     int probe = GIT(o, "version");
     if (probe) {
-        check(r, "git", UNKNOWN, why(git_probe_failure(probe)));
+        check(r, "git", UNKNOWN, git_missing() ? GIT_REQUIRED : why(git_probe_failure(probe)));
         return;
     }
     if (worktree_root(o, ".", root, sizeof root)) {

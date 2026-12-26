@@ -337,11 +337,16 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
     spec.write_text("jarvis-spec 1\nrequire a\nforbid node_modules\nforbid *.o\nrequire zz/late.O\n"
                     "forbid *.js\nexecutable zz/Late.O\n")
     case = "this revision has the path with different letter case"
+    local_forbid_hint = "run again with --show-paths to list matching paths"
+    receipt_forbid_hint = (
+        "run j spec check with --show-paths to list matching paths; "
+        "add --commit when the checked commit is not HEAD")
     expected = [
-        ("required_file", "PASS", "a", None), ("forbidden_path", "FAIL", "node_modules", None),
+        ("required_file", "PASS", "a", None),
+        ("forbidden_path", "FAIL", "node_modules", local_forbid_hint),
         ("forbidden_path", "PASS", "*.o", "this revision has a match in different letter case"),
         ("required_file", "FAIL", "zz/late.O", case),
-        ("forbidden_path", "FAIL", "*.js", None),
+        ("forbidden_path", "FAIL", "*.js", local_forbid_hint),
         ("executable_file", "FAIL", "zz/Late.O",
          "this revision has the file without the executable bit")]
 
@@ -358,6 +363,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
     shown = {c["detail"]: c for c in local("--show-paths", code=1)["checks"]}
     assert shown["node_modules"]["matches"] == ["node_modules"]
     assert shown["node_modules"]["match_count"] == 1
+    assert "hint" not in shown["node_modules"] and "hint" not in shown["*.js"]
     assert shown["*.js"]["matches"] == modules[:10] and shown["*.js"]["match_count"] == 12000
     assert shown["zz/late.O"]["observed"] == "absent"
     env["GIT_ALLOW_PROTOCOL"] = "file"  # Receipt needs a local bare remote.
@@ -366,7 +372,13 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
     git("read-tree", "HEAD")  # Every file is then deleted, which only adds a warning.
     receipt = json.loads(run(binary, "receipt", "--require", "a", "--require", "zz/late.O",
                              "--spec", spec, "--json", code=1))
-    assert verdicts(receipt, "tree_listing") == [expected[0], expected[3], *expected], receipt
+    expected_receipt = [
+        (cid, st, det, receipt_forbid_hint if cid == "forbidden_path" and st == "FAIL" else h)
+        for cid, st, det, h in expected]
+    assert verdicts(receipt, "tree_listing") == [
+        expected[0], expected[3], *expected_receipt], receipt
+    receipt_text = run(binary, "receipt", "--spec", spec, code=1)
+    assert receipt_forbid_hint.encode() in receipt_text and b"00000.js" not in receipt_text
     print("ok rules in a commit with more than 1 MiB of tree records")
 
     # Nothing is published before Git ends well after a complete record, however much
@@ -425,7 +437,7 @@ else:
         assert large([*names, "z" * (room + extra)], "limit") == 1024 * 1024 + extra
         assert verdicts(local(code=1), "tree_listing") == [
             ("required_file", "PASS", "a", None), ("forbidden_path", "PASS", "zzz", None),
-            ("forbidden_path", "FAIL", "pad", None)]
+            ("forbidden_path", "FAIL", "pad", local_forbid_hint)]
     print("ok the former limit of 1 MiB changes nothing")
 
     # A name full of dots offers a suffix many places to start. Only one can match.
@@ -468,9 +480,13 @@ else:
     shown = run(*command, "--show-paths", code=1)
     base = json.loads(run(*command, "--json", code=1))
     full = json.loads(run(*command, "--json", "--show-paths", code=1))
+    forbid_hint_line = f"  hint: {local_forbid_hint}\n".encode()
+    assert plain.count(forbid_hint_line) == 3 and forbid_hint_line not in shown
+    assert b"m00.o" not in plain and b"private" not in plain
     assert b"private" not in shown and b"\x1b" not in shown
     assert b"".join(x for x in shown.splitlines(True)
-                    if not x.startswith(b"  ") or x.startswith(b"  hint: ")) == plain
+                    if not x.startswith(b"  ") or x.startswith(b"  hint: ")) == b"".join(
+        x for x in plain.splitlines(True) if x != forbid_hint_line)
     assert b"  found symlink\n" in shown and b"  found mode 100644\n" in shown
     assert b'  match a \\"q\\"\\\\\\x0a\\x1b\\xc3\\xa9.o\n' in shown, shown
     assert b"  match m08.o\n  3 more not shown\n" in shown, shown
@@ -484,6 +500,13 @@ else:
     encoded = odd.encode().decode("latin-1")
     assert listed == [None] * 5 + [
         ["build"], [encoded] + [f"m{n:02}.o" for n in range(9)], None, []]
+    for r in rows:
+        if r["id"] == "forbidden_path" and r["status"] == "FAIL":
+            assert "hint" not in r
+    base_rows = [r for r in base["checks"] if "line" in r]
+    for r in base_rows:
+        if r["id"] == "forbidden_path" and r["status"] == "FAIL":
+            assert r.pop("hint") == local_forbid_hint
     assert full == base
     run(*command, "--show-paths", "--show-paths", code=64)
     assert b"--show-paths" in run(binary, "spec", "check", "--help")

@@ -380,6 +380,7 @@ static const char *step(const struct observation *o, bool narrow)
            s->hidden ? "git ls-files -v :/" :
            !o->tracked && o->upstream ? o->upstream->next :
            s->staged || s->modified || s->untracked ? "git status --short -uall" :
+           o->local > 1 ? "git remote -v" :
            o->ahead || o->behind ? "j receipt (live)" :
            o->changed ? "Review branch and HEAD" : "j departure";
 }

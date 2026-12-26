@@ -223,13 +223,26 @@ def exercise(narrow):
                     rows(refreshed, [("alpha", "CLEAN"), ("beta", "UNKNOWN"), expected[2]])
                     # A cached match with the same repository shows no other copy.
                     seed = run(home / "alpha", "git", "remote", "get-url", "origin").decode()
+                    head = run(home / "alpha", "git", "rev-parse", "HEAD").decode().strip()
                     run(home / "alpha", "git", "remote", "set-url", "origin", ".")
                     circular = read_frame(b"r")
                     rows(circular, [("alpha", "REVIEW")])
                     rows(circular, [("alpha", "Same repository")])
                     assert "0 behind   same repository" in circular, circular
+                    assert "IN REPO   git remote -v" in circular, circular
+                    # Ahead of a same-repository upstream must still suggest git remote -v, not receipt.
+                    run(home / "alpha", "git", "-c", "user.name=Sample",
+                        "-c", "user.email=a@example.invalid",
+                        "commit", "--allow-empty", "-m", "ahead")
+                    ahead_same = read_frame(b"r")
+                    assert "1 ahead   0 behind   same repository" in ahead_same, ahead_same
+                    assert "IN REPO   git remote -v" in ahead_same and "j receipt" not in ahead_same, ahead_same
+                    # Another folder on this machine keeps the live receipt advice.
                     run(home / "alpha", "git", "remote", "set-url", "origin", seed.strip())
-                    head = run(home / "alpha", "git", "rev-parse", "HEAD").decode().strip()
+                    ahead_local = read_frame(b"r")
+                    assert "1 ahead   0 behind   local path" in ahead_local, ahead_local
+                    assert "IN REPO   j receipt (live)" in ahead_local, ahead_local
+                    run(home / "alpha", "git", "reset", "--hard", head)
                     run(home / "alpha", "git", "update-ref", "MERGE_AUTOSTASH", head)
                     pending = read_frame(b"r")
                     rows(pending, [("alpha", "REVIEW"), ("beta", "UNKNOWN"), expected[2]])

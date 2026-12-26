@@ -172,6 +172,9 @@ exec "$REAL_GIT" upload-pack "$HOME/origin.git"
     receipt(args=accepted, environment=system)
     unset()
     receipt("system SSH command ignored", environment=system)
+    receipt("system SSH command ignored", program=tmp / "my keys/ssh",
+            environment=dict(system, GIT_SSH=str(tmp / "my keys/ssh")))
+    receipt(args=["-i", "/env"], environment=dict(system, GIT_SSH_COMMAND="ssh -i /env"))
     configure("ssh")
 
     # Repository configuration never applies, with or without a user setting.

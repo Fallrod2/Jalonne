@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `j resume --changes` reports `no_commit` on a new branch with no commits. The interactive dashboard explains how to recover a missing saved project (#538, #690).
+- Failed `forbid` checks suggest how to list matches without showing file names by default (#679).
+- Receipt points to the network after a server timeout and to the remote settings when the remote leads back to this repository. It explains a missing Git installation and reports an ignored system SSH command when `GIT_SSH` is set (#684, #568, #632, #614).
+- Source checkouts keep LF line endings with `core.autocrlf=true`. The quickstart demo stays in its temporary directory even with `CDPATH` set (#686, #685).
+
 ## [0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) — 2026-12-25
 
 ### What you will notice

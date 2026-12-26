@@ -96,6 +96,8 @@ A failed `require` or `executable` rule can be followed by one hint when the rea
 
 A passing `forbid` rule can also have a hint: `this revision has a match in different letter case`. The commit has for example `Build/` or `MAIN.O` while the rules are `forbid build` and `forbid *.o`. The result stays `PASS` because names are compared exactly. If the entry should be excluded too, add a rule with its spelling. Only the letters A to Z are compared this way. In the same way, `this revision has a match with its accented letters stored in another form` means that the commit has an entry that looks the same as the excluded name.
 
+Without `--show-paths`, a failed `forbid` rule has a fixed hint pointing to `--show-paths` (in `j spec check`), or to `j spec check` with `--show-paths` and `--commit` when the checked commit is not HEAD (in `j receipt --spec`). The hint names no committed file and is omitted when `--show-paths` is passed.
+
 A passing `executable` rule can have a hint about the [first line of a script](#scripts-with-windows-line-ends).
 
 A hint never changes a result. It never names another file. No hint means that no reason was certain. `j receipt` gives the same hints for its rules and for `--require`.
@@ -136,6 +138,20 @@ Jalonne reads only local Git objects under 64 KiB (65,536 bytes), with at most t
 | `lfs_content` | A required file that is only a Git LFS pointer | By hand: `git show HEAD:PATH` run through `head -n 3`, with the path from the repository root. A pointer starts with `version https://git-lfs.github.com/spec/v1`. |
 
 After the push, `j receipt --spec "$HOME/handin.rules"` reports all three. It looks for LFS pointers only among the paths of `require` and `--require`, and it never verifies the content stored by Git LFS. Check that content yourself, for example in a fresh clone.
+
+### Instructions a checklist cannot check
+
+A checklist passes whenever its own rules pass; exit 0 does not prove that every hand-in instruction is satisfied. Patterns such as `require src/`, `forbid src/*.o`, `forbid **/build`, and `forbid *~` are rejected by `j spec validate` with exit 64, and some constraints cannot be written as rules at all. Check those instructions separately with read-only Git commands from the repository root:
+
+| Instruction | Limit of a checklist | Read-only check |
+| --- | --- | --- |
+| Only the listed files, a folder with any source file in it, or `*.o` in one folder only | `forbid` cannot exclude every unlisted file or scope a suffix to one subfolder | `git -c core.quotePath=false ls-tree -r --name-only --full-tree HEAD` and compare the listing with the required files |
+| Maximum file size | Rules do not check byte sizes | `git ls-tree -r -l --full-tree HEAD` |
+| No compiled program or binary under any name | Suffix rules miss extensionless binaries | `git diff --numstat --no-ext-diff --no-textconv "$(git hash-object -t tree /dev/null)" HEAD` (Git marks files it considers binary with `-` `-`. Attributes and heuristics can miss binaries. Inspect unfamiliar files without running them.) |
+| No folder of a given name at any depth (such as `**/build`) | Literal `forbid` paths start at the repository root | `git ls-tree -r -d --name-only --full-tree HEAD` |
+| Specific text inside a file (such as `AUTHORS`) | Rules check tracked paths and mode only, not file text | `git show HEAD:AUTHORS` |
+| Tag name pattern | Rules do not inspect tag names | Compare the tag name by eye against the instructions, then pass the exact name to `j receipt --tag NAME` |
+| More than 64 rules (for example 20 exercises with 4 files each) | One checklist holds at most 64 rules | Split the rules into several checklist files and check them one after the other |
 
 ## See why a rule failed
 
