@@ -881,6 +881,9 @@ static bool advertised(struct report *r, struct output *o, char *remote, bool ss
         } else {
             if (git_last_failure() == GIT_COMPLETED)
                 r->hint = "run git ls-remote with this remote to see why, then run receipt again";
+            else if (git_last_failure() == GIT_TIMEOUT)
+                r->hint = "the server or a login helper did not answer in time; check the network "
+                          "and run git ls-remote with this remote before raising the limit";
             check(r, "remote_commit", UNKNOWN, why("remote unavailable"));
         }
         return false;
