@@ -54,6 +54,30 @@ The before-and-after samples are not an atomic repository snapshot. A transition
 
 Only when supplied, `--expect OID` adds an expected_commit check after resolving the target. An advertised ID different from the supplied commit fails even when the local object is unavailable. A match passes only for a locally verified commit. An object known to have another type fails. Missing advertisement or an unverified matching object skips this comparison, leaving the underlying missing or failed evidence visible. An annotated tag is compared by its peeled revision. Supplying the advertised tag object ID still fails, with the detail `ID is the advertised tag object; use remote_commit ID` instead of `different advertised revision`. This cannot detect a changed tag annotation, an intervening move back to the same commit, a changed checklist or a different remote advertising the same revision.
 
+## Recover a path from JSON in Python
+
+In a UTF-8 filename, `é` takes two bytes, `c3 a9`. Schema 1 writes them as `\u00c3\u00a9`. A JSON reader gives you two characters for those escapes. Encoding them as Latin-1 recovers the original bytes, which `os.fsdecode` can then turn into a name for display.
+
+This synthetic fragment selects the first passing `required_file` check and compares bytes so the test does not depend on how a terminal displays the name.
+
+```python
+import json
+import os
+
+receipt = json.loads(r'''{"schema": 1, "checks": [
+    {"id": "conflicts", "status": "PASS", "detail": "none"},
+    {"id": "required_file", "status": "PASS", "detail": "caf\u00c3\u00a9.txt"}
+]}''')
+check = next(c for c in receipt["checks"]
+             if c["id"] == "required_file" and c["status"] == "PASS")
+path_bytes = check["detail"].encode("latin-1")
+assert path_bytes == "café.txt".encode("utf-8")
+name = os.fsdecode(path_bytes)
+assert os.fsencode(name) == path_bytes
+```
+
+Use this conversion only for details that carry a path. For example, a skipped `required_file` check can say `no paths supplied`.
+
 ## Check reference
 
 Scripts should find a check by its `id`, then read its `status`. New versions can add IDs. Accept an unknown ID, but still use its status and `exit_code`. Fixed `detail` texts are written for people and can change.
