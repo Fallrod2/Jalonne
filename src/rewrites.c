@@ -32,8 +32,8 @@ bool rewrites_cut(struct output *o)
 
 struct cached {
     char *id, *name, *target; /* target: of a symbolic ref, else empty. */
-    const char *original;     /* Its commit before the rewrite, or NULL. */
-    bool judged, recorded, rewritten;
+    bool judged, recorded;
+    enum fetch_gap gap;
 };
 
 /* The cached refs sorted by name, plus the reflog line being read. */
@@ -71,8 +71,12 @@ static bool judge_entry(struct reflogs *logs)
         return true;
     ref->judged = true;
     if (!strcmp(id, ref->id)) {
-        ref->rewritten = !strncmp(message, "filter-branch: ", 15);
-        ref->recorded = !ref->rewritten && *message;
+        if (!strncmp(message, "filter-branch: ", 15))
+            ref->gap = GAP_REWRITTEN;
+        else if (!strcmp(message, "fast-import"))
+            ref->gap = GAP_IMPORTED;
+        else
+            ref->recorded = *message != 0;
     }
     return true;
 }
@@ -133,6 +137,19 @@ static bool originals_complete(const struct cached *items, size_t count, int com
     return complete;
 }
 
+/* An import may also create private refs under refs/remotes. Only a configured
+ * fetch destination can be evidence about a server. If the settings are unreadable,
+ * keep the affected ref out of the comparison. */
+static bool import_matters(struct remotes *places, int dirfd, const char *path, const char *ref)
+{
+    if (!remote_refspecs(places, dirfd, path))
+        return true;
+    for (size_t i = 0; i < places->spec_count; i++)
+        if (writes_ref(&places->specs[i], ref))
+            return true;
+    return false;
+}
+
 static bool judge(struct rewrites *w, struct output *o, struct reflogs *logs, int dirfd,
                   const char *path, int common, bool reftable)
 {
@@ -165,15 +182,27 @@ static bool judge(struct rewrites *w, struct output *o, struct reflogs *logs, in
         struct cached *ref = &logs->items[i];
         struct cached *old = find_cached(items, originals, ref->name);
         /* No entry, or one without a reason, leaves open where a new value came from. */
-        ref->rewritten |= old && strcmp(old->id, ref->id) && !ref->recorded;
+        if (!ref->gap && old && strcmp(old->id, ref->id) && !ref->recorded)
+            ref->gap = GAP_REWRITTEN;
     }
+    struct remotes places = {0};
     for (size_t i = 0; read && i < logs->count; i++) {
         struct cached *ref = &logs->items[i];
         struct cached *target = *ref->target ?
                                 find_cached(logs->items, logs->count, ref->target) : ref;
-        if (target && target->rewritten)
-            w->items[w->count++] = ref->name;
+        if (!target || !target->gap ||
+            (target->gap == GAP_IMPORTED && !import_matters(&places, dirfd, path, ref->name)))
+            continue;
+        /* Group imports first so that a lookup also gives the reason. */
+        if (target->gap == GAP_IMPORTED) {
+            if (w->imported < w->count)
+                w->items[w->count] = w->items[w->imported];
+            w->items[w->imported++] = ref->name;
+        } else
+            w->items[w->count] = ref->name;
+        w->count++;
     }
+    remotes_free(&places);
     free(items);
     return read;
 }
@@ -197,7 +226,7 @@ static bool log_suspect(int fd, off_t size)
         text[--n] = 0;
         while (n > 0 && text[n - 1] != '\n')
             n--;
-        if (strstr(text + n, "\tfilter-branch: "))
+        if (strstr(text + n, "\tfilter-branch: ") || strstr(text + n, "\tfast-import"))
             return true;
         if (!strstr(text + n, "\tremote: renamed "))
             return false;
@@ -258,14 +287,14 @@ bool rewrites_any(const struct rewrites *w)
     return w->all || w->count;
 }
 
-bool rewrites_has(const struct rewrites *w, const char *ref)
+enum fetch_gap rewrites_has(const struct rewrites *w, const char *ref)
 {
     if (strncmp(ref, REMOTES, PREFIX))
-        return false;
+        return GAP_NONE;
     for (size_t i = 0; !w->all && i < w->count; i++)
         if (!strcmp(w->items[i], ref))
-            return true;
-    return w->all;
+            return i < w->imported ? GAP_IMPORTED : GAP_REWRITTEN;
+    return w->all ? GAP_REWRITTEN : GAP_NONE;
 }
 
 void rewrites_free(struct rewrites *w)
@@ -293,19 +322,19 @@ static int ask_common(int dirfd, const char *path, bool *reftable)
     return common;
 }
 
-bool cached_ref_rewritten(const struct inspection *in, bool listed, int dirfd,
-                          const char *path, const char *ref)
+enum fetch_gap cached_ref_rewritten(const struct inspection *in, bool listed, int dirfd,
+                                    const char *path, const char *ref)
 {
     bool reftable = in->known && in->reftable;
     int common = in->known ? openat(dirfd >= 0 ? dirfd : AT_FDCWD, in->common,
                                     O_RDONLY | O_DIRECTORY | O_CLOEXEC) :
                  ask_common(dirfd, path, &reftable);
     if (common < 0) /* Then the row is unknown anyway: the operation check asks the same. */
-        return listed;
+        return listed ? GAP_REWRITTEN : GAP_NONE;
     struct rewrites found = {0};
     rewrites_read(&found, listed, dirfd, path, common, reftable);
-    bool rewritten = rewrites_has(&found, ref);
+    enum fetch_gap gap = rewrites_has(&found, ref);
     rewrites_free(&found);
     close(common);
-    return rewritten;
+    return gap;
 }

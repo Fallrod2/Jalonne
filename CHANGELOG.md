@@ -48,6 +48,7 @@
 - Departure and receipt say when staged deletions come from a clone without an index, as after a failed checkout, and name the repair ([#725](https://github.com/Fallrod2/Jalonne/issues/725)).
 - Receipt no longer advises pushing a branch that follows a pull request or the address of a fork ([#730](https://github.com/Fallrod2/Jalonne/issues/730)).
 - Departure and sweep no longer pass a branch, tag or detached HEAD on a cached remote branch that `git filter-branch -- --all` rewrote in this clone. Exit 0 becomes 2. Receipt no longer takes that branch as proof that the server had the commits, nor advises a merge or a new clone that would bring back what you removed. The alert stays after `refs/original` is deleted, until a fetch or push records a new value. The dashboard shows no counts for such a branch ([#729](https://github.com/Fallrod2/Jalonne/issues/729)).
+- Departure checks for rewritten cached branches inside submodules. After `fast-import` updates a cached branch of a configured remote, departure and sweep can return UNKNOWN (exit 2) instead of success, and the dashboard omits counts. A remote helper can also cause this alert ([#733](https://github.com/Fallrod2/Jalonne/issues/733)).
 - Receipt also recognizes a `git filter-branch` rewrite after an amend, on a branch that was behind and with any `grep.patternType` ([#729](https://github.com/Fallrod2/Jalonne/issues/729)).
 
 ## [0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) — 2026-12-25

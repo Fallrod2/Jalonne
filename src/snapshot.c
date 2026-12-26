@@ -2583,6 +2583,9 @@ const char *fetch_gap_hint(enum fetch_gap gap)
            gap == GAP_OUTSIDE ? "Run " FETCH_ALL :
            gap == GAP_MIRROR ?
                "Run git config remote.REMOTE.mirror false, then " FETCH_ALL :
+           gap == GAP_IMPORTED ?
+               "Run j receipt to compare with the server. A remote helper can also use "
+               "fast-import" :
            gap == GAP_REWRITTEN ?
                "Run j receipt to see what the server has. Do not pull or merge the old commits: "
                "that can bring removed files back. Agree with your team, then push on purpose. "
@@ -2631,7 +2634,7 @@ static bool refspec_covers(const char *target, const char *ref)
 }
 
 /* Git also keeps the symbolic HEAD of a remote below its name. */
-static bool writes_ref(const struct refspec *spec, const char *ref)
+bool writes_ref(const struct refspec *spec, const char *ref)
 {
     size_t n = strlen(spec->name);
     return refspec_caches(spec->source, spec->ref) &&
@@ -2697,9 +2700,8 @@ int upstream_is_local(struct output *o, int dirfd, const char *path, const char 
     *several = several_push_addresses(&remotes, remote);
     if (local > -2) /* Do not ask a stalled Git again. */
         *gap = upstream_exclusion(&remotes, dirfd, path, branch, upstream);
-    if (local > -2 && *gap == GAP_NONE &&
-        cached_ref_rewritten(in, original, dirfd, path, upstream))
-        *gap = GAP_REWRITTEN;
+    if (local > -2 && *gap == GAP_NONE)
+        *gap = cached_ref_rewritten(in, original, dirfd, path, upstream);
     remotes_free(&remotes);
     return local;
 }

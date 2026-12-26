@@ -463,7 +463,7 @@ struct evidence {
     bool malformed; /* Git gave a commit list that is not made of whole lines. */
     bool unconfirmed; /* A second look for listed commits did not finish. */
     bool shallow; /* Set by recorded_commit. */
-    struct rewrites rewrites; /* Read with the branches. Empty for a submodule. */
+    struct rewrites rewrites; /* Read before choosing the cached refs that count. */
     bool advised; /* A row above already explains them. */
 };
 
@@ -656,7 +656,10 @@ static void rewrite_hint(struct report *r, struct evidence *e, enum state state)
 {
     if (state != UNKNOWN || e->advised || !rewrites_any(&e->rewrites))
         return;
-    hint(r, state, fetch_gap_hint(GAP_REWRITTEN));
+    if (e->rewrites.imported)
+        hint(r, state, fetch_gap_hint(GAP_IMPORTED));
+    if (e->rewrites.all || e->rewrites.count > e->rewrites.imported)
+        hint(r, state, fetch_gap_hint(GAP_REWRITTEN));
     e->advised = true;
 }
 
@@ -1199,7 +1202,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     enum state status = UNKNOWN;
     int missing = 0, ahead = 0, behind = 0, other = 0, elsewhere = 0, circular = 0;
     int folders = 0, unreadable = 0, gone = 0, unfetched = 0, requests = 0, odd = 0;
-    int rewritten = 0;
+    int rewritten = 0, imported = 0;
     enum fetch_gap gap = GAP_NONE;
     bool other_gaps[GAP_COUNT] = {false};
     struct output *unpublished = NULL, *unhosted = NULL, *reply = NULL;
@@ -1246,8 +1249,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
          * versions differ on whether they report such an upstream. */
         enum fetch_gap stale = upstream_exclusion(&evidence->places, dirfd, path, name,
                                                   sep + 1);
-        if (!stale && remote && rewrites_has(&evidence->rewrites, sep + 1))
-            stale = GAP_REWRITTEN;
+        if (!stale && remote)
+            stale = rewrites_has(&evidence->rewrites, sep + 1);
         remote = remote && !stale;
         bool equal = remote && !strcmp(track, "=");
         bool local = remote && (!strcmp(track, ">") || !strcmp(track, "<>"));
@@ -1338,6 +1341,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
                 lost = evidence->places.cause;
             if (left_out == GAP_REWRITTEN)
                 rewritten++;
+            else if (left_out == GAP_IMPORTED)
+                imported++;
             else if (left_out > GAP_NONE) {
                 unfetched++;
                 other_gaps[left_out] = true;
@@ -1395,6 +1400,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
             gap = stale;
             current = gap == GAP_REWRITTEN ? "cached upstream may be only a local rewrite by "
                                              "git filter-branch" :
+                      gap == GAP_IMPORTED ?
+                          "cached upstream updated by fast-import, server state unknown" :
                       cause ? cause : unpushed(path, dirfd, name, sep + 1, source,
                                                &evidence->places, &gap);
         }
@@ -1420,7 +1427,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     /* Git can omit damaged refs from a successful list. Never pass on absence. */
     enum state clear = damaged ? UNKNOWN : PASS;
     check(r, "current_branch", status == PASS ? clear : status, current);
-    if (gap > GAP_NONE && gap != GAP_REWRITTEN)
+    if (gap > GAP_NONE && gap != GAP_REWRITTEN && gap != GAP_IMPORTED)
         hint(r, status, fetch_gap_hint(gap));
     rewrite_hint(r, evidence, status);
     if (current == not_a_branch)
@@ -1428,7 +1435,7 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     if (unsaved)
         hint(r, status, "Keep them with git switch -c NAME before you switch to another branch");
     free(names.items);
-    char summary[384];
+    char summary[512];
     int n = !complete && (ahead || behind) ?
         snprintf(summary, sizeof summary,
                  "%d total, %d differ with relation unknown, %d without cached upstream",
@@ -1448,6 +1455,9 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
     if (rewritten && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n,
                       ", %d whose cached upstream may be only a local rewrite", rewritten);
+    if (imported && n > 0 && (size_t)n < sizeof summary)
+        n += snprintf(summary + n, sizeof summary - (size_t)n,
+                      ", %d whose cached upstream was updated by fast-import", imported);
     if (odd && n > 0 && (size_t)n < sizeof summary)
         n += snprintf(summary + n, sizeof summary - (size_t)n,
                       ", %d not naming a commit", odd);
@@ -1465,7 +1475,8 @@ static enum remote_note branches(struct report *r, struct output *o, const struc
         n += snprintf(summary + n, sizeof summary - (size_t)n, ", %s", doubt);
     if (!all_listed && n > 0 && (size_t)n < sizeof summary)
         snprintf(summary + n, sizeof summary - (size_t)n, ", list incomplete");
-    status = missing || gone || unfetched || rewritten || requests || odd || !all_listed || unjudged ||
+    status = missing || gone || unfetched || rewritten || imported || requests || odd ||
+             !all_listed || unjudged ||
              (doubt && evidence->malformed) ? UNKNOWN :
              ahead || behind || circular ? WARNING : clear;
     first->clear = status == PASS;
@@ -1724,11 +1735,68 @@ static bool add_recorded(struct recorded *found, struct output *o, int dirfd,
            (refs != SUBMODULE_REFS_UNKNOWN || git_last_failure() != GIT_TIMEOUT);
 }
 
+/* A submodule visit has no branch listing or git-common-dir query. Follow the
+ * gitfile and, for a linked worktree, commondir from the pinned checkout. */
+static int module_directory(int parent, const char *name, const char *prefix)
+{
+    int fd = openat(parent, name, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return !*prefix && errno == ENOENT ? parent : -1;
+    struct stat st;
+    if (fstat(fd, &st)) {
+        close(fd);
+        return -1;
+    }
+    if (*prefix && S_ISDIR(st.st_mode))
+        return fd;
+    char path[GITFILE_LIMIT + 1];
+    ssize_t n = S_ISREG(st.st_mode) ? read(fd, path, sizeof path) : -1;
+    close(fd);
+    if (n <= 0 || n != st.st_size || (size_t)n == sizeof path || memchr(path, 0, (size_t)n))
+        return -1;
+    while (n && (path[n - 1] == '\n' || path[n - 1] == '\r'))
+        n--;
+    path[n] = 0;
+    return strncmp(path, prefix, strlen(prefix)) ? -1 :
+           openat(parent, path + strlen(prefix), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+}
+
+/* A packed backup can outlive both the loose ref and the reflog. Ask Git to
+ * judge an incomplete file too. The usual small pack fits in the visit buffer. */
+static bool packed_original(struct output *o, int common)
+{
+    int fd = openat(common, "packed-refs", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return errno != ENOENT;
+    struct stat st;
+    ssize_t n = !fstat(fd, &st) && S_ISREG(st.st_mode) ? read(fd, o->data, CAP) : -1;
+    close(fd);
+    if (n < 0 || n != st.st_size || memchr(o->data, 0, (size_t)n))
+        return true;
+    o->data[n] = 0;
+    return strstr(o->data, " " REWRITES_BELOW) != NULL;
+}
+
+static void module_evidence(struct evidence *e, struct output *o, int dirfd, const char *root)
+{
+    int git = module_directory(dirfd, ".git", "gitdir: ");
+    int common = git < 0 ? -1 : module_directory(git, "commondir", "");
+    if (common < 0)
+        e->rewrites.all = true;
+    else {
+        rewrites_read(&e->rewrites, packed_original(o, common), dirfd, ".", common, false);
+        close(common);
+    }
+    if (git >= 0 && git != common)
+        close(git);
+    read_evidence(e, ".", root, dirfd);
+}
+
 static bool compare_recorded(void *context, struct output *o, int dirfd, const char *root,
                              char *id)
 {
     struct evidence evidence = {0};
-    read_evidence(&evidence, ".", root, dirfd);
+    module_evidence(&evidence, o, dirfd, root);
     bool more = add_recorded(context, o, dirfd, root, id, &evidence);
     evidence_free(&evidence);
     return more;
@@ -1780,7 +1848,7 @@ static bool compare_others(void *context, struct output *o, int dirfd, const cha
     bool answered = tips.items && present_commits(o, dirfd, ids);
     char *text = answered && *ids ? strdup(ids) : NULL;
     if (text) {
-        read_evidence(&e, ".", root, dirfd);
+        module_evidence(&e, o, dirfd, root);
         char *args[GLOBS * (EXCLUDES + 1) + 8] = {"rev-list", "--stdin", "--not"};
         size_t n = cached_options(&e, false, args, 3);
         args[n] = "--";

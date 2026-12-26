@@ -124,9 +124,11 @@ If you pushed without the fetch, the alert stays, because Git records nothing wh
 - If a file below `refs/original/refs/remotes`, or the reflogs, cannot be read, no cached branch counts.
 - Other tools leave no such refs. `git filter-repo` normally removes the remote, so there is no cached branch to match. After any rewrite, only `j receipt` shows what the server has. `git replace` changes nothing that you push: the server and every new clone keep the original commits.
 - The [dashboard](commands.md#dashboard) says `Upstream may be only a local rewrite` instead of its counts. It runs no Git process to look for the two signs, so it misses a clone that uses reftable, or one whose `refs/original` is packed and whose reflog is gone.
-- The cached branches inside a [submodule](#submodule-commits-that-others-cannot-fetch) are not checked for a rewrite.
+- For a [submodule](#submodule-commits-that-others-cannot-fetch), departure checks the cached branches in its own Git directory, including packed backups. If only a suspect branch holds the recorded commit, run `j departure` inside the submodule. This check cannot see a rewrite stored only in a submodule's reftable.
 
-This takes no Git process in a clone without these signs: departure reads the end of the reflog file of each cached branch. It takes up to two more in a clone that has one.
+**After an import.** When the last update to a cached branch of a configured remote says `fast-import`, Git may have imported commits locally. A remote helper can also use that command during a genuine fetch. Departure and sweep report UNKNOWN (exit 2) in either case. The dashboard hides the counts. Run `j receipt` to compare with the server. A fetch that changes the cached branch replaces the entry. A fetch that leaves the value alone can leave the alert in place. Without a readable reflog, an import alone leaves no sign for this check.
+
+Departure reads the ends of loose reflogs without starting Git. Suspect refs take up to two more Git processes, plus one to check the fetch settings after an import. An unreadable or oversized submodule pack of refs (over 1 MiB) also triggers verification by Git.
 
 ### Clones that write outside refs/remotes
 
@@ -600,7 +602,7 @@ PASS and SKIPPED leave the exit code unchanged. WARNING and FAIL give 1. UNKNOWN
 | `outside_links` | WARNING, UNKNOWN | The current commit has a symbolic link that [leads outside the repository](#links-that-leave-the-repository), or this could not be checked. Both rows can appear. Absent otherwise. |
 | `branches` | UNKNOWN | Branches could not be listed. Replaces the next two checks. |
 | `current_branch` | PASS, WARNING, UNKNOWN | Current branch compared with its cached upstream, or with the cached branches of every configured remote. |
-| `other_branches` | PASS, WARNING, UNKNOWN | Counts of the other local branches: total, ahead or divergent, behind, without cached upstream, whose cached upstream is gone, whose upstream is [not a branch on the server](#branches-that-follow-a-pull-or-merge-request), [left out by the fetch settings](#branches-that-a-clone-does-not-cache), whose cached upstream may be [only a local rewrite](#rewritten-history), [not naming a commit](#other-branches-and-incomplete-lists), on a cached remote branch, matching only this same repository. The last seven appear only when they are not zero. |
+| `other_branches` | PASS, WARNING, UNKNOWN | Counts of the other local branches: total, ahead or divergent, behind, without cached upstream, whose cached upstream is gone, whose upstream is [not a branch on the server](#branches-that-follow-a-pull-or-merge-request), [left out by the fetch settings](#branches-that-a-clone-does-not-cache), whose cached upstream may be [only a local rewrite](#rewritten-history), updated by fast-import, [not naming a commit](#other-branches-and-incomplete-lists), on a cached remote branch, matching only this same repository. The last eight appear only when they are not zero. |
 | `upstream_remote` | SKIPPED, UNKNOWN | The current branch relies on a remote whose fetch address or a push address is a local path, or the address cannot be read or compared with this repository. Absent otherwise. |
 | `push_addresses` | SKIPPED | The current branch matches the cached upstream of a remote with [several push addresses](#several-push-addresses). Absent otherwise. |
 | `other_remotes` | SKIPPED | How many other branches without an alert rely only on a remote with such a local path, or on an unreadable address. Absent otherwise. |

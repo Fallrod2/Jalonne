@@ -1,4 +1,4 @@
-"""A cached remote branch that git filter-branch rewrote here proves nothing about a server."""
+"""A cached branch changed by filter-branch or fast-import may differ from the server."""
 import json
 import os
 from pathlib import Path
@@ -118,6 +118,58 @@ with tempfile.TemporaryDirectory(prefix="jalonne-rewritten-") as directory:
                XDG_STATE_HOME=str(home / "state"), FILTER_BRANCH_SQUELCH_WARNING="1",
                GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="test@example.invalid",
                GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
+
+    # Only the outer project was pushed after filter-branch changed the submodule.
+    server, _ = project("library")
+    _, repo = project("outer")
+    mod = repo / "library"
+    git(repo, "submodule", "add", "-q", server.as_uri(), "library")
+    git(repo, "config", "-f", ".gitmodules", "submodule.library.url", "https://example.invalid/lib")
+    git(repo, "add", ".gitmodules")
+    git(repo, "commit", "-qm", "add library")
+    git(repo, "push", "-q")
+    clear(repo)
+    rewrite(mod)
+    assert git(mod, "rev-parse", "HEAD") == git(mod, "rev-parse", "origin/main") != git(
+        server, "rev-parse", "main")
+    git(repo, "add", "library")
+    git(repo, "commit", "-qm", "update library")
+    git(repo, "push", "-q")
+    rows, text = departure(repo, 2)
+    assert rows["current_branch"] == MATCH and rows["submodule_uncached"][0] == "UNKNOWN", text
+    # The backup may survive only in packed-refs.
+    git(mod, "pack-refs", "--all")
+    git(mod, "reflog", "expire", "--expire=all", "--all")
+    assert departure(repo, 2)[0]["submodule_uncached"][0] == "UNKNOWN"
+    git(mod, "push", "-q", "--force", "origin", "main")
+    git(mod, "update-ref", "-d", "refs/remotes/origin/main")
+    git(mod, "fetch", "-q", "origin")
+    clear(repo)
+    print("ok a rewritten cached branch alone cannot vouch for a recorded submodule commit")
+
+    # Change a commit message without changing its byte count in the export stream.
+    server, repo = project("imported")
+    git(repo, "branch", "-q", "side", "origin/side")
+    stream = run(repo, "git", "fast-export", "--all").replace("code one", "code two")
+    sp.run(["git", "fast-import", "--force", "--quiet"], cwd=repo, env=env,
+           input=stream.encode(), capture_output=True, check=True, timeout=60)
+    assert git(repo, "rev-parse", "main") == git(repo, "rev-parse", "origin/main") != git(
+        server, "rev-parse", "main")
+    assert git(repo, "reflog", "show", "-1", "--format=%gs", "origin/main") == "fast-import"
+    assert not git(repo, "for-each-ref", "refs/original")
+    rows, text = departure(repo, 2)
+    assert rows["current_branch"] == (
+        "UNKNOWN", "cached upstream updated by fast-import, server state unknown"), text
+    assert "1 whose cached upstream was updated by fast-import" in rows["other_branches"][1], text
+    assert "rewrite" not in text and ADVICE not in text, text
+    row, text = sweep(repo, 2)
+    assert row["status"] == "UNKNOWN" and row["cached_upstream"] is None, row
+    assert "upstream updated by fast-import" in text and "rewrite" not in text and ADVICE not in text, text
+    assert "Upstream updated by fast-import" in run(repo, binary, "--plain")
+    assert json.loads(run(repo, binary, "--json"))["cached_upstream"] is None
+    git(repo, "fetch", "-q")
+    assert departure(repo, 1)[0]["current_branch"] == DIVERGED
+    print("ok a fast-import entry leaves the cached branch uncertain until a fetch")
 
     # Nothing was pushed. The branch, a tag, a detached HEAD and another branch all rely
     # on the rewritten cache.
