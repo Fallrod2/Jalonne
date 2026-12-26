@@ -22,7 +22,10 @@ MODULE_ABOVE = "this revision has a submodule at a parent of this path, not a fo
 DEEPER = "this revision has this path only in a subfolder; paths start at the repository root"
 ACCENTS = "this revision has the path with its accented letters stored in another form"
 MATCH_ACCENTS = "this revision has a match with its accented letters stored in another form"
-COMMITTED = (CASE, DIRECTORY, LINK, MODULE, MODE, LINK_ABOVE, MODULE_ABOVE)  # By the commit.
+SHOW_PATHS = "run again with --show-paths to list matching paths"
+RECEIPT_PATHS = ("run j spec check with --show-paths to list matching paths; "
+                 "add --commit when the checked commit is not HEAD")
+COMMITTED = (CASE, DIRECTORY, LINK, MODULE, MODE, LINK_ABOVE, MODULE_ABOVE, SHOW_PATHS)
 if not __debug__:
     raise RuntimeError("Run with Python assertions enabled")
 
@@ -59,6 +62,10 @@ def rows(*args, code, **options):
     assert hints == [c["hint"] for c in hinted]
     assert MARKER.encode() not in proc.stdout + plain.stdout + plain.stderr
     return found
+
+
+def receipt_rules(expected):
+    return [(*row[:3], RECEIPT_PATHS if row[3] == SHOW_PATHS else row[3]) for row in expected]
 
 
 def without_hints(found):
@@ -140,7 +147,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         ("executable_file", "FAIL", "Case", DIRECTORY),
         ("executable_file", "FAIL", "link.sh", LINK),
         ("executable_file", "FAIL", "linked", MODULE),
-        ("forbidden_path", "FAIL", "*.md", None), ("forbidden_path", "PASS", "*.o", None)]
+        ("forbidden_path", "FAIL", "*.md", SHOW_PATHS), ("forbidden_path", "PASS", "*.o", None)]
     index = (repo / ".git/index").read_bytes()
     local = ("spec", "check", spec)
     assert rows(*local, code=1) == rules
@@ -149,7 +156,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     receipt = ("receipt", *required)
     assert rows(*receipt, code=1) == rules[:len(expected)]
     assert rows(*receipt, code=1, cwd=repo / "docs/deep") == rules[:len(expected)]
-    assert rows("receipt", "--spec", spec, code=1) == rules
+    assert rows("receipt", "--spec", spec, code=1) == receipt_rules(rules)
     assert (repo / ".git/index").read_bytes() == index
     print("ok letter case, ignored and uncommitted reasons")
 
@@ -222,7 +229,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     (repo / "plain.sh").chmod(0o755)
     assert "plain.sh" not in git("status", "--short")
     assert rows(*local, code=1) == rules
-    assert rows("receipt", "--spec", spec, code=1) == rules
+    assert rows("receipt", "--spec", spec, code=1) == receipt_rules(rules)
     git("config", "--unset", "core.fileMode")
     # Naming a file below makes ls-tree open the directory instead of listing it.
     assert rows("receipt", "--require", "Src", "--require", "Src/main.c", code=1) == [
@@ -419,7 +426,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     assert rows(*local, code=2, extra=dict(PATH=path)) == lost
     git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},mod")
     git("commit", "-qm", "submodule")
-    exclusions({"mod/File": ("UNKNOWN", None), "Build": ("FAIL", None), "build": near}, 2)
+    exclusions({"mod/File": ("UNKNOWN", None), "Build": ("FAIL", SHOW_PATHS), "build": near}, 2)
     print("ok passing exclusions mention another letter case")
 
     # An accented letter has two spellings that look the same. Commit both without any
@@ -469,10 +476,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         ("forbidden_path", "PASS", printed("Di\u00e9"), MATCH_ACCENTS),
         ("forbidden_path", "PASS", printed(f"notes-{grave}.bak"), None),
         ("forbidden_path", "PASS", printed("*.av\u00e9"), None),
-        ("forbidden_path", "FAIL", printed(f"x.sav{acute}"), None),
+        ("forbidden_path", "FAIL", printed(f"x.sav{acute}"), SHOW_PATHS),
         ("forbidden_path", "PASS", printed("BOTH-\u00e9.C"), MATCH)]
     assert rows(*local, code=1) == expected
-    assert rows("receipt", "--spec", spec, code=1) == expected
+    assert rows("receipt", "--spec", spec, code=1) == receipt_rules(expected)
     # Git for macOS composes its arguments, so a decomposed name can pass there.
     alone = {n: h for n, h in required.items() if sys.platform != "darwin" or
              "\u0301" not in n and "\u0300" not in n}
