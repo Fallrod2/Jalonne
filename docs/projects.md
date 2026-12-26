@@ -37,7 +37,7 @@ The message on standard error names the check that stopped the command. It does 
 |---|---|
 | Invalid root | Pass an existing directory that is not a symbolic link and not `/`. |
 | Jalonne state is inside the root | Scan a narrower directory, such as `~/dev` instead of `~`. |
-| Directory unreadable | Restore your read and search permission on the root and its subdirectories, or choose a root that excludes the unreadable one. |
+| Directory unreadable | Restore your read and search permission on the root and its subdirectories, or choose a root that excludes the unreadable one. On macOS, the terminal also needs access to Desktop, Downloads or Documents in System Settings, Privacy & Security, Files & Folders; `chmod` does not change this. |
 | An entry changed during the scan | Run the scan again. |
 | Directory read failed | Check the disk, then retry. |
 | Limit reached | The message names the limit. Choose a narrower root. For open files, raise the limit or close other programs. |
