@@ -48,7 +48,7 @@ Invalid input, duplicate operands and a required path matching a forbidden opera
 
 ## Finding a mistake
 
-A message such as `Invalid spec at line 7: duplicate path, see line 4.` gives the refused line, then the earlier one. Count blank lines and comments when locating them. LF and CRLF each end one line. `conflicting rules, see line 4` means that both rules cannot pass together: line 4 can also name a parent directory. The parser stops at the first error.
+A message such as `Invalid spec at line 7: duplicate path, see line 4.` gives the refused line, then the earlier one. Count blank lines and comments when locating them. LF and CRLF each end one line. `executable already includes require; keep only executable, see line 4` means both `require` and `executable` name the same file, so remove the `require` line. `conflicting rules, see line 4` means that both rules cannot pass together: line 4 can also name a parent directory. The parser stops at the first error.
 
 A refused path or pattern has one of these reasons. The message never repeats your text.
 

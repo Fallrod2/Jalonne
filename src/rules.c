@@ -297,8 +297,13 @@ static const char *add_rule(struct rules *rules, char *line, size_t *earlier)
     for (size_t i = 0; i < rules->count; i++) {
         const struct rule *other = &rules->entries[i];
         *earlier = other->line;
-        if (!strcmp(item->path, other->path))
-            return item->kind == other->kind ? "duplicate path" : "conflicting rules";
+        if (!strcmp(item->path, other->path)) {
+            if (item->kind == other->kind)
+                return "duplicate path";
+            if (item->kind != FORBID && other->kind != FORBID)
+                return "executable already includes require; keep only executable";
+            return "conflicting rules";
+        }
         if (conflicts(item, other) || conflicts(other, item))
             return "conflicting rules";
     }
