@@ -252,6 +252,21 @@ with tempfile.TemporaryDirectory(prefix="jalonne-rewritten-") as directory:
         refuse_copies(receipt(repo, 1)[1])
         refuse_copies(receipt(repo, 1, "--tag", "v1")[1])
 
+    # HEAD has only a part of what the rewrite wrote: its last commit was amended since, or
+    # the branch was behind the cached one, whose reflog entry then names a later commit.
+    for part in ("amended", "behind"):
+        server, repo = project(f"part.{part}", early=False)
+        if part == "behind":
+            git(repo, "reset", "-q", "--hard", "HEAD^")
+        rewrite(repo)
+        if part == "amended":
+            git(repo, "commit", "-q", "--amend", "-m", "amended")
+        refuse_copies(receipt(repo, 1)[1])
+        git(repo, "fetch", "-q")
+        refuse_copies(receipt(repo, 1)[1])
+
+    server, repo = project("twice", early=False)
+    rewrite(repo, "main")
     # Two different rewrites: the server still has the commits from before the first one.
     rewrite(repo, "main", command="git rm -q --cached --ignore-unmatch readme")
     refuse_copies(receipt(repo, 1)[1])

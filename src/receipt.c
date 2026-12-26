@@ -1614,7 +1614,8 @@ static void entry_before(const char *line, char *text, size_t size)
 }
 
 /* Whether HEAD has commits that git filter-branch wrote here, while the target has
- * those from before. A merge would bring back what the rewrite removed. foreign: HEAD and
+ * those from before. A merge would bring back what the rewrite removed. HEAD can have only a
+ * part of the result, as after an amend or for a branch that was behind. foreign: HEAD and
  * the target share no history. One Git call for most clones, at most four more after a
  * rewrite, and one more if foreign. */
 static bool rewritten_here(struct output *o, const struct destination *dst, bool foreign,
@@ -1635,7 +1636,8 @@ static bool rewritten_here(struct output *o, const struct destination *dst, bool
         snprintf(commit, sizeof commit, "%.*s", (int)strcspn(o->data, " "), o->data);
         entry_before(last ? last + 1 : o->data, cached, sizeof cached);
         entry_before(o->data, first, sizeof first);
-        if (valid_oid(commit) && !GIT(o, "merge-base", "--is-ancestor", commit, (char *)local) &&
+        if (valid_oid(commit) && !GIT(o, "merge-base", commit, (char *)local) &&
+            line(o, commit, sizeof commit) &&
             GIT(o, "merge-base", "--is-ancestor", commit, (char *)live) == 1) {
             /* The target can also differ for another reason. It has old commits if it met
              * the history before the latest or the first rewrite where HEAD does not. If
