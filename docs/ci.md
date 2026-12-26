@@ -1,6 +1,14 @@
 # Verification and candidate builds
 
-[Verify Jalonne](../.github/workflows/ci.yml) runs on pull requests, pushes to main and manual dispatch. The test and quality jobs have a limit of 25 minutes and the others 15. A newer run for the same event and ref supersedes an older one.
+[Verify Jalonne](../.github/workflows/ci.yml) runs on pull requests, pushes to main and manual dispatch. The scope check has a five-minute limit. Native Linux tests and quality have 25 minutes, native macOS tests have 40 and the remaining jobs have 15. A newer run for the same event and ref supersedes an older one.
+
+## Guide edits
+
+A pull request that edits only existing guides on the [short list](../.github/ci_scope.py) runs two Ubuntu jobs. `scope` checks the parents of the proposed merge and compares its entire tree with the base. `quality` checks formatting, local Markdown links and the documented check IDs, statuses and JSON codes. GitHub lists the native and minimum-version jobs as skipped, so these changes do not reserve a macOS runner. Their names stay visible for branch protection.
+
+The full suite runs for mixed changes, new or deleted files, renames, mode changes, guides with examples exercised by tests, pushes to main and manual runs. An empty diff or unexpected merge parents also select the full suite. If classification fails, the required `quality` job fails.
+
+To check the selection rules locally, run `python3 -B .github/test_ci_scope.py`. Review the list whenever a test starts running an example from a guide.
 
 ## Checks
 
