@@ -56,7 +56,7 @@ static const struct {
     {"find", "--json --help", 1},
     {"go", "--help", 1},
     {"doctor", "--json --help", 0},
-    {"sweep", "--json --help", 0},
+    {"sweep", "--alerts --json --help", 0},
     {"init", "bash zsh fish --help", 0},
     {"completion", "bash zsh fish --help", 0},
     {NULL, NULL, 0}

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `j sweep --alerts` hides clean rows but keeps the session numbers, exit status and offline checks (#6).
 - `j resume --changes` reports `no_commit` on a new branch with no commits. The interactive dashboard explains how to recover a missing saved project (#538, #690).
 - Failed `forbid` checks suggest how to list matches without showing file names by default (#679).
 - Receipt points to the network after a server timeout and to the remote settings when the remote leads back to this repository. It explains a missing Git installation and reports an ignored system SSH command when `GIT_SSH` is set (#684, #568, #632, #614).

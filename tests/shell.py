@@ -113,7 +113,7 @@ source "$HOME/comp"; j() { print -r -- "$*" >"$HOME/line" }''',
         # A typed prefix completes as before, also where a value is expected.
         for line, word in (("go --h", "go --help"), ("find --j", "find --json"),
                            ("scan --c", "scan --clear"), ("pause --ke", "pause --keep-note"),
-                           ("receipt --spe", "receipt --spec"),
+                           ("receipt --spe", "receipt --spec"), ("sweep --al", "sweep --alerts"),
                            ("receipt --branch --off", "receipt --branch --offline"),
                            ("spec t", "spec template"), ("init b", "init bash"),
                            ("completion f", "completion fish")):
@@ -141,7 +141,7 @@ def exercise(shell, flags):
     wrapper = run(binary, "init", shell)
     completions = run(binary, "completion", shell)
     for token in (b"go", b"receipt", b"--spec", b"scan", b"--clear", b"doctor", b"sweep",
-                  b"init", b"completion", b"--version", b"--json", b"--stdin", b"--keep-note",
+                  b"init", b"completion", b"--version", b"--json", b"--alerts", b"--stdin", b"--keep-note",
                   b"--project", b"--commit", b" -h "):
         assert token in completions, token
     assert b"eval " not in wrapper + completions
