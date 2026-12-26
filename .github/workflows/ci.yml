@@ -14,33 +14,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: ${{ matrix.os }} / ${{ matrix.cc }}
-    timeout-minutes: 25
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            cc: gcc
-            shells: true
-          - os: ubuntu-24.04
-            cc: clang
-          - os: ubuntu-24.04-arm
-            cc: gcc
-          - os: macos-15
-            cc: clang
-            shells: true
-    env:
-      CC: ${{ matrix.cc }}
-      CFLAGS: -O2 -g -Werror
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Check documentation scope rules
+        run: python3 -B .github/test_ci_scope.py
+      - name: Classify the checked-out merge
+        id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -B .github/ci_scope.py >> "$GITHUB_OUTPUT"
+
+  # These names are required on main. Keep each job visible even when skipped.
+  linux-gcc:
+    name: ubuntu-24.04 / gcc
+    needs: scope
+    if: &full ${{ needs.scope.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CC: gcc
+      CFLAGS: -O2 -g -Werror
+      JALONNE_REQUIRE_SHELLS: '1'
+    steps: &native
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Zsh and Fish for the shell tests
-        if: matrix.shells
+        if: env.JALONNE_REQUIRE_SHELLS == '1'
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             sudo apt-get update
@@ -55,8 +64,6 @@ jobs:
           python3 --version
           git --no-lazy-fetch version
       - name: Build and test in disposable fixtures
-        env:
-          JALONNE_REQUIRE_SHELLS: ${{ matrix.shells && '1' || '' }}
         run: make -j3 test
       - name: Check packaging and installation
         run: python3 -B tests/distribution.py
@@ -68,16 +75,64 @@ jobs:
           tar -xzf "$RUNNER_TEMP"/packaged/jalonne-"$(cat VERSION)"-linux-*.tar.gz -C "$RUNNER_TEMP/unpacked"
           python3 -B scripts/release.py floor linux "$RUNNER_TEMP"/unpacked/jalonne-*/j
 
+  linux-clang:
+    name: ubuntu-24.04 / clang
+    needs: scope
+    if: *full
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CC: clang
+      CFLAGS: -O2 -g -Werror
+    steps: *native
+
+  linux-arm:
+    name: ubuntu-24.04-arm / gcc
+    needs: scope
+    if: *full
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    env:
+      CC: gcc
+      CFLAGS: -O2 -g -Werror
+    steps: *native
+
+  macos:
+    name: macos-15 / clang
+    needs: scope
+    if: *full
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      CC: clang
+      CFLAGS: -O2 -g -Werror
+      JALONNE_REQUIRE_SHELLS: '1'
+    steps: *native
+
   quality:
+    needs: scope
+    # A failed prerequisite must fail this required check, even on a docs PR.
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
+      - name: Require a successful classification
+        env:
+          RESULT: ${{ needs.scope.result }}
+          DOCS_ONLY: ${{ needs.scope.outputs.docs_only }}
+        run: |
+          test "$RESULT" = success
+          test "$DOCS_ONLY" = true || test "$DOCS_ONLY" = false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check formatting
         run: make check-format
+      - name: Check documented IDs, statuses and JSON codes
+        if: needs.scope.outputs.docs_only == 'true'
+        run: python3 -B tests/check_reference.py
       - name: Analyze each C source and fail on diagnostics
+        if: *full
         shell: bash
         run: |
           reports=$(mktemp -d)
@@ -97,6 +152,7 @@ jobs:
           sys.exit(int(count > 0))
           PY
       - name: Test with AddressSanitizer and UndefinedBehaviorSanitizer
+        if: *full
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1
@@ -108,9 +164,12 @@ jobs:
           make -j3 CC="$CC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" test
           python3 -B tests/safety.py ./j --slow
       - name: Mutate parser inputs with a fixed seed
+        if: *full
         run: make fuzz CFLAGS="-O1 -g -Werror"
 
   minimum:
+    needs: scope
+    if: *full
     name: musl, Git 2.45, Python 3.9
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -138,7 +197,7 @@ jobs:
   stage:
     name: Stage for review / ${{ matrix.os }}
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [test, quality]
+    needs: [linux-gcc, linux-clang, linux-arm, macos, quality]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
