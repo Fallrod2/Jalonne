@@ -9,6 +9,10 @@ int departure(int argc, char **argv);
  * report and any surrounding text. seen, unless NULL, receives the root of the
  * worktree that the rows describe, or an empty root when none was found. */
 void departure_inspect(struct report *r, const char *project, struct session *seen);
+/* Whether these names, relative to root, include every ref file below root in the opened
+ * common directory. Sorts them. */
+bool ref_names_complete(char **names, size_t count, const char *root, int common,
+                        bool reftable);
 
 /* What the checkouts of the submodules tell about the commits that commit records for
  * them. One commit on no cached remote branch outweighs missing evidence, which

@@ -69,6 +69,27 @@ Git keeps optional files that only make it faster: the commit-graph in `.git/obj
 
 Run `git status` in the clone to see the error, which often names the file. Keep a copy of the whole clone first, including `.git` and uncommitted files, because the cause can be a full or failing disk that also damaged other files. Git can rebuild both files from the commits and packs. In the clone, move the damaged file out of `.git`, or both when the error names neither, then run `git commit-graph write --reachable` or `git multi-pack-index write`. The clone also works without them. Run `git fsck` to check the rest, then `j doctor` again.
 
+## Files beginning with `._` in `.git`
+
+On an exFAT or FAT disk, such as a USB disk, macOS can store extra attributes in a second file whose name starts with `._`. Beside a pack, `.git/objects/pack/._pack-ID.idx` looks to Git like another index. Git prints `error: non-monotonic index` with that name, and departure, sweep and the doctor metadata check report UNKNOWN. These `._` files hold no Git data. The pack files are the ones without the prefix.
+
+Keep a copy of the whole clone first. From the top of the clone, list the files and check the one that Git names, with its real name in place of `ID`:
+
+```sh
+ls -a .git/objects/pack
+od -A n -t x1 -N 4 '.git/objects/pack/._pack-ID.idx'
+```
+
+Such a file starts with `00 05 16 07`. Move it out of `.git`, here to the folder above the clone, and do the same for each other `._pack-` file that starts with these bytes:
+
+```sh
+mv -n '.git/objects/pack/._pack-ID.idx' ..
+```
+
+Leave the files without `._` where they are. A file with other first bytes is something else: keep it and check the disk. Then run `git status` and `j doctor` again. The files can come back while the clone stays on that disk, so work in a clone on the internal disk.
+
+Also avoid a clone in a folder that iCloud Drive or another service synchronizes, such as Desktop or Documents when macOS synchronizes them. The service can add [second copies of branch or tag files](departure.md#second-copies-of-a-branch-or-tag-file) inside `.git`. Move work between machines with `git push` and `git pull` instead.
+
 ## Submodule folders
 
 In a submodule folder that holds files but no `.git`, Git describes the outer project. Doctor then reports worktree UNKNOWN with `submodule folder without a usable .git, Git only sees the outer project`, omits the checks that would describe that project and exits 2. See [what to do first](departure.md#submodule-folders-without-a-usable-git). An empty folder, as left by a clone without `--recurse-submodules`, is part of the outer project and keeps its usual result. If the index cannot be read from a subdirectory, nothing tells whether it is such a folder: worktree is UNKNOWN and the other checks still run. Started at the top of the project, doctor does not look for these folders. Run `j departure` for that.

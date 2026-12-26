@@ -74,6 +74,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
 
     edge = "space at edge of path"
     wildcard = "unsupported wildcard, only forbid *.SUFFIX is accepted"
+    one_file = "unsupported wildcard, require and executable name one file each"
     component = "empty, . or .. component in path"
     for ending in (b"\n", b"\r\n"):
         prefix = ending.join([b"# sample", b"", b"jarvis-spec 1", b"require private",
@@ -91,9 +92,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
                              (b"require private2/", "trailing slash in path"),
                              (b"forbid src\\private2", "backslash in path"),
                              (b"forbid *.a\\b", "backslash in path"),
-                             (b"require *.private", wildcard), (b"forbid **/*.a", wildcard),
+                             (b"require *.private", one_file), (b"forbid **/*.a", wildcard),
                              (b"forbid *.", wildcard), (b"forbid *.a/b", wildcard),
-                             (b"forbid private?", wildcard), (b"require a[1].c", wildcard),
+                             (b"forbid private?", wildcard), (b"require a[1].c", one_file),
+                             (b"executable bin/*.sh", one_file),
                              (b"require ./private2", component), (b"require ..", component),
                              (b"require ../private", component), (b"forbid a/./b", component),
                              (b"forbid a//b", component), (b"forbid a//", component),
@@ -110,6 +112,8 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
     invalid(b"jarvis-spec 1\nrequire src\nrequire x\nrequire src/main.c\n",
             "Invalid spec at line 4: conflicting rules, see line 2")
     invalid(b"\n# private\njarvis-spec 2", "Invalid spec at line 3: expected jarvis-spec 1")
+    invalid(b"jarvis-spec 1\n" + b"".join(b"require f%d\n" % i for i in range(65)),
+            "Invalid spec at line 66: more than 64 rules, split the file")
     invalid(b"# private\n", "Invalid spec: missing jarvis-spec 1 header")
     invalid(b"jarvis-spec 1\n", "Invalid spec: missing rules")
     invalid(b"x" * 65537, "Invalid or unreadable spec")
@@ -224,6 +228,61 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
                      b"forbid a\"b\"c\nforbid '\nforbid *.o\"\n"
                      b"require \"quoted\"\nexecutable 'run'\n")
     run(binary, "spec", "validate", spec)
+
+    # A brace list is one literal name here, so its exclusion would always pass.
+    for name in (b"*.{o,a}", b"{build,dist}", b"src/{a,b}.c", b"*.{o, a}", b"x{,.bak}",
+                 b"{{a,b}}", b"{a}{b,c}", b"{\xc3\xa9,a}"):
+        for ending in (b"", b"\r\n"):
+            invalid(b"jarvis-spec 1\nrequire private\nforbid " + name + ending,
+                    "Invalid spec at line 3: brace list in forbid rule, "
+                    "write one rule per name or suffix")
+    # A shell also reads {1..3} as several names.
+    for name in (b"tp{1..2}", b"*.{1..3}", b"tp{01..10}/a.o", b"{a..c}", b"ex{-1..+2}",
+                 b"f{1..9..2}", b"{{1..2}}", b"a{}{0..1}b"):
+        invalid(b"jarvis-spec 1\nrequire private\nforbid " + name,
+                "Invalid spec at line 3: brace list in forbid rule, "
+                "write one rule per name or suffix")
+    # Without that order the characters are part of a name. Requirements fail visibly.
+    names = ("{{name}}", "a{b}", "*.c,v", "a, b", "a,{b}", "{a},b", "}a,b{", "{a,b", "*.{o}",
+             "{..}", "{1..}", "{..2}", "{a..2}", "{ab..cd}", "{1.2}", "{1...3}", "{1..2..a}",
+             "1..2", "{1..2", "{x}..{y}")
+    spec.write_text("jarvis-spec 1\n" + "".join(f"forbid {name}\n" for name in names) +
+                    "require {a,b}\nexecutable x.{c,d}\n")
+    assert run(binary, "spec", "validate", spec) == b"Valid spec v1 (22 rules)\n"
+
+    # An allow rule takes a path, *.SUFFIX or DIR/*.SUFFIX and nothing else.
+    allowed = "unsupported wildcard, only allow *.SUFFIX and allow DIR/*.SUFFIX are accepted"
+    braces = "brace list in allow rule, write one rule per name or suffix"
+    for name, reason in (("*", allowed), ("src/*", allowed), ("**/*.c", allowed), ("*.", allowed),
+                         ("src/*.", allowed), ("src/*.c/x", allowed), ("*.c/", allowed),
+                         ("*/x.c", allowed), ("*/*.c", allowed), ("src/a*.c", allowed),
+                         ("src/*.c*", allowed), ("s?c/*.c", allowed), ("[ab].c", allowed),
+                         ("*~", allowed), ("*.{c,h}", braces), ("src/*.{c,h}", braces),
+                         ("{a,b}", braces), ("tp{1..2}", braces), ("tp{1..2}/*.c", braces),
+                         ("src/", "trailing slash in path"),
+                         ("/src", "leading slash in path"), ("/*.c", "leading slash in path"),
+                         ("./*.c", component), ("a//*.c", component), ("../*.c", component),
+                         (".", component), ("src\\*.c", "backslash in path"), (" src", edge),
+                         ("src/*.c ", edge), ("", "missing operand"),
+                         ("a" * 4096, "path longer than 4095 bytes")):
+        invalid(f"jarvis-spec 1\nrequire private\nallow {name}\n".encode(),
+                "Invalid spec at line 3: " + reason)
+    invalid(b"jarvis-spec 1\nallow src\nforbid x\nallow src",
+            "Invalid spec at line 4: duplicate path, see line 2")
+    invalid(b"jarvis-spec 1\nallow a\nrequire b\nforbid b",
+            "Invalid spec at line 4: conflicting rules, see line 3")
+    # Permission contradicts no other rule, in any order. A wrong name fails visibly later.
+    for rules in (("allow src", "require src/main.c", "forbid src/main.o", "forbid *.o"),
+                  ("allow *.o", "forbid *.o"), ("allow run", "executable run"),
+                  ("allow src", "allow src/*.c", "allow *.c"), ("allow a/b/*.tar.gz",),
+                  ('allow "src"', "allow *.c # sources", "allow a\u200bb", "allow {{x}}")):
+        for lines in (rules, rules[::-1]):
+            spec.write_text("jarvis-spec 1\n" + "\n".join(lines), encoding="utf-8")
+            assert run(binary, "spec", "validate", spec) == b"Valid spec v1 (%d rules)\n" % len(lines)
+    for count in (64, 65):
+        spec.write_text("jarvis-spec 1\n" + "".join(f"allow f{i}\n" for i in range(count)))
+        run(binary, "spec", "validate", spec, code=0 if count == 64 else 64)
+    assert b"allow DIR/*.ext" in overview
 
     cwd = tmp / "project"
     cwd.mkdir()
@@ -373,3 +432,54 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
                     "nb sp", persian.replace("\u200c", ""), "\u2764"):
         assert forbidden(operand) == "PASS", ascii(operand)
     print("ok unseen characters in exclusions are refused or compared by appearance")
+
+    # A byte order mark before #! hides it from the system. No script is started.
+    cwd = tmp / "marks"
+    cwd.mkdir()
+    run("git", "init", "-b", "main")
+    run("git", "config", "core.autocrlf", "false")
+    returned = "first line ends with a carriage return; the script may not start on Linux or macOS"
+    marked = "a UTF-8 byte order mark comes before #!; the script may not start on Linux or macOS"
+    both = ("a UTF-8 byte order mark comes before #! and the first line ends with a carriage "
+            "return; the script may not start on Linux or macOS")
+    line, crlf = b"#!/usr/bin/env python3\n", b"#!/usr/bin/env python3\r\n"
+    scripts = {
+        "marked": (bom + line + b"print()\n", marked), "both": (bom + crlf, both),
+        "later-returns": (bom + line + b"print()\r\n", marked), "no-end": (bom + b"#!", marked),
+        "no-newline": (bom + b"#!/bin/sh\r", marked), "shortest-both": (bom + b"#!\r\n", both),
+        "returned": (crlf, returned), "plain": (line, None),
+        "three-bytes": (bom, None), "no-shebang": (bom + b"print()\n", None),
+        "no-shebang-crlf": (bom + b"print()\r\n", None), "hash-only": (bom + b"#\r\n", None),
+        "late-shebang": (bom + b"\n" + line, None), "two-marks": (bom * 2 + line, None),
+        "one-byte-mark": (bom[:1] + line, None), "two-byte-mark": (bom[:2] + line, None),
+        "two-byte-mark-crlf": (bom[:2] + crlf, None), "cut-at-start": (bom[1:] + crlf, None),
+        "mark-alone-cut": (bom[:2], None),
+    }
+    for name, (data, _) in scripts.items():
+        (cwd / name).write_bytes(data)
+        (cwd / name).chmod(0o755)
+    (cwd / "required").write_bytes(bom + crlf)
+    run("git", "add", ".")
+    run("git", *identity, "commit", "-m", "marks")
+    run("git", "clone", "--bare", ".", tmp / "marks.git")
+    run("git", "remote", "add", "origin", tmp / "marks.git")
+    spec.write_text("jarvis-spec 1\n" + "".join(f"executable {name}\n" for name in scripts) +
+                    "require required\n")
+    wanted = {name: hint for name, (_, hint) in scripts.items()}
+    wanted["required"] = None
+    for command in (("spec", "check", spec), ("receipt", "--spec", spec)):
+        report = json.loads(run(binary, *command, "--json"))
+        rows = [c for c in report["checks"] if c["id"] in ("required_file", "executable_file")]
+        assert report["exit_code"] == 0 and {c["status"] for c in rows} == {"PASS"}, report
+        assert {c["detail"]: c.get("hint") for c in rows} == wanted, (command, rows)
+        # In text, each hint is on the line after its rule.
+        lines = run(binary, *command).decode().splitlines()
+        found = {}
+        for row, after in zip(lines, lines[1:] + [""]):
+            words = row.split()
+            if len(words) > 2 and words[1] in ("required_file", "executable_file"):
+                assert words[0] == "PASS" and words[-1] not in found, row
+                found[words[-1]] = (after[len("  hint: "):]
+                                    if after.startswith("  hint: ") else None)
+        assert found == wanted, (command, found)
+    print("ok a byte order mark before #! is named, with a carriage return or alone")

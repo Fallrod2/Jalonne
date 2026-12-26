@@ -203,6 +203,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     git("config", "--add", "remote.origin.fetch", "^refs/heads/other")
     assert details(leave, code=0)["current_branch"] == ("PASS", "matches cached upstream")
     expect(leave, "current_branch", "config|(remote|merge)", 1, ALL)
+    # Git exits 1 when no setting matches, so success without output is no answer.
+    for query in ("config|.mirror$", "config|(remote|merge)"):
+        found = details(leave, query, "exit 0")
+        assert found["current_branch"][0] == "UNKNOWN", (query, found)
     run(["pause", "note"], code=0)
     clean, = json.loads(run(["sweep", "--json"], code=0))["projects"]
     assert clean["status"] == "CLEAN", clean
@@ -210,6 +214,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
         for mode in ALL:
             row, = json.loads(run(["sweep", "--json"], query, mode))["projects"]
             assert (row["status"], row["reason"]) == ("UNKNOWN", "query_failed"), (query, row)
+        row, = json.loads(run(["sweep", "--json"], query, "exit 0"))["projects"]
+        assert row["status"] == "UNKNOWN", (query, row)
+    # Doctor asks about the fetch settings only when one of them excludes refs.
+    assert details(["doctor"], code=0)["upstream"][0] == "PASS"
+    found = details(["doctor"], "config|.mirror$", "exit 0")
+    assert found["upstream"][0] == "UNKNOWN", found
     run(["forget", "--all"], code=0)
     git("config", "--unset", "--fixed-value", "remote.origin.fetch", "^refs/heads/other")
     # One reply answers for the repository and HEAD, before and after.
@@ -334,7 +344,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     details(doctor, code=0)
     for query in ("--show-toplevel", "ls-files -z --cached", "ls-files -z --others"):
         expect(doctor, "filters", query, status="WARNING", code=1)
-    expect(doctor, "filters", "check-attr", 1, ALL, status="WARNING", code=1)
+    expect(doctor, "filters", "attr:filter", 1, ALL, status="WARNING", code=1)
     git("config", "--unset", "filter.unused.clean")
     # An ordinary clone pays one process to learn that receipt can choose its remote.
     SETTINGS = "pushremote|merge"

@@ -32,6 +32,7 @@ struct session {
     int scan; /* Not stored: why the counts are unknown. See scan_changes. */
     int submodules; /* Not stored. Set by snapshot_folders only, see its values. */
     bool hidden; /* Not stored: git status can omit a counted edit behind an index flag. */
+    bool rewrites; /* Not stored: rewrites_possible, set by snapshot_folders only. */
     bool no_exclusion; /* Not stored: the scan read that no fetch refspec is negative. */
     struct scan_settings settings; /* Not stored. For a later count of the same entries. */
 };
@@ -46,6 +47,8 @@ struct history {
 struct save_effect {
     bool evicted, note_cleared;
     bool nothing_kept; /* keep_note found no entry for this root. */
+    char dropped[4096]; /* If evicted, the name of the dropped entry as session_name() gives
+                         * it, also distinct from the saved root. Never its note. */
 };
 
 /* What a successful forget removed, observed under the writer lock. */

@@ -40,16 +40,19 @@ def tags(status, outside, total=1, note="", path=None):
 
 def remote(name, url, *fetch):
     git("config", f"remote.{name}.url", url)
-    for spec in fetch or (ALL.format(name),):
-        git("config", "--add", f"remote.{name}.fetch", spec)
+    with (repo / ".git" / "config").open("a") as config:  # One write for all refspecs.
+        config.write(f'[remote "{name}"]\n')
+        config.writelines(f"\tfetch = {spec}\n" for spec in fetch or (ALL.format(name),))
 
 
 def reset():
     """Keep one hosted remote that holds main, and a tag held by nothing."""
     (repo / ".git" / "config").write_text(settings)
-    for line in git("for-each-ref", "--format=%(refname)").splitlines():
-        if line not in ("refs/heads/main", "refs/tags/private-marker"):
-            git("update-ref", "--no-deref", "-d", line)
+    extra = [line for line in git("for-each-ref", "--format=%(refname)").splitlines()
+             if line not in ("refs/heads/main", "refs/tags/private-marker")]
+    if extra:  # One process for all of them; a symbolic ref is deleted, not its target.
+        git("update-ref", "--no-deref", "--stdin",
+            stdin="".join(f"delete {line}\n" for line in extra).encode())
     remote("school", HOSTED)
     git("update-ref", "refs/remotes/school/main", "main")
 

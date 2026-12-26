@@ -175,7 +175,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-replies-") as directory:
             assert receipt("git", "vacant.git", version=version)[0] == missing, version
             for option in ("--branch", "--tag"):
                 got, hint = receipt("git", "full.git", option, "absent", version=version)
-                assert got == missing and "push that" in hint, (version, got, hint)
+                assert got == missing and "this clone has no" in hint, (version, got, hint)
         print("ok empty repositories and missing refs fail with protocol 0, 1 and 2")
 
         # An editor or a build tool can leave descriptors open. Git takes one digit.
@@ -224,7 +224,46 @@ with tempfile.TemporaryDirectory(prefix="jarvis-replies-") as directory:
         got, hint = receipt("account", "full.git")
         assert got[1] == "remote unavailable" and "git ls-remote" in hint, (got, hint)
         git("config", "--global", "--unset", "credential.helper")
+
+        # Plain Git gets the login from an askpass program without a question. Receipt
+        # does not, so the hint must not lead back to a command that works.
+        usual = "run git ls-remote with this remote to see why, then run receipt again"
+        ask = tmp / f"{MARKER}-ask"
+        ask.write_text("#!/bin/sh\ncase $1 in User*) echo student ;; *) echo synthetic ;; esac\n")
+        ask.chmod(0o700)
+        set_by = {"GIT_ASKPASS": ({"GIT_ASKPASS": str(ask)}, None),
+                  "SSH_ASKPASS": ({"SSH_ASKPASS": str(ask)}, None),
+                  "core.askPass": ({}, ask),
+                  # An empty setting that comes first turns the others off, as in Git.
+                  "empty variable": ({"GIT_ASKPASS": "", "SSH_ASKPASS": str(ask)}, ask),
+                  "empty setting": ({"SSH_ASKPASS": str(ask)}, "")}
+        for name, (extra, setting) in set_by.items():
+            if setting is not None:
+                git("config", "--global", "core.askPass", setting)
+            got, hint = receipt("account", "full.git", environment=extra)
+            plain = sp.run(["git", "ls-remote", "origin"], cwd=work, stdin=sp.DEVNULL,
+                           env=dict(env, GIT_TERMINAL_PROMPT="0", **extra),
+                           capture_output=True, timeout=30)
+            assert got[:2] == ("UNKNOWN", "remote unavailable") and got[3] == 2, (name, got)
+            if name.startswith("empty"):
+                assert plain.returncode and hint == usual, (name, hint)
+            else:
+                assert not plain.returncode and "askpass program" in hint, (name, hint)
+                assert "credential helper must hold the login" in hint, (name, hint)
+            # A query that works needs no advice.
+            assert receipt("git", "full.git", environment=extra)[1] is None, name
+            if setting is not None:
+                git("config", "--global", "--unset", "core.askPass")
+        print("ok an askpass program that receipt does not use is named in the hint")
         print("ok Git saves and erases credentials outside the clone")
+
+        # A helper that waits for an answer looks like a silent server.
+        git("config", "--global", "credential.helper", "!sleep 300; :")
+        got, hint = receipt("account", "full.git", environment={"JALONNE_GIT_TIMEOUT": "3"})
+        git("config", "--global", "--unset", "credential.helper")
+        assert got[1] == "Git check timed out, see JALONNE_GIT_TIMEOUT", got
+        assert "a login helper did not answer in time" in hint, hint
+        print("ok a waiting credential helper gets the hint of a silent server")
 
         # The trace is far larger than a pipe, so it must be read while Git runs.
         with (served / "full.git/packed-refs").open("w") as refs:

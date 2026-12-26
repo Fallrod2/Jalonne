@@ -103,6 +103,244 @@ def commit():
     return git("rev-parse", "HEAD")
 
 
+LISTED_CASE = "this revision has a listed name in different letter case"
+LISTED_ACCENTS = ("this revision has a listed name with its accented letters stored "
+                  "in another form")
+SHOW = "add --show-paths to list these names"
+SHOW_RECEIPT = ("run j spec check FILE --show-paths to list these names; "
+                "add --commit with the remote_commit ID if it is not HEAD")
+
+
+def allow_rules(fmt):
+    """Every committed name that no rule lists fails. Nothing is written to a worktree, so
+    the names do not depend on the filesystem."""
+    global repo
+    repo = tmp / ("allow-" + fmt)
+    repo.mkdir()
+    git("init", "-q", "-b", "main", "--object-format=" + fmt)
+    link = "1" * (40 if fmt == "sha1" else 64)
+
+    def tree(names):
+        """Commit empty entries. A name can come with its mode."""
+        lines = ["blob", "mark :1", "data 0", "", "commit refs/heads/main",
+                 "committer Fixture <fixture@example.invalid> 1700000000 +0000", "data 0",
+                 "deleteall"]
+        for name in names:
+            mode, name = name if isinstance(name, tuple) else ("100644", name)
+            lines.append(f"M {mode} {link if mode == '160000' else ':1'} {name}")
+        sp.run(["git", "fast-import", "--quiet", "--force"], cwd=repo, env=env, check=True,
+               input=("\n".join(lines) + "\n").encode(), capture_output=True, timeout=60)
+
+    def rules(*lines):
+        spec.write_text("jarvis-spec 1\n" + "\n".join(lines) + "\n", encoding="utf-8")
+
+    def report(*args):
+        proc = sp.run([binary, "spec", "check", spec, "--json", *args], cwd=repo, env=env,
+                      capture_output=True, timeout=15)
+        data = json.loads(proc.stdout)
+        assert data["exit_code"] == proc.returncode
+        return data
+
+    def row(data):
+        found, = [c for c in data["checks"] if c["id"] == "unlisted_files"]
+        assert "line" not in found
+        return found
+
+    def unlisted(*expected, reason=None, plain=None):
+        """The names that fail, in Git tree order, and the reason in the hint.
+
+        plain is report() when the caller already has it for this commit and spec."""
+        base, data = row(plain or report()), row(report("--show-paths"))
+        encoded = [n.encode().decode("latin-1") for n in expected]
+        if not expected:
+            assert base == data == {"id": "unlisted_files", "status": "PASS",
+                                    "detail": "every committed file is listed"}, data
+            return
+        count = len(expected)
+        assert base == {"id": "unlisted_files", "status": "FAIL",
+                        "detail": f"{count} committed file{'s' * (count > 1)} not listed",
+                        "hint": f"{reason}; {SHOW}" if reason else SHOW}, (expected, base)
+        assert (data["matches"], data["match_count"]) == (encoded[:10], count), data
+        assert data.get("hint") == reason
+
+    # Four fictional instructions, and a part of a larger repository. The variants that
+    # break the instruction have the names that must be reported.
+    for lines, respected, broken in (
+            (("allow Makefile", "allow *.c"), ("Makefile", "main.c", "run.log/a.c"),
+             ("src/x.o", "src/.main.c.swp", "main.c~", "#main.c#", "X.O")),
+            (("require Makefile", "allow src/*.c", "allow src/*.h"),
+             ("Makefile", "src/lex.c", "src/lex.h"),
+             ("notes.txt", "notes.docx", "extra.c", "lexer", "src/sub/a.c", "src/lexer")),
+            (("allow Makefile", "allow *.c"), ("Makefile", "solver/solver.c", "solver.c"),
+             ("a.out", "solver2", "bin/solver", "libx.so.1")),
+            (("require AUTHORS", "require ex00/hello.c", "require ex01/sum.c", "allow absent"),
+             ("AUTHORS", "ex00/hello.c", "ex01/sum.c"), ("ex02/x.c", "ex00/old.c", "ex1/sum.c")),
+            (("require labs/tp3/Makefile", "allow labs/tp3/*.c", "allow labs/tp2", "allow notes"),
+             ("labs/tp3/Makefile", "labs/tp3/main.c", "labs/tp2/a.o", "notes/b/c"),
+             ("labs/tp3/a.o", "labs/tp4/main.c", "main.c"))):
+        rules(*lines)
+        tree(respected)
+        seen = report()
+        assert seen["exit_code"] == 0
+        unlisted(plain=seen)
+        for name in broken:
+            tree([*respected, name])
+            seen = report()
+            assert seen["exit_code"] == 1, name
+            unlisted(name, plain=seen)
+
+    # A path covers whole components. A suffix judges the last one, and also a hidden name.
+    names = ["a.c", "src/.c", "src/a.c", "src/d.c/prog", "src/s/a.c", "src2/a.c", "src.c"]
+    for line, expected in (
+            ("allow src", ["a.c", "src.c", "src2/a.c"]),
+            ("allow src/a.c", ["a.c", "src.c", "src/.c", "src/d.c/prog", "src/s/a.c", "src2/a.c"]),
+            ("allow src/d.c", ["a.c", "src.c", "src/.c", "src/a.c", "src/s/a.c", "src2/a.c"]),
+            ("allow src/d", ["a.c", "src.c", "src/.c", "src/a.c", "src/d.c/prog", "src/s/a.c",
+                             "src2/a.c"]),
+            ("allow *.c", ["src/d.c/prog"]),
+            ("allow src/*.c", ["a.c", "src.c", "src/d.c/prog", "src/s/a.c", "src2/a.c"]),
+            ("allow src/s/*.c", ["a.c", "src.c", "src/.c", "src/a.c", "src/d.c/prog", "src2/a.c"])):
+        tree(names)
+        rules(line)
+        unlisted(*expected)
+    # Links and submodules count by their own name. A suffix never lists a submodule,
+    # whose files are unread. A path inside it does not list it either.
+    tree([("120000", "l.c"), ("120000", "l"), ("160000", "m.c"), ("160000", "lib/m"),
+          ("100755", "run"), ".gitignore", ".gitattributes", "hand.rules"])
+    rules("allow *.c", "executable run")
+    unlisted(".gitattributes", ".gitignore", "hand.rules", "l", "lib/m", "m.c")
+    rules("allow l", "allow m.c", "allow lib", "allow run", "allow .gitignore",
+          "allow .gitattributes", "allow hand.rules")
+    unlisted("l.c")
+    rules("allow lib/m/x", "allow m.c", "allow l", "allow l.c", "allow run", "allow hand.rules",
+          "allow *.gitignore", "allow *.gitattributes", "require lib/m/x")
+    unlisted("lib/m")
+
+    # Names that differ only by letter case or by the form of an accent are not listed.
+    for lines, name, reason in (
+            (("allow src",), "Src/a", LISTED_CASE), (("allow src/*.c",), "SRC/a.c", LISTED_CASE),
+            (("allow src/*.c",), "src/a.C", LISTED_CASE), (("allow *.c",), "x/A.C", LISTED_CASE),
+            (("allow x", "require Makefile"), "makefile", LISTED_CASE),
+            (("allow \u00e9t\u00e9",), "e\u0301te\u0301/a", LISTED_ACCENTS),
+            (("allow e\u0301/*.c",), "\u00e9/a.c", LISTED_ACCENTS),
+            (("allow a/*.\u00e9",), "a/x.e\u0301", LISTED_ACCENTS),
+            (("allow *.\u00e9",), "a/x.e\u0301", LISTED_ACCENTS),
+            (("allow e",), "e\u0301/a", None), (("allow \u00e9",), "e\u0301t/a", None),
+            (("allow src",), "Src2/a", None), (("allow src/*.c",), "Src/s/a.c", None),
+            (("allow a/b",), "A", None), (("allow a\u200b",), "a", None),
+            (('allow "a"',), "a", None)):
+        tree([name])
+        rules(*lines)
+        unlisted(name, reason=reason)
+        plain = run(binary, "spec", "check", spec, code=1).decode()
+        assert f"  hint: {reason + '; ' if reason else ''}{SHOW}\n" in plain, plain
+        assert "  unlisted " not in plain, plain
+
+    # A forbidden name fails even if it is allowed, in either order.
+    tree(["a.o", "b.c"])
+    for lines in (("allow *.o", "allow b.c", "forbid *.o"), ("forbid *.o", "allow b.c", "allow *.o")):
+        rules(*lines)
+        assert [c["status"] for c in report()["checks"] if c["id"] == "forbidden_path"] == ["FAIL"]
+        unlisted()
+    # Without a file nothing is unlisted. Only require asks for one.
+    tree([])
+    rules("allow a")
+    assert [c["id"] for c in report()["checks"]] == ["commit", "unlisted_files"]
+    unlisted()
+
+    # Bounded and escaped names, as for an exclusion, in plain text too.
+    tree([f"f{i:02}" for i in range(12)] + ['"a \\"q\\"\\033"', "/".join(["z" * 200] * 21)])
+    plain = run(binary, "spec", "check", spec, "--show-paths", code=1).decode()
+    assert "FAIL     unlisted_files   14 committed files not listed\n" \
+           '  unlisted a \\"q\\"\\x1b\n  unlisted f00\n' in plain, plain
+    assert plain.count("  unlisted ") == 10 and "  4 more not shown\n" in plain, plain
+    assert "zzz" not in plain and "hint:" not in plain, plain
+
+    # The advertised commit counts, not the local one.
+    tree(["a", "Extra"])
+    origin = tmp / f"allow-{fmt}.git"
+    git("init", "-q", "--bare", "--object-format=" + fmt, str(origin))
+    git("remote", "add", "origin", str(origin))
+    saved = dict(env)
+    env["GIT_ALLOW_PROTOCOL"] = "file"
+    git("push", "-q", "-u", "origin", "main")
+    pushed = git("rev-parse", "HEAD")
+    tree(["a"])
+    unlisted()
+    rules("allow a", "allow extra")
+    for args, status, detail, hint in (
+            ((), "FAIL", "1 committed file not listed", f"{LISTED_CASE}; {SHOW_RECEIPT}"),
+            (("--tag", "absent"), "SKIPPED", "not inspected", None),
+            (("--offline",), "UNKNOWN", "not verified", None),
+            (("--require", "Extra"), "FAIL", "1 committed file not listed",
+             f"{LISTED_CASE}; {SHOW_RECEIPT}")):
+        proc = sp.run([binary, "receipt", "--spec", spec, "--json", *args], cwd=repo, env=env,
+                      capture_output=True, timeout=15)
+        found = row(json.loads(proc.stdout))
+        assert (found["status"], found["detail"], found.get("hint")) == (status, detail, hint), found
+        assert proc.returncode == (2 if status == "UNKNOWN" else 1), proc
+    assert row(report("--commit", pushed))["status"] == "FAIL"
+    env.clear()
+    env.update(saved)
+    print("ok only listed files, by path and by suffix", fmt)
+
+    # 30,000 names against 64 rules. The time grows with the number of names only.
+    many = [f"d{i // 300:03}/{'part.' * 4}{i:05}.c" for i in range(30000)]
+    tree([*many, "late"])
+    rules(*(f"allow x{i}/*.c" for i in range(63)), "allow *.h")
+    unlisted(*many, "late")
+    rules(*(f"allow x{i}" for i in range(63)), "allow *.c")
+    unlisted("late")
+    # The same for exclusions that name only a suffix: 63 end no name, one ends them all.
+    rules(*(f"forbid .x{i}" for i in range(63)), "forbid .c")
+    hints = [c.get("hint") for c in report()["checks"] if c["id"] == "forbidden_path"]
+    assert hints == [None] * 63 + ["write *.SUFFIX to cover every file with this ending"]
+
+    # Nothing passes before Git ends well after a complete record. A stand-in also counts
+    # the Git processes: allow rules need none of their own.
+    tree(["a", "b"])
+    tools = tmp / ("allow-tools-" + fmt)
+    tools.mkdir()
+    (tools / "git").write_text(f"#!{sys.executable}\n" + '''
+import os, subprocess as sp, sys
+real, mode = os.environ["REAL_GIT"], os.environ["MODE"]
+with open(os.environ["CALLS"], "a") as calls:
+    calls.write("call\\n")
+if "ls-tree" not in sys.argv or mode == "whole":
+    os.execv(real, ["git", *sys.argv[1:]])
+reply = sp.run([real, *sys.argv[1:]], stdout=sp.PIPE).stdout
+cut = {"record": reply[:reply.index(b"\\0") + 1], "byte": reply[:-1], "fail": reply, "empty": b""}
+os.write(1, cut[mode])
+sys.exit(mode != "byte")
+''')
+    (tools / "git").chmod(0o700)
+    calls = tmp / "calls"
+    env.update(REAL_GIT=shutil.which("git"), PATH=f"{tools}{os.pathsep}{env['PATH']}",
+               CALLS=str(calls), MODE="whole")
+
+    def count(*lines):
+        rules(*lines)
+        calls.write_text("")
+        data = report()
+        return len(calls.read_text().splitlines()), data
+
+    before, data = count("forbid x")
+    assert "unlisted_files" not in [c["id"] for c in data["checks"]]
+    assert count("forbid x", "allow a", "allow b")[0] == before
+    assert count("allow a")[0] == before
+    for lines in (("allow a", "allow b"), ("allow a",), ("allow c",)):
+        rules(*lines)
+        for env["MODE"] in ("record", "byte", "fail", "empty"):
+            data = report("--show-paths")
+            assert data["exit_code"] == 2
+            assert row(data) == {"id": "unlisted_files", "status": "UNKNOWN",
+                                 "detail": "not verified"}, data
+            assert data["checks"][-1]["id"] == "tree_listing"
+    env.clear()
+    env.update(saved)
+    print("ok 30,000 names, no extra Git process, UNKNOWN after a cut or failed listing", fmt)
+
+
 def nested(outer, fmt):
     """Git passes over a damaged .git. The commit of the repository above is no evidence."""
     def create(path, *options):
@@ -314,6 +552,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
     for fmt in ("sha1", "sha256"):
         submodule_rules(fmt)
         print("ok rules below a submodule stay unknown", fmt)
+        allow_rules(fmt)
 
     # The listing of a commit can be larger than the buffer of 1 MiB for Git replies.
     # Only Git objects are created: a tree per folder and no file on disk.
@@ -337,11 +576,14 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
     spec.write_text("jarvis-spec 1\nrequire a\nforbid node_modules\nforbid *.o\nrequire zz/late.O\n"
                     "forbid *.js\nexecutable zz/Late.O\n")
     case = "this revision has the path with different letter case"
+    listing = "add --show-paths to list the matching names"
+    remote_listing = ("run j spec check FILE --show-paths to list the matching names; "
+                      "add --commit with the remote_commit ID if it is not HEAD")
     expected = [
-        ("required_file", "PASS", "a", None), ("forbidden_path", "FAIL", "node_modules", None),
+        ("required_file", "PASS", "a", None), ("forbidden_path", "FAIL", "node_modules", listing),
         ("forbidden_path", "PASS", "*.o", "this revision has a match in different letter case"),
         ("required_file", "FAIL", "zz/late.O", case),
-        ("forbidden_path", "FAIL", "*.js", None),
+        ("forbidden_path", "FAIL", "*.js", listing),
         ("executable_file", "FAIL", "zz/Late.O",
          "this revision has the file without the executable bit")]
 
@@ -366,7 +608,8 @@ with tempfile.TemporaryDirectory(prefix="jalonne-local-") as directory:
     git("read-tree", "HEAD")  # Every file is then deleted, which only adds a warning.
     receipt = json.loads(run(binary, "receipt", "--require", "a", "--require", "zz/late.O",
                              "--spec", spec, "--json", code=1))
-    assert verdicts(receipt, "tree_listing") == [expected[0], expected[3], *expected], receipt
+    remote = [(*row[:3], remote_listing if row[3] == listing else row[3]) for row in expected]
+    assert verdicts(receipt, "tree_listing") == [remote[0], remote[3], *remote], receipt
     print("ok rules in a commit with more than 1 MiB of tree records")
 
     # Nothing is published before Git ends well after a complete record, however much
@@ -425,7 +668,7 @@ else:
         assert large([*names, "z" * (room + extra)], "limit") == 1024 * 1024 + extra
         assert verdicts(local(code=1), "tree_listing") == [
             ("required_file", "PASS", "a", None), ("forbidden_path", "PASS", "zzz", None),
-            ("forbidden_path", "FAIL", "pad", None)]
+            ("forbidden_path", "FAIL", "pad", listing)]
     print("ok the former limit of 1 MiB changes nothing")
 
     # A name full of dots offers a suffix many places to start. Only one can match.
@@ -436,6 +679,39 @@ else:
     assert hints == [None] * 60 + [
         "this revision has a match with its accented letters stored in another form"], hints
     print("ok suffix hints stay quick for names full of dots")
+
+    # An excluded name that is only in a subfolder keeps PASS and gives a hint.
+    deeper = "this revision has this name in a subfolder; paths start at the repository root"
+    case = "this revision has a match in different letter case"
+    accents = "this revision has a match with its accented letters stored in another form"
+    large(["lib/build/z", "app/src/gen/x", "bin/solver", "lib/rebuild", "a/b/late", "LATE",
+           "deep/th\u00e8se", "the\u0300se", "sub/TP 1", "x/y.o", "top", "sub/top"], "deeper")
+    hints = {"build": deeper, "src/gen": deeper, "solver": deeper, "build/z": deeper,
+             "gen/x": deeper, "late": case, "th\u00e8se": accents, "TP\u00a01": deeper,
+             # Longer names, partial paths, another case and a suffix rule add nothing.
+             "uild": None, "ild/z": None, "Solver": None, "rc/gen": None, "lib/solver": None,
+             "z/lib/build": None, "*.build": None, "absent": None}
+    spec.write_text("jarvis-spec 1\n" + "".join(f"forbid {n}\n" for n in hints), encoding="utf-8")
+    expected = [("forbidden_path", "PASS", n.encode().decode("latin-1"), hint)
+                for n, hint in hints.items()]
+    assert verdicts(local(code=0)) == expected, verdicts(local(code=0))
+    assert verdicts(local("--show-paths", code=0)) == expected
+    plain = run(binary, "spec", "check", spec).decode()
+    assert plain.count(f"  hint: {deeper}\n") == 6, plain
+    assert "app/" not in plain and "lib/build/z" not in plain, plain
+    git("push", "-q", "--force", str(tmp / "large.git"), "main")
+    git("read-tree", "HEAD")
+    receipt = json.loads(run(binary, "receipt", "--spec", spec, "--json", code=1))
+    assert verdicts(receipt) == expected, receipt
+    # A match at the root fails, and a name below a submodule stays unknown.
+    git("update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",vendor")
+    git("update-index", "--add", "--cacheinfo",
+        "100644," + git("rev-parse", "HEAD:top") + ",sub/vendor/x")
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "commit", "-qm", "vendor")
+    spec.write_text("jarvis-spec 1\nforbid top\nforbid vendor/x\n")
+    assert [row[1::2] for row in verdicts(local(code=2))] == [("FAIL", listing), ("UNKNOWN", None)]
+    print("ok an excluded name in a subfolder gives a hint and still passes")
 
     # Only --show-paths names entries behind a failure. Default output never does.
     repo = tmp / "paths"
@@ -469,8 +745,13 @@ else:
     base = json.loads(run(*command, "--json", code=1))
     full = json.loads(run(*command, "--json", "--show-paths", code=1))
     assert b"private" not in shown and b"\x1b" not in shown
+    # Without the option, each failed exclusion names it, and no entry.
+    hint = f"  hint: {listing}\n".encode()
+    assert plain.count(hint) == 3 and hint not in shown and b"m00.o" not in plain, plain
+    assert [c["detail"] for c in base["checks"] if c.get("hint") == listing] == [
+        "build", "*.o", "*.big"], base
     assert b"".join(x for x in shown.splitlines(True)
-                    if not x.startswith(b"  ") or x.startswith(b"  hint: ")) == plain
+                    if not x.startswith(b"  ") or x.startswith(b"  hint: ")) == plain.replace(hint, b"")
     assert b"  found symlink\n" in shown and b"  found mode 100644\n" in shown
     assert b'  match a \\"q\\"\\\\\\x0a\\x1b\\xc3\\xa9.o\n' in shown, shown
     assert b"  match m08.o\n  3 more not shown\n" in shown, shown
@@ -484,6 +765,9 @@ else:
     encoded = odd.encode().decode("latin-1")
     assert listed == [None] * 5 + [
         ["build"], [encoded] + [f"m{n:02}.o" for n in range(9)], None, []]
+    for row in base["checks"]:
+        if row.get("hint") == listing:
+            del row["hint"]
     assert full == base
     run(*command, "--show-paths", "--show-paths", code=64)
     assert b"--show-paths" in run(binary, "spec", "check", "--help")

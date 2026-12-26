@@ -6,7 +6,7 @@ Run these commands from a trusted clone. A plain pause replaces the previous not
     j recent
     j resume 1
 
-Since 0.6.0, text output adds a `Warning` line when a pause clears a non-empty note or drops the oldest entry to stay within the [32-project limit](#resume-by-project). The line repeats neither the lost note nor the dropped path. `--json` reports the same losses as [`note_cleared` and `project_dropped`](#automation).
+Since 0.6.0, text output adds a `Warning` line when a pause clears a non-empty note or drops the oldest entry to stay within the [32-project limit](#resume-by-project). It never repeats the lost note. For a dropped project it prints the folder name, or a longer path suffix if another project has the same one, so that you can [check that project](#resume-by-project). `--json` reports the same losses as [`note_cleared` and `project_dropped`](#automation).
 
 Pause stores one entry per absolute worktree root. Each entry contains the local time of observation as Unix seconds, branch, revision, counts of staged, unstaged and untracked paths, and an optional note up to 1024 bytes. Renames count as delete and add. Pause saves nothing and returns 2 if Git is configured to use a [worktree elsewhere](departure.md) or one that belongs to another repository, or if the nearest `.git` is damaged. Pass a note beginning with a dash after `--`. Never include secrets. Arguments may be visible to local processes or saved in shell history.
 
@@ -50,6 +50,8 @@ Git reports nothing about files in a [submodule folder without a usable `.git`](
 
 Like the warning above, it is not saved and does not change the exit code.
 
+Pause, resume and the dashboard do not look for a file or folder [renamed by letter case only](departure.md#names-that-differ-only-by-letter-case), which Git leaves out of its counts on a default Mac volume. Departure, receipt and sweep do.
+
 ## Waiting for another writer
 
 In a [submodule folder that holds files but no usable `.git`](departure.md#submodule-folders-without-a-usable-git), Git would describe the outer project. Pause then returns 2 and saves nothing.
@@ -62,10 +64,10 @@ Use `j pause --keep-note` from the saved checkout to record the latest branch, c
 
 ### Move a note after renaming a project
 
-A note belongs to the absolute path of its worktree, so a renamed or moved project starts without one. The old entry keeps the note until you forget it. To carry it over:
+A note belongs to the absolute path of its worktree, so a renamed or moved project starts without one. This includes a folder that was renamed only by letter case, such as `TP1` to `tp1`, on a volume that ignores case, as is usual on macOS. The old entry keeps the note until you forget it. To carry it over:
 
 1. Run `j recent` and find the old path.
-2. Run `j resume --project OLD_PATH` to read the note. It returns 1 because the old directory is gone, but still prints the note.
+2. Run `j resume --project OLD_PATH` to read the note. It returns 1 because the project is not at that path any more, but still prints the note.
 3. In the moved project, run `j pause "the note"`, or use `j pause --stdin` as below to keep the text out of your shell history.
 4. Check it with `j resume`, then remove the old entry with `j forget --project OLD_PATH`.
 
@@ -86,6 +88,8 @@ Any other value, such as one pointing at another repository after the hook chang
 ## Resume by project
 
 Recent lists up to 32 entries in order of last pause, newest first. Saving a 33rd distinct project drops the oldest entry. The list omits notes. Numbers can change after another pause or deletion.
+
+The text output of that pause names the dropped project, as [`j forget`](#forget-one-saved-session) does. Run `j departure` in its folder, because `j sweep` no longer checks it. To make room, run `j forget` on a project you have finished. The oldest entry is dropped even if the folder of another entry is missing, because that folder can be on a disconnected disk.
 
 Use a name when the position changes. If you have paused both `team/api` and `labs/api`, the short name `api` is ambiguous. Use a longer suffix or the full saved path.
 
@@ -126,7 +130,11 @@ In JSON, ordinary `resume` and each `sweep` row have `saved_commit`: `contained`
 
 Plain resume then says what it found at the saved path. Your note and the saved entry stay unchanged.
 
-- Nothing exists there. If the project is on a disk that is not connected, connect it and try again. If the project moved, [move the note](#move-a-note-after-renaming-a-project) with a new pause first, and forget the old entry only afterwards.
+- Nothing exists there. Jalonne cannot tell why, so check these three cases in order:
+  1. If the project is on a disk that is not connected, connect it and try again.
+  2. If the project moved, [move the note](#move-a-note-after-renaming-a-project) with a new pause first, and forget the old entry only afterwards.
+  3. If you deleted the project and no longer need the note, run the `j forget N` that resume prints. This [removes the entry and its note](#forget-one-saved-session), so the project no longer appears in `j sweep`.
+- The folder was renamed, and only the letter case of its path changed. A volume that ignores case still finds it under the old name. [Move the note](#move-a-note-after-renaming-a-project): pause in that folder first, then forget the old entry. This message needs a saved path without symbolic links and a `.git` under the new name. Sweep still calls the worktree unavailable.
 - The path exists but cannot be opened as the saved repository, for example because its `.git` is gone or a folder above it became a symbolic link. Check its `.git` before you change anything there.
 - The folder exists but you cannot open it. Check your access to it.
 - The path cannot be checked, for example because a folder above it is not accessible. The project may still be there.

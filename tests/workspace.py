@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import stat
 import subprocess as sp
@@ -517,6 +518,42 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
             school.chmod(0o700)
     print("ok workspace snapshots, privacy, concurrent saves and unsafe state")
 
+
+def absent_project_advice():
+    """Resume says how to clear an entry whose folder was deleted, after the disk and the move."""
+    global home, env
+    with tempfile.TemporaryDirectory(prefix="jarvis-absent-") as directory:
+        home = Path(directory).resolve()
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C",
+                   GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        for name, note in (("noted", ["PRIVATE_NOTE"]), ("plain", [])):
+            git(home, "init", "-q", "-b", "main", "--template=", home / name)
+            run(home / name, BIN, "pause", *note)
+            (home / name).rename(home / f"gone-{name}")
+        disk = "Next     Reconnect the disk if the project is on one. If the project moved, run\n"
+        noted = (disk + "         j pause there with the note, then forget the old entry.\n"
+                 "         If you deleted the project and no longer need the note,\n"
+                 "         run j forget 2.\nNote     PRIVATE_NOTE\n")
+        plain = (disk + "         j pause there, then forget the old entry.\n"
+                 "         If you deleted the project, run j forget 1.\n")
+        # The number is the position of the entry, however it was selected.
+        for selector, expected in ((["2"], noted), (["--project", "noted"], noted),
+                                   (["1"], plain), ([], plain)):
+            text = run(home, BIN, "resume", *selector, code=1).decode()
+            assert text.endswith(expected), text
+        assert "forget" not in json.dumps(report("resume", "2", code=1))
+        # Each step ends one alert, and the last one ends the exit code of sweep.
+        assert len(report("sweep", code=2)["projects"]) == 2
+        run(home, BIN, "forget", "2")
+        row, = report("sweep", code=2)["projects"]
+        assert row["saved"]["root"] == str(home / "plain"), row
+        run(home, BIN, "forget", "1")
+        assert report("sweep")["projects"] == []
+    print("ok resume says how to clear a deleted project")
+
+
+absent_project_advice()
+
 # An absent state directory and an empty history give the same list, not the same object.
 with tempfile.TemporaryDirectory(prefix="jarvis-presence-") as directory:
     home = Path(directory).resolve()
@@ -616,3 +653,96 @@ exec "{real}" "$@"
     (repo / "out/file").write_text("draft")
     reason("sparse_files")
     print("ok pause and resume JSON name why changes are unknown")
+
+RENAMED = ("The folder was renamed: only the letter case of its path changed. "
+           "Next Run j pause in that folder with the note, then forget the old entry. "
+           "This saved entry is kept.")
+UNOPENED = "cannot be opened as the saved repository"
+
+
+def unavailable(*args):
+    """The plain resume of a worktree that is unavailable, with single spaces."""
+    return " ".join(run(home, BIN, "resume", *args, code=1).decode().split())
+
+
+# A folder that was renamed only by letter case, on a volume that ignores case.
+with tempfile.TemporaryDirectory(prefix="jarvis-renamed-") as directory:
+    home = Path(directory).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C",
+               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+               XDG_STATE_HOME=str(home / "state"),
+               GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="test@example.invalid",
+               GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
+    old, new = home / "TP1", home / "tp1"
+    git(home, "init", "-q", "-b", "main", old)
+    git(old, "commit", "-q", "--allow-empty", "-m", "base")
+    if (old / ".GIT").exists():
+        report("pause", "finish part 2", cwd=old)
+        os.rename(old, new)
+        text = unavailable()
+        assert RENAMED in text and UNOPENED not in text and "finish part 2" in text, text
+        assert [s["root"] for s in report("recent")["sessions"]] == [str(old)]
+        assert report("resume", code=1)["current"] is None
+        # The steps of the advice.
+        report("pause", "finish part 2", cwd=new)
+        run(home, BIN, "forget", "--project", str(old))
+        assert [s["root"] for s in report("recent")["sessions"]] == [str(new)]
+        report("resume")
+        print("ok resume names a folder that was renamed by letter case")
+    else:
+        print("skip a renamed folder by letter case needs a volume that ignores case")
+
+    # Linux cannot rename that way. A stand-in realpath answers for the old name with
+    # the other spelling, as such a volume would. Sanitizers bring their own realpath.
+    compiler = shlex.split(os.environ.get("CC") or "cc")
+    if (sys.platform != "linux" or (old / ".GIT").exists() or
+            b"__asan_init" in BIN.read_bytes() or not shutil.which(compiler[0])):
+        print("skip the stand-in for a renamed folder needs Linux without sanitizers")
+    else:
+        (home / "stand_in.c").write_text(r'''
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdlib.h>
+#include <string.h>
+char *realpath(const char *restrict path, char *restrict resolved)
+{
+    char *(*next)(const char *, char *) = (char *(*)(const char *, char *))dlsym(RTLD_NEXT,
+                                                                             "realpath");
+    const char *from = getenv("STAND_IN_FROM");
+    return next(from && !strcmp(path, from) ? getenv("STAND_IN_TO") : path, resolved);
+}
+''')
+        run(home, *compiler, "-shared", "-fPIC", "-o", "stand_in.so", "stand_in.c", "-ldl")
+        for upper, lower in (("Cours/TP1", "Cours/tp1"), ("\u00c9t\u00e9", "\u00e9t\u00e9"),
+                             ("Cours/TP2", "Cours/other")):
+            saved, actual = home / upper, home / lower
+            saved.parent.mkdir(exist_ok=True)
+            git(home, "init", "-q", "-b", "main", saved)
+            git(saved, "commit", "-q", "--allow-empty", "-m", "base")
+            report("pause", "finish part 2", cwd=saved)
+            saved.rename(actual)
+            saved.mkdir()  # The old name must still be found, as a folder.
+            env.update(LD_PRELOAD=str(home / "stand_in.so"), STAND_IN_FROM=str(saved),
+                       STAND_IN_TO=str(actual))
+            text = unavailable()
+            renamed = upper.lower() == lower.lower()
+            assert (RENAMED in text, UNOPENED in text) == (renamed, not renamed), text
+            if renamed:
+                # Nothing to pause at the other spelling, then a link at the saved path.
+                (actual / ".git").rename(home / "aside")
+                assert UNOPENED in unavailable(), upper
+                (home / "aside").rename(actual / ".git")
+                saved.rmdir()
+                saved.symlink_to(actual)
+                assert UNOPENED in unavailable(), upper
+                saved.unlink()
+            del env["LD_PRELOAD"]
+        # A link above the saved folder that differs only by case, without any stand-in.
+        saved, moved = home / "Link/TP3", home / "link/TP3"
+        git(home, "init", "-q", "-b", "main", saved)
+        git(saved, "commit", "-q", "--allow-empty", "-m", "base")
+        report("pause", cwd=saved)
+        saved.parent.rename(moved.parent)
+        saved.parent.symlink_to(moved.parent)
+        assert UNOPENED in unavailable()
+        print("ok only a renamed folder gets the letter case advice")

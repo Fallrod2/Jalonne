@@ -146,6 +146,22 @@ with tempfile.TemporaryDirectory(prefix="jalonne-links-") as directory:
             (b"link", b"/" * 4096, ["UNKNOWN"]),
             (b"link", b"x" * (2 * 1024 * 1024), ["UNKNOWN"])):
         judged(target, expected, path)
+    # A path of a Windows drive or share, or a climb written with backslashes. Each text
+    # is recorded as an object, so no system has to accept it as a real link.
+    for path, target, expected in (
+            (b"link", b"C:/Users/" + name, outside), (b"link", b"c:\\Users\\" + name, outside),
+            (b"src/link", b"Z:\\", outside), (b"link", b"\\\\server\\share\\" + name, outside),
+            (b"link", b"\\" + name, outside), (b"link", b"..\\..\\" + name, outside),
+            (b"src/deep/link", b"..\\..\\..\\" + name, outside),
+            (b"src/deep/link", b"../..\\../" + name, outside),
+            (b"link", b"src\\..\\..\\" + name, outside),
+            (b"link", b"src\\deep/../../" + name, outside),  # One folder here, two on Windows.
+            # Inside on every system, or only similar to such a path.
+            (b"src/deep/link", b"..\\..\\Makefile", []), (b"link", b"src\\deep\\main.c", []),
+            (b"link", b"C:", []), (b"link", b"C:data", []), (b"link", b"src/C:/data", []),
+            (b"link", b"CC:/data", []), (b"link", b"1:/data", []), (b"link", b"..data\\x", []),
+            (b"link", b"C\0:/data", [])):
+        judged(target, expected, path)
     # A chain is reported through the link that leaves.
     record((b"first", b"second"), (b"second", b"../" + name))
     both(["WARNING"])

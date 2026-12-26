@@ -131,6 +131,8 @@ enum fetch_gap {
     GAP_EXCLUDED,    /* A negative refspec. A push can still write a cached ref. */
     GAP_OUTSIDE,     /* It is fetched, but not to a ref below refs/remotes. */
     GAP_MIRROR,      /* The same, and a push to this remote mirrors every ref. */
+    GAP_REWRITTEN,   /* No gap: git filter-branch wrote the cached ref. See rewrites.h. */
+    GAP_IMPORTED,    /* The cached ref came from fast-import. */
     GAP_COUNT
 };
 enum fetch_gap fetch_gap(const struct remotes *b, const char *remote, const char *ref);
@@ -174,10 +176,14 @@ int combined_place(int a, int b);
 /* Whether a refspec such as +source:ref can put another ref's commit below
  * refs/remotes. A mirror of this repository copies each ref onto itself. */
 bool refspec_caches(const char *spec, const char *ref);
+struct inspection;
+bool writes_ref(const struct refspec *spec, const char *ref);
 /* cached_ref_place for the upstream of a branch, or -1 without one. several receives
- * several_push_addresses for its remote, and gap its upstream_exclusion. */
+ * several_push_addresses for its remote, and gap its upstream_exclusion or
+ * GAP_REWRITTEN or GAP_IMPORTED. in holds the facts of a scan. */
 int upstream_is_local(struct output *o, int dirfd, const char *path, const char *root,
-                      const char *branch, int *several, enum fetch_gap *gap);
+                      const char *branch, const struct inspection *in, int *several,
+                      enum fetch_gap *gap);
 /* Why Git opened a repository and puts the current directory in no worktree. */
 enum no_worktree {
     NO_WORKTREE_EXPECTED, /* A Git directory, a bare repository or a variable. */
@@ -312,10 +318,14 @@ const char *submodule_warning(const struct session *s, int room);
 struct inspection {
     bool known, files, reftable, shallow;
     bool listed; /* links is complete. */
+    bool letters; /* The scan must keep the tracked paths if the volume ignores case. */
+    bool folds;   /* It does. */
+    bool named;   /* names is complete. */
     const char *cdup, *objects, *directory, *common;
     const char *upstream; /* Full name of a remote-tracking ref, or NULL. Only with dirfd. */
     size_t stable; /* Length of the part of text before the commit and names. */
     struct link_scan *links;
+    struct path_list *names; /* Every tracked path, or NULL. */
     char text[6 * 4096];
 };
 
@@ -331,8 +341,21 @@ int inspect_at_fd(struct session *s, struct output *o, int dirfd, const char *ro
                   struct inspection *in);
 /* For a caller without the links of a scan: list those of the index once, for the
  * inspected_ functions and visit_submodules. in starts as {0} or comes from a scan
- * without a listing. False if the listing failed. Those functions then make their own. */
-bool inspection_list(struct inspection *in, struct output *o, int dirfd);
+ * without a listing. False if the listing failed. Those functions then make their own.
+ * root is the top of the worktree. */
+bool inspection_list(struct inspection *in, struct output *o, int dirfd, const char *root);
+/* Look on disk, now, for a file or folder that was renamed by letter case only. On a
+ * volume that ignores case, Git opens it under the old name and reports nothing. Give the
+ * same dirfd and root as for the listing in in. 1 if there is one, 0 if not or if the
+ * volume does not ignore case, -1 if unknown. Then a failed scan already has the same
+ * status, so only ask when the changes were counted. Runs no Git. */
+int inspected_letters(const struct inspection *in, int dirfd, const char *root);
+#define RENAMED_LETTERS "file or folder renamed by letter case only, here or in Git"
+#define UNREAD_LETTERS "cannot compare the letter case of tracked names on disk"
+#define BACK_LETTERS_HINT "If Git has the right name, as after a pull, rename yours back instead"
+#define LIST_LETTERS_HINT "Find the names on disk with git -c core.ignoreCase=false status -uall"
+#define FILE_LETTERS_HINT "File: git mv OLD NEW works after the rename. Commit and push"
+#define FOLDER_LETTERS_HINT "Folder: git mv OLD TMP, git mv TMP NEW, with an unused TMP. Commit and push"
 /* Whether a complete listing has no link, so that no change can be a submodule. */
 bool inspection_no_links(const struct inspection *in);
 void inspection_close(struct inspection *in);

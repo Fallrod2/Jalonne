@@ -1,5 +1,56 @@
 # Changelog
 
+## Unreleased
+
+### Compatibility changes
+
+- A live receipt no longer uses an SSH login that needs a terminal or `SSH_ASKPASS` for a jump host, a `ProxyCommand` or a credential helper. Load the key into an agent first ([#682](https://github.com/Fallrod2/Jalonne/issues/682)).
+- A checklist with a brace list in a `forbid` rule, such as `forbid *.{o,a}`, is invalid and exits 64 ([#677](https://github.com/Fallrod2/Jalonne/issues/677)). Failed `forbid` checks can have a `hint` ([#679](https://github.com/Fallrod2/Jalonne/issues/679)).
+- Checklists accept the keyword `allow`, which 0.9.0 and earlier refuse with exit 64 ([#681](https://github.com/Fallrod2/Jalonne/issues/681)).
+
+### Fixed
+
+- Before the first push of a tag that is not on HEAD, the receipt hint asks which commit to submit ([#662](https://github.com/Fallrod2/Jalonne/issues/662)).
+- Receipt says when the clone has no branch or tag of the requested name, and names a step that works instead of a push that fails ([#663](https://github.com/Fallrod2/Jalonne/issues/663)).
+- Receipt says when HEAD and the server share no history, and proposes a new clone instead of a merge that Git refuses ([#664](https://github.com/Fallrod2/Jalonne/issues/664)).
+- A Git filter that no file uses no longer adds one Git process per 2,000 tracked files to departure, receipt, doctor and sweep ([#670](https://github.com/Fallrod2/Jalonne/issues/670)).
+- The demo of the quickstart guide stays in its temporary folder when `CDPATH` is set ([#685](https://github.com/Fallrod2/Jalonne/issues/685)).
+- `make install` works in a clone made with `core.autocrlf=true` ([#686](https://github.com/Fallrod2/Jalonne/issues/686)).
+- Receipt exits 2 when the Git reply about the settings of other branches is empty or lost its end, or when the one about push settings is empty ([#674](https://github.com/Fallrod2/Jalonne/issues/674)).
+- Departure, doctor and sweep treat an empty successful reply about fetch settings as unread ([#675](https://github.com/Fallrod2/Jalonne/issues/675)).
+- With one remote that has an address, the remotes and upstream rows of doctor no longer both pass after two different answers about the upstream ([#676](https://github.com/Fallrod2/Jalonne/issues/676)).
+- A live receipt no longer waits or opens a window when the ssh of a jump host asks a question. Live queries run without a terminal ([#682](https://github.com/Fallrod2/Jalonne/issues/682)).
+- The hint after `remote unavailable` says when `git ls-remote` works only because of an askpass program or an SSH command that receipt does not use ([#683](https://github.com/Fallrod2/Jalonne/issues/683)).
+- A server query that times out has a hint to check the network before raising the time limit ([#684](https://github.com/Fallrod2/Jalonne/issues/684)).
+- A brace list in a `forbid` rule, such as `forbid *.{o,a}`, makes the checklist invalid (exit 64). It was a literal name that never matched, so the rule always passed ([#677](https://github.com/Fallrod2/Jalonne/issues/677)).
+- A passing `forbid` rule has a hint when the commit has the name only in a subfolder ([#678](https://github.com/Fallrod2/Jalonne/issues/678)).
+- A failed `forbid` rule has a hint that says how to list the matching files, in `spec check` and in a receipt ([#679](https://github.com/Fallrod2/Jalonne/issues/679)).
+- The rules guide lists the instructions that a checklist cannot check, with a Git command for each ([#680](https://github.com/Fallrod2/Jalonne/issues/680)). The error for more than 64 rules names the limit and says to split the file.
+- `j` and `j -i` warn in a directory that Git ignores instead of showing a clean worktree, and suggest `j departure`. `j --json` gains `directory_ignored` ([#689](https://github.com/Fallrod2/Jalonne/issues/689)).
+- `allow` rules: with at least one of them, `j spec check` and `j receipt --spec` fail when the commit has a file that no `allow`, `require` or `executable` line names. The check is `unlisted_files`. Earlier versions refuse a checklist with this keyword (exit 64) ([#681](https://github.com/Fallrod2/Jalonne/issues/681)).
+- A passing `forbid` rule such as `.o` says to write `*.o` when a committed name ends with it. A range such as `tp{1..2}` in a `forbid` or `allow` rule makes the checklist invalid (exit 64), like a brace list ([#699](https://github.com/Fallrod2/Jalonne/issues/699)).
+- JSON stays valid when a name or note has bytes that would encode a character above U+10FFFF. Each byte appears as `\u00NN`, like other invalid bytes ([#706](https://github.com/Fallrod2/Jalonne/issues/706)).
+- Departure reports the tags as UNKNOWN when Git answers with something that is not an object ID ([#709](https://github.com/Fallrod2/Jalonne/issues/709)).
+- Receipt no longer advises pushing a branch again when a teammate may have renamed it on the server ([#700](https://github.com/Fallrod2/Jalonne/issues/700)).
+- Receipt warns before a push or merge that would bring back commits that someone may have removed from the server ([#701](https://github.com/Fallrod2/Jalonne/issues/701)).
+- The `local_tag` warning names the next step in a new optional `hint` ([#702](https://github.com/Fallrod2/Jalonne/issues/702)).
+- The guides warn that `git pull --rebase` can drop published commits after a forced push, and show how to recover them ([#703](https://github.com/Fallrod2/Jalonne/issues/703)).
+- When a tag or branch list is incomplete, departure names the Git command whose warning can show the file, and the guides cover extra files that iCloud Drive or a USB disk adds inside .git ([#713](https://github.com/Fallrod2/Jalonne/issues/713)).
+- Resume says when a paused folder was renamed only by letter case, and how to keep its note ([#714](https://github.com/Fallrod2/Jalonne/issues/714)).
+- When nothing exists at the saved path, `j resume` also says how to clear a project you deleted: `j forget N` ([#717](https://github.com/Fallrod2/Jalonne/issues/717)).
+- The pause that reaches the 32-project limit names the project it drops, points to `j departure` and says that `j forget` makes room ([#718](https://github.com/Fallrod2/Jalonne/issues/718)).
+- Departure and receipt warn, and sweep asks for a review, when a file or folder was renamed only by letter case on a volume that ignores case, as on macOS. Exit 0 becomes 1 ([#711](https://github.com/Fallrod2/Jalonne/issues/711)).
+- On such volumes the result is UNKNOWN when tracked names cannot be compared, including beyond fixed limits ([#711](https://github.com/Fallrod2/Jalonne/issues/711)).
+- On such volumes the warning also covers a folder that Git tracks in two letter cases, and says what to do when a pull brought the rename ([#711](https://github.com/Fallrod2/Jalonne/issues/711)).
+- A passing `executable` rule has a hint when a UTF-8 byte order mark before `#!` can stop the script from starting. The guide covers scripts that `eol=crlf` breaks at checkout ([#727](https://github.com/Fallrod2/Jalonne/issues/727)).
+- Departure says when a JetBrains IDE has shelved changes that Git does not see. The new check `ide_shelf` is SKIPPED and the exit code does not change ([#731](https://github.com/Fallrod2/Jalonne/issues/731)).
+- Departure and receipt warn about committed links to a Windows drive or share, or that climb out of the repository with backslashes. Exit 0 becomes 1 ([#724](https://github.com/Fallrod2/Jalonne/issues/724)).
+- Departure and receipt say when staged deletions come from a clone without an index, as after a failed checkout, and name the repair ([#725](https://github.com/Fallrod2/Jalonne/issues/725)).
+- Receipt no longer advises pushing a branch that follows a pull request or the address of a fork ([#730](https://github.com/Fallrod2/Jalonne/issues/730)).
+- Departure and sweep no longer pass a branch, tag or detached HEAD on a cached remote branch that `git filter-branch -- --all` rewrote in this clone. Exit 0 becomes 2. Receipt no longer takes that branch as proof that the server had the commits, nor advises a merge or a new clone that would bring back what you removed. The alert stays after `refs/original` is deleted, until a fetch or push records a new value. The dashboard shows no counts for such a branch ([#729](https://github.com/Fallrod2/Jalonne/issues/729)).
+- Departure checks for rewritten cached branches inside submodules. After `fast-import` updates a cached branch of a configured remote, departure and sweep can return UNKNOWN (exit 2) instead of success, and the dashboard omits counts. A remote helper can also cause this alert ([#733](https://github.com/Fallrod2/Jalonne/issues/733)).
+- Receipt also recognizes a `git filter-branch` rewrite after an amend, on a branch that was behind and with any `grep.patternType` ([#729](https://github.com/Fallrod2/Jalonne/issues/729)).
+
 ## [0.9.0](https://github.com/Fallrod2/Jalonne/releases/tag/v0.9.0) — 2026-12-25
 
 ### What you will notice

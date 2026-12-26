@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "links.h"
+#include "modules.h"
 #include "rules.h"
 #include "snapshot.h"
 #include <stdbool.h>
@@ -69,20 +70,27 @@ static int scan_listing(void *context, const char *data, size_t len)
 }
 
 /* Follow the text only. The depth starts at the folder that holds the link. */
-static bool leaves(const char *target, size_t depth)
+static bool climbs(const char *target, size_t depth, const char *separators)
 {
-    if (*target == '/')
-        return true;
     while (*target) {
-        size_t n = strcspn(target, "/");
+        size_t n = strcspn(target, separators);
         if (n == 2 && !strncmp(target, "..", 2)) {
             if (!depth--)
                 return true;
         } else if (n && !(n == 1 && *target == '.'))
             depth++;
-        target += n + (target[n] == '/');
+        target += n + (target[n] != 0);
     }
     return false;
+}
+
+/* A backslash and a drive letter mean something on Windows only. Elsewhere they are part
+ * of a name, so also judge the text as the system that ignores them would. */
+static bool leaves(const char *target, size_t depth)
+{
+    return *target == '/' || *target == '\\' || drive_path(target) ||
+           climbs(target, depth, "/") ||
+           (strchr(target, '\\') && climbs(target, depth, "/\\"));
 }
 
 /* The cat-file --batch record being read. Git answers in the order asked. */

@@ -5,7 +5,7 @@
 #include "report.h"
 
 enum { RULE_LIMIT = 64, RULE_BYTES = 65536 };
-enum rule_kind { REQUIRE, EXECUTABLE, FORBID };
+enum rule_kind { REQUIRE, EXECUTABLE, FORBID, ALLOW };
 
 struct rule {
     enum rule_kind kind;
@@ -24,9 +24,10 @@ struct rules {
 /* Reports validation errors to stderr without echoing input. */
 int rules_load(struct rules *rules, const char *path);
 /* 1 when a complete listing holds a gitlink, whose contents stay unread, 0 for any
- * other complete listing, -1 without one. */
+ * other complete listing, -1 without one. local is true for spec check, whose rows
+ * have line numbers and which can list the matches of an exclusion. */
 int rules_check(const struct rules *rules, struct report *r, struct output *o,
-                 char *commit, bool show_lines);
+                 char *commit, bool local);
 /* Whether the text from entry to tab is a known ls-tree mode and type and an
  * object ID of the given width. */
 bool tree_header(const char *entry, const char *tab, size_t width);

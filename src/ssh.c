@@ -218,6 +218,8 @@ const char *ssh_select(struct output *o, const char *url, char *command, size_t 
     const char *configured = "";
     bool repository = false, system = false;
     int rc = GIT(o, "config", "--show-scope", "--show-origin", "-z", "--get-all", "core.sshCommand");
+    if (!rc && (!o->len || o->data[o->len - 1]))
+        rc = -1;
     for (size_t pos = 0; !rc && pos < o->len;) {
         const char *scope = o->data + pos;
         pos += strlen(scope) + 1;

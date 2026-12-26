@@ -12,6 +12,13 @@
 
 static const char *const ids[] = {"required_file", "executable_file", "forbidden_path"};
 
+/* Whether star starts the last component of an allow operand and only a suffix follows. */
+static bool suffix_pattern(const char *path, const char *star)
+{
+    return *star == '*' && (star == path || star[-1] == '/') && star[1] == '.' && star[2] &&
+           !strpbrk(star + 2, "/*?[]");
+}
+
 /* NULL for a valid operand, else one fixed reason that never repeats it. */
 static const char *operand_error(const struct rule *rule)
 {
@@ -27,8 +34,12 @@ static const char *operand_error(const struct rule *rule)
         return "backslash in path";
     if (*s == '*' && rule->kind == FORBID)
         return s[1] == '.' && s[2] && !strpbrk(s + 2, "/*?[]") ? NULL : wildcard;
-    if (strpbrk(s, "*?[]"))
-        return wildcard;
+    const char *special = strpbrk(s, "*?[]");
+    if (special && rule->kind != ALLOW)
+        return rule->kind == FORBID ? wildcard :
+               "unsupported wildcard, require and executable name one file each";
+    if (special && !suffix_pattern(s, special))
+        return "unsupported wildcard, only allow *.SUFFIX and allow DIR/*.SUFFIX are accepted";
     if (*s == '/')
         return "leading slash in path";
     for (;;) {
@@ -182,6 +193,72 @@ static bool matches_any_accent(const struct rule *rule, const char *name, size_t
     return false;
 }
 
+/* Whether an entry below the root ends with the whole literal operand. It can only
+ * start after one slash of the name: the one with as many slashes after it. */
+static bool matches_deeper(const struct rule *rule, const char *name, size_t len)
+{
+    if (*rule->path == '*')
+        return false; /* A suffix already applies at any depth. */
+    size_t slashes = 1;
+    for (const char *p = rule->path; *p; p++)
+        slashes += *p == '/';
+    for (const char *p = name + len; p > name;)
+        if (*--p == '/' && !--slashes)
+            return matches(rule, p + 1, len - (size_t)(p + 1 - name));
+    return false;
+}
+
+/* Whether a name ends with an operand such as .o, which covers only that exact path. */
+static bool has_ending(const struct rule *rule, const char *name, size_t len)
+{
+    if (*rule->path != '.' || strchr(rule->path, '/'))
+        return false;
+    if (rule->loose)
+        return looks_like(rule->path, rule->len, name, len, true, false);
+    return len >= rule->len && !memcmp(name + len - rule->len, rule->path, rule->len);
+}
+
+enum likeness { EXACT, ANY_CASE, ANY_ACCENT, LIKENESSES };
+
+/* Compare a literal path with the first len bytes of a name, which end a component. */
+static bool same_path(const struct rule *path, const char *name, size_t len, enum likeness how)
+{
+    if (how != ANY_ACCENT)
+        return how == EXACT ? matches(path, name, len) : matches_any_case(path, name, len);
+    const char *a = path->path, *a_end = a + path->len, *b = name, *b_end = b + len;
+    while (a < a_end && b < b_end)
+        if (name_unit(&a, true) != name_unit(&b, true))
+            return false;
+    return a == a_end && b == b_end;
+}
+
+/* Whether a require, executable or allow rule lists an entry that is not a folder. A
+ * suffix says nothing about the unread files of a submodule, so it never lists one. */
+static bool lists(const struct rule *rule, const char *name, size_t len, bool submodule,
+                  enum likeness how)
+{
+    const char *star = rule->kind == ALLOW ? strchr(rule->path, '*') : NULL;
+    if (star) {
+        const char *slash = strrchr(name, '/'), *base = slash ? slash + 1 : name;
+        struct rule folder = {.path = rule->path, .len = (size_t)(star - rule->path)};
+        struct rule suffix = {.path = star, .len = rule->len - folder.len};
+        size_t above = (size_t)(base - name);
+        if (submodule || (folder.len && !same_path(&folder, name, above, how)))
+            return false;
+        return how == EXACT ? matches(&suffix, base, len - above) :
+               how == ANY_CASE ? matches_any_case(&suffix, base, len - above) :
+               matches_any_accent(&suffix, base, len - above);
+    }
+    if (rule->kind == ALLOW) {
+        /* Compare the entry or the folder above it with as many components. */
+        const char *end = strchr(name, '/');
+        for (const char *p = rule->path; end && (p = strchr(p, '/')); p++)
+            end = strchr(end + 1, '/');
+        len = end ? (size_t)(end - name) : len;
+    }
+    return same_path(rule, name, len, how);
+}
+
 /* Selectors can end a visible emoji name, so they do not count as blank. */
 static bool blank(enum glyph kind)
 {
@@ -252,10 +329,50 @@ static bool quoted(const struct rule *rule)
            rule->path[rule->len - 1] == first;
 }
 
+/* The length of one end of a brace range: an integer, or else one letter if allowed. */
+static size_t range_end(const char *s, bool letter)
+{
+    size_t sign = *s == '-' || *s == '+', digits = strspn(s + sign, "0123456789");
+    if (digits)
+        return sign + digits;
+    return letter && ((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z'));
+}
+
+/* Whether the text holds {1..3} or {a..c}, with an optional step. */
+static bool brace_range(const char *s)
+{
+    for (s = strchr(s, '{'); s; s = strchr(s + 1, '{')) {
+        const char *p = s + 1;
+        bool number = range_end(p, false);
+        size_t n = range_end(p, true);
+        if (!n || strncmp(p + n, "..", 2))
+            continue;
+        p += n + 2;
+        n = range_end(p, !number);
+        if (!n || (range_end(p, false) != 0) != number)
+            continue;
+        p += n;
+        if (!strncmp(p, "..", 2) && (n = range_end(p + 2, false)))
+            p += n + 2;
+        if (*p == '}')
+            return true;
+    }
+    return false;
+}
+
+/* A shell reads {a,b} or {1..3} as several names. Here it is one literal name. */
+static bool brace_list(const struct rule *rule)
+{
+    bool pattern = rule->kind == FORBID || rule->kind == ALLOW;
+    const char *s = pattern ? strchr(rule->path, '{') : NULL;
+    s = s ? strchr(s, ',') : NULL;
+    return (s && strchr(s, '}')) || (pattern && brace_range(rule->path));
+}
+
 /* Every ancestor of a required file must be a permitted directory. */
 static bool conflicts(const struct rule *required, const struct rule *other)
 {
-    if (required->kind == FORBID)
+    if (required->kind == FORBID || required->kind == ALLOW)
         return false;
     for (const char *p = required->path; *p; p++)
         if (*p == '/' && matches(other, required->path, (size_t)(p - required->path)))
@@ -266,8 +383,9 @@ static bool conflicts(const struct rule *required, const struct rule *other)
 /* For a duplicate or a conflict, earlier receives the line of the other rule. */
 static const char *add_rule(struct rules *rules, char *line, size_t *earlier)
 {
+    _Static_assert(RULE_LIMIT == 64, "the message names the limit");
     if (rules->count == RULE_LIMIT)
-        return "too many rules";
+        return "more than 64 rules, split the file";
     struct rule *item = &rules->entries[rules->count];
     char *space = strchr(line, ' ');
     if (!space)
@@ -281,6 +399,8 @@ static const char *add_rule(struct rules *rules, char *line, size_t *earlier)
         item->kind = EXECUTABLE;
     else if (!strcmp(line, "forbid"))
         item->kind = FORBID;
+    else if (!strcmp(line, "allow"))
+        item->kind = ALLOW;
     else
         return "unknown rule";
     if (quoted(item))
@@ -294,8 +414,15 @@ static const char *add_rule(struct rules *rules, char *line, size_t *earlier)
     const char *error = operand_error(item);
     if (error)
         return error;
+    if (brace_list(item))
+        return item->kind == ALLOW ?
+               "brace list in allow rule, write one rule per name or suffix" :
+               "brace list in forbid rule, write one rule per name or suffix";
     for (size_t i = 0; i < rules->count; i++) {
         const struct rule *other = &rules->entries[i];
+        /* Permission contradicts no other rule: a forbidden name fails anyway. */
+        if (item->kind != other->kind && (item->kind == ALLOW || other->kind == ALLOW))
+            continue;
         *earlier = other->line;
         if (!strcmp(item->path, other->path))
             return item->kind == other->kind ? "duplicate path" : "conflicting rules";
@@ -496,7 +623,9 @@ struct finding {
     enum state result;
     struct near_name near; /* For a requirement. */
     bool other_case;       /* An exclusion has an entry in different letter case, */
-    bool other_accents;    /* or with accented letters stored in another form. */
+    bool other_accents;    /* or with accented letters stored in another form, */
+    bool deeper;           /* or the same name in a subfolder, */
+    bool ending;           /* or a file name that ends with its .SUFFIX. */
     const char *observed;  /* The entry at the exact path of a requirement. */
     size_t shown, total;   /* Matches of an exclusion. */
     char *names[SHOWN_PATHS]; /* Owned. Only for --show-paths. */
@@ -506,7 +635,43 @@ struct inspection_state {
     struct finding found[RULE_LIMIT];
     size_t count;
     bool show_paths, gitlink;
+    bool closed;             /* At least one allow rule: every entry must be listed. */
+    struct finding unlisted; /* The entries that no rule lists. */
 };
+
+/* Count one entry of a failure and keep its name if the user asked for it. */
+static int keep_match(struct finding *f, bool show_paths, const char *name, size_t len)
+{
+    f->total++;
+    if (!show_paths || f->shown == SHOWN_PATHS || len > SHOWN_BYTES)
+        return 0;
+    if (!(f->names[f->shown] = strdup(name)))
+        return -1;
+    f->shown++;
+    return 0;
+}
+
+static bool any_lists(const struct inspection_state *state, const char *name, size_t len,
+                      bool submodule, enum likeness how)
+{
+    for (size_t i = 0; i < state->count; i++) {
+        const struct rule *rule = state->found[i].rule;
+        if (rule->kind != FORBID && lists(rule, name, len, submodule, how))
+            return true;
+    }
+    return false;
+}
+
+static int inspect_unlisted(struct inspection_state *state, const char *name, size_t len,
+                            bool submodule)
+{
+    struct finding *f = &state->unlisted;
+    if (any_lists(state, name, len, submodule, EXACT))
+        return 0;
+    f->other_case = f->other_case || any_lists(state, name, len, submodule, ANY_CASE);
+    f->other_accents = f->other_accents || any_lists(state, name, len, submodule, ANY_ACCENT);
+    return keep_match(f, state->show_paths, name, len);
+}
 
 /* Only entries that cannot satisfy a requirement need a name. */
 static const char *entry_kind(const char *record)
@@ -524,10 +689,13 @@ static int inspect_entry(void *context, const char *record, const char *name, si
     bool executable = !strncmp(record, "100755 ", 7);
     bool regular = executable || !strncmp(record, "100644 ", 7);
     bool link = !strncmp(record, "160000 ", 7);
+    bool folder = !strncmp(record, "040000 ", 7);
     state->gitlink |= link;
     for (size_t i = 0; i < state->count; i++) {
         struct finding *f = &state->found[i];
         const struct rule *rule = f->rule;
+        if (rule->kind == ALLOW)
+            continue;
         bool forbid = rule->kind == FORBID, match = matches(rule, name, len);
         if (!forbid) {
             compare_name(&f->near, record, name, rule->path);
@@ -542,24 +710,22 @@ static int inspect_entry(void *context, const char *record, const char *name, si
         if (!match) {
             f->other_case = f->other_case || matches_any_case(rule, name, len);
             f->other_accents = f->other_accents || matches_any_accent(rule, name, len);
+            f->deeper = f->deeper || matches_deeper(rule, name, len);
+            f->ending = f->ending || (!folder && !link && has_ending(rule, name, len));
             continue;
         }
         f->result = FAIL;
-        f->total++;
-        if (!state->show_paths || f->shown == SHOWN_PATHS || len > SHOWN_BYTES)
-            continue;
-        if (!(f->names[f->shown] = strdup(name)))
+        if (keep_match(f, state->show_paths, name, len))
             return -1;
-        f->shown++;
     }
-    return 0;
+    return state->closed && !folder ? inspect_unlisted(state, name, len, link) : 0;
 }
 
 /* Default checks keep no committed name. */
 static void show_evidence(const void *data, bool json)
 {
     const struct finding *f = data;
-    if (f->rule->kind != FORBID) {
+    if (f->rule && f->rule->kind != FORBID) {
         printf(json ? ",\"observed\":\"%s\"" : "  found %s\n", f->observed);
         return;
     }
@@ -569,7 +735,7 @@ static void show_evidence(const void *data, bool json)
         if (json && i)
             putchar(',');
         else if (!json)
-            fputs("  match ", stdout);
+            fputs(f->rule ? "  match " : "  unlisted ", stdout);
         report_bytes(f->names[i], json);
         if (!json)
             putchar('\n');
@@ -597,8 +763,45 @@ static void script_hints(const struct inspection_state *state, struct output *o,
         hints[rules[i]] = notes[i];
 }
 
+#define LISTED_CASE "this revision has a listed name in different letter case"
+#define LISTED_ACCENTS "this revision has a listed name with its accented letters stored " \
+                       "in another form"
+#define SHOW_LOCAL "add --show-paths to list these names"
+#define SHOW_RECEIPT "run j spec check FILE --show-paths to list these names; " \
+                     "add --commit with the remote_commit ID if it is not HEAD"
+
+/* One row for all allow rules together, so it has no line number. */
+static void report_unlisted(struct report *r, struct finding *f, bool complete, bool local)
+{
+    static const char *const hints[LIKENESSES][3] = {
+        {NULL, SHOW_LOCAL, SHOW_RECEIPT},
+        {LISTED_CASE, LISTED_CASE "; " SHOW_LOCAL, LISTED_CASE "; " SHOW_RECEIPT},
+        {LISTED_ACCENTS, LISTED_ACCENTS "; " SHOW_LOCAL, LISTED_ACCENTS "; " SHOW_RECEIPT},
+    };
+    char detail[80] = "not verified";
+    enum state listed = UNKNOWN;
+    if (complete && !f->total) {
+        listed = PASS;
+        snprintf(detail, sizeof detail, "every committed file is listed");
+    } else if (complete) {
+        listed = FAIL;
+        snprintf(detail, sizeof detail, "%zu committed %s not listed", f->total,
+                 f->total == 1 ? "file" : "files");
+        enum likeness how = f->other_case ? ANY_CASE : f->other_accents ? ANY_ACCENT : EXACT;
+        r->hint = hints[how][r->show_paths ? 0 : local ? 1 : 2];
+        if (r->show_paths) {
+            r->extra = show_evidence;
+            r->extra_data = f;
+        }
+    }
+    check(r, "unlisted_files", listed, detail);
+    r->extra = NULL;
+    while (f->shown)
+        free(f->names[--f->shown]);
+}
+
 int rules_check(const struct rules *rules, struct report *r, struct output *o,
-                char *commit, bool show_lines)
+                char *commit, bool local)
 {
     _Static_assert((int)RULE_LIMIT <= (int)MISSING_LIMIT, "hints cover every rule");
     struct inspection_state state = {.count = rules->count, .show_paths = r->show_paths};
@@ -606,7 +809,8 @@ int rules_check(const struct rules *rules, struct report *r, struct output *o,
     for (size_t i = 0; i < rules->count; i++) {
         struct finding *f = &state.found[i];
         f->rule = &rules->entries[i];
-        f->result = f->rule->kind == FORBID ? PASS : FAIL;
+        f->result = f->rule->kind == FORBID || f->rule->kind == ALLOW ? PASS : FAIL;
+        state.closed |= f->rule->kind == ALLOW;
         f->observed = "absent";
     }
     bool complete = commit && tree_walk(o, commit, inspect_entry, &state);
@@ -626,21 +830,32 @@ int rules_check(const struct rules *rules, struct report *r, struct output *o,
         script_hints(&state, o, commit, hints);
     for (size_t i = 0; i < rules->count; i++) {
         struct finding *f = &state.found[i];
+        if (f->rule->kind == ALLOW)
+            continue;
         if (r->show_paths && complete && f->result == FAIL) {
             r->extra = show_evidence;
             r->extra_data = f;
         }
         r->hint = hints[i];
+        if (complete && f->rule->kind == FORBID && f->result == FAIL && !r->show_paths)
+            r->hint = local ? "add --show-paths to list the matching names" :
+                      "run j spec check FILE --show-paths to list the matching names; "
+                      "add --commit with the remote_commit ID if it is not HEAD";
         if (complete && f->rule->kind == FORBID && f->result == PASS)
             r->hint = f->other_case ? "this revision has a match in different letter case" :
                       f->other_accents ? "this revision has a match with its accented letters "
-                                         "stored in another form" : NULL;
+                                         "stored in another form" :
+                      f->deeper ? "this revision has this name in a subfolder; "
+                                  "paths start at the repository root" :
+                      f->ending ? "write *.SUFFIX to cover every file with this ending" : NULL;
         check_at(r, ids[f->rule->kind], complete ? f->result : UNKNOWN, f->rule->path,
-                 show_lines ? f->rule->line : 0);
+                 local ? f->rule->line : 0);
         r->extra = NULL;
         while (f->shown)
             free(f->names[--f->shown]);
     }
+    if (state.closed)
+        report_unlisted(r, &state.unlisted, complete, local);
     /* An unresolved commit is already explained by the caller's rows. */
     if (commit && !complete) {
         enum git_failure failure = git_last_failure();
@@ -655,8 +870,15 @@ int rules_check(const struct rules *rules, struct report *r, struct output *o,
 
 void rules_skip(const struct rules *rules, struct report *r)
 {
-    for (size_t i = 0; i < rules->count; i++)
-        check(r, ids[rules->entries[i].kind], SKIPPED, rules->entries[i].path);
+    bool closed = false;
+    for (size_t i = 0; i < rules->count; i++) {
+        const struct rule *rule = &rules->entries[i];
+        closed |= rule->kind == ALLOW;
+        if (rule->kind != ALLOW)
+            check(r, ids[rule->kind], SKIPPED, rule->path);
+    }
+    if (closed)
+        check(r, "unlisted_files", SKIPPED, "not inspected");
 }
 
 int rules_command(int argc, char **argv)
@@ -669,7 +891,9 @@ int rules_command(int argc, char **argv)
              "j receipt --spec FILE    Check the advertised revision\n"
              "For command help, use j spec check --help or j help spec check.\n"
              "Use one rule per line. Paths start at the repository root.\n"
-             "Use forbid *.ext for a suffix at any depth.");
+             "Use forbid *.ext for a suffix at any depth.\n"
+             "Use allow PATH, allow *.ext or allow DIR/*.ext to refuse every file that no\n"
+             "allow, require or executable rule lists.");
     } else if (argc == 3 && !strcmp(argv[2], "--help") &&
                !strcmp(argv[1], "template")) {
         puts("j spec template\nPrint an example checklist to stdout.");

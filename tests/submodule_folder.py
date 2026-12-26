@@ -30,10 +30,12 @@ def run(cwd, *args, code=0, **extra):
     return proc.stdout
 
 
-def advised(cwd, code, **extra):
-    """Receipt gives this advice, in both outputs, and none on a folder it cannot judge."""
+def advised(cwd, code, report, **extra):
+    """Receipt gives this advice, in both outputs, and none on a folder it cannot judge.
+
+    report is the JSON receipt of the same folder, unchanged since."""
     lines = run(cwd, "receipt", code=code, **extra).decode().splitlines()
-    for item in json.loads(run(cwd, "receipt", "--json", code=code, **extra))["checks"]:
+    for item in report["checks"]:
         if item["id"] in ("repository", "submodule_files", "submodule_commit"):
             hint = COPY.get((item["id"], item["detail"]))
             assert item.get("hint") == hint, item
@@ -41,9 +43,16 @@ def advised(cwd, code, **extra):
             assert (lines[row + 1] == f"  hint: {hint}") == bool(hint), lines
 
 
-def checks(cwd, *args, code, **extra):
-    report = json.loads(run(cwd, *args, "--json", code=code, **extra))
+def parsed(cwd, *args, code, **extra):
+    return json.loads(run(cwd, *args, "--json", code=code, **extra))
+
+
+def by_id(report):
     return {item["id"]: (item["status"], item["detail"]) for item in report["checks"]}
+
+
+def checks(cwd, *args, code, **extra):
+    return by_id(parsed(cwd, *args, code=code, **extra))
 
 
 def submodules(found):
@@ -56,10 +65,11 @@ def outer(code=0, detail=None, row="CLEAN", **extra):
     wanted = {name: ("UNKNOWN", detail)} if detail else {}
     for cwd in (top, top / "plain"):
         for command in ("departure", "receipt"):
-            found = checks(cwd, command, code=code, **extra)
+            report = parsed(cwd, command, code=code, **extra)
+            found = by_id(report)
             assert submodules(found) == wanted, (command, found)
             assert "FAIL" not in {status for status, _ in found.values()}, found
-        advised(cwd, code, **extra)
+        advised(cwd, code, report, **extra)
     found = checks(root, "departure", "--project", "outer", code=code, **extra)
     assert submodules(found) == wanted, found
     # Run from the folder: a saved project never depends on the current directory.
@@ -117,9 +127,10 @@ def refused(cwd):
     found = checks(cwd, "departure", code=2)
     assert {name: status for name, (status, _) in found.items()} == {
         "live_remote": "SKIPPED", "scope": "SKIPPED", "repository": "UNKNOWN"}, found
-    found = checks(cwd, "receipt", code=2)
+    report = parsed(cwd, "receipt", code=2)
+    found = by_id(report)
     assert list(found) == ["repository"] and found["repository"][0] == "UNKNOWN", found
-    advised(cwd, 2)
+    advised(cwd, 2, report)
     for args in (("pause", "note"), ("pause", "--keep-note"), ("pause", "note", "--json")):
         reply = run(cwd, *args, code=2)
     # Git itself refuses some folders that hold a damaged .git.

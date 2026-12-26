@@ -91,7 +91,7 @@ static void mutate(struct input *in)
                                           '*', '#', '?', '\\', '0', 'a', 'g', 127, 255};
     static const char *const tokens[] = {
         "..", "/", "//", "^{}", "refs/tags/", "refs/heads/", "100644 blob ",
-        "160000 commit ", "require ", "forbid *.", "executable ", "jarvis-spec 1\n",
+        "160000 commit ", "require ", "forbid *.", "allow ", "executable ", "jarvis-spec 1\n",
         "?? ", "MM ", A, A64, "\xff\xff\xff\xff", "\nrequire z\n"
     };
     for (unsigned edits = 1 + pick(4); edits; edits--) {
@@ -172,7 +172,7 @@ static void write_file(const char *path, const struct input *in)
 static const struct input *tree_reply, *advertisement_reply, *status_reply, *branch_reply,
                           *blob_reply;
 /* Without configured filter keys, no attribute is queried. */
-static const struct input *filter_reply, *attribute_reply;
+static const struct input *filter_reply, *attribute_reply, *unselected_reply;
 static const struct input *links_reply, *raw_links_reply;
 /* Without a reply under test, every link leads to Makefile beside it. */
 static const struct input *batch_reply;
@@ -280,7 +280,9 @@ int git_run(struct output *o, char *const args[])
         raw = branch_reply;
     else if (!strcmp(command, "ls-files") && filter_reply)
         raw = !strcmp(args[1], "-v") ? &flagged :
-              !strcmp(args[1], "--unmerged") ? &nothing : &path;
+              !strcmp(args[1], "--unmerged") ? &nothing :
+              /* The tracked paths without a configured filter end in pathspecs. */
+              !strncmp(args[last], ":(top,exclude,attr:", 19) ? unselected_reply : &path;
     else if (!strcmp(command, "ls-files") && entry_reply)
         raw = entry_reply;
     else if (!strcmp(command, "check-attr"))
@@ -462,6 +464,7 @@ static const struct seed spec_seeds[] = {
     SEED("jarvis-spec 1\nrequire Makefile\nexecutable tests/run.sh\nforbid *.o\n"),
     SEED("# comment\r\n\r\njarvis-spec 1\r\nrequire src/a b\r\nforbid build\r\n"
          "forbid *.class\r\nrequire last"),
+    SEED("jarvis-spec 1\nrequire Makefile\nallow src/*.c\nallow *.h\nallow docs\nforbid *.o\n"),
     /* Exactly the rule limit: one more line must be refused. */
     SEED("jarvis-spec 1\n" EIGHT("a") EIGHT("b") EIGHT("c") EIGHT("d")
          EIGHT("e") EIGHT("f") EIGHT("g") EIGHT("h")),
@@ -482,7 +485,7 @@ static bool fuzz_spec(struct input *in, bool mutated)
             const struct rule *r = &rules->entries[i];
             REQUIRE_THAT(r->path > rules->text && r->path < rules->text + RULE_BYTES);
             REQUIRE_THAT(r->len && r->len <= 4095 && strlen(r->path) == r->len);
-            REQUIRE_THAT(*r->path != '/' && r->line && r->kind <= FORBID);
+            REQUIRE_THAT(*r->path != '/' && r->line && r->kind <= ALLOW);
         }
     }
     free(rules);
@@ -714,6 +717,8 @@ static const struct seed batch_seeds[] = {
     SEED(B " blob 8\nMakefile\n"),
     SEED(B " blob 6\na/../b\n"),
     SEED(B " blob 0\n\n"),
+    SEED(B " blob 6\na\\..\\b\n"),
+    SEED(B " blob 5\na/C:/\n"),
 };
 
 static bool fuzz_batch(struct input *in, bool mutated)
@@ -738,7 +743,8 @@ static bool fuzz_batch(struct input *in, bool mutated)
     /* A usable answer is one whole record for the requested object. */
     REQUIRE_THAT(in->len > 46 && !memcmp(in->data, B " blob ", 46) &&
                  in->data[in->len - 1] == '\n');
-    REQUIRE_THAT(!found || CONTAINS(in, "..") || CONTAINS(in, "\n/"));
+    REQUIRE_THAT(!found || CONTAINS(in, "..") || CONTAINS(in, "\n/") || CONTAINS(in, "\n\\") ||
+                 CONTAINS(in, ":/") || CONTAINS(in, ":\\"));
     return true;
 }
 
@@ -785,31 +791,41 @@ static const struct seed filter_seeds[] = {
     SEED("filter.lfs.clean\ncat\0remote.origin.fetch\n+refs/heads/*:refs/remotes/origin/*\0"
          "remote.origin.fetch\n^refs/heads/wip\0filter.lfs.process\0filter.my.tool.clean\n\0"),
     SEED("a\0filter\0unspecified\0"),
+    SEED("a\0"),
+    /* Only plain names are asked for in one query. */
+    SEED("filter.lfs.clean\ncat\0"),
 };
 
 static bool fuzz_filters(struct input *in, bool mutated)
 {
-    static struct input fixed;
-    unsigned attribute = pick(COUNT(filter_seeds));
-    load_seed(in, &filter_seeds[attribute]);
-    load_seed(&fixed, &filter_seeds[!attribute]);
+    static struct input config, attribute, unselected;
+    struct input *replies[] = {&config, &attribute, &unselected};
+    unsigned which = pick(COUNT(replies));
+    load_seed(&config, &filter_seeds[which == 2 ? 3 : 0]);
+    load_seed(&attribute, &filter_seeds[1]);
+    load_seed(&unselected, &filter_seeds[2]);
+    load_seed(in, &filter_seeds[which == 2 && pick(2) ? 2 : which]);
     if (mutated)
         mutate(in);
-    filter_reply = attribute ? &fixed : in;
-    attribute_reply = attribute ? in : &fixed;
+    replies[which] = in;
+    filter_reply = replies[0];
+    attribute_reply = replies[1];
+    unselected_reply = replies[2];
     struct output *out = malloc(sizeof *out);
     REQUIRE_THAT(out);
     struct session session;
     int rc = scan_changes(&session, out, ".", ".");
     free(out);
-    filter_reply = attribute_reply = NULL;
+    filter_reply = attribute_reply = unselected_reply = NULL;
     REQUIRE_THAT(rc == 0 || ((rc == 1 || rc == -1) && session.staged == -1));
     if (rc)
         return false;
     /* An accepted reply is complete and selects no configured filter. */
     static const char start[] = "a\0filter\0";
     size_t n = sizeof start - 1;
-    if (!attribute)
+    if (which == 2)
+        REQUIRE_THAT(in->len == 2 && !memcmp(in->data, "a", 2));
+    else if (!which)
         REQUIRE_THAT(in->len && !in->data[in->len - 1]);
     else {
         REQUIRE_THAT(in->len > n && !memcmp(in->data, start, n));
@@ -1023,7 +1039,7 @@ int main(int argc, char **argv)
     build_history_seeds();
     static const char rules[] =
         "jarvis-spec 1\nrequire Makefile\nexecutable tests/run.sh\n"
-        "forbid *.o\nforbid build\n";
+        "forbid *.o\nforbid build\nallow src/*.c\nallow *.h\nallow docs\n";
     static struct input in;
     in.len = sizeof rules - 1;
     memcpy(in.data, rules, in.len);

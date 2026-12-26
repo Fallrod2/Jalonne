@@ -26,6 +26,14 @@ mode = os.environ.get("FAULT_MODE")
 command = next((name for name in ("status", "ls-tree", "version") if name in args), None)
 if "config" in args and any("clean|process" in arg for arg in args):
     command = "filters"
+elif "config" in args and args[-1].endswith("(remote|merge)$"):
+    command = "branches"
+elif "config" in args and args[-1] == "remote.origin.push":
+    command = "push"
+elif "--format" in args and args[-1] == "refs/heads/":
+    command = "tips"
+elif "config" in args and any("(push)?url" in arg for arg in args):
+    command = "places"
 elif args[-2:] == ["remote", "-v"]:
     command = "remotes"
 if mode == "fail-batch" and args[-2:-1] == ["--"]:
@@ -41,6 +49,9 @@ reply = proc.stdout
 if command in ("status", "remotes"):
     os.write(1, reply)
     raise SystemExit(1)
+if command in ("branches", "push", "tips", "places"):
+    os.write(1, reply[:-3] if mode == "cut" else b"")
+    raise SystemExit(proc.returncode)
 tab = reply.index(b"\t")
 if mode == "no-nul":
     reply = reply[:-1]
@@ -151,6 +162,51 @@ with tempfile.TemporaryDirectory(prefix="jarvis-faults-") as directory:
     assert statuses(checks("receipt", code=2), "target") == ["UNKNOWN"]
     git("config", "branch.main.merge", "refs/heads/main")
     checks("receipt")
+
+    # A branch that tracks the target has an unpushed commit. A reply about the branch
+    # settings that lost its end, or has nothing although Git found some, cannot hide it.
+    git("switch", "-q", "-c", "other")
+    git("branch", "-q", "--set-upstream-to=origin/main")
+    git("commit", "-q", "--allow-empty", "-m", "unpushed")
+    git("switch", "-q", "main")
+    assert statuses(checks("receipt", code=1), "local_branch") == ["WARNING"]
+    for mode in ("cut", "empty"):
+        rows = checks("receipt", code=2, fault="branches", mode=mode)
+        assert statuses(rows, "local_branch") == ["UNKNOWN"], (mode, rows)
+    # The current branch exists, so a list of the local branches is never empty.
+    rows = checks("receipt", code=2, fault="tips", mode="empty")
+    assert statuses(rows, "local_branch") == ["UNKNOWN"], rows
+    git("branch", "-q", "-D", "other")
+    # On an unborn branch it can be, although settings of a deleted branch remain.
+    git("config", "branch.gone.remote", "origin")
+    git("config", "branch.gone.merge", "refs/heads/main")
+    head = git("rev-parse", "HEAD").strip()
+    git("symbolic-ref", "HEAD", "refs/heads/unborn")
+    git("update-ref", "-d", "refs/heads/main")
+    rows = checks("receipt", "--branch", "main", code=2)
+    assert "local_branch" not in [row["id"] for row in rows], rows
+    git("update-ref", "refs/heads/main", head)
+    git("symbolic-ref", "HEAD", "refs/heads/main")
+    git("config", "--remove-section", "branch.gone")
+
+    # Departure cannot conclude from an empty reply that there is no remote.
+    git("switch", "-q", "-c", "fresh")
+    git("commit", "-q", "--allow-empty", "-m", "unpushed")
+    checks("departure", code=2)
+    for mode in ("cut", "empty"):
+        rows = checks("departure", code=2, fault="places", mode=mode)
+        assert [row["detail"] for row in rows if row["id"] == "current_branch"] == [
+            "cannot read remotes or cached remote branches"], (mode, rows)
+    git("switch", "-q", "main")
+    git("branch", "-q", "-D", "fresh")
+
+    # The same for the push refspec that sends the branch to another ref.
+    git("config", "remote.origin.push", "refs/heads/main:refs/heads/submit")
+    checks("receipt", code=2)
+    for mode in ("cut", "empty"):
+        rows = checks("receipt", code=2, fault="push", mode=mode)
+        assert statuses(rows, "target") == ["UNKNOWN"], (mode, rows)
+    git("config", "--unset", "remote.origin.push")
 
     # Doctor keeps failed and interrupted replies unknown.
     checks("doctor")
