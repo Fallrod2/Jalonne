@@ -168,6 +168,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
                GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="test@example.invalid",
                GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="test@example.invalid")
     assert sweep(0) == []
+    no_alerts = b"No alerts. All paused projects are clean."
+    empty = run(tmp, binary, "sweep")
+    assert b"Nothing to inspect." in empty and no_alerts not in empty
+    assert run(tmp, binary, "sweep", "--alerts") == empty
+    for args in (("--alerts", "--json"), ("--json", "--alerts"), ("--alerts", "--alerts"),
+                 ("--alerts", "--online"), ("--alerts", "--help")):
+        assert run(tmp, binary, "sweep", *args, code=64) == b"", args
+    for args in (("sweep", "--help"), ("sweep", "-h"), ("help", "sweep")):
+        assert b"--alerts" in run(tmp, binary, *args)
     # Without a commit at pause there is nothing to compare, only to record.
     unborn = tmp/"unborn"
     env["XDG_STATE_HOME"] = str(tmp/"unborn-state")
@@ -205,6 +214,15 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     run(peer, binary, "pause", "secret-note")
     remote.rename(tmp/"disconnected")
     assert sweep(0)[0]["status"] == "CLEAN"
+    plain = run(tmp, binary, "sweep")
+    before = {p.relative_to(tmp): p.read_bytes() for p in tmp.rglob("*") if p.is_file()}
+    alerts = run(tmp, binary, "sweep", "--alerts")
+    assert no_alerts in alerts and b"  j resume " not in alerts
+    assert b"Nothing to inspect." not in alerts and b"secret-note" not in alerts
+    # Keep the caveats even though every saved project was clean.
+    assert b"Cached upstream only." in alerts and b"Local tags are not inspected" in alerts
+    assert plain == run(tmp, binary, "sweep") and sweep(0)[0]["status"] == "CLEAN"
+    assert {p.relative_to(tmp): p.read_bytes() for p in tmp.rglob("*") if p.is_file()} == before
     for args in (("sweep",), ("resume",)):
         assert b"--keep-note" not in run(tmp, binary, *args)
     if os.geteuid():
@@ -589,6 +607,10 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
         assert b"  j resume " not in listed[rows + 1], listed
         assert (listed[rows + 1] == notice) == (count >= 32), listed
         assert listed.count(notice) == int(count >= 32), listed
+        # The warning about possibly dropped sessions survives even if no rows remain.
+        alerts = run(tmp, binary, "sweep", "--alerts", code=int(count < 33))
+        assert (notice in alerts) == (count >= 32), alerts
+        assert (no_alerts in alerts) == (count == 33), alerts
         # The number of projects tells a script the same.
         report = json.loads(run(tmp, binary, "sweep", "--json", code=int(count < 33)))
         assert set(report) == members and len(report["projects"]) == rows, report
@@ -616,10 +638,36 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     (tmp / names[2]).rename(tmp / "same/away")
     lines = run(tmp, binary, "sweep", code=2)
     assert b"   deep/labs/api   worktree unavailable\n" in lines, lines
+    # Filtering never changes name disambiguation, ordering or the original
+    # session numbers, even with clean rows on either side of the alerts.
+    before = fixture_files()
+    def stable_json():
+        report = json.loads(run(tmp, binary, "sweep", "--json", code=2))
+        # current.saved is the time of each inspection, not the saved pause.
+        for row in report["projects"]:
+            if row["current"] is not None:
+                assert isinstance(row["current"].pop("saved"), int)
+        return report
+
+    full_json = stable_json()
+    filtered = run(tmp, binary, "sweep", "--alerts", code=2)
+    assert filtered == b"".join(line for line in lines.splitlines(keepends=True)
+                                if not line.startswith(b"CLEAN ")), filtered
+    assert re.findall(rb"^\w+ +j resume (\d+)", filtered, re.M) == [b"2", b"3"], filtered
+    assert b"UNKNOWN" in filtered and b"REVIEW" in filtered and no_alerts not in filtered
+    assert b"secret-note" not in filtered
+    assert run(tmp, binary, "sweep", code=2) == lines
+    assert stable_json() == full_json
+    assert fixture_files() == before
     run(tmp, binary, "forget", "2")
     assert shown() == ["myapi", "labs/api", "team/api"]
     run(tmp, binary, "forget", "3")
     assert shown() == ["myapi", "api"]
+    run(tmp, binary, "forget", "--all")
+    assert sweep(0) == []
+    empty = run(tmp, binary, "sweep")
+    assert b"Nothing to inspect." in empty and no_alerts not in empty
+    assert run(tmp, binary, "sweep", "--alerts") == empty
     del env["XDG_STATE_HOME"]
     print("ok sweep clean, offline edits, unknown upstream, replaced root, embedded repository "
           "and note privacy")

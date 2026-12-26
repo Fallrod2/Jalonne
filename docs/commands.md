@@ -249,7 +249,7 @@ On invalid checklist input, validation, local checks and receipt exit 64 with a 
 | [j find QUERY](projects.md) | Search the cached paths with a fuzzy query. Omit the query to list all. |
 | [j go QUERY](shell.md) | Print one unambiguous checkout path, or change directory with the optional shell function. |
 | [j init SHELL and j completion SHELL](shell.md) | Print opt-in shell integration and static completions for bash, zsh or fish. |
-| [j sweep](sweep.md) | Compare paused worktrees against their saved context and cached upstreams offline. |
+| [j sweep](sweep.md) | Compare paused worktrees against their saved context and cached upstreams offline. Use `--alerts` to hide clean rows. |
 | [j doctor](doctor.md) | Check the local Git setup and private session storage. |
 | j --version | Print the build version. |
 | j help COMMAND | Display command-specific guidance. |
