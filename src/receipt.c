@@ -638,6 +638,8 @@ static bool destination_url(struct report *r, struct output *o, const char *root
         if (r) {
             if (identity == INSPECTED)
                 r->hint = "check the address with git remote -v, or pass another with --remote";
+            else if (git_last_failure() == GIT_COMPLETED)
+                r->hint = "check your access to the remote's folder with git ls-remote, then run receipt again";
             check(r, "remote", UNKNOWN, identity == INSPECTED ?
                   "remote is the inspected repository" : why("local remote unverified"));
         }
