@@ -218,6 +218,11 @@ enum git_failure git_last_failure(void)
 
 void git_forget_failure(void) {}
 
+bool git_missing(void)
+{
+    return false;
+}
+
 int git_version(struct output *out)
 {
     (void)out;
