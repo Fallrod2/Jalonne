@@ -98,6 +98,8 @@ A passing `forbid` rule can also have a hint: `this revision has a match in diff
 
 Without `--show-paths`, a failed `forbid` rule has a fixed hint pointing to `--show-paths` (in `j spec check`), or to `j spec check` with `--show-paths` and `--commit` when the checked commit is not HEAD (in `j receipt --spec`). The hint names no committed file and is omitted when `--show-paths` is passed.
 
+Adding a matching path to `.gitignore` does not clear a failed `forbid` rule once the file is already committed, because Git keeps tracking committed files. Remove it from the index with `git rm --cached PATH` (or `git rm -r --cached DIR` for a directory), commit, push and run `j receipt` again. The file stays in your working directory and remains in earlier commits of the history.
+
 A passing `executable` rule can have a hint about the [first line of a script](#scripts-with-windows-line-ends).
 
 A hint never changes a result. It never names another file. No hint means that no reason was certain. `j receipt` gives the same hints for its rules and for `--require`.
