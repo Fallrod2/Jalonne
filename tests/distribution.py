@@ -903,3 +903,37 @@ with tempfile.TemporaryDirectory(prefix="jalonne-packaging-") as directory:
     run("make", "uninstall", cwd=crlf_clone, extra_env={"HOME": str(crlf_home)})
     assert not (crlf_home / ".local/bin/j").exists()
     print("ok source clone with core.autocrlf=true keeps LF scripts and installs/uninstalls")
+
+    # Verify macOS archive diagnostics without requiring a Mac host.
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import importlib
+    import platform as plat
+    install_mod = importlib.import_module("install")
+    orig_sys, orig_mach = plat.system, plat.machine
+    try:
+        plat.system = lambda: "Darwin"
+        plat.machine = lambda: "x86_64"
+        try:
+            install_mod.payload(tmp / "jalonne-0.9.0-macos-arm64.tar.gz", "0" * 64)
+            raise AssertionError("expected refusal for Darwin x86_64")
+        except ValueError as err:
+            msg = str(err)
+            assert "Darwin x86_64" in msg and "Apple Silicon" in msg and "Intel Mac" in msg, msg
+
+        plat.machine = lambda: "arm64"
+        try:
+            install_mod.payload(tmp / "jalonne-0.9.0-macos-arm64.tar", "0" * 64)
+            raise AssertionError("expected refusal for unpacked .tar")
+        except ValueError as err:
+            msg = str(err)
+            assert "Darwin arm64" in msg and "jalonne-<version>-macos-arm64.tar.gz" in msg, msg
+            assert "browser unpacked" in msg, msg
+
+        try:
+            install_mod.payload(tmp / "jalonne-0.9.0-macos-arm64.tar.gz", "bad")
+            raise AssertionError("expected digest error after name check passes")
+        except ValueError as err:
+            assert "SHA-256" in str(err), str(err)
+    finally:
+        plat.system, plat.machine = orig_sys, orig_mach
+    print("ok installer macOS .tar and Rosetta x86_64 diagnostics")

@@ -25,12 +25,26 @@ RELATIVE = {os.link, os.mkdir, os.open, os.readlink, os.rename, os.stat, os.unli
 
 
 def payload(archive, expected):
-    system = {"Darwin": "macos", "Linux": "linux"}.get(platform.system())
-    arch = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "x86_64"}.get(platform.machine())
+    raw_system, raw_machine = platform.system(), platform.machine()
+    system = {"Darwin": "macos", "Linux": "linux"}.get(raw_system)
+    arch = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "x86_64"}.get(raw_machine)
+    expected_name = (f"jalonne-<version>-{system}-{arch}.tar.gz"
+                     if system and arch else "jalonne-<version>-<os>-<arch>.tar.gz")
+    reported = f"{raw_system} {raw_machine}"
+    if system == "macos" and arch == "x86_64":
+        raise ValueError(
+            f"Python reports {reported}; no native archive exists for macOS x86_64 "
+            "(expected jalonne-<version>-macos-arm64.tar.gz on Apple Silicon). "
+            "Try a native arm64 Python on Apple Silicon, or build from source on an Intel Mac")
     match = re.fullmatch(r"(jalonne|jarvis)-([0-9]+\.[0-9]+\.[0-9]+)-" + f"{system}-{arch}" +
                          r"\.tar\.gz", archive.name)
     if not match or not system or not arch:
-        raise ValueError("use the unrenamed native archive for this platform")
+        if archive.name.endswith(".tar"):
+            raise ValueError(
+                f"expected {expected_name} for {reported}: the browser unpacked the .tar.gz "
+                "archive into a .tar file; download it again without automatic unpacking")
+        raise ValueError(
+            f"use the unrenamed native archive {expected_name} for this platform ({reported})")
     if not re.fullmatch("[0-9a-fA-F]{64}", expected):
         raise ValueError("supply an independently trusted 64-character SHA-256 digest")
     if not archive.is_file():
