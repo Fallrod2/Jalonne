@@ -71,6 +71,10 @@ with tempfile.TemporaryDirectory(prefix="jalonne-cdpath-") as directory:
     # Substitute J="$PWD/j" so the documented block uses the binary passed to the test.
     script = block.replace('J="$PWD/j"', 'J="$1"', 1)
 
+    # On macOS, mktemp without a template can pick the system temp folder.
+    # Give the fixture an explicit parent while keeping the cd commands intact.
+    assert "demo=$(mktemp -d)" in script
+    script = script.replace("demo=$(mktemp -d)", 'demo=$(mktemp -d "$TMPDIR/demo.XXXXXXXX")', 1)
     demos = tmp / "demos"
     demos.mkdir()
     for has_origin in (False, True):
