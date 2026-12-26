@@ -396,7 +396,7 @@ git push origin rendu-final
 j receipt --remote origin --tag rendu-final --require Makefile
 ```
 
-`git push origin main` envoie la branche, mais pas le tag. Il faut donc envoyer aussi le tag, par son nom. Voici trois lignes d’un reçu réussi.
+`git push origin main` envoie la branche, mais pas le tag. Il faut donc envoyer aussi le tag, par son nom. En équipe, lance aussi `j receipt` sur la branche après le dernier envoi en plus de `j receipt --tag NOM` : le reçu du tag ne compare que ton HEAD au tag et ne montre pas les commits qu’un camarade aurait poussés sur la branche entre-temps ; seul le reçu de la branche les détecte. Voici trois lignes d’un reçu réussi.
 
 ```text
 PASS     remote_commit    970a2479298c822d187968606a1eb3b4e0713c72
