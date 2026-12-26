@@ -353,7 +353,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
     empty.mkdir()
     unused = home / "unused-alias"
     unused.symlink_to(empty)
-    for linked in (alias, leaf, unused):
+    for linked in ((alias, leaf, unused) if os.geteuid() else (leaf,)):
         env["XDG_STATE_HOME"] = str(linked)
         run(home, BIN, "recent", code=2)
         run(roots[0], BIN, "pause", code=2)
@@ -388,17 +388,18 @@ with tempfile.TemporaryDirectory(prefix="jarvis-workspace-") as directory:
         message = proc.stderr.decode()
         assert expected in message and str(home) not in message, message
 
-    real_home = home / "real-home"
-    real_home.mkdir()
-    linked_home = home / "linked-home"
-    linked_home.symlink_to(real_home, target_is_directory=True)
-    env["HOME"] = str(linked_home)
-    refusal("pause", roots[0], "symbolic link", "state_unsafe", "PRIVATE_NOTE")
-    scan_refusal(home, roots[0], "symbolic link", "state_unsafe")
-    assert not list(real_home.iterdir())
-    (real_home / ".local/state").mkdir(parents=True)
-    (real_home / ".local/state/jarvis").mkdir(mode=0o700)
-    refusal("recent", home, "symbolic link", "state_unsafe")
+    if os.geteuid():  # Root-owned symlinks above jarvis are followed on purpose.
+        real_home = home / "real-home"
+        real_home.mkdir()
+        linked_home = home / "linked-home"
+        linked_home.symlink_to(real_home, target_is_directory=True)
+        env["HOME"] = str(linked_home)
+        refusal("pause", roots[0], "symbolic link", "state_unsafe", "PRIVATE_NOTE")
+        scan_refusal(home, roots[0], "symbolic link", "state_unsafe")
+        assert not list(real_home.iterdir())
+        (real_home / ".local/state").mkdir(parents=True)
+        (real_home / ".local/state/jarvis").mkdir(mode=0o700)
+        refusal("recent", home, "symbolic link", "state_unsafe")
 
     # A home directory tracked by Git contains the default state directory.
     dotfiles = home / "dotfiles"
