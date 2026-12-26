@@ -78,7 +78,13 @@ with tempfile.TemporaryDirectory(prefix="jarvis-spec-") as directory:
     for ending in (b"\n", b"\r\n"):
         prefix = ending.join([b"# sample", b"", b"jarvis-spec 1", b"require private",
                               b"", b"# another comment", b""])
+        invalid(ending.join([b"jarvis-spec 1", b"executable private",
+                             b"require private", b""]),
+                "Invalid spec at line 3: executable already includes require; "
+                "keep only executable, see line 2")
         for last, reason in ((b"require private", "duplicate path, see line 4"),
+                             (b"executable private",
+                              "executable already includes require; keep only executable, see line 4"),
                              (b"forbid private", "conflicting rules, see line 4"),
                              (b"require private/child", "conflicting rules, see line 4"),
                              (b"require ", "missing operand"),
