@@ -1619,7 +1619,7 @@ static void inspect(struct report *r, struct output *o, struct options *opt, boo
     char *remote = initial.remote, *ref = initial.ref, fetch[WIDTH], final_fetch[WIDTH];
     int probe = GIT(o, "version");
     if (probe) {
-        check(r, "git", UNKNOWN, why(git_probe_failure(probe)));
+        check(r, "git", UNKNOWN, git_missing() ? GIT_REQUIRED : why(git_probe_failure(probe)));
         return;
     }
     if (worktree_root(o, ".", root, sizeof root)) {
