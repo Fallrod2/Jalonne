@@ -69,24 +69,28 @@ with tempfile.TemporaryDirectory(prefix="jalonne-cdpath-") as directory:
     git(victim, "add", "draft", env=base_env)
 
     # Substitute J="$PWD/j" so the documented block uses the binary passed to the test.
-    script = block.replace('J="$PWD/j"', f'J="{binary}"', 1)
+    script = block.replace('J="$PWD/j"', 'J="$1"', 1)
 
+    demos = tmp / "demos"
+    demos.mkdir()
     for has_origin in (False, True):
         if has_origin:
             git(victim, "remote", "add", "origin", "https://example.invalid/real.git", env=base_env)
         before = snapshot(victim, base_env)
         for shell in shells:
             for cdpath in (str(cdroot), f"{cdroot}:."):
-                run_env = {**base_env, "CDPATH": cdpath, "HOME": str(tmp / "home")}
+                run_env = {
+                    **base_env, "CDPATH": cdpath, "HOME": str(tmp / "home"),
+                    "TMPDIR": str(demos),
+                }
                 (tmp / "home").mkdir(exist_ok=True)
-                proc = sp.run([shell, "-c", script], cwd=ROOT, env=run_env,
+                proc = sp.run([shell, "-c", script, "quickstart", str(binary)], cwd=ROOT, env=run_env,
                               capture_output=True, text=True, timeout=30)
                 assert proc.returncode == 0, (shell, cdpath, has_origin, proc)
                 match = re.search(r"Temporary demo directory (.+)", proc.stdout)
                 assert match, proc.stdout
-                demo_dir = Path(match.group(1).strip())
-                assert demo_dir.exists() and demo_dir != victim
-                shutil.rmtree(demo_dir)
+                demo_dir = Path(match.group(1)).resolve(strict=True)
+                assert demo_dir.is_dir() and demo_dir.parent == demos, demo_dir
                 assert snapshot(victim, base_env) == before, (shell, cdpath, has_origin)
 
 print("ok quickstart hand-in block leaves CDPATH work repository untouched")
