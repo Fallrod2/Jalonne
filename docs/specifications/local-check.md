@@ -17,6 +17,8 @@ For a two-line checklist with the header followed by `require Makefile`, a missi
 }
 ```
 
+To inspect a bare repository, name it explicitly with `GIT_DIR`, for example `GIT_DIR=. j spec check FILE --json` from inside the bare repository. If Git cannot discover another repository and `GIT_DIR` is unset, the commit check reports `UNKNOWN` with detail `Git worktree unavailable`, every rule check is `UNKNOWN`, and the command exits 2. See the [repository discovery rules](../privacy.md).
+
 ## Check reference
 
 | ID | Possible statuses | What the detail says |
