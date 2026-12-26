@@ -95,7 +95,7 @@ Scripts should find a check by its `id`, then read its `status`. New versions ca
 | `state` | PASS, FAIL, SKIPPED, UNKNOWN |
 | `history` | PASS, FAIL, SKIPPED, UNKNOWN |
 
-The `worktree` check needs a supported Git. The `metadata`, `filters`, `clone`, `remotes`, `upstream` and `objects` checks need `worktree` to pass. They are absent otherwise. Exit codes are the same with and without `--json`.
+The `worktree` check needs a supported Git. Normally the `metadata`, `filters`, `clone`, `remotes`, `upstream` and `objects` checks are shown only after `worktree` passes. There is one exception: when the index cannot be read from a subdirectory, `worktree` is `UNKNOWN` and the other checks still run, so `metadata` can name the unreadable index. See [submodule folders](#submodule-folders). In the other cases where no passing worktree is available, these dependent checks are omitted. Exit codes are the same with and without `--json`.
 
 - 0 means no alerts, including optional skipped checks.
 - 1 means at least one warning or failure needs review.
