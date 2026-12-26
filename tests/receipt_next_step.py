@@ -529,4 +529,22 @@ with tempfile.TemporaryDirectory(prefix="jalonne-next-step-") as directory:
     assert "server or a login helper did not answer in time" in text, text
     assert "check the network" in text and "git ls-remote" in text, text
     assert "127.0.0.1" not in text and str(port) not in text, text
+    if os.geteuid():  # Root ignores mode 000 on directories.
+        share = root / "locked-share"
+        share.mkdir()
+        bare_share = share / "lab.git"
+        git(root, "init", "-q", "--bare", "-b", "main", bare_share)
+        locked_repo = root / "locked-repo"
+        git(root, "init", "-q", "-b", "main", locked_repo)
+        (locked_repo / "a.txt").write_text("a\n")
+        git(locked_repo, "add", ".")
+        git(locked_repo, "commit", "-qm", "init")
+        git(locked_repo, "remote", "add", "origin", str(bare_share))
+        share.chmod(0o000)
+        try:
+            text = hint("remote", "UNKNOWN", "local remote unverified", code=2, cwd=locked_repo)
+        finally:
+            share.chmod(0o700)
+        assert "git ls-remote" in text and "access" in text, text
+        assert str(share) not in text and "locked-share" not in text, text
     print("ok receipt names the next step for branches, tags and another checkout")
