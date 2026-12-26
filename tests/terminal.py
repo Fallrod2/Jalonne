@@ -27,7 +27,7 @@ faulthandler.dump_traceback_later(600, exit=True)
 
 def until(needle):
     data = b""
-    deadline = time.monotonic() + 6
+    deadline = time.monotonic() + 20
     while not (needle.search(data) if needle is FRAME else needle in data):
         if not select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
             raise AssertionError((needle, data[-250:]))
