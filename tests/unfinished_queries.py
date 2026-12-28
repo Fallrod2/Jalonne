@@ -120,8 +120,9 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     assert "snapshot" not in details(receipt, code=0)
     expect(receipt, "snapshot", HEAD, 2, ALL)
     expect(receipt, "snapshot", BRANCH, 2, ("stall", "kill"))
-    for query in ("remote get-url --all", " status --porcelain", ROOT):
+    for query in ("remote get-url --all", "remote -v", " status --porcelain", ROOT):
         expect(receipt, "snapshot", query, 2)
+    expect(receipt, "remote", "remote -v", 1, ALL)
     expect(receipt, "operation", "--show-ref-format --git-dir")
     expect(receipt, "directory", "check-ignore")
     # A change stays certain when another closing query does not finish.
@@ -166,7 +167,7 @@ with tempfile.TemporaryDirectory(prefix="jalonne-unfinished-queries-") as direct
     # Another remote has the commit, but Git cannot say what that remote is.
     git("update-ref", "refs/remotes/one/main", "HEAD")
     assert hint().startswith("another remote already has these commits")
-    assert hint("remote -v", "kill") == UNCHECKED
+    assert hint("remote -v", "kill", 2) == UNCHECKED
     # One failed query does not hide what a later one finds.
     git("update-ref", "refs/remotes/two/main", "HEAD")
     assert hint("for-each-ref --contains", "exit 128").startswith("another remote already")

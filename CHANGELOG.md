@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- Receipt fails the remote check instead of treating a remote with no configured URL as a local path. A genuine relative URL of the same name remains valid ([#575](https://github.com/Fallrod2/Jalonne/issues/575)).
 - Before the first push of a tag that is not on HEAD, the receipt hint asks which commit to submit ([#662](https://github.com/Fallrod2/Jalonne/issues/662)).
 - Receipt says when the clone has no branch or tag of the requested name, and names a step that works instead of a push that fails ([#663](https://github.com/Fallrod2/Jalonne/issues/663)).
 - Receipt says when HEAD and the server share no history, and proposes a new clone instead of a merge that Git refuses ([#664](https://github.com/Fallrod2/Jalonne/issues/664)).

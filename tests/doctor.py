@@ -706,7 +706,11 @@ with tempfile.TemporaryDirectory(prefix="jarvis-doctor-") as home:
     run("git", "config", "--unset", "remote.origin.url")
     details = check(1, remotes="WARNING", upstream="PASS")
     assert "upstream remote has no URL" in details["remotes"], details
-    run(binary, "receipt", code=2)
+    receipt = json.loads(run(binary, "receipt", "--json", code=1).stdout)
+    checks = {row["id"]: row for row in receipt["checks"]}
+    assert checks["remote"]["status"] == "FAIL"
+    assert checks["remote"]["detail"] == "origin has no configured URL"
+    assert "local_remote" not in checks and "remote_commit" not in checks
     run("git", "config", "remote.origin.url", remote)
     run("git", "config", "--unset", f"remote.{alternate}.url")
     assert check(remotes="PASS", upstream="PASS")["remotes"] == healthy
