@@ -274,10 +274,13 @@ with tempfile.TemporaryDirectory(prefix="jalonne-git-unfinished-") as directory:
     assert failure("pause", **refused)[1] == "worktree_unavailable"
     assert failure("resume", "--changes", **refused) == (
         "Saved worktree or current commit unavailable.", "worktree_unavailable")
+    saved = git("rev-parse", "HEAD")
     commit([f"generated/folder/file-{i:06}-with-a-longer-name-than-most.c" for i in range(18000)],
            "many")
+    head = git("rev-parse", "HEAD")
     assert failure("resume", "--changes") == (
-        "The list of changed paths exceeds the 1 MiB limit.", "query_failed")
+        "The list of changed paths exceeds the 1 MiB limit. In that project, "
+        f"run git diff --dirstat=files {saved[:8]} {head[:8]}", "query_failed")
     repo.rename(home / "moved")
     assert failure("resume", "--changes", cwd=home) == (
         "Saved worktree or current commit unavailable.", "worktree_unavailable")
