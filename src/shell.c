@@ -98,7 +98,8 @@ static void completion(const char *shell)
     int bash = !strcmp(shell, "bash");
     puts("_jarvis_complete() {");
     if (bash)
-        puts("  local jarvis_word\n  local -a choices\n  COMPREPLY=()\n  if (( COMP_CWORD == 1 )); then");
+        puts("  local jarvis_word prefix=\"${COMP_WORDS[COMP_CWORD]-}\"\n"
+             "  local -a choices\n  COMPREPLY=()\n  if (( COMP_CWORD == 1 )); then");
     else
         puts("  local -a choices\n  if (( CURRENT == 2 )); then");
     fputs("    choices=(", stdout);
@@ -109,12 +110,20 @@ static void completion(const char *shell)
         printf("      %s) choices=(%s -h) ;;\n", commands[i].name, commands[i].words);
     puts("    esac\n  fi");
     if (bash)
-        /* An empty word takes no flag where an argument is expected. Without
-           matches, -o default offers files, wanted only for a path. compopt
-           is missing in Bash 3.2, which keeps that file fallback. --spec and
-           the other spec
-           positions are left as they were. */
-        puts("  if (( COMP_CWORD > 1 )) && [[ -z ${COMP_WORDS[COMP_CWORD]} ]]; then\n"
+        /* In file positions leave COMPREPLY empty so Bash completes and quotes
+           paths through -o default. A dash still asks for flags. For non-file
+           values, compopt disables the fallback on Bash 4 and later. */
+        puts("  if (( COMP_CWORD > 1 )) && [[ $prefix != -* ]]; then\n"
+             "    case ${COMP_WORDS[1]} in\n"
+             "      spec)\n"
+             "        if (( COMP_CWORD == 3 )); then\n"
+             "          case ${COMP_WORDS[2]} in check|validate) return 0 ;; esac\n"
+             "        fi ;;\n"
+             "      receipt)\n"
+             "        case ${COMP_WORDS[COMP_CWORD-1]} in --spec|--require) return 0 ;; esac ;;\n"
+             "    esac\n"
+             "  fi\n"
+             "  if (( COMP_CWORD > 1 )) && [[ -z $prefix ]]; then\n"
              "    case ${COMP_WORDS[COMP_CWORD-1]} in\n"
              "      --require) return 0 ;;\n"
              "      --remote|--branch|--tag|--expect|--commit|--project)\n"
@@ -129,7 +138,10 @@ static void completion(const char *shell)
              "    esac\n"
              "  fi\n"
              "  for jarvis_word in \"${choices[@]}\"; do\n"
-             "    if [[ $jarvis_word == \"${COMP_WORDS[COMP_CWORD]}\"* ]]; then\n"
+             "    if (( COMP_CWORD > 2 )) && [[ ${COMP_WORDS[1]} == spec && $jarvis_word != -* ]]; then\n"
+             "      continue\n"
+             "    fi\n"
+             "    if [[ $jarvis_word == \"$prefix\"* ]]; then\n"
              "      COMPREPLY+=(\"$jarvis_word\")\n"
              "    fi\n"
              "  done\n"

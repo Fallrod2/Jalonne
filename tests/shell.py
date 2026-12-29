@@ -53,7 +53,7 @@ def tab_completion(shell, flags, extra):
         path.mkdir(exist_ok=True)
     record = home / "line"
     setup = {
-        "bash": '''bind "set enable-bracketed-paste off"; source "$HOME/comp"
+        "bash": '''bind "set enable-bracketed-paste off"; set -u; source "$HOME/comp"
 j() { printf '%s\\n' "$*" >"$HOME/line"; }''',
         # A relocated Zsh, as in a local toolchain, must be told where its line
         # editor and functions are. Without them Tab is only a character.
@@ -98,6 +98,8 @@ source "$HOME/comp"; j() { print -r -- "$*" >"$HOME/line" }''',
     def check(line, expected=None):
         got = entered(f"j {line}\t".encode())
         assert got == (expected or line + "X"), (shell, line, got)
+        if shell == "bash":
+            assert b"unbound variable" not in seen, (line, seen)
 
     try:
         while drain(2):
@@ -128,6 +130,31 @@ source "$HOME/comp"; j() { print -r -- "$*" >"$HOME/line" }''',
                 check(line)
         if shell != "zsh":
             check("go ch", "go child/X")
+        if shell == "bash":
+            # Check argument boundaries too: a spaced file must be one argument.
+            send(b'j() { { printf "<%s>" "$@"; printf "\\n"; } >"$HOME/line"; }\r')
+            checklists = home / "checklists"
+            checklists.mkdir()
+            for name in ("tp1.rules", "course.rules", "space exam.rules"):
+                (checklists / name).touch()
+            send(b'cd "$HOME/checklists"\r')
+            for line, expected in (
+                ("spec check t", "<spec><check><tp1.rules><X>"),
+                ("spec validate c", "<spec><validate><course.rules><X>"),
+                ("spec template v", "<spec><template><vX>"),
+                ("spec check --co", "<spec><check><--commit><X>"),
+                ("receipt --spec s", "<receipt><--spec><space exam.rules><X>"),
+                ("receipt --require s", "<receipt><--require><space exam.rules><X>"),
+                ("receipt --spec --off", "<receipt><--spec><--offline><X>"),
+            ):
+                check(line, expected)
+            # With just one path, Tab after the option must choose it, not flags.
+            single = home / "single-checklist"
+            single.mkdir()
+            (single / "space exam.rules").touch()
+            send(b'cd "$HOME/single-checklist"\r')
+            for option in ("--spec", "--require"):
+                check(f"receipt {option} ", f"<receipt><{option}><space exam.rules><X>")
     finally:
         os.kill(pid, signal.SIGKILL)
         os.close(fd) # On macOS, a shell with unread output exits only after this.
