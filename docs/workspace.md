@@ -165,8 +165,15 @@ A pause or forget that was interrupted may have left temporary files in the stat
 If the session file is truncated, modified or in an unknown format, pause, recent, resume and `forget` by number or name return 2 and leave it unchanged. `j doctor` reports a `history` failure and tells damage from a wrong owner, mode or file type.
 
 1. To keep the data, copy `$XDG_STATE_HOME/jarvis/sessions.v1`, or `$HOME/.local/state/jarvis/sessions.v1` when `XDG_STATE_HOME` is unset, to a private place outside any repository. A newer Jalonne may be able to read a file this version cannot.
-2. Run `j forget --all`. This erases all saved sessions and notes and cannot be undone.
-3. Run `j pause` again in each project.
+2. Inspect the private copy before clearing the history. Replace `COPY` with its path.
+
+   ```sh
+   LC_ALL=C tr '\000' '\n' < "COPY" | LC_ALL=C cat -v
+   ```
+
+   This reads the copy and makes control characters visible. Text near the damage may be wrong or missing. The output contains private paths and notes, so keep it private. Leave `sessions.v1` untouched while inspecting the copy.
+3. Run `j forget --all`. This erases all saved sessions and notes and cannot be undone.
+4. Run `j pause` again in each project.
 
 `forget --all` still returns 2 if the file is a link, is not a regular file, has several hard links, belongs to another user or has a mode other than 0600. Inspect it yourself before changing or removing it. A state directory that fails its own [storage rules](privacy.md#saved-sessions) must be fixed first.
 
