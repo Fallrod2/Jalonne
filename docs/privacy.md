@@ -32,6 +32,8 @@ Departure and receipt read the text of the symbolic links in a commit from local
 
 A live receipt never asks a question. It turns off Git's password prompts and askpass programs, tells credential helpers not to interact and refuses an unknown SSH host key. Git and everything it starts for this query also run without a terminal, and ssh may not open a window or run an askpass program, even one that would answer by itself, such as a desktop wallet with the passphrase of a jump host key. If the server needs an answer, `remote_commit` is UNKNOWN with `remote unavailable` and the receipt exits 2, even though the server is up and `git push` works when you type a password. An unreachable server gives the same message.
 
+Jalonne asks credential helpers to run silently, but it cannot enforce that request. A system keychain or a Windows credential helper called from WSL may still open a window. If the helper needs your approval or login, run `git ls-remote origin` with the intended remote, complete the helper’s prompt, and then retry `j receipt`.
+
 Credentials must therefore be available without a question:
 
 - For HTTPS, a [credential helper](https://git-scm.com/docs/gitcredentials) that already holds your password or token. Prefer one backed by your system's keychain, or `cache`, which keeps it in memory for a limited time. Avoid `store`, which writes it to disk in clear text.
