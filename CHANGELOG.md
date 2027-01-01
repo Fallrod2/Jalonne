@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- Failed required-file and executable checks hint when the committed file has a single added extension, without changing statuses or exit codes ([#623](https://github.com/Fallrod2/Jalonne/issues/623)).
 - A pause that clears a note says it cannot be recovered with another pause. Keeping an empty note now also warns that there was no note to keep ([#437](https://github.com/Fallrod2/Jalonne/issues/437)).
 - Before the first push of a tag that is not on HEAD, the receipt hint asks which commit to submit ([#662](https://github.com/Fallrod2/Jalonne/issues/662)).
 - Receipt says when the clone has no branch or tag of the requested name, and names a step that works instead of a push that fails ([#663](https://github.com/Fallrod2/Jalonne/issues/663)).

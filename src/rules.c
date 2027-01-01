@@ -830,7 +830,8 @@ int rules_check(const struct rules *rules, struct report *r, struct output *o,
     for (size_t i = 0; i < rules->count; i++)
         if (missing[i] && !hints[i])
             hints[i] = state.found[i].near.parent ? state.found[i].near.parent :
-                       state.found[i].near.deeper;
+                       state.found[i].near.deeper ? state.found[i].near.deeper :
+                       state.found[i].near.extension;
     if (complete)
         script_hints(&state, o, commit, hints);
     for (size_t i = 0; i < rules->count; i++) {

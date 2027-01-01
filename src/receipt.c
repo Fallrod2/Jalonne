@@ -1961,7 +1961,8 @@ static void required(struct report *r, struct output *o, char *live, struct opti
         missing_hints(missing, hints, opt->count);
         for (size_t i = 0; listed && i < opt->count; i++)
             if (!hints[i])
-                hints[i] = near[i].parent ? near[i].parent : near[i].deeper;
+                hints[i] = near[i].parent ? near[i].parent :
+                           near[i].deeper ? near[i].deeper : near[i].extension;
     }
     for (size_t i = 0; i < opt->count; i++) {
         r->hint = kinds[i] ? kinds[i] : hints[i];

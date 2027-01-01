@@ -24,6 +24,7 @@ ENDING = "write *.SUFFIX to cover every file with this ending"
 LINK_ABOVE = "this revision has a symbolic link at a parent of this path, not a folder"
 MODULE_ABOVE = "this revision has a submodule at a parent of this path, not a folder"
 DEEPER = "this revision has this path only in a subfolder; paths start at the repository root"
+EXTENSION = "this revision has this name with an added extension"
 ACCENTS = "this revision has the path with its accented letters stored in another form"
 MATCH_ACCENTS = "this revision has a match with its accented letters stored in another form"
 # Reasons that come from the commit alone.
@@ -227,6 +228,43 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
     repo = root
     print("ok a required file that is only in a subfolder")
 
+    # Added extensions explain only the same folder and a single additional suffix.
+    repo = tmp / "extensions"
+    git("init", "-q", "-b", "main", repo, cwd=tmp)
+    for name in ("README.txt", "Makefile.txt", "Runner.txt", "src/main.c.txt", "Multi.txt.bak",
+                 "Empty.", "Folder.txt/file", "elsewhere/Other.txt",
+                 "Priority.txt", "deeper/Priority", "case", "Case.txt",
+                 "Staged.txt", "Exact.txt"):
+        put(name)
+    (repo / "Alias.txt").symlink_to("README.txt")
+    (repo / "Exact").mkdir()
+    put("Exact/file")
+    git("add", ".")
+    git("commit", "-qm", "extensions")
+    git("clone", "-q", "--bare", repo, tmp / "extensions.git", cwd=tmp)
+    git("remote", "add", "origin", tmp / "extensions.git")
+    put("Staged")
+    git("add", "Staged")
+    extension_paths = {
+        "README": EXTENSION, "Makefile": EXTENSION, "src/main.c": EXTENSION,
+        "Multi": None, "Multi.txt": EXTENSION, "Empty": None, "Folder": None,
+        "Other": None, "Alias": None, "Priority": DEEPER, "Case": CASE,
+        "Staged": UNCOMMITTED, "Exact": DIRECTORY,
+    }
+    extension_spec = tmp / "extension.rules"
+    extension_spec.write_text("jarvis-spec 1\n" +
+                              "".join(f"require {n}\n" for n in extension_paths) +
+                              "executable Runner\n")
+    extension_rows = [("required_file", "FAIL", name, hint)
+                      for name, hint in extension_paths.items()]
+    extension_all = extension_rows + [("executable_file", "FAIL", "Runner", EXTENSION)]
+    assert rows("spec", "check", extension_spec, code=1) == extension_all
+    assert rows("receipt", "--spec", extension_spec, code=1) == extension_all
+    options = [part for name in extension_paths for part in ("--require", name)]
+    assert rows("receipt", *options, code=1) == extension_rows
+    repo = root
+    print("ok an added extension hints only for a regular file in the same folder")
+
     # A mode that Git does not compare can look executable here with a clean status.
     git("config", "core.fileMode", "false")
     (repo / "plain.sh").chmod(0o755)
@@ -251,6 +289,12 @@ with tempfile.TemporaryDirectory(prefix="jalonne-missing-") as directory:
         f"exec '{shutil.which('git')}' \"$@\"\n")
     (wrapper / "git").chmod(0o700)
     path = f"{wrapper}{os.pathsep}{env['PATH']}"
+    extra = dict(PATH=path, BROKEN="-r -t",
+                 REPLY=f"100644 blob {'a' * 40}\\tREADME.txt\\0broken")
+    assert rows("spec", "check", extension_spec, code=2, cwd=tmp / "extensions",
+                extra=extra) == [(*c[:1], "UNKNOWN", c[2], None) for c in extension_all]
+    assert rows("receipt", "--require", "README", code=2, cwd=tmp / "extensions",
+                extra=extra) == [("required_file", "FAIL", "README", None)]
     from_commit = [(*c[:3], c[3] if c[3] in COMMITTED else None) for c in rules]
     broken = dict(PATH=path, REPLY="")
     for command in ("ls-files -z -t", "rev-parse --show-toplevel --absolute-git-dir"):

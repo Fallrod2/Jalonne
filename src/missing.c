@@ -18,6 +18,8 @@ static const char uncommitted[] = "in the working tree, but not in this revision
 static const char subfolder[] =
     "this revision has this path only in a subfolder; paths start at the repository root";
 
+static const char added_extension[] = "this revision has this name with an added extension";
+
 static char lower(char c)
 {
     return c >= 'A' && c <= 'Z' ? (char)(c + ('a' - 'A')) : c;
@@ -56,6 +58,15 @@ static bool in_subfolder(const char *record, const char *name, const char *path)
            name[n - len - 1] == '/' && !strcmp(name + n - len, path);
 }
 
+/* A regular file at the same path with exactly one nonempty extra suffix. */
+static bool with_extension(const char *record, const char *name, const char *path)
+{
+    size_t len = strlen(path);
+    return (!strncmp(record, "100644 ", 7) || !strncmp(record, "100755 ", 7)) &&
+           !strncmp(name, path, len) && name[len] == '.' && name[len + 1] &&
+           !strpbrk(name + len + 1, "./");
+}
+
 /* Git lists nothing below a link or a submodule, so no file can be there. */
 static const char *parent_hint(const char *record, const char *name, const char *path)
 {
@@ -77,6 +88,8 @@ void compare_name(struct near_name *near, const char *record, const char *name,
         near->parent = parent;
     if (in_subfolder(record, name, path))
         near->deeper = subfolder;
+    if (with_extension(record, name, path))
+        near->extension = added_extension;
     if (!strcmp(name, path)) {
         near->exact = true;
         near->hint = entry_hint(record);
