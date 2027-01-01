@@ -1,0 +1,45 @@
+name: Answer issue requests
+
+# When someone comments on an open issue, start the maintainer's Claude task that
+# answers requests to work on it. Only the repository name, the issue number and the
+# comment ID are sent. The comment text is never read here.
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  notify:
+    if: >-
+      github.repository == 'Fallrod2/Jalonne'
+      && !github.event.issue.pull_request
+      && github.event.issue.state == 'open'
+      && github.event.comment.user.type != 'Bot'
+      && github.event.comment.user.login != github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Start the task
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.CLAUDE_ROUTINE_TOKEN }}
+          URL: https://api.anthropic.com/v1/claude_code/routines/trig_011YpCchGeeJ6baS53spT82U/fire
+          ISSUE: ${{ github.event.issue.number }}
+          COMMENT: ${{ github.event.comment.id }}
+        run: |
+          if [[ -z "$TOKEN" ]]; then
+            echo "::error::The CLAUDE_ROUTINE_TOKEN secret is not set."
+            exit 1
+          fi
+          # No retry: each accepted request starts a new run. The response holds a
+          # private session link, so only the status is printed.
+          status=$(printf 'Authorization: Bearer %s\n' "$TOKEN" |
+            curl --silent --show-error --max-time 60 --output /dev/null \
+              --write-out '%{http_code}' --request POST "$URL" \
+              --header @- \
+              --header 'anthropic-version: 2023-06-01' \
+              --header 'Content-Type: application/json' \
+              --data "{\"text\": \"repo=$GITHUB_REPOSITORY issue=$ISSUE comment=$COMMENT\"}")
+          echo "HTTP $status"
+          [[ "$status" == 200 ]]
