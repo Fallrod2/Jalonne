@@ -306,10 +306,16 @@ static const char *compare(struct output *o, const struct session *s,
                     "--no-renames", "--no-ext-diff", "--no-textconv", "--no-relative",
                     "--ignore-submodules=none", "--no-color", "--no-commit-id", "--exit-code",
                     from, to, "--");
-    if (rc < 0 || !complete(o, rc, &paths->count))
-        return fail_git(paths, o, CODE_QUERY_FAILED, git_last_failure() == GIT_OUTPUT_LIMIT ?
-                        "The list of changed paths exceeds the 1 MiB limit." :
-                        "Cannot obtain a complete local comparison.");
+    if (rc < 0 || !complete(o, rc, &paths->count)) {
+        if (git_last_failure() == GIT_OUTPUT_LIMIT) {
+            static char limit[160];
+            snprintf(limit, sizeof limit,
+                     "The list of changed paths exceeds the 1 MiB limit. In that project, "
+                     "run git diff --dirstat=files %.8s %.8s", from, to);
+            return fail_git(paths, o, CODE_QUERY_FAILED, limit);
+        }
+        return fail_git(paths, o, CODE_QUERY_FAILED, "Cannot obtain a complete local comparison.");
+    }
     size_t len = o->len;
     char *data = malloc(len ? len : 1);
     if (!data)
