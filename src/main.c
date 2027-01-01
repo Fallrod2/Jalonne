@@ -1,4 +1,5 @@
 #define _XOPEN_SOURCE 700
+#include <sys/types.h>
 #include "dashboard.h"
 #include "departure.h"
 #include "doctor.h"
@@ -20,6 +21,16 @@
 
 #ifndef JARVIS_VERSION
 #define JARVIS_VERSION "development"
+#endif
+
+// The Makefile defines _FILE_OFFSET_BITS=64 before any system header. On
+// platforms with 64-bit offsets and inode numbers, 32-bit builds need that
+// flag: stat() and its variants return EOVERFLOW when an inode does not fit
+// in 32 bits. Saved files use fixed-width fields, so their format is unchanged.
+#if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || \
+    defined(__NetBSD__) || defined(__DragonFly__)
+_Static_assert(sizeof(off_t) == 8, "off_t must hold 64 bits; build with the Makefile flag _FILE_OFFSET_BITS=64");
+_Static_assert(sizeof(ino_t) == 8, "ino_t must hold 64 bits; build with the Makefile flag _FILE_OFFSET_BITS=64");
 #endif
 
 struct command {
