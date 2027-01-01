@@ -213,7 +213,19 @@ with tempfile.TemporaryDirectory(prefix="jarvis-sweep-") as directory:
     run(tmp, "git", "clone", remote, peer)
     run(peer, binary, "pause", "secret-note")
     remote.rename(tmp/"disconnected")
-    assert sweep(0)[0]["status"] == "CLEAN"
+    clean = sweep(0)[0]
+    assert clean["status"] == "CLEAN"
+    # Untracked work alone needs review even when HEAD and the cached upstream agree.
+    draft = peer / "secret-note-draft"
+    draft.touch()
+    row = sweep(1)[0]
+    assert row["status"] == "REVIEW" and row["changed"] is False, row
+    assert row["current"]["untracked"] == 1, row
+    assert row["cached_upstream"] == {"ahead": 0, "behind": 0}, row
+    assert row["saved"] == clean["saved"], row
+    draft.unlink()
+    row = sweep(0)[0]
+    assert row["status"] == "CLEAN" and row["saved"] == clean["saved"], row
     plain = run(tmp, binary, "sweep")
     before = {p.relative_to(tmp): p.read_bytes() for p in tmp.rglob("*") if p.is_file()}
     alerts = run(tmp, binary, "sweep", "--alerts")
