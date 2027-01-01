@@ -41,8 +41,13 @@ raise OSError(ctypes.get_errno(), "execv failed")
 def interrupt(sig, close_pipe, command=("receipt", "--json")):
     marker.unlink(missing_ok=True)
     env["WAIT"] = "" if env.get("DIFF") else ("closed" if close_pipe else "open")
+    # nohup and background shells may have ignored the signal we are testing.
+    def configure():
+        signal.signal(sig, signal.SIG_DFL)
+
     with sp.Popen([binary, *command], env=env, cwd=project,
-                  stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE) as proc:
+                  stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE,
+                  preexec_fn=configure) as proc:
         try:
             until = time.monotonic() + 5
             while not marker.exists() and proc.poll() is None and time.monotonic() < until:
@@ -58,6 +63,34 @@ def interrupt(sig, close_pipe, command=("receipt", "--json")):
                 pass
             else:
                 raise AssertionError("Git child outlived Jalonne")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def ignored_interrupt():
+    # In production an explicitly ignored SIGINT must stay ignored.
+    marker.unlink(missing_ok=True)
+
+    def configure():
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+    with sp.Popen([binary, "receipt", "--json"],
+                  env=dict(env, WAIT="", BRIEF="1"), cwd=project,
+                  stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE,
+                  preexec_fn=configure) as proc:
+        try:
+            until = time.monotonic() + 5
+            while not marker.exists() and proc.poll() is None and time.monotonic() < until:
+                time.sleep(0.01)
+            assert marker.exists() and proc.poll() is None, "Git stand-in did not start"
+            proc.send_signal(signal.SIGINT)
+            out, err = proc.communicate(timeout=10)
+            assert proc.returncode == 0 and not err, (proc.returncode, err)
+            report = json.loads(out)
+            assert report["exit_code"] == 0, report
+            assert any(c["id"] == "repository" and c["status"] == "PASS"
+                       for c in report["checks"]), report
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -81,7 +114,11 @@ def start_view():
     options = dict(env=dict(env, WAIT="", TERM="xterm"), cwd=project,
                    stdin=slave, stdout=slave, stderr=slave)
     try:
-        with sp.Popen([binary, "-i"], **options) as proc:
+        # This first view is also interrupted by an explicit SIGINT.
+        def configure():
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+        with sp.Popen([binary, "-i"], **options, preexec_fn=configure) as proc:
             try:
                 assert read_until(master, message) == message
                 until = time.monotonic() + 5
@@ -378,6 +415,7 @@ exec "$REAL_GIT" "$@"
     interrupt(signal.SIGTERM, False)
     interrupt(signal.SIGINT, True)
     interrupt(signal.SIGHUP, False)
+    ignored_interrupt()
     env["WAIT"] = ""
     sp.run([binary, "pause"], env=env, cwd=project, check=True, capture_output=True, timeout=10)
     compare = ("resume", "--changes", "--json")
