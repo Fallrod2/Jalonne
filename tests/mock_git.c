@@ -166,7 +166,8 @@ int git_run(struct output *o, char *const args[])
     else if (!strcmp(cmd,"for-each-ref") || !strcmp(cmd,"log") || !strcmp(cmd,"rev-list")) v="";
     else if (!strcmp(cmd,"remote")) {
         if (SAME("none")) return 2;
-        v="/synthetic.git\n";
+        v = !strcmp(args[1], "-v") ? "origin\t/synthetic.git (fetch)\norigin\t/synthetic.git (push)\n" :
+                                    "/synthetic.git\n";
     } else if (!strcmp(cmd,"ls-remote")) {
         if (SAME("unavailable")) return 128;
         if (SAME("missing")) return 2;

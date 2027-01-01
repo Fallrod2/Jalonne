@@ -101,6 +101,26 @@ with tempfile.TemporaryDirectory(prefix="jarvis-") as directory:
     # Only the test fixture writes to its own disposable local bare repository.
     git(repo, "push", "-u", "origin", "main")
     receipt(0, revision="synchronized", unpushed="PASS")
+    # Git get-url echoes the name if the fetch address is missing, even with
+    # insteadOf. A real same-name relative URL is not the absent-address case.
+    (repo / "origin").symlink_to(remote, target_is_directory=True)
+    with (repo / ".git/info/exclude").open("a") as excludes:
+        excludes.write("\n/origin\n")
+    git(repo, "config", "--unset", "remote.origin.url")
+    no_address = "origin has no configured URL"
+    for args in ((), ("--offline",)):
+        checks = receipt(1, *args, remote=no_address)
+        assert checks["remote"]["status"] == "FAIL"
+        assert "local_remote" not in checks and "remote_commit" not in checks
+    git(repo, "config", "url.https://example.invalid/.insteadOf", "origin")
+    checks = receipt(1, "--offline", remote=no_address)
+    assert "local_remote" not in checks and "remote_commit" not in checks
+    git(repo, "config", "--unset", "url.https://example.invalid/.insteadOf")
+    git(repo, "config", "remote.origin.url", "origin")
+    receipt(0, remote="PASS", local_remote="SKIPPED", revision="synchronized")
+    receipt(2, "--offline", remote="PASS", local_remote="SKIPPED", remote_commit="UNKNOWN")
+    git(repo, "config", "remote.origin.url", str(remote))
+    (repo / "origin").unlink()
     receipt(0, "--require", "Makefile", cwd=repo/"src", required_file="PASS")
     receipt(0, "--require", "src/main.c", required_file="PASS")
     receipt(1, "--require", "src", required_file="FAIL")

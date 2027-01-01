@@ -629,6 +629,43 @@ int inspected_remote(struct output *o, int dirfd, const char *root, const char *
     return same;
 }
 
+/* get-url can return the remote's name (possibly rewritten by insteadOf)
+ * even when no fetch URL exists. The listing distinguishes that from a real
+ * relative address with the same name. Only inspect the selected remote. */
+static int configured_fetch(struct output *o, const char *remote, const char *url)
+{
+    static const char fetch[] = " (fetch)", push[] = " (push)";
+    if (GIT(o, "remote", "-v") || o->warned || !o->len ||
+        o->data[o->len - 1] != '\n' || memchr(o->data, 0, o->len))
+        return -1;
+    size_t name = strlen(remote);
+    int found = -1;
+    for (const char *p = o->data; *p;) {
+        const char *end = strchr(p, '\n');
+        size_t length = (size_t)(end - p);
+        if (length > name && !memcmp(p, remote, name) && p[name] == '\t') {
+            size_t n = length - name - 1;
+            if (n < sizeof push - 1 || memcmp(end - (sizeof push - 1), push, sizeof push - 1)) {
+                const char *address = p + name + 1;
+                size_t url_length = strlen(url), ordinary = url_length + sizeof fetch - 1;
+                if (found != -1)
+                    return -1;
+                if (!n || (n == sizeof fetch - 1 && !memcmp(address, fetch, n)))
+                    found = 0;
+                else if (n >= ordinary && !memcmp(address, url, url_length) &&
+                         !memcmp(address + url_length, fetch, sizeof fetch - 1) &&
+                         (n == ordinary || (n > ordinary + 2 && address[ordinary] == ' ' &&
+                                           address[ordinary + 1] == '[' && end[-1] == ']')))
+                    found = 1; /* A partial clone may append its filter in brackets. */
+                else
+                    return -1;
+            }
+        }
+        p = end + 1;
+    }
+    return found;
+}
+
 /* Resolve the effective fetch and push destinations locally. Never include
  * these values in reports or pass them in arguments to another command. */
 static bool destination_url(struct report *r, struct output *o, const char *root,
@@ -643,7 +680,20 @@ static bool destination_url(struct report *r, struct output *o, const char *root
             check(r, "remote", rc == 2 ? FAIL : UNKNOWN, rc == 2 ? missing : why(remote));
         return false;
     }
-    if (!line(o, url, WIDTH) ||
+    bool single = line(o, url, WIDTH);
+    if (single) {
+        int configured = configured_fetch(o, remote, url);
+        if (configured <= 0) {
+            if (r) {
+                char missing[WIDTH + 32];
+                snprintf(missing, sizeof missing, "%s has no configured URL", remote);
+                check(r, "remote", configured ? UNKNOWN : FAIL,
+                      configured ? why("cannot read the addresses of the remote") : missing);
+            }
+            return false;
+        }
+    }
+    if (!single ||
         GIT(o, "remote", "get-url", "--push", "--all", "--", remote) ||
         !line(o, push, WIDTH) || strcmp(url, push)) {
         if (r) {
