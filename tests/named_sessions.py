@@ -70,6 +70,49 @@ def dropped_project(fill):
     env["XDG_STATE_HOME"] = str(home / "state")
 
 
+def move_note_at_limit(fill):
+    """Follow the full-history move procedure without dropping another note."""
+    env["XDG_STATE_HOME"] = str(home / "move-state")
+    assert len(fill) == 31
+    other_notes = {str(root): f"note {i}" for i, root in enumerate(fill)}
+    for root, note in other_notes.items():
+        run("pause", note, cwd=root)
+    def note_bytes(session):
+        if "note_hex" in session:
+            return bytes.fromhex(session["note_hex"])
+        return session["note"].encode()
+
+    # A CRLF input delimiter preserves an original trailing LF, CRLF or CR.
+    for i, ending in enumerate((b"\n", b"\r\n", b"\r", b"\xff\r")):
+        old, new = home / f"move-old-{i}", home / f"move-new-{i}"
+        sp.run(["git", "init", "-q", "-b", "main", "--template=", old], env=env, check=True,
+               timeout=15)
+        moved_note = b"moved note\nsecond\tline" + ending
+        run("pause", "--stdin", data=moved_note + b"\r\n", cwd=old)
+        old.rename(new)
+        assert len(report("recent")["sessions"]) == 32
+        missing = report("resume", "--project", old, code=1)
+        assert missing["current"] is None and note_bytes(missing["session"]) == moved_note
+        with tempfile.NamedTemporaryFile(dir=home) as copy:
+            copy.write(note_bytes(missing["session"]) + b"\r\n")
+            copy.flush()
+            private_file = Path(copy.name)
+            assert private_file.stat().st_mode & 0o077 == 0
+            assert private_file.read_bytes() == moved_note + b"\r\n"
+            run("forget", "--project", old)
+            assert len(report("recent")["sessions"]) == 31
+            result = report("pause", "--stdin", data=private_file.read_bytes(), cwd=new)
+            assert result["project_dropped"] is False
+            assert note_bytes(report("resume", "--project", new)["session"]) == moved_note
+        result = report("recent")["sessions"]
+        expected = {**{root: note.encode() for root, note in other_notes.items()}, str(new): moved_note}
+        assert len(result) == 32 and {row["root"] for row in result} == set(expected)
+        for root, note in expected.items():
+            assert note_bytes(report("resume", "--project", root)["session"]) == note
+        run("forget", "--project", new)
+    env["XDG_STATE_HOME"] = str(home / "state")
+
+
 with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
     home = Path(directory).resolve()
     env = dict(PATH=os.environ["PATH"], HOME=str(home), LC_ALL="C", GIT_ALLOW_PROTOCOL="file",
@@ -367,5 +410,7 @@ with tempfile.TemporaryDirectory(prefix="jarvis-named-") as directory:
                                   "Worktrees are unchanged.\n").encode()
     env["XDG_STATE_HOME"] = str(home / "state")
     dropped_project(fill[1:31])
+    move_note_at_limit(fill[:31])
+    print("ok moving a note at the project limit preserves all other notes")
     print("ok a pause at the limit names the project it drops")
     print("ok bounded note input, retained notes and exact saved-project selection")

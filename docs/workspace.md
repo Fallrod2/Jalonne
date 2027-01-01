@@ -66,10 +66,18 @@ Use `j pause --keep-note` from the saved checkout to record the latest branch, c
 
 A note belongs to the absolute path of its worktree, so a renamed or moved project starts without one. This includes a folder that was renamed only by letter case, such as `TP1` to `tp1`, on a volume that ignores case, as is usual on macOS. The old entry keeps the note until you forget it. To carry it over:
 
-1. Run `j recent` and find the old path.
+1. Run `j recent`, find the old path and count the saved entries.
 2. Run `j resume --project OLD_PATH` to read the note. It returns 1 because the project is not at that path any more, but still prints the note.
-3. In the moved project, run `j pause "the note"`, or use `j pause --stdin` as below to keep the text out of your shell history.
-4. Check it with `j resume`, then remove the old entry with `j forget --project OLD_PATH`.
+3. With fewer than 32 entries, in the moved project run `j pause "the note"`, or use `j pause --stdin` as below to keep the text out of your shell history. Check it with `j resume`, then remove the old entry with `j forget --project OLD_PATH`.
+
+With 32 entries, pausing at the new path first would drop the oldest entry and its note, even if it belongs to an unrelated project. Instead:
+
+1. Copy the old note to a private, owner-only file outside any repository. For an exact copy, read the decoded `session.note` value from `j resume --project OLD_PATH --json` (exit 1 is expected), or decode `session.note_hex` if present (see [automation](#automation)). Do not copy the whole report or share its contents. The plain report escapes some characters and indents line breaks.
+2. For a nonempty note, append one extra CRLF line ending to the copy so that `--stdin` removes only that ending, not any characters at the end of the note. Check that the file contains the complete original note plus that extra ending before proceeding.
+3. Run `j forget --project OLD_PATH` to make room. Only after it succeeds, run `j pause --stdin < "PRIVATE_FILE"` in the moved project (or `j pause` if the old note was empty).
+4. Check the saved note with `j resume` (use the same JSON note member again for an exact byte comparison). Keep the private copy until this succeeds, then remove it.
+
+Avoid other history updates while moving the note.
 
 If a tool already produces your next step, send the text through a pipe or redirect a private file from outside the checkout.
 
